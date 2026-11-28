@@ -18,6 +18,8 @@ export interface OrganizationSettings {
   timezone: string;
   currency: string;
   locale: string;
+  /** The day the pay (tax) year starts on, as month-day ("04-06"). Not set: the day the organisation's country counts from. */
+  payrollYearStart?: string;
   branding: {
     logoUrl?: string;
     primaryColor?: string;

@@ -87,6 +87,12 @@ vi.mock('@/hooks/useHrWorkspacePeople', () => {
 vi.mock('@/hooks/useFormatMoney', () => ({
   useFormatMoney: () => (amount: number) => `$${amount.toFixed(2)}`,
 }));
+// The payroll figures have their own tests; here only what the page hands them.
+vi.mock('@/components/payroll/PayrollFigures', () => ({
+  PayrollFigures: (props: { run: { runId: string }; items: unknown[]; canEdit: boolean }) => (
+    <div data-testid="payroll-figures">{props.run.runId} {props.items.length} {String(props.canEdit)}</div>
+  ),
+}));
 
 import { Payroll } from '@/pages/Payroll';
 
@@ -128,6 +134,8 @@ describe('Payroll page', () => {
     expect(within(alice).getByRole('button', { name: 'Edit' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Finalize' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /delete/i })).toBeTruthy();
+    // The run's payslips are handed to the payroll figures of the organisation's country.
+    expect(screen.getByTestId('payroll-figures').textContent).toMatch(/^r1 \d+ true$/);
     fireEvent.click(screen.getByRole('button', { name: /runs/i }));
     expect(screen.getAllByRole('listitem')).toHaveLength(3);
   });

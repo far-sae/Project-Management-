@@ -199,7 +199,7 @@ export const UkPayrollPanel: React.FC<Props> = ({ run, items, canEdit, money, on
       )}
 
       <Dialog open={editing !== null} onOpenChange={(next) => { if (!next && !saving) setEditing(null); }}>
-        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>UK figures · {editing?.userName ?? ''}</DialogTitle>
             <DialogDescription>
