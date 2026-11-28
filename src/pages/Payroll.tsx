@@ -1,5 +1,6 @@
 import { publicMessage } from '@/lib/publicError';
 import React, { useEffect, useMemo, useState } from 'react';
+import { UkPayrollPanel } from '@/components/payroll/UkPayrollPanel';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -445,6 +446,14 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
           </div>
         )}
       </div>
+
+      {/* UK payroll figures (National Insurance, pension, loans, statutory pay) and the Employee YTD file. */}
+      {(canEdit || isOwner) && shownItems.length > 0 && (
+        <UkPayrollPanel
+          run={run} items={shownItems} canEdit={canEdit} money={fmt}
+          onDeductions={async (item, amount) => { await updateItem(item.itemId, { deduction: amount }); }}
+        />
+      )}
 
       {/* Edit item dialog */}
       <Dialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)}>
