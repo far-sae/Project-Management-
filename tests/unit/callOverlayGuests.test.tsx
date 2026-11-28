@@ -429,3 +429,24 @@ describe('CallOverlay — chat, raised hands and reactions', () => {
     expect(h.call.actions.sendReaction).toHaveBeenCalledWith('👍');
   });
 });
+
+describe('CallOverlay — a link for the team', () => {
+  it('copies the project’s meeting link from the list of people', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    setCall({ participants: [me, alice] });
+    render(<CallOverlay />);
+    fireEvent.click(screen.getByRole('button', { name: /^People in the call/ }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Copy a link for the team' }));
+    });
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/project/p1?meeting=1`);
+  });
+
+  it('offers no team link in a 1:1 call', () => {
+    setCall({ participants: [me, alice], roomName: 'dm:a__b', context: { type: 'dm', targetId: 'alice', label: 'Alice' } });
+    render(<CallOverlay />);
+    fireEvent.click(screen.getByRole('button', { name: /^People in the call/ }));
+    expect(screen.queryByRole('button', { name: 'Copy a link for the team' })).toBeNull();
+  });
+});

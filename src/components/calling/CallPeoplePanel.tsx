@@ -2,7 +2,7 @@
 // who is there, whose microphone and camera are on, who is showing their
 // screen, and (for somebody who may let guests in) who is waiting to join.
 import React from 'react';
-import { Hand, Link2, Mic, MicOff, MonitorUp, Video, VideoOff, X } from 'lucide-react';
+import { Hand, Link2, Mic, MicOff, MonitorUp, Users, Video, VideoOff, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { CallPeerSnapshot } from '@/services/livekit/LiveKitCallService';
 import type { GuestDecision } from './GuestAdmitBanners';
@@ -22,6 +22,8 @@ interface Props {
   onDecide: (identity: string, decision: GuestDecision) => void;
   /** Copies a link for a guest. Left out for somebody who may not invite. */
   onInvite?: () => void;
+  /** Copies the link people on the project open to join. Left out where the call has none. */
+  onCopyTeamLink?: () => void;
   inviting?: boolean;
   onClose: () => void;
   className?: string;
@@ -32,7 +34,7 @@ const labelOf = (p: CallPeerSnapshot): string => `${nameOf(p)}${p.isLocal ? ' (y
 
 const SMALL_BUTTON = 'inline-flex h-8 shrink-0 items-center justify-center rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:pointer-events-none disabled:opacity-50';
 
-export const CallPeoplePanel: React.FC<Props> = ({ people, waiting, busy, hands = [], canAdmit, onDecide, onInvite, inviting = false, onClose, className }) => {
+export const CallPeoplePanel: React.FC<Props> = ({ people, waiting, busy, hands = [], canAdmit, onDecide, onInvite, onCopyTeamLink, inviting = false, onClose, className }) => {
   // Yourself first, then the others as they are in the call.
   const inCall = [...people.filter((p) => p.isLocal), ...people.filter((p) => !p.isLocal)];
   const asking = canAdmit ? waiting : [];
@@ -116,8 +118,18 @@ export const CallPeoplePanel: React.FC<Props> = ({ people, waiting, busy, hands 
         </section>
       </div>
 
-      {onInvite && (
-        <div className={cn('shrink-0 border-t p-2', CALL_HAIRLINE)}>
+      {(onInvite || onCopyTeamLink) && (
+        <div className={cn('shrink-0 space-y-2 border-t p-2', CALL_HAIRLINE)}>
+          {onCopyTeamLink && (
+            <button
+              type="button" onClick={onCopyTeamLink} aria-label="Copy a link for the team"
+              title="Anybody on this project opens the link and joins. Nobody is rung."
+              className={cn(CALL_BAR_BUTTON, 'w-full px-3')}
+            >
+              <Users className="h-4 w-4" aria-hidden />Copy a link for the team
+            </button>
+          )}
+          {onInvite && (
           <button
             type="button" onClick={onInvite} disabled={inviting} aria-label="Copy a link to invite a guest"
             title="The link works for 24 hours. A guest waits until somebody lets them in."
@@ -125,6 +137,7 @@ export const CallPeoplePanel: React.FC<Props> = ({ people, waiting, busy, hands 
           >
             <Link2 className="h-4 w-4" aria-hidden />Copy a link for a guest
           </button>
+          )}
         </div>
       )}
     </aside>

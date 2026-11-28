@@ -90,6 +90,16 @@ describe('the people of a call', () => {
     expect((screen.getByRole('button', { name: 'Copy a link to invite a guest' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it('copies the link for the team where the call has one', () => {
+    const onCopyTeamLink = vi.fn();
+    show({ onCopyTeamLink });
+    fireEvent.click(screen.getByRole('button', { name: 'Copy a link for the team' }));
+    expect(onCopyTeamLink).toHaveBeenCalledTimes(1);
+    cleanup();
+    show();
+    expect(screen.queryByRole('button', { name: 'Copy a link for the team' })).toBeNull();
+  });
+
   it('closes', () => {
     show();
     fireEvent.click(screen.getByRole('button', { name: 'Close the list of people' }));

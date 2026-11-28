@@ -31,6 +31,7 @@ import { CallPeoplePanel } from './CallPeoplePanel';
 import { MeetingLobby } from './MeetingLobby';
 import { CallChatPanel } from './CallChatPanel';
 import { CallSignals } from './CallSignals';
+import { teamMeetingLink } from '@/lib/meetingLink';
 import type { CallChatMessage, CallReaction } from '@/services/livekit/callData';
 import {
   CALL_BAR_BUTTON,
@@ -519,6 +520,19 @@ export const CallOverlay: React.FC = () => {
       />
     ) : null;
   const showInviteGuest = canInviteGuests && !!state.roomName;
+  // One link for the team: whoever is on the project opens it and joins, without being rung.
+  const teamLink = useMemo(() => teamMeetingLink(state.context, typeof window === 'undefined' ? '' : window.location.origin), [state.context]);
+  const copyTeamLink = useCallback(async () => {
+    if (!teamLink) return;
+    try {
+      await navigator.clipboard.writeText(teamLink);
+      toast.success('Link copied. Anybody on this project opens it to join.');
+    } catch {
+      // No clipboard (an old browser, or it said no): the link is shown so it can be copied by hand.
+      toast.message(teamLink);
+    }
+  }, [teamLink]);
+
   /** The panel beside the tiles, opened from the top bar of the call screen: the people, or the chat. */
   const [panel, setPanel] = useState<'people' | 'chat' | null>(null);
   const showPeople = panel === 'people';
@@ -1058,6 +1072,7 @@ export const CallOverlay: React.FC = () => {
             canAdmit={canInviteGuests}
             onDecide={(id, d) => void handleGuestDecision(id, d)}
             hands={hands}
+            onCopyTeamLink={teamLink ? () => void copyTeamLink() : undefined}
             onInvite={showInviteGuest ? () => void handleInviteGuest() : undefined}
             inviting={inviting}
             onClose={() => setPanel(null)}

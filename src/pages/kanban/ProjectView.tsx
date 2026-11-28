@@ -1,5 +1,6 @@
 import { publicMessage } from '@/lib/publicError';
 import { OPEN_PROJECT_CHAT_EVENT } from '@/components/messaging/chatEvents';
+import { MeetingLinkOpener } from '@/components/calling/MeetingLinkOpener';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { Search, Filter, LayoutGrid, List, Loader2, Settings, GanttChartSquare, ArrowUpDown, Check, CheckCircle2, Download, KeyRound, Lock, Network, Plus } from 'lucide-react';
@@ -1125,6 +1126,8 @@ export const ProjectView: React.FC = () => {
           </div>
         </div>
 
+        {/* Opened by a meeting link: ask to join that meeting. */}
+        <MeetingLinkOpener projectId={project.projectId} projectName={project.name} canCall={!isViewer} />
         <ProjectRightRail
           project={project}
           open={rightRailOpen}
