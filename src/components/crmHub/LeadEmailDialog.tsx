@@ -1,0 +1,93 @@
+// Write an email to a lead without leaving the lead's page. It is sent from
+// the workspace's own mailbox to the lead's address, and shows on the lead's
+// timeline with the words that were sent.
+import React, { useEffect, useId, useState } from 'react';
+import { Loader2, Send } from 'lucide-react';
+import { toast } from 'sonner';
+import { automationClient, errorSentence } from '@/services/automation/client';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+
+interface Props {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  workspaceId: string;
+  lead: { id: string; name: string; email: string };
+  /** Called after the email went out, so the timeline can be read again. */
+  onSent?: () => void;
+}
+
+export const SUBJECT_MAX = 200;
+export const BODY_MAX = 20000;
+
+/** Emails one lead. The server reads the lead's address itself; only the subject and the words go along. */
+export const sendLeadEmail = (workspaceId: string, leadId: string, input: { subject: string; body: string }): Promise<{ sentTo: string }> =>
+  automationClient(workspaceId).call<{ sentTo: string }>(`leads/${encodeURIComponent(leadId)}/email`, input);
+
+export const LeadEmailDialog: React.FC<Props> = ({ open, onOpenChange, workspaceId, lead, onSent }) => {
+  const id = useId();
+  const [subject, setSubject] = useState('');
+  const [body, setBody] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  // A fresh email each time it opens for another lead. Closing by mistake does not lose what was typed.
+  useEffect(() => { setSubject(''); setBody(''); }, [lead.id]);
+
+  const ready = Boolean(subject.trim() && body.trim()) && body.length <= BODY_MAX;
+
+  const send = async () => {
+    if (!ready) return;
+    setBusy(true);
+    try {
+      const sent = await sendLeadEmail(workspaceId, lead.id, { subject: subject.trim(), body: body.trim() });
+      toast.success(`Email sent to ${sent.sentTo}.`);
+      setSubject('');
+      setBody('');
+      onOpenChange(false);
+      onSent?.();
+    } catch (error) {
+      toast.error(errorSentence(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!next && !busy) onOpenChange(false); }}>
+      <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Email {lead.name}</DialogTitle>
+          <DialogDescription>
+            To {lead.email}. It is sent from your connected mailbox, as you write it, and shows on this lead&apos;s timeline.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <div className="space-y-1.5">
+            <Label htmlFor={`${id}-subject`}>Subject</Label>
+            <Input id={`${id}-subject`} maxLength={SUBJECT_MAX} value={subject} disabled={busy} onChange={(e) => setSubject(e.target.value)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor={`${id}-body`}>Message</Label>
+            <Textarea
+              id={`${id}-body`} rows={10} value={body} disabled={busy} onChange={(e) => setBody(e.target.value)}
+              className="min-h-[14rem] resize-y" placeholder={`Hello ${lead.name.split(' ')[0] || ''},`}
+            />
+            {body.length > BODY_MAX && <p role="alert" className="text-xs text-destructive">This is too long for one email. Shorten it a little.</p>}
+          </div>
+          <p className="text-xs text-muted-foreground">Their answer arrives in your mailbox, like any other email.</p>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>Cancel</Button>
+          <Button disabled={busy || !ready} onClick={() => void send()}>
+            {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}Send email
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+};
+
+export default LeadEmailDialog;

@@ -77,6 +77,10 @@ vi.mock('@/hooks/useCrmHub', () => ({
 vi.mock('@/hooks/useProjects', () => ({ useProjects: () => ({ projects: state.projects }) }));
 vi.mock('@/components/crmHub/ContactTagPicker', () => ({ ContactTagPicker: () => <div>tag picker</div> }));
 vi.mock('@/components/crmHub/ClientAccountsTab', () => ({ ClientAccountsTab: () => <div>accounts</div> }));
+// The email window has its own tests; here only that the page opens it for the lead.
+vi.mock('@/components/crmHub/LeadEmailDialog', () => ({
+  LeadEmailDialog: (props: { open: boolean; lead: { email: string } }) => (props.open ? <div data-testid="lead-email">{props.lead.email}</div> : null),
+}));
 // The meetings card has its own tests; here only what the page hands it is looked at.
 vi.mock('@/components/crmHub/LeadMeetings', () => ({
   LeadMeetings: (props: { lead: { name: string; email: string | null }; planning: boolean }) => (
@@ -248,6 +252,13 @@ describe('lead page', () => {
     const [saved] = state.logActivity.mock.calls[0] as unknown as [{ occurredAt: Date; description: string }];
     expect(saved.description).toBe('Spoke to them. Met at the trade show');
     expect(saved.occurredAt.getTime()).toBe(new Date(2026, 10, 10, 15, 45).getTime());
+  });
+
+  it('writes an email to the lead on this page, instead of opening the computer’s mail program', async () => {
+    await renderPage();
+    expect(screen.queryByTestId('lead-email')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Email' }));
+    expect((await screen.findByTestId('lead-email')).textContent).toMatch(/@/);
   });
 
   it('offers to plan a meeting with a link from the Log window, for a meeting that has not happened yet', async () => {

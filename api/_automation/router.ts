@@ -8,6 +8,7 @@ import { ask } from "./assistant.js";
 import { createAutomation, getAutomation, listAutomations, patchAutomation, setStatus, testAgent, testAutomation, testDraft } from "./automations.js";
 import type { SignedInUser } from "./context.js";
 import type { AutoDeps } from "./deps.js";
+import { sendEmailToLead } from "./leadEmail.js";
 import { sendMeetingInvite } from "./meetings.js";
 import { FAILED_MESSAGE, NOT_FOUND_MESSAGE, setupSentence, TABLES_MISSING_MESSAGE } from "./messages.js";
 import { getOverview, setUp } from "./overview.js";
@@ -87,6 +88,12 @@ async function userRoute(deps: AutoDeps, r: RouteRequest, user: SignedInUser): P
     if (n === 2 && get) return ok(await getRun(deps, user, second));
     if (n === 3 && post && third === "stop") return ok(await stop(deps, user, second));
     if (n === 3 && post && third === "replied") return ok(await replied(deps, user, second, body));
+    return notFound();
+  }
+
+  // One email from a person to one lead, written on the lead's page.
+  if (head === "leads") {
+    if (n === 3 && post && third === "email") return ok(await sendEmailToLead(deps, user, second, body));
     return notFound();
   }
 

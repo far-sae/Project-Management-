@@ -62,6 +62,10 @@ vi.mock('@/services/supabase/crmHub/contacts', () => ({
 }));
 vi.mock('@/services/supabase/crmHub/activities', () => ({ listActivities: async () => state.activities, logActivity: vi.fn() }));
 vi.mock('@/services/supabase/crmHub/notes', () => ({ listNotes: async () => [], createNote: vi.fn() }));
+// The email window has its own tests; here only that the page opens it for the lead.
+vi.mock('@/components/crmHub/LeadEmailDialog', () => ({
+  LeadEmailDialog: (props: { open: boolean; lead: { email: string } }) => (props.open ? <div data-testid="lead-email">{props.lead.email}</div> : null),
+}));
 // The meetings card has its own tests; here only what the page hands it is looked at.
 vi.mock('@/components/crmHub/LeadMeetings', () => ({
   LeadMeetings: (props: { lead: { name: string; email: string | null }; planning: boolean }) => (

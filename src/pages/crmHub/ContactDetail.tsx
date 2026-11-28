@@ -55,6 +55,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { ContactTagPicker } from '@/components/crmHub/ContactTagPicker';
 import { ClientAccountsTab } from '@/components/crmHub/ClientAccountsTab';
+import { LeadEmailDialog } from '@/components/crmHub/LeadEmailDialog';
 import { LeadMeetings } from '@/components/crmHub/LeadMeetings';
 import { ConvertLeadDialog } from '@/components/crmHub/ConvertLeadDialog';
 import { CustomFieldsEditor } from '@/components/crmHub/CustomFieldsEditor';
@@ -306,6 +307,8 @@ export const CrmContactDetailPage: React.FC = () => {
   const [logType, setLogType] = useState<ActivityType>('call');
   /** The window that plans a video meeting with this lead (a link, emailed to them). */
   const [planningMeeting, setPlanningMeeting] = useState(false);
+  /** The window that writes an email to this lead, sent from the app. */
+  const [writingEmail, setWritingEmail] = useState(false);
   const [logBody, setLogBody] = useState('');
   /** When it happened (it is often logged afterwards), how a call went, and the deal it was about. */
   const [logWhen, setLogWhen] = useState('');
@@ -901,8 +904,9 @@ export const CrmContactDetailPage: React.FC = () => {
                 <Button
                   variant="outline"
                   size="sm"
+                  // With an address: write and send it here. Without one there is nobody to write to, so an email sent elsewhere can be written down.
                   onClick={() => {
-                    if (contact.email) window.location.href = `mailto:${contact.email}`;
+                    if (contact.email && contact.workspaceId) setWritingEmail(true);
                     else openLog('email');
                   }}
                 >
@@ -1022,6 +1026,13 @@ export const CrmContactDetailPage: React.FC = () => {
           target={{ contactId: contact.id }}
           setup={calling.setup}
           onLogged={() => void refresh()}
+        />
+      )}
+
+      {contact.email && contact.workspaceId && (
+        <LeadEmailDialog
+          open={writingEmail} onOpenChange={setWritingEmail} workspaceId={contact.workspaceId}
+          lead={{ id: contact.id, name: fullName, email: contact.email }} onSent={() => void refresh()}
         />
       )}
 
