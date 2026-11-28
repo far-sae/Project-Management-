@@ -4,6 +4,7 @@
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 
 const h = vi.hoisted(() => ({
   workspace: { selected: { workspaceId: 'w', name: 'Studio' } as null | { workspaceId: string; name: string }, loading: false },
@@ -40,7 +41,7 @@ afterEach(() => { cleanup(); h.workspace = { selected: { workspaceId: 'w', name:
 
 describe('Email page', () => {
   it('opens for a workspace that has no project yet', async () => {
-    render(<Email />);
+    render(<MemoryRouter><Email /></MemoryRouter>);
     expect(await screen.findByText('Campaigns tab')).toBeTruthy();
     expect(screen.queryByText(/Create a project/)).toBeNull();
     expect(screen.queryByText('Loading your workspace…')).toBeNull();
@@ -48,7 +49,7 @@ describe('Email page', () => {
 
   it('still asks for a workspace when there is none', () => {
     h.workspace = { selected: null, loading: false };
-    render(<Email />);
+    render(<MemoryRouter><Email /></MemoryRouter>);
     expect(screen.getByText('Select or create a workspace to use email marketing.')).toBeTruthy();
     expect(screen.queryByText('Campaigns tab')).toBeNull();
   });

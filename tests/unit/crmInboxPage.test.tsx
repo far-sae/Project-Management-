@@ -46,6 +46,6 @@ describe('the CRM inbox', () => {
   it('says what the list holds, so nobody expects their whole mailbox here', async () => {
     render(<MemoryRouter><CrmInboxPage /></MemoryRouter>);
     expect(screen.getByText(/Other mail in those mailboxes is not read/)).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Open Email' }).getAttribute('href')).toBe('/email');
+    expect(screen.getByRole('link', { name: 'Open Email' }).getAttribute('href')).toBe('/email?tab=replies');
   });
 });

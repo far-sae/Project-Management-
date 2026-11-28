@@ -25,7 +25,7 @@ export const CrmInboxPage: React.FC = () => {
         <PageHeader
           title="Inbox"
           description="What people wrote back to your emails, from every mailbox connected to this workspace. Open one to read it in full. Other mail in those mailboxes is not read."
-          actions={<Button asChild variant="outline"><Link to="/email"><Mail aria-hidden />Open Email</Link></Button>}
+          actions={<Button asChild variant="outline"><Link to="/email?tab=replies"><Mail aria-hidden />Open Email</Link></Button>}
         />
         <RepliesTab orgId={orgId} workspaceId={workspaceId} />
       </div>
