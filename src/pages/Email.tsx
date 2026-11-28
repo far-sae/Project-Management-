@@ -147,7 +147,7 @@ export const Email: React.FC = () => {
           <TabsTrigger value="templates">Templates</TabsTrigger>
           <TabsTrigger value="campaigns">Campaigns</TabsTrigger>
           <TabsTrigger value="sequences">Sequences</TabsTrigger>
-          <TabsTrigger value="replies">Replies</TabsTrigger>
+          <TabsTrigger value="replies">Inbox</TabsTrigger>
           <TabsTrigger value="accounts">Accounts</TabsTrigger>
           <TabsTrigger value="suppression">Suppression</TabsTrigger>
           <TabsTrigger value="settings">Settings</TabsTrigger>

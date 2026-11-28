@@ -49,7 +49,7 @@ export const RepliesTab: React.FC<Props> = ({ orgId, workspaceId }) => {
     <section className="overflow-hidden rounded-lg border border-border bg-background">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-foreground">Replies</h2>
+          <h2 className="text-sm font-semibold text-foreground">Replies from every mailbox</h2>
           <p className="mt-1 text-pretty text-xs text-muted-foreground">
             People who answered your campaigns and sequences, newest first: open one to read what they wrote, with the
             email of yours that they answered.

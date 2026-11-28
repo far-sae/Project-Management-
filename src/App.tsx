@@ -46,6 +46,7 @@ const CrmAccountsPage = React.lazy(() => import('@/pages/crmHub/Accounts').then(
 const CrmReportsPage = React.lazy(() => import('@/pages/crmHub/Reports').then((m) => ({ default: m.CrmReportsPage })));
 const CrmCallsPage = React.lazy(() => import('@/pages/crmHub/Calls').then((m) => ({ default: m.CrmCallsPage })));
 const CrmActivityPage = React.lazy(() => import('@/pages/crmHub/Activity').then((m) => ({ default: m.CrmActivityPage })));
+const CrmInboxPage = React.lazy(() => import('@/pages/crmHub/Inbox').then((m) => ({ default: m.CrmInboxPage })));
 const CrmFindLeadsPage = React.lazy(() => import('@/pages/crmHub/FindLeads').then((m) => ({ default: m.CrmFindLeadsPage })));
 const CrmTagsPage = React.lazy(() => import('@/pages/crmHub/Tags').then((m) => ({ default: m.CrmTagsPage })));
 const CrmLayout = React.lazy(() => import('@/pages/crmHub/CrmLayout').then((m) => ({ default: m.CrmLayout })));
@@ -375,6 +376,7 @@ const router = createBrowserRouter(
                 { path: 'dashboard',    element: lazyAppRoute(<CrmDashboardPage />) },
                 { path: 'reports',      element: lazyAppRoute(<CrmReportsPage />) },
                 { path: 'contacts',     element: lazyAppRoute(<CrmContactsPage />) },
+                { path: 'inbox',        element: lazyAppRoute(<CrmInboxPage />) },
                 // Find leads moved out of the CRM to its own place in the menu. An old link still arrives.
                 { path: 'find-leads',   element: <Navigate to="/find-leads" replace /> },
                 { path: 'contacts/:id', element: lazyAppRoute(<CrmContactDetailPage />) },

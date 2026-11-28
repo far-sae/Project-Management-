@@ -6,9 +6,11 @@ import { useSelectedWorkspace } from '@/hooks/useSelectedWorkspace';
 import { cn } from '@/lib/utils';
 
 /** In the order the work flows: a lead becomes a deal, a deal is agreed and invoiced, a won deal becomes a project. */
-const TABS: Array<{ to: string; label: string }> = [
+export const CRM_TABS: Array<{ to: string; label: string }> = [
   { to: '/crm/dashboard', label: 'Overview' },
   { to: '/crm/contacts', label: 'Leads' },
+  // What the people who were emailed wrote back, from every connected mailbox.
+  { to: '/crm/inbox', label: 'Inbox' },
   { to: '/crm/companies', label: 'Companies' },
   { to: '/crm/deals', label: 'Deals' },
   { to: '/crm/agreements', label: 'Agreements' },
@@ -58,7 +60,7 @@ const CrmLayoutInner: React.FC = () => {
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
       <div className="flex items-end justify-between gap-3 border-b border-border px-4 lg:px-6">
         <nav aria-label="CRM sections" className="-mb-px flex min-w-0 items-stretch gap-1 overflow-x-auto">
-          {TABS.map(({ to, label }) => (
+          {CRM_TABS.map(({ to, label }) => (
             <NavLink
               key={to}
               to={to}
