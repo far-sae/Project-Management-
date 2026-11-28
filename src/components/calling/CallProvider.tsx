@@ -78,8 +78,14 @@ interface CallActions {
    * Open a project room without ringing anyone ("Start meeting"). The
    * member waits in the room and can invite guests by link. Project rooms
    * only — DM contexts are ignored.
+   *
+   * Without `join` it joins nothing yet: it opens the check before joining
+   * (`lobby`), where the person sees their camera and chooses microphone and
+   * camera. With `join` (what was chosen there) it joins.
    */
-  startMeeting: (context: CallContext, mediaType: CallMediaType) => Promise<void>;
+  startMeeting: (context: CallContext, mediaType: CallMediaType, join?: MeetingJoinChoice) => Promise<void>;
+  /** Close the check before joining without joining. */
+  closeLobby: () => void;
   /** Create a 24-hour guest link for the current room and copy it. */
   inviteGuest: () => Promise<void>;
   /** Let a waiting guest into the current room. Errors are toasted. */
@@ -90,9 +96,23 @@ interface CallActions {
   setRecordingFlag: (on: boolean) => Promise<void>;
 }
 
+/** What somebody chose on the check before joining a meeting. */
+export interface MeetingJoinChoice {
+  micOn: boolean;
+  camOn: boolean;
+}
+
+/** A meeting somebody asked to join and has not joined yet: the check before joining is open for it. */
+export interface MeetingLobbyState {
+  context: CallContext;
+  mediaType: CallMediaType;
+}
+
 interface CallContextValue {
   state: CallState;
   actions: CallActions;
+  /** The meeting whose check before joining is open, or null. */
+  lobby: MeetingLobbyState | null;
   /**
    * Whether the local user may invite / admit guests. View-only org members
    * can't (same rule the project rail uses for calls); the server enforces
@@ -964,14 +984,28 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, []);
 
+  const [lobby, setLobby] = useState<MeetingLobbyState | null>(null);
+  const closeLobby = useCallback(() => setLobby(null), []);
+  // A call that starts any other way (somebody rings, a call is accepted) takes the place of the check.
+  useEffect(() => {
+    if (state.status !== 'idle') setLobby(null);
+  }, [state.status]);
+
   const startMeeting = useCallback(
-    async (context: CallContext, mediaType: CallMediaType) => {
+    async (context: CallContext, mediaType: CallMediaType, join?: MeetingJoinChoice) => {
       if (!localParticipant || !isMediaSupported()) return;
       // Guest links and the "sit and wait" flow are for a project's room, and for
       // the room of a meeting with a lead. A DM is rung, never waited in.
       if (context.type === 'dm') return;
       if (context.type === 'meeting' && !/^crm:[A-Za-z0-9-]{1,64}:[A-Za-z0-9-]{1,64}$/.test(context.roomName ?? '')) return;
       if (latestCallStateRef.current.status !== 'idle') return;
+
+      // First the check before joining: nothing is joined until the person says so there.
+      if (!join) {
+        setLobby({ context, mediaType });
+        return;
+      }
+      setLobby(null);
 
       clearTimers();
       remoteParticipantsRef.current = [];
@@ -996,6 +1030,9 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({
         remoteParticipant: { userId: context.targetId, displayName: context.label },
         context,
         isOpenMeeting: true,
+        // What was chosen on the check, so the buttons are right before the call server reports back.
+        ...(join.micOn ? {} : { isMuted: true }),
+        ...(join.camOn ? {} : { isCameraOff: true }),
       });
 
       const lk = await buildLiveKit();
@@ -1006,6 +1043,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({
           roomName,
           mediaType,
           participantName: localParticipant.displayName,
+          startMicOff: !join.micOn,
+          startCameraOff: !join.camOn,
         });
       } catch (err) {
         if (liveKitRef.current !== lk) return; // hung up meanwhile
@@ -1094,6 +1133,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({
     toggleScreenShare,
     setVideoEffect,
     startMeeting,
+    closeLobby,
     inviteGuest,
     admitGuest,
     denyGuest,
@@ -1101,7 +1141,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   return (
-    <CallCtx.Provider value={{ state, actions, canInviteGuests }}>
+    <CallCtx.Provider value={{ state, actions, canInviteGuests, lobby }}>
       {children}
     </CallCtx.Provider>
   );

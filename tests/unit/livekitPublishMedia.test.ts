@@ -114,3 +114,35 @@ describe('joining a call asks for camera + mic once', () => {
     await joined;
   });
 });
+
+describe('joining with the microphone or the camera off', () => {
+  beforeEach(() => {
+    lp.enableCameraAndMicrophone.mockReset().mockResolvedValue(undefined);
+    lp.setMicrophoneEnabled.mockReset().mockResolvedValue(undefined);
+    lp.setCameraEnabled.mockReset().mockResolvedValue(undefined);
+    lp.gate = null;
+  });
+
+  it('never switches on what was chosen off: no moment of sound or picture', async () => {
+    const svc = new LiveKitCallService(events());
+    await svc.connect({ roomName: 'project:p1', participantName: 'Me', mediaType: 'video', startMicOff: true, startCameraOff: true });
+    expect(lp.enableCameraAndMicrophone).not.toHaveBeenCalled();
+    expect(lp.setMicrophoneEnabled).not.toHaveBeenCalled();
+    expect(lp.setCameraEnabled).not.toHaveBeenCalled();
+  });
+
+  it('switches on only the microphone when the camera was chosen off', async () => {
+    const svc = new LiveKitCallService(events());
+    await svc.connect({ roomName: 'project:p1', participantName: 'Me', mediaType: 'video', startCameraOff: true });
+    expect(lp.enableCameraAndMicrophone).not.toHaveBeenCalled();
+    expect(lp.setMicrophoneEnabled).toHaveBeenCalledWith(true);
+    expect(lp.setCameraEnabled).not.toHaveBeenCalled();
+  });
+
+  it('switches on only the camera when the microphone was chosen off', async () => {
+    const svc = new LiveKitCallService(events());
+    await svc.connect({ roomName: 'project:p1', participantName: 'Me', mediaType: 'video', startMicOff: true });
+    expect(lp.setMicrophoneEnabled).not.toHaveBeenCalled();
+    expect(lp.setCameraEnabled).toHaveBeenCalledWith(true);
+  });
+});

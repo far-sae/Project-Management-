@@ -89,6 +89,14 @@ export interface LiveKitConnectOptions {
   credentials?: { token: string; url: string };
   /** Publish mic/camera right after connecting. Default true. */
   publishOnConnect?: boolean;
+  /**
+   * Join with the microphone off (chosen on the check before joining). It is
+   * then never switched on at all, so not a moment of sound goes out; the
+   * mute button switches it on later.
+   */
+  startMicOff?: boolean;
+  /** Join with the camera off. As with the microphone: it is not switched on until asked. */
+  startCameraOff?: boolean;
 }
 
 const SCREEN_SHARE_SOURCE_NAMES = new Set<string>([
@@ -217,8 +225,8 @@ export class LiveKitCallService {
 
     if (options.publishOnConnect !== false) {
       await this.publishLocalMedia({
-        mic: true,
-        camera: options.mediaType === 'video',
+        mic: !options.startMicOff,
+        camera: options.mediaType === 'video' && !options.startCameraOff,
       });
     }
   }

@@ -321,3 +321,37 @@ describe('CallOverlay — the people of the call', () => {
     expect(within(panel).queryByRole('button', { name: 'Copy a link to invite a guest' })).toBeNull();
   });
 });
+
+describe('CallOverlay — the check before joining', () => {
+  const lobby = { context: { type: 'project' as const, targetId: 'p1', label: 'Acme' }, mediaType: 'video' as const };
+
+  it('shows the check for a meeting somebody asked to join, and joins with what was chosen', async () => {
+    setCall({ status: 'idle', roomName: null, context: null });
+    const closeLobby = vi.fn();
+    Object.assign(h.call, { lobby });
+    Object.assign(h.call.actions, { closeLobby });
+    render(<CallOverlay />);
+    const check = screen.getByRole('dialog', { name: 'Check before joining' });
+    expect(within(check).getByText('Acme')).toBeTruthy();
+    fireEvent.click(within(check).getByRole('button', { name: 'Mute microphone' }));
+    fireEvent.click(within(check).getByRole('button', { name: 'Join now' }));
+    expect(h.call.actions.startMeeting).toHaveBeenCalledWith(lobby.context, 'video', { micOn: false, camOn: true });
+  });
+
+  it('closes the check without joining', () => {
+    setCall({ status: 'idle', roomName: null, context: null });
+    const closeLobby = vi.fn();
+    Object.assign(h.call, { lobby });
+    Object.assign(h.call.actions, { closeLobby });
+    render(<CallOverlay />);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(closeLobby).toHaveBeenCalledTimes(1);
+    expect(h.call.actions.startMeeting).not.toHaveBeenCalled();
+  });
+
+  it('shows nothing when no call is on and nobody asked to join', () => {
+    setCall({ status: 'idle', roomName: null, context: null });
+    render(<CallOverlay />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});

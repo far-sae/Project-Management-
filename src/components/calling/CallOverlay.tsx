@@ -27,6 +27,7 @@ import { MiniCallView } from './MiniCallView';
 import { bestGridLayout } from './gridLayout';
 import { GuestAdmitBanners, type GuestDecision } from './GuestAdmitBanners';
 import { CallPeoplePanel } from './CallPeoplePanel';
+import { MeetingLobby } from './MeetingLobby';
 import {
   CALL_BAR_BUTTON,
   CALL_BORDER,
@@ -293,7 +294,7 @@ const initialPipPosition = (): DragPosition => {
 // ── Component ────────────────────────────────────────────────
 
 export const CallOverlay: React.FC = () => {
-  const { state, actions, canInviteGuests } = useCall();
+  const { state, actions, canInviteGuests, lobby } = useCall();
   const { user } = useAuth();
   const pipDrag = useDraggable(initialPipPosition);
   // The provider rebuilds `actions` every render; read it through a ref so
@@ -627,6 +628,19 @@ export const CallOverlay: React.FC = () => {
 
   // Nothing to render when idle, except a still-open recording review.
   if (state.status === 'idle') {
+    // A meeting somebody asked to join: first the check of camera and microphone.
+    if (lobby) {
+      return (
+        <>
+          <MeetingLobby
+            lobby={lobby}
+            onJoin={(choice) => void actions.startMeeting(lobby.context, lobby.mediaType, choice)}
+            onCancel={actions.closeLobby}
+          />
+          {reviewOpen ? reviewModal : null}
+        </>
+      );
+    }
     return reviewOpen ? reviewModal : null;
   }
 

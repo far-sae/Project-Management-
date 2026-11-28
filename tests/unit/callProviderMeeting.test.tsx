@@ -106,6 +106,8 @@ const snap = (over: Record<string, unknown>) => ({
 });
 const local = snap({ userId: 'me', displayName: 'Me', isLocal: true });
 const PROJECT = { type: 'project' as const, targetId: 'p1', label: 'Acme' };
+/** What somebody chose on the check before joining: join now, microphone and camera on. */
+const NOW = { micOn: true, camOn: true };
 
 beforeEach(() => {
   h.isViewer = false;
@@ -128,7 +130,7 @@ describe('CallProvider — meetings and guests', () => {
   it('startMeeting joins the project room without ringing anyone', async () => {
     renderProvider();
     await act(async () => {
-      await ctx.actions.startMeeting(PROJECT, 'video');
+      await ctx.actions.startMeeting(PROJECT, 'video', NOW);
     });
     expect(h.svc.connect).toHaveBeenCalledWith(
       expect.objectContaining({ roomName: 'project:p1', mediaType: 'video' }),
@@ -144,7 +146,7 @@ describe('CallProvider — meetings and guests', () => {
     renderProvider();
     const room = 'crm:0a000000-0000-4000-8000-000000000001:0b000000-0000-4000-8000-000000000002';
     await act(async () => {
-      await ctx.actions.startMeeting({ type: 'meeting', targetId: 'm1', label: 'Website review', roomName: room }, 'video');
+      await ctx.actions.startMeeting({ type: 'meeting', targetId: 'm1', label: 'Website review', roomName: room }, 'video', NOW);
     });
     expect(h.svc.connect).toHaveBeenCalledWith(expect.objectContaining({ roomName: room, mediaType: 'video' }));
     expect(ctx.state.status).toBe('connected');
@@ -156,8 +158,8 @@ describe('CallProvider — meetings and guests', () => {
   it('startMeeting does nothing for a meeting with no room, or a room that is not a meeting room', async () => {
     renderProvider();
     await act(async () => {
-      await ctx.actions.startMeeting({ type: 'meeting', targetId: 'm1', label: 'x' }, 'video');
-      await ctx.actions.startMeeting({ type: 'meeting', targetId: 'm1', label: 'x', roomName: 'project:p9' }, 'video');
+      await ctx.actions.startMeeting({ type: 'meeting', targetId: 'm1', label: 'x' }, 'video', NOW);
+      await ctx.actions.startMeeting({ type: 'meeting', targetId: 'm1', label: 'x', roomName: 'project:p9' }, 'video', NOW);
     });
     expect(h.svc.connect).not.toHaveBeenCalled();
     expect(ctx.state.status).toBe('idle');
@@ -167,7 +169,7 @@ describe('CallProvider — meetings and guests', () => {
     renderProvider();
     let pending: Promise<void> = Promise.resolve();
     act(() => {
-      pending = ctx.actions.startMeeting(PROJECT, 'video');
+      pending = ctx.actions.startMeeting(PROJECT, 'video', NOW);
     });
     expect(ctx.state.status).toBe('connecting');
     act(() => ctx.actions.hangUp());
@@ -194,7 +196,7 @@ describe('CallProvider — meetings and guests', () => {
   it('startMeeting ignores DM contexts', async () => {
     renderProvider();
     await act(async () => {
-      await ctx.actions.startMeeting({ type: 'dm', targetId: 'u2', label: 'U2' }, 'video');
+      await ctx.actions.startMeeting({ type: 'dm', targetId: 'u2', label: 'U2' }, 'video', NOW);
     });
     expect(h.svc.connect).not.toHaveBeenCalled();
     expect(ctx.state.status).toBe('idle');
@@ -203,7 +205,7 @@ describe('CallProvider — meetings and guests', () => {
   it('an open meeting does not end when the member is alone', async () => {
     renderProvider();
     await act(async () => {
-      await ctx.actions.startMeeting(PROJECT, 'audio');
+      await ctx.actions.startMeeting(PROJECT, 'audio', NOW);
     });
     act(() => h.svc.opts!.onParticipantsChange([local]));
     expect(ctx.state.status).toBe('connected');
@@ -214,7 +216,7 @@ describe('CallProvider — meetings and guests', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     renderProvider();
     await act(async () => {
-      await ctx.actions.startMeeting(PROJECT, 'video');
+      await ctx.actions.startMeeting(PROJECT, 'video', NOW);
     });
     await act(async () => {
       await ctx.actions.inviteGuest();
@@ -232,7 +234,7 @@ describe('CallProvider — meetings and guests', () => {
     const prompt = vi.spyOn(window, 'prompt').mockImplementation(() => null);
     renderProvider();
     await act(async () => {
-      await ctx.actions.startMeeting(PROJECT, 'video');
+      await ctx.actions.startMeeting(PROJECT, 'video', NOW);
     });
     await act(async () => {
       await ctx.actions.inviteGuest();
@@ -251,7 +253,7 @@ describe('CallProvider — meetings and guests', () => {
     });
     renderProvider();
     await act(async () => {
-      await ctx.actions.startMeeting(PROJECT, 'video');
+      await ctx.actions.startMeeting(PROJECT, 'video', NOW);
     });
     await act(async () => {
       await ctx.actions.inviteGuest();
@@ -262,7 +264,7 @@ describe('CallProvider — meetings and guests', () => {
   it('admitGuest / denyGuest call the API with the current room', async () => {
     renderProvider();
     await act(async () => {
-      await ctx.actions.startMeeting(PROJECT, 'video');
+      await ctx.actions.startMeeting(PROJECT, 'video', NOW);
     });
     await act(async () => {
       await ctx.actions.admitGuest('guest:1');
@@ -275,7 +277,7 @@ describe('CallProvider — meetings and guests', () => {
   it('setRecordingFlag forwards to the LiveKit service', async () => {
     renderProvider();
     await act(async () => {
-      await ctx.actions.startMeeting(PROJECT, 'video');
+      await ctx.actions.startMeeting(PROJECT, 'video', NOW);
     });
     await act(async () => {
       await ctx.actions.setRecordingFlag(true);
@@ -363,7 +365,7 @@ describe('CallProvider — meetings and guests', () => {
   it('hanging up an open meeting sends no ring-cancel', async () => {
     renderProvider();
     await act(async () => {
-      await ctx.actions.startMeeting(PROJECT, 'video');
+      await ctx.actions.startMeeting(PROJECT, 'video', NOW);
     });
     act(() => ctx.actions.hangUp());
     expect(h.sent.filter((s) => s.payload.type === 'ring-cancel')).toHaveLength(0);
@@ -387,7 +389,7 @@ describe('CallProvider — meetings and guests', () => {
       h.svc.connect = vi.fn(() => new Promise<void>(() => {})); // never connects
       renderProvider();
       act(() => {
-        void ctx.actions.startMeeting(PROJECT, 'video');
+        void ctx.actions.startMeeting(PROJECT, 'video', NOW);
       });
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1000);
@@ -405,3 +407,73 @@ describe('CallProvider — meetings and guests', () => {
   });
 });
 
+describe('CallProvider — the check before joining a meeting', () => {
+  it('asks first: nothing is joined until the person says so', async () => {
+    renderProvider();
+    await act(async () => {
+      await ctx.actions.startMeeting(PROJECT, 'video');
+    });
+    expect(ctx.lobby).toEqual({ context: PROJECT, mediaType: 'video' });
+    expect(h.svc.connect).not.toHaveBeenCalled();
+    expect(ctx.state.status).toBe('idle');
+  });
+
+  it('joins with the microphone and camera as they were chosen', async () => {
+    renderProvider();
+    await act(async () => {
+      await ctx.actions.startMeeting(PROJECT, 'video');
+    });
+    await act(async () => {
+      await ctx.actions.startMeeting(PROJECT, 'video', { micOn: false, camOn: false });
+    });
+    expect(h.svc.connect).toHaveBeenCalledWith(
+      expect.objectContaining({ roomName: 'project:p1', mediaType: 'video', startMicOff: true, startCameraOff: true }),
+    );
+    expect(ctx.lobby).toBeNull();
+    expect(ctx.state.status).toBe('connected');
+    // The buttons of the call say so from the first moment, before the call server reports back.
+    expect(ctx.state.isMuted).toBe(true);
+    expect(ctx.state.isCameraOff).toBe(true);
+  });
+
+  it('joins with both on when both were left on', async () => {
+    renderProvider();
+    await act(async () => {
+      await ctx.actions.startMeeting(PROJECT, 'video', NOW);
+    });
+    expect(h.svc.connect).toHaveBeenCalledWith(expect.objectContaining({ startMicOff: false, startCameraOff: false }));
+    expect(ctx.state.isMuted).toBe(false);
+  });
+
+  it('joins nothing when the check is closed', async () => {
+    renderProvider();
+    await act(async () => {
+      await ctx.actions.startMeeting(PROJECT, 'video');
+    });
+    act(() => ctx.actions.closeLobby());
+    expect(ctx.lobby).toBeNull();
+    expect(h.svc.connect).not.toHaveBeenCalled();
+    expect(ctx.state.status).toBe('idle');
+  });
+
+  it('never opens for a 1:1 call, or for a room that is not a meeting room', async () => {
+    renderProvider();
+    await act(async () => {
+      await ctx.actions.startMeeting({ type: 'dm', targetId: 'u2', label: 'U2' }, 'video');
+      await ctx.actions.startMeeting({ type: 'meeting', targetId: 'm1', label: 'x', roomName: 'project:p9' }, 'video');
+    });
+    expect(ctx.lobby).toBeNull();
+  });
+
+  it('does not open while a call is on', async () => {
+    renderProvider();
+    await act(async () => {
+      await ctx.actions.startMeeting(PROJECT, 'video', NOW);
+    });
+    await act(async () => {
+      await ctx.actions.startMeeting({ type: 'project', targetId: 'p2', label: 'Other' }, 'video');
+    });
+    expect(ctx.lobby).toBeNull();
+    expect(ctx.state.roomName).toBe('project:p1');
+  });
+});
