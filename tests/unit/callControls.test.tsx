@@ -127,6 +127,42 @@ function peer(p: Partial<CallPeerSnapshot> & { userId: string }): CallPeerSnapsh
   };
 }
 
+describe('Call controls — raise hand and reactions', () => {
+  it('raises the hand, and says "Lower hand" once it is up', () => {
+    const onToggleHand = vi.fn();
+    renderControls({ onToggleHand });
+    const button = screen.getByRole('button', { name: 'Raise hand' });
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(button);
+    expect(onToggleHand).toHaveBeenCalledTimes(1);
+    cleanup();
+    renderControls({ onToggleHand, isHandRaised: true });
+    expect(screen.getByRole('button', { name: 'Lower hand' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('opens the reactions, sends the one that is picked and closes them again', () => {
+    const onReaction = vi.fn();
+    renderControls({ onReaction });
+    expect(screen.queryByRole('group', { name: 'Reactions' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Reactions' }));
+    const row = screen.getByRole('group', { name: 'Reactions' });
+    expect(row.querySelectorAll('button')).toHaveLength(6);
+    fireEvent.click(screen.getByRole('button', { name: 'React with 👏' }));
+    expect(onReaction).toHaveBeenCalledWith('👏');
+    expect(screen.queryByRole('group', { name: 'Reactions' })).toBeNull();
+  });
+
+  it('has neither where they are not given, nor in the small floating call', () => {
+    renderControls();
+    expect(screen.queryByRole('button', { name: 'Raise hand' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reactions' })).toBeNull();
+    cleanup();
+    renderControls({ compact: true, onToggleHand: vi.fn(), onReaction: vi.fn() });
+    expect(screen.queryByRole('button', { name: 'Raise hand' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reactions' })).toBeNull();
+  });
+});
+
 describe('Participant tile', () => {
   it('shows the name, and marks a muted microphone', () => {
     render(<ParticipantTile snap={peer({ userId: 'a', displayName: 'Alice', isMicMuted: true })} />);

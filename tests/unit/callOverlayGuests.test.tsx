@@ -104,6 +104,9 @@ function setCall(state: Partial<CallState>, canInviteGuests = true) {
       admitGuest: vi.fn(async () => {}),
       denyGuest: vi.fn(async () => {}),
       setRecordingFlag: vi.fn(async () => {}),
+      sendChat: vi.fn(async () => true),
+      sendReaction: vi.fn(async () => {}),
+      setHandRaised: vi.fn(async () => {}),
     },
     canInviteGuests,
   };
@@ -353,5 +356,76 @@ describe('CallOverlay — the check before joining', () => {
     setCall({ status: 'idle', roomName: null, context: null });
     render(<CallOverlay />);
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('CallOverlay — chat, raised hands and reactions', () => {
+  const from = (id: string, text: string, mine = false) => ({ id, fromId: mine ? 'me' : 'alice', fromName: mine ? 'Me' : 'Alice', text, at: 1, mine });
+
+  it('says on the Chat button how much others wrote while it was shut, and opens the chat', () => {
+    setCall({ participants: [me, alice] });
+    Object.assign(h.call, { chat: [from('1', 'Hello'), from('2', 'Are you there?'), from('3', 'Yes', true)] });
+    render(<CallOverlay />);
+    fireEvent.click(screen.getByRole('button', { name: 'Chat, 2 new' }));
+    const panel = screen.getByRole('complementary', { name: 'Chat of the call' });
+    expect(within(panel).getByText('Are you there?')).toBeTruthy();
+    // Open, it has nothing new.
+    expect(screen.getByRole('button', { name: 'Chat' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('sends what is written in the chat', async () => {
+    setCall({ participants: [me, alice] });
+    render(<CallOverlay />);
+    fireEvent.click(screen.getByRole('button', { name: 'Chat' }));
+    fireEvent.change(screen.getByLabelText('Message to everybody in the call'), { target: { value: 'Hello all' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    });
+    expect(h.call.actions.sendChat).toHaveBeenCalledWith('Hello all');
+  });
+
+  it('shows one panel at a time: the chat takes the place of the people', () => {
+    setCall({ participants: [me, alice] });
+    render(<CallOverlay />);
+    fireEvent.click(screen.getByRole('button', { name: /^People in the call/ }));
+    expect(screen.getByRole('complementary', { name: 'People in the call' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Chat' }));
+    expect(screen.queryByRole('complementary', { name: 'People in the call' })).toBeNull();
+    expect(screen.getByRole('complementary', { name: 'Chat of the call' })).toBeTruthy();
+  });
+
+  it('raises and lowers my hand from the controls', () => {
+    setCall({ participants: [me, alice] });
+    render(<CallOverlay />);
+    fireEvent.click(screen.getByRole('button', { name: 'Raise hand' }));
+    expect(h.call.actions.setHandRaised).toHaveBeenCalledWith(true);
+    cleanup();
+    setCall({ participants: [me, alice] });
+    Object.assign(h.call, { hands: ['me'] });
+    render(<CallOverlay />);
+    fireEvent.click(screen.getByRole('button', { name: 'Lower hand' }));
+    expect(h.call.actions.setHandRaised).toHaveBeenCalledWith(false);
+  });
+
+  it('says who has a hand raised, in sight on the call screen', () => {
+    setCall({ participants: [me, alice] });
+    Object.assign(h.call, { hands: ['alice'] });
+    render(<CallOverlay />);
+    expect(screen.getByText('Alice has a hand raised')).toBeTruthy();
+    cleanup();
+    setCall({ participants: [me, alice] });
+    Object.assign(h.call, { hands: ['me', 'alice'] });
+    render(<CallOverlay />);
+    expect(screen.getByText('You, Alice have a hand raised')).toBeTruthy();
+  });
+
+  it('sends a reaction, and shows the ones that are on screen', () => {
+    setCall({ participants: [me, alice] });
+    Object.assign(h.call, { reactions: [{ id: 'r1', fromId: 'alice', fromName: 'Alice', emoji: '👏', at: 1 }] });
+    render(<CallOverlay />);
+    expect(within(screen.getByRole('list', { name: 'Reactions' })).getByRole('listitem').textContent).toContain('Alice');
+    fireEvent.click(screen.getByRole('button', { name: 'Reactions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'React with 👍' }));
+    expect(h.call.actions.sendReaction).toHaveBeenCalledWith('👍');
   });
 });

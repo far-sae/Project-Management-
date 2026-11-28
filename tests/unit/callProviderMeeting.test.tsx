@@ -6,7 +6,8 @@ const h = vi.hoisted(() => ({
   isViewer: false,
   sent: [] as Array<{ channel: string; payload: { type: string; reason?: string } }>,
   svc: {
-    opts: null as null | { onParticipantsChange: (p: unknown[]) => void },
+    opts: null as null | { onParticipantsChange: (p: unknown[]) => void; onData?: (incoming: unknown) => void },
+    sendData: null as unknown as ReturnType<typeof import('vitest').vi.fn>,
     connect: null as unknown as ReturnType<typeof import('vitest').vi.fn>,
     disconnect: null as unknown as ReturnType<typeof import('vitest').vi.fn>,
     setRecordingFlag: null as unknown as ReturnType<typeof import('vitest').vi.fn>,
@@ -43,12 +44,13 @@ vi.mock('@/context/OrganizationContext', () => ({
 vi.mock('@/services/webrtc/mediaUtils', () => ({ isMediaSupported: () => true }));
 vi.mock('@/services/livekit/LiveKitCallService', () => ({
   LiveKitCallService: class {
-    constructor(o: { onParticipantsChange: (p: unknown[]) => void }) {
+    constructor(o: { onParticipantsChange: (p: unknown[]) => void; onData?: (incoming: unknown) => void }) {
       h.svc.opts = o;
     }
     connect = (...a: unknown[]) => h.svc.connect(...a);
     disconnect = (...a: unknown[]) => h.svc.disconnect(...a);
     setRecordingFlag = (...a: unknown[]) => h.svc.setRecordingFlag(...a);
+    sendData = (...a: unknown[]) => h.svc.sendData(...a);
   },
 }));
 vi.mock('@/services/livekit/guestApi', () => ({
@@ -116,6 +118,7 @@ beforeEach(() => {
   h.svc.connect = vi.fn(async () => {});
   h.svc.disconnect = vi.fn(async () => {});
   h.svc.setRecordingFlag = vi.fn(async () => {});
+  h.svc.sendData = vi.fn(async () => true);
   h.api.createGuestInvite = vi.fn(async () => ({
     url: 'https://taskcalendar.co.uk/join/abc',
     expiresAt: 'x',
@@ -475,5 +478,115 @@ describe('CallProvider — the check before joining a meeting', () => {
     });
     expect(ctx.lobby).toBeNull();
     expect(ctx.state.roomName).toBe('project:p1');
+  });
+});
+
+describe('CallProvider — chat, reactions and raised hands', () => {
+  const elena = snap({ userId: 'elena', displayName: 'Elena Rossi' });
+  const tom = snap({ userId: 'tom', displayName: 'Tom Okafor' });
+  const inMeeting = async (peers: unknown[] = [local, elena]) => {
+    renderProvider();
+    await act(async () => {
+      await ctx.actions.startMeeting(PROJECT, 'video', NOW);
+    });
+    act(() => h.svc.opts?.onParticipantsChange(peers));
+  };
+  const incoming = (data: Record<string, unknown>, fromId = 'elena', fromName = 'Elena Rossi') => act(() => h.svc.opts?.onData?.({ fromId, fromName, data }));
+
+  it('shows what somebody wrote, with who the call server says it is from', async () => {
+    await inMeeting();
+    incoming({ kind: 'chat', id: 'm1', text: 'Can you hear me?' });
+    expect(ctx.chat).toEqual([expect.objectContaining({ id: 'm1', fromId: 'elena', fromName: 'Elena Rossi', text: 'Can you hear me?', mine: false })]);
+    // The same message twice is shown once.
+    incoming({ kind: 'chat', id: 'm1', text: 'Can you hear me?' });
+    expect(ctx.chat).toHaveLength(1);
+  });
+
+  it('sends what I write to the call, and shows it as mine once it went out', async () => {
+    await inMeeting();
+    let sent = false;
+    await act(async () => { sent = await ctx.actions.sendChat('  Yes, loud and clear  '); });
+    expect(sent).toBe(true);
+    expect(h.svc.sendData).toHaveBeenCalledWith(expect.objectContaining({ kind: 'chat', text: 'Yes, loud and clear' }));
+    expect(ctx.chat).toEqual([expect.objectContaining({ fromId: 'me', fromName: 'Me', text: 'Yes, loud and clear', mine: true })]);
+  });
+
+  it('does not show a message that could not be sent, and says so', async () => {
+    h.svc.sendData = vi.fn(async () => false);
+    await inMeeting();
+    let sent = true;
+    await act(async () => { sent = await ctx.actions.sendChat('Hello'); });
+    expect(sent).toBe(false);
+    expect(ctx.chat).toEqual([]);
+    expect(h.toast.error).toHaveBeenCalledWith('The message could not be sent. Please try again.');
+  });
+
+  it('sends no empty message', async () => {
+    await inMeeting();
+    await act(async () => { await ctx.actions.sendChat('   '); });
+    expect(h.svc.sendData).not.toHaveBeenCalled();
+  });
+
+  it('shows a raised hand, and lowers it when the person leaves', async () => {
+    await inMeeting([local, elena, tom]);
+    incoming({ kind: 'hand', id: 'h1', up: true });
+    incoming({ kind: 'hand', id: 'h2', up: true }, 'tom', 'Tom Okafor');
+    expect(ctx.hands).toEqual(['elena', 'tom']);
+    incoming({ kind: 'hand', id: 'h3', up: false }, 'tom', 'Tom Okafor');
+    expect(ctx.hands).toEqual(['elena']);
+    act(() => h.svc.opts?.onParticipantsChange([local, tom]));
+    expect(ctx.hands).toEqual([]);
+  });
+
+  it('raises my hand for everybody, and tells somebody who joins later', async () => {
+    await inMeeting();
+    await act(async () => { await ctx.actions.setHandRaised(true); });
+    expect(ctx.hands).toEqual(['me']);
+    expect(h.svc.sendData).toHaveBeenCalledWith(expect.objectContaining({ kind: 'hand', up: true }));
+    h.svc.sendData.mockClear();
+    // Nobody new: nothing is said again.
+    act(() => h.svc.opts?.onParticipantsChange([local, elena]));
+    expect(h.svc.sendData).not.toHaveBeenCalled();
+    act(() => h.svc.opts?.onParticipantsChange([local, elena, tom]));
+    expect(h.svc.sendData).toHaveBeenCalledWith(expect.objectContaining({ kind: 'hand', up: true }));
+    // My own hand stays up when somebody else leaves.
+    act(() => h.svc.opts?.onParticipantsChange([local, tom]));
+    expect(ctx.hands).toEqual(['me']);
+    await act(async () => { await ctx.actions.setHandRaised(false); });
+    expect(ctx.hands).toEqual([]);
+  });
+
+  it('shows a reaction for a few seconds', async () => {
+    vi.useFakeTimers();
+    try {
+      await inMeeting();
+      incoming({ kind: 'reaction', id: 'r1', emoji: '👏' });
+      expect(ctx.reactions).toEqual([expect.objectContaining({ fromName: 'Elena Rossi', emoji: '👏' })]);
+      act(() => { vi.advanceTimersByTime(4100); });
+      expect(ctx.reactions).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sends my reaction, shows it to me at once, and sends nothing that is not one of the buttons', async () => {
+    await inMeeting();
+    await act(async () => { await ctx.actions.sendReaction('👍'); });
+    expect(h.svc.sendData).toHaveBeenCalledWith(expect.objectContaining({ kind: 'reaction', emoji: '👍' }));
+    expect(ctx.reactions).toEqual([expect.objectContaining({ fromId: 'me', emoji: '👍' })]);
+    h.svc.sendData.mockClear();
+    await act(async () => { await ctx.actions.sendReaction('<b>hi</b>'); });
+    expect(h.svc.sendData).not.toHaveBeenCalled();
+  });
+
+  it('keeps nothing of it when the call is over', async () => {
+    await inMeeting();
+    incoming({ kind: 'chat', id: 'm1', text: 'Hello' });
+    incoming({ kind: 'hand', id: 'h1', up: true });
+    expect(ctx.chat).toHaveLength(1);
+    act(() => ctx.actions.hangUp());
+    expect(ctx.chat).toEqual([]);
+    expect(ctx.hands).toEqual([]);
+    expect(ctx.reactions).toEqual([]);
   });
 });

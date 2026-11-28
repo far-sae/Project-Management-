@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Mic,
   MicOff,
@@ -11,11 +11,14 @@ import {
   Loader2,
   Disc,
   Square,
+  Hand,
+  Smile,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { isScreenShareSupported } from '@/services/webrtc/mediaUtils';
 import { isBackgroundEffectSupported } from '@/services/webrtc/BackgroundProcessor';
 import type { CallVideoEffect } from '@/services/webrtc/types';
+import { CALL_REACTIONS } from '@/services/livekit/callData';
 import {
   CALL_ROUND,
   CALL_ROUND_DANGER,
@@ -44,6 +47,11 @@ interface CallControlsProps {
   onToggleRecording?: () => void;
   /** Set false to hide the screen-share button (e.g. guests). Default true. */
   allowScreenShare?: boolean;
+  /** When provided, shows a "raise hand" toggle. Hidden in compact mode. */
+  isHandRaised?: boolean;
+  onToggleHand?: () => void;
+  /** When provided, shows the quick reactions. Hidden in compact mode. */
+  onReaction?: (emoji: string) => void;
 }
 
 // Most mobile browsers (iOS Safari, mobile Chrome on Android) do not implement
@@ -70,7 +78,11 @@ export const CallControls: React.FC<CallControlsProps> = ({
   isRecording = false,
   onToggleRecording,
   allowScreenShare = true,
+  isHandRaised = false,
+  onToggleHand,
+  onReaction,
 }) => {
+  const [pickingReaction, setPickingReaction] = useState(false);
   // 48px round buttons on the call screen, 36px in the small floating call.
   const round = cn(CALL_ROUND, compact ? 'h-9 w-9' : 'h-12 w-12');
   const iconSize = compact ? 'h-4 w-4' : 'h-5 w-5';
@@ -143,6 +155,58 @@ export const CallControls: React.FC<CallControlsProps> = ({
             <MonitorUp className="h-5 w-5" />
           )}
         </button>
+      )}
+
+      {/* Raise hand — call screen only */}
+      {!compact && onToggleHand && (
+        <button
+          type="button"
+          onClick={onToggleHand}
+          aria-label={isHandRaised ? 'Lower hand' : 'Raise hand'}
+          aria-pressed={isHandRaised}
+          className={cn(round, isHandRaised ? CALL_ROUND_TOGGLED : CALL_ROUND_IDLE)}
+          title={isHandRaised ? 'Lower hand' : 'Raise hand — show that you want to speak'}
+        >
+          <Hand className={iconSize} />
+        </button>
+      )}
+
+      {/* Quick reactions — call screen only. The row opens above the button. */}
+      {!compact && onReaction && (
+        <div className="relative">
+          {pickingReaction && (
+            <div
+              role="group"
+              aria-label="Reactions"
+              className="absolute bottom-full left-1/2 z-10 mb-2 flex -translate-x-1/2 gap-1 rounded-full border border-[#3a3a3a] bg-[#1c1c1c] p-1 shadow-[0_12px_32px_rgba(0,0,0,0.4)]"
+            >
+              {CALL_REACTIONS.map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => {
+                    onReaction(emoji);
+                    setPickingReaction(false);
+                  }}
+                  aria-label={`React with ${emoji}`}
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-full text-xl transition-colors hover:bg-[#3a3a3a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+                >
+                  <span aria-hidden>{emoji}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setPickingReaction((open) => !open)}
+            aria-label="Reactions"
+            aria-expanded={pickingReaction}
+            className={cn(round, pickingReaction ? CALL_ROUND_TOGGLED : CALL_ROUND_IDLE)}
+            title="Send a quick reaction"
+          >
+            <Smile className={iconSize} />
+          </button>
+        </div>
       )}
 
       {/* Record (AI notes) — call screen only */}

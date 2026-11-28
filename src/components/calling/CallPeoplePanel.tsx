@@ -2,7 +2,7 @@
 // who is there, whose microphone and camera are on, who is showing their
 // screen, and (for somebody who may let guests in) who is waiting to join.
 import React from 'react';
-import { Link2, Mic, MicOff, MonitorUp, Video, VideoOff, X } from 'lucide-react';
+import { Hand, Link2, Mic, MicOff, MonitorUp, Video, VideoOff, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { CallPeerSnapshot } from '@/services/livekit/LiveKitCallService';
 import type { GuestDecision } from './GuestAdmitBanners';
@@ -15,6 +15,8 @@ interface Props {
   waiting: CallPeerSnapshot[];
   /** Identities whose admit or deny is on its way. */
   busy: Record<string, boolean>;
+  /** Who has a hand raised, by identity. */
+  hands?: string[];
   /** Whether this person may let guests in. */
   canAdmit: boolean;
   onDecide: (identity: string, decision: GuestDecision) => void;
@@ -30,7 +32,7 @@ const labelOf = (p: CallPeerSnapshot): string => `${nameOf(p)}${p.isLocal ? ' (y
 
 const SMALL_BUTTON = 'inline-flex h-8 shrink-0 items-center justify-center rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:pointer-events-none disabled:opacity-50';
 
-export const CallPeoplePanel: React.FC<Props> = ({ people, waiting, busy, canAdmit, onDecide, onInvite, inviting = false, onClose, className }) => {
+export const CallPeoplePanel: React.FC<Props> = ({ people, waiting, busy, hands = [], canAdmit, onDecide, onInvite, inviting = false, onClose, className }) => {
   // Yourself first, then the others as they are in the call.
   const inCall = [...people.filter((p) => p.isLocal), ...people.filter((p) => !p.isLocal)];
   const asking = canAdmit ? waiting : [];
@@ -101,6 +103,7 @@ export const CallPeoplePanel: React.FC<Props> = ({ people, waiting, busy, canAdm
                     </span>
                   )}
                 </span>
+                {hands.includes(p.userId) && <Hand role="img" aria-label="Hand raised" className="h-4 w-4 shrink-0 text-[#facc15]" />}
                 {p.isMicMuted
                   ? <MicOff role="img" aria-label="Microphone off" className={cn('h-4 w-4 shrink-0', CALL_MUTED_TEXT)} />
                   : <Mic role="img" aria-label="Microphone on" className="h-4 w-4 shrink-0" />}

@@ -8,6 +8,7 @@ import {
   PictureInPicture2,
   UserPlus,
   Users,
+  MessageSquare,
 } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { CallControls } from './CallControls';
@@ -28,6 +29,9 @@ import { bestGridLayout } from './gridLayout';
 import { GuestAdmitBanners, type GuestDecision } from './GuestAdmitBanners';
 import { CallPeoplePanel } from './CallPeoplePanel';
 import { MeetingLobby } from './MeetingLobby';
+import { CallChatPanel } from './CallChatPanel';
+import { CallSignals } from './CallSignals';
+import type { CallChatMessage, CallReaction } from '@/services/livekit/callData';
 import {
   CALL_BAR_BUTTON,
   CALL_BORDER,
@@ -293,8 +297,12 @@ const initialPipPosition = (): DragPosition => {
 
 // ── Component ────────────────────────────────────────────────
 
+const NO_CHAT: CallChatMessage[] = [];
+const NO_HANDS: string[] = [];
+const NO_REACTIONS: CallReaction[] = [];
+
 export const CallOverlay: React.FC = () => {
-  const { state, actions, canInviteGuests, lobby } = useCall();
+  const { state, actions, canInviteGuests, lobby, chat = NO_CHAT, hands = NO_HANDS, reactions = NO_REACTIONS } = useCall();
   const { user } = useAuth();
   const pipDrag = useDraggable(initialPipPosition);
   // The provider rebuilds `actions` every render; read it through a ref so
@@ -511,8 +519,19 @@ export const CallOverlay: React.FC = () => {
       />
     ) : null;
   const showInviteGuest = canInviteGuests && !!state.roomName;
-  /** The list of people, opened from the top bar of the call screen. */
-  const [showPeople, setShowPeople] = useState(false);
+  /** The panel beside the tiles, opened from the top bar of the call screen: the people, or the chat. */
+  const [panel, setPanel] = useState<'people' | 'chat' | null>(null);
+  const showPeople = panel === 'people';
+  const showChat = panel === 'chat';
+  // What others wrote while the chat was shut: the number on its button.
+  const [chatSeen, setChatSeen] = useState(0);
+  const fromOthers = useMemo(() => chat.filter((m) => !m.mine).length, [chat]);
+  useEffect(() => {
+    if (showChat || fromOthers < chatSeen) setChatSeen(fromOthers);
+  }, [showChat, fromOthers, chatSeen]);
+  const unreadChat = showChat ? 0 : Math.max(0, fromOthers - chatSeen);
+  const myId = shownPeers.find((p) => p.isLocal)?.userId ?? null;
+  const handRaised = myId !== null && hands.includes(myId);
 
   // If the call ends while we're still recording, finalise the file so the
   // user gets the audio + transcript instead of losing it on hangup.
@@ -950,13 +969,28 @@ export const CallOverlay: React.FC = () => {
         <button
           type="button"
           className={cn(CALL_BAR_BUTTON, 'px-3', showPeople && 'bg-[#3a3a3a]')}
-          onClick={() => setShowPeople((open) => !open)}
+          onClick={() => setPanel((open) => (open === 'people' ? null : 'people'))}
           aria-label={`People in the call, ${shownPeers.length}${canInviteGuests && waiting.length > 0 ? `, ${waiting.length} waiting` : ''}`}
           aria-pressed={showPeople}
           title="Who is in the call"
         >
           <Users className="h-4 w-4" aria-hidden />
           <span className="tabular-nums">{shownPeers.length}</span>
+        </button>
+        <button
+          type="button"
+          className={cn(CALL_BAR_BUTTON, 'px-3', showChat && 'bg-[#3a3a3a]')}
+          onClick={() => setPanel((open) => (open === 'chat' ? null : 'chat'))}
+          aria-label={unreadChat > 0 ? `Chat, ${unreadChat} new` : 'Chat'}
+          aria-pressed={showChat}
+          title="Write to everybody in the call"
+        >
+          <MessageSquare className="h-4 w-4" aria-hidden />
+          {unreadChat > 0 && (
+            <span aria-hidden className="min-w-[18px] rounded-full bg-destructive px-[5px] text-center text-xs font-semibold leading-[18px] text-destructive-foreground tabular-nums">
+              {unreadChat > 99 ? '99+' : unreadChat}
+            </span>
+          )}
         </button>
         {floating.support !== 'none' && (
           <button
@@ -1023,12 +1057,24 @@ export const CallOverlay: React.FC = () => {
             busy={guestBusy}
             canAdmit={canInviteGuests}
             onDecide={(id, d) => void handleGuestDecision(id, d)}
+            hands={hands}
             onInvite={showInviteGuest ? () => void handleInviteGuest() : undefined}
             inviting={inviting}
-            onClose={() => setShowPeople(false)}
+            onClose={() => setPanel(null)}
             className="absolute inset-y-1 right-3 z-30 w-[min(20rem,calc(100%-1.5rem))] md:static md:w-80 md:shrink-0"
           />
         )}
+        {showChat && (
+          <CallChatPanel
+            messages={chat}
+            onSend={(text) => actions.sendChat(text)}
+            onClose={() => setPanel(null)}
+            className="absolute inset-y-1 right-3 z-30 w-[min(20rem,calc(100%-1.5rem))] md:static md:w-80 md:shrink-0"
+          />
+        )}
+
+        {/* Who wants to speak, and the quick reactions, in sight without opening anything. */}
+        <CallSignals people={shownPeers} hands={hands} reactions={reactions} />
       </div>
 
       {/* Controls */}
@@ -1051,6 +1097,9 @@ export const CallOverlay: React.FC = () => {
           onHangUp={actions.hangUp}
           isRecording={recorder.isRecording}
           onToggleRecording={handleToggleRecording}
+          isHandRaised={handRaised}
+          onToggleHand={actions.setHandRaised ? () => void actions.setHandRaised(!handRaised) : undefined}
+          onReaction={actions.sendReaction ? (emoji) => void actions.sendReaction(emoji) : undefined}
         />
       </div>
 

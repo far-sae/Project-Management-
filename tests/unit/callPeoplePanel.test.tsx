@@ -47,6 +47,12 @@ describe('the people of a call', () => {
     expect(row('Sam (you)').textContent).not.toContain('Speaking');
   });
 
+  it('marks who has a hand raised', () => {
+    show({ hands: ['elena'] });
+    expect(within(row('Elena Rossi')).getByLabelText('Hand raised')).toBeTruthy();
+    expect(within(row('Sam (you)')).queryByLabelText('Hand raised')).toBeNull();
+  });
+
   it('lets a guest who is waiting in, or not', () => {
     show();
     const list = screen.getByRole('list', { name: 'Waiting to join (1)' });

@@ -26,6 +26,7 @@ vi.mock('@/services/webrtc/BackgroundProcessor', () => ({
 interface Opts {
   onParticipantsChange: (p: unknown[]) => void;
   onDisconnected: (r: unknown) => void;
+  onData?: (incoming: unknown) => void;
 }
 const svc = {
   opts: null as Opts | null,
@@ -36,6 +37,7 @@ const svc = {
   disconnect: vi.fn(async () => {}),
   setBackgroundBlur: vi.fn(async () => {}),
   toggleScreenShare: vi.fn(async () => {}),
+  sendData: vi.fn(async (..._a: unknown[]) => true),
 };
 const toastError = vi.fn();
 vi.mock('sonner', () => ({ toast: { error: (...a: unknown[]) => toastError(...a) } }));
@@ -51,6 +53,7 @@ vi.mock('@/services/livekit/LiveKitCallService', () => ({
     disconnect = svc.disconnect;
     setBackgroundBlur = svc.setBackgroundBlur;
     toggleScreenShare = svc.toggleScreenShare;
+    sendData = (...a: unknown[]) => svc.sendData(...a);
   },
 }));
 
@@ -203,6 +206,39 @@ describe('GuestJoin', () => {
       svc.opts!.onParticipantsChange([snap({ userId: 'guest:1', displayName: 'Pat', isLocal: true, role: 'guest', isWaiting: false, ...me }), ...others]);
     });
   };
+
+  it('shows the guest what the team writes, and lets them write back', async () => {
+    svc.sendData.mockClear();
+    await admitMe({});
+    act(() => svc.opts!.onData?.({ fromId: 'm1', fromName: 'Sam', data: { kind: 'chat', id: 'c1', text: 'Welcome, can you see my screen?' } }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Chat, 1 new' }));
+    expect(screen.getByText('Welcome, can you see my screen?')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Message to everybody in the call'), { target: { value: 'Yes, I can' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    });
+    expect(svc.sendData).toHaveBeenCalledWith(expect.objectContaining({ kind: 'chat', text: 'Yes, I can' }));
+    // Written by the guest: shown as theirs, under the identity the call server gave them.
+    await waitFor(() => expect(screen.getByText('Yes, I can')).toBeTruthy());
+  });
+
+  it('lets a guest raise a hand and send a reaction', async () => {
+    svc.sendData.mockClear();
+    await admitMe({});
+    fireEvent.click(await screen.findByRole('button', { name: 'Raise hand' }));
+    await waitFor(() => expect(svc.sendData).toHaveBeenCalledWith(expect.objectContaining({ kind: 'hand', up: true })));
+    expect(await screen.findByText('You have a hand raised')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Lower hand' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Reactions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'React with 👍' }));
+    await waitFor(() => expect(svc.sendData).toHaveBeenCalledWith(expect.objectContaining({ kind: 'reaction', emoji: '👍' })));
+  });
+
+  it('shows a guest whose hand is up among the team', async () => {
+    await admitMe({});
+    act(() => svc.opts!.onData?.({ fromId: 'm1', fromName: 'Sam', data: { kind: 'hand', id: 'h1', up: true } }));
+    expect(await screen.findByText('Sam has a hand raised')).toBeTruthy();
+  });
 
   it('lets a guest share their screen once the call allows it', async () => {
     svc.toggleScreenShare.mockClear();

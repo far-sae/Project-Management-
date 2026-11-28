@@ -17,6 +17,7 @@ import {
 } from 'livekit-client';
 import { fetchLiveKitToken, projectRoomName } from './fetchLiveKitToken';
 import { MediaStreamCache, mayShareScreen, parseParticipantMeta } from './callHelpers';
+import { CALL_DATA_TOPIC, decodeCallData, encodeCallData, type CallData, type CallIncoming } from './callData';
 import type { CallParticipant } from '@/services/webrtc/types';
 
 /**
@@ -76,6 +77,12 @@ export interface LiveKitCallEvents {
    * so the consumer can toast them without taking down the whole call.
    */
   onError: (message: string) => void;
+  /**
+   * A chat message, a reaction or a raised hand from somebody in the call.
+   * Who it is from is what the call server says. Nothing is handed on from a
+   * guest who is still waiting to be let in.
+   */
+  onData?: (incoming: CallIncoming) => void;
 }
 
 export interface LiveKitConnectOptions {
@@ -270,6 +277,30 @@ export class LiveKitCallService {
     this.emitParticipants();
   }
 
+  /**
+   * Send a chat message, a reaction or a raised hand to everybody in the call.
+   * It is sent to them by name, never to the whole room: a guest who is still
+   * waiting to be let in is in the room and must not get it. True when it went
+   * out (or there was nobody to send it to), false when it could not be sent.
+   */
+  async sendData(data: CallData): Promise<boolean> {
+    const room = this.room;
+    if (!room) return false;
+    const to = [...room.remoteParticipants.values()].filter((p) => !this.isWaitingGuest(p)).map((p) => p.identity);
+    if (to.length === 0) return true;
+    try {
+      await room.localParticipant.publishData(encodeCallData(data), { reliable: true, topic: CALL_DATA_TOPIC, destinationIdentities: to });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** A guest the team has not let in yet. The identity and the status both come from the call server. */
+  private isWaitingGuest(remote: Pick<RemoteParticipant, 'identity' | 'metadata'>): boolean {
+    return remote.identity.startsWith('guest:') && parseParticipantMeta(remote.metadata).status === 'waiting';
+  }
+
   /** Advertise (or clear) that the local user is recording this call. */
   async setRecordingFlag(on: boolean): Promise<void> {
     const room = this.room;
@@ -396,6 +427,12 @@ export class LiveKitCallService {
     const refresh = () => this.emitParticipants();
 
     room
+      .on(RoomEvent.DataReceived, (payload: Uint8Array, from?: RemoteParticipant, _kind?: unknown, topic?: string) => {
+        // Only what was sent under the call's own name, by somebody who is in the call.
+        if (topic !== CALL_DATA_TOPIC || !from || this.isWaitingGuest(from)) return;
+        const data = decodeCallData(payload);
+        if (data) this.events.onData?.({ fromId: from.identity, fromName: from.name || from.identity, data });
+      })
       .on(RoomEvent.ParticipantConnected, refresh)
       .on(RoomEvent.ParticipantDisconnected, refresh)
       .on(RoomEvent.TrackSubscribed, (

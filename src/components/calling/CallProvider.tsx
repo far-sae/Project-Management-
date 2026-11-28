@@ -45,6 +45,8 @@ import {
   type RingOffer,
 } from '@/services/webrtc/types';
 import { toast } from 'sonner';
+import type { CallChatMessage, CallReaction } from '@/services/livekit/callData';
+import { useCallData } from '@/hooks/useCallData';
 import { useCallAlerts } from '@/hooks/useCallAlerts';
 import { useIncomingMessageAlerts } from '@/hooks/useIncomingMessageAlerts';
 
@@ -86,6 +88,12 @@ interface CallActions {
   startMeeting: (context: CallContext, mediaType: CallMediaType, join?: MeetingJoinChoice) => Promise<void>;
   /** Close the check before joining without joining. */
   closeLobby: () => void;
+  /** Write to everybody in the call. True when it went out. */
+  sendChat: (text: string) => Promise<boolean>;
+  /** Show a quick reaction to everybody in the call (one of CALL_REACTIONS). */
+  sendReaction: (emoji: string) => Promise<void>;
+  /** Raise or lower your hand. */
+  setHandRaised: (up: boolean) => Promise<void>;
   /** Create a 24-hour guest link for the current room and copy it. */
   inviteGuest: () => Promise<void>;
   /** Let a waiting guest into the current room. Errors are toasted. */
@@ -113,6 +121,12 @@ interface CallContextValue {
   actions: CallActions;
   /** The meeting whose check before joining is open, or null. */
   lobby: MeetingLobbyState | null;
+  /** The chat of the call that is on. Kept nowhere: gone when the call ends. */
+  chat: CallChatMessage[];
+  /** Who has a hand raised, by identity. */
+  hands: string[];
+  /** Reactions that are on screen now; each goes away after a few seconds. */
+  reactions: CallReaction[];
   /**
    * Whether the local user may invite / admit guests. View-only org members
    * can't (same rule the project rail uses for calls); the server enforces
@@ -237,6 +251,12 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({
         photoURL: user.photoURL,
       }
     : null;
+
+  // ── Chat, reactions and raised hands of the call that is on ──
+  // A team member is known to the call server by their user id.
+  const extras = useCallData(() => liveKitRef.current, { id: localParticipant?.userId ?? null, name: localParticipant?.displayName ?? '' });
+  const extrasRef = useRef(extras);
+  extrasRef.current = extras;
 
   // ── Cleanup helpers ────────────────────────────────────────
 
@@ -517,8 +537,13 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({
     // event) must not touch the state of a newer call.
     const isCurrent = () => liveKitRef.current === service;
     const service: LiveKitCallService = new LiveKitCallService({
+      onData: (incoming) => {
+        if (isCurrent()) extrasRef.current.take(incoming);
+      },
       onParticipantsChange: (peers) => {
         if (!isCurrent()) return;
+        // Whose hand is still up, and who is new and has to be told that mine is.
+        extrasRef.current.peersChanged(visiblePeers(peers).filter((p) => !p.isLocal).map((p) => p.userId));
         // Waiting guests are in the LiveKit room but not in the call yet:
         // they never count as "someone is here" (connect transition,
         // headline, auto-end, ring-cancel). State still keeps every peer so
@@ -1123,6 +1148,12 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({
     await liveKitRef.current?.setRecordingFlag(on);
   }, []);
 
+  // When the call is over, nothing of its chat, hands and reactions is kept.
+  const resetExtras = extras.reset;
+  useEffect(() => {
+    if (state.status === 'idle') resetExtras();
+  }, [state.status, resetExtras]);
+
   const actions: CallActions = {
     startCall,
     acceptCall,
@@ -1134,6 +1165,9 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({
     setVideoEffect,
     startMeeting,
     closeLobby,
+    sendChat: extras.sendChat,
+    sendReaction: extras.sendReaction,
+    setHandRaised: extras.setHandRaised,
     inviteGuest,
     admitGuest,
     denyGuest,
@@ -1141,7 +1175,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   return (
-    <CallCtx.Provider value={{ state, actions, canInviteGuests, lobby }}>
+    <CallCtx.Provider value={{ state, actions, canInviteGuests, lobby, chat: extras.chat, hands: extras.hands, reactions: extras.reactions }}>
       {children}
     </CallCtx.Provider>
   );

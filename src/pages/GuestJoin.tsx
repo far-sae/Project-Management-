@@ -3,10 +3,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom';
 import { DisconnectReason } from 'livekit-client';
 import { toast } from 'sonner';
-import { Mic, MicOff, Video, VideoOff } from 'lucide-react';
+import { MessageSquare, Mic, MicOff, Video, VideoOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { CallControls } from '@/components/calling/CallControls';
+import { CallChatPanel } from '@/components/calling/CallChatPanel';
+import { CallSignals } from '@/components/calling/CallSignals';
+import { useCallData } from '@/hooks/useCallData';
 import {
   ParticipantTile,
   ScreenShareStage,
@@ -20,6 +23,7 @@ import {
 } from '@/services/livekit/LiveKitCallService';
 import { anyoneRecording, visiblePeers } from '@/services/livekit/callHelpers';
 import {
+  CALL_BAR_BUTTON,
   CALL_HAIRLINE,
   CALL_MUTED_TEXT,
   CALL_RECORDING_BADGE,
@@ -96,6 +100,19 @@ export const GuestJoin: React.FC = () => {
   const camOnRef = useRef(true);
   const publishedRef = useRef(false);
 
+  // Chat, quick reactions and raised hands of the call. A guest is known to the call server by the identity it gave them.
+  const extras = useCallData(() => svcRef.current, { id: peers.find((p) => p.isLocal)?.userId ?? null, name: name.trim() });
+  const extrasRef = useRef(extras);
+  extrasRef.current = extras;
+  const [chatOpen, setChatOpen] = useState(false);
+  // What others wrote while the chat was shut: the number on its button.
+  const [chatSeen, setChatSeen] = useState(0);
+  const fromOthers = extras.chat.filter((m) => !m.mine).length;
+  useEffect(() => {
+    if (chatOpen || fromOthers < chatSeen) setChatSeen(fromOthers);
+  }, [chatOpen, fromOthers, chatSeen]);
+  const unreadChat = chatOpen ? 0 : Math.max(0, fromOthers - chatSeen);
+
   const go = useCallback((next: Phase) => {
     phaseRef.current = next;
     if (mountedRef.current) setPhase(next);
@@ -117,6 +134,8 @@ export const GuestJoin: React.FC = () => {
   const finish = useCallback(
     (next: Phase, msg = '') => {
       teardownService();
+      // Nothing of the call's chat is kept once it is over.
+      extrasRef.current.reset();
       if (mountedRef.current) setErrorMsg(msg);
       go(next);
     },
@@ -208,9 +227,13 @@ export const GuestJoin: React.FC = () => {
       if (!mountedRef.current) return;
       publishedRef.current = false;
       const svc: LiveKitCallService = new LiveKitCallService({
+        onData: (incoming) => {
+          if (mountedRef.current && svcRef.current === svc) extrasRef.current.take(incoming);
+        },
         onParticipantsChange: (list) => {
           if (!mountedRef.current || svcRef.current !== svc) return;
           setPeers(list);
+          extrasRef.current.peersChanged(visiblePeers(list).filter((p) => !p.isLocal).map((p) => p.userId));
           const local = list.find((p) => p.isLocal);
           if (phaseRef.current === 'waiting' && local && !local.isWaiting) {
             go('in-call');
@@ -359,6 +382,32 @@ export const GuestJoin: React.FC = () => {
         {shown.filter((p) => !p.isLocal).map((p) => (
           <RemoteAudioSink key={`a-${p.userId}`} snap={p} />
         ))}
+        {/* Who wants to speak, and the quick reactions. Below the Recording mark, which has the corner. */}
+        <CallSignals people={shown} hands={extras.hands} reactions={extras.reactions} handsClassName="left-3 top-11" />
+        <button
+          type="button"
+          onClick={() => setChatOpen((open) => !open)}
+          aria-label={unreadChat > 0 ? `Chat, ${unreadChat} new` : 'Chat'}
+          aria-pressed={chatOpen}
+          title="Write to everybody in the call"
+          className={cn(CALL_BAR_BUTTON, 'absolute right-3 top-3 z-20 px-3', chatOpen && 'bg-[#3a3a3a]')}
+        >
+          <MessageSquare className="h-4 w-4" aria-hidden />
+          Chat
+          {unreadChat > 0 && (
+            <span aria-hidden className="min-w-[18px] rounded-full bg-destructive px-[5px] text-center text-xs font-semibold leading-[18px] text-destructive-foreground tabular-nums">
+              {unreadChat > 99 ? '99+' : unreadChat}
+            </span>
+          )}
+        </button>
+        {chatOpen && (
+          <CallChatPanel
+            messages={extras.chat}
+            onSend={extras.sendChat}
+            onClose={() => setChatOpen(false)}
+            className="absolute bottom-24 right-3 top-14 z-30 w-[min(20rem,calc(100%-1.5rem))]"
+          />
+        )}
         <div className={cn('border-t', CALL_HAIRLINE)}>
         <CallControls
           isMuted={local?.isMicMuted ?? !micOn}
@@ -374,6 +423,9 @@ export const GuestJoin: React.FC = () => {
           onToggleScreenShare={() => void svcRef.current?.toggleScreenShare()}
           onToggleBackgroundEffect={() => void toggleBlur()}
           onHangUp={() => finish('ended')}
+          isHandRaised={!!local && extras.hands.includes(local.userId)}
+          onToggleHand={() => void extras.setHandRaised(!(local && extras.hands.includes(local.userId)))}
+          onReaction={(emoji) => void extras.sendReaction(emoji)}
         />
         </div>
       </div>
