@@ -32,6 +32,16 @@ const Probe: React.FC = () => {
   const { areaLevel, canAccessPage, permissionsLoading, isAdmin } = useOrganization();
   return <p data-testid="probe">{JSON.stringify({ wait: permissionsLoading, social: areaLevel('social'), page: canAccessPage('social'), team: canAccessPage('team'), reports: canAccessPage('reports'), admin: isAdmin })}</p>;
 };
+const HrProbe: React.FC = () => {
+  const { hrAccess, canAccessPage, permissionsLoading, areaLevel } = useOrganization();
+  return <p data-testid="hr">{JSON.stringify({ wait: permissionsLoading, hr: hrAccess, page: canAccessPage('hr'), area: areaLevel('hr') })}</p>;
+};
+const hrSettled = async () => {
+  render(<OrganizationProvider><HrProbe /></OrganizationProvider>);
+  const now = () => JSON.parse(screen.getByTestId('hr').textContent ?? '{}') as { wait: boolean; hr: string; page: boolean; area: string };
+  await waitFor(() => expect(now().wait).toBe(false));
+  return now();
+};
 const read = () => JSON.parse(screen.getByTestId('probe').textContent ?? '{}') as { wait: boolean; social: string; page: boolean; team: boolean; reports: boolean; admin: boolean };
 const show = () => render(<OrganizationProvider><Probe /></OrganizationProvider>);
 const settled = async () => { await waitFor(() => expect(read().wait).toBe(false)); return read(); };
@@ -99,5 +109,40 @@ describe('everybody else', () => {
     show();
     expect(await settled()).toMatchObject({ social: 'none', page: false, admin: false });
     expect(h.loadMyAccess).not.toHaveBeenCalled();
+  });
+});
+
+describe('HR for one person', () => {
+  it('is nothing for a member until the owner gives it', async () => {
+    expect(await hrSettled()).toEqual({ wait: false, hr: 'none', page: false, area: 'none' });
+  });
+
+  it('is what the owner gave: without pay, or everything', async () => {
+    h.loadMyAccess.mockResolvedValue({ hr: 'use' });
+    expect(await hrSettled()).toEqual({ wait: false, hr: 'use', page: true, area: 'use' });
+    cleanup();
+    h.loadMyAccess.mockResolvedValue({ hr: 'manage' });
+    expect(await hrSettled()).toEqual({ wait: false, hr: 'manage', page: true, area: 'manage' });
+  });
+
+  it('is closed again when the owner switches it off', async () => {
+    h.loadMyAccess.mockResolvedValue({ hr: 'off' });
+    expect(await hrSettled()).toEqual({ wait: false, hr: 'none', page: false, area: 'none' });
+  });
+
+  it('does not open the HR page for an admin: what admins do in HR comes from their role', async () => {
+    h.user = { userId: 'u-admin', organizationId: 'org-1' };
+    expect((await hrSettled()).hr).toBe('none');
+  });
+
+  it('is all of it for the owner', async () => {
+    h.user = { userId: 'u-owner', organizationId: 'org-1' };
+    expect((await hrSettled()).hr).toBe('manage');
+  });
+
+  it('is never a viewer’s, whatever a row says', async () => {
+    h.user = { userId: 'u-viewer', organizationId: 'org-1' };
+    h.loadMyAccess.mockResolvedValue({ hr: 'manage' });
+    expect(await hrSettled()).toMatchObject({ hr: 'none', page: false });
   });
 });

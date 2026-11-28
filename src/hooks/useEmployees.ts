@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { hrRights } from "@/lib/memberAccess";
 import { useAuth } from "@/context/AuthContext";
 import { useOrganization } from "@/context/OrganizationContext";
 import {
@@ -20,7 +21,10 @@ const effectiveOrgId = (
 
 export const useEmployees = () => {
   const { user } = useAuth();
-  const { organization, isOwner, isAdmin } = useOrganization();
+  const { organization, isOwner, isAdmin, hrAccess } = useOrganization();
+  // A member the owner gave HR to: sees the people; changes their details only with all of HR.
+  const rights = hrRights({ isOwner, isAdmin, hrAccess });
+  const canManage = rights.editPeople;
   const orgId = effectiveOrgId(
     organization?.organizationId ?? user?.organizationId ?? null,
     user?.userId,
@@ -51,18 +55,18 @@ export const useEmployees = () => {
   const upsert = useCallback(
     async (input: UpsertEmployeeProfileInput) => {
       if (!orgId) throw new Error("No organization");
-      if (!isOwner) {
+      if (!canManage) {
         throw new Error("Only the organization owner can edit employee profiles.");
       }
       return upsertEmployeeProfile(orgId, input);
     },
-    [orgId, isOwner],
+    [orgId, canManage],
   );
 
   const remove = useCallback(
     async (userId: string) => {
       if (!orgId) return;
-      if (!isOwner) {
+      if (!canManage) {
         throw new Error("Only the organization owner can delete employee profiles.");
       }
       await deleteEmployeeProfile(orgId, userId);
@@ -71,7 +75,7 @@ export const useEmployees = () => {
       // user sit on stale state in the meantime.
       setProfiles((prev) => prev.filter((p) => p.userId !== userId));
     },
-    [orgId, isOwner],
+    [orgId, canManage],
   );
 
   return {
@@ -83,7 +87,7 @@ export const useEmployees = () => {
     remove,
     isOwner,
     isAdmin,
-    canManage: isOwner,
-    canView: isOwner || isAdmin,
+    canManage,
+    canView: rights.seePeople,
   };
 };

@@ -30,7 +30,7 @@ import { HrDocumentsTab } from '@/components/hr/HrDocumentsTab';
 import { errorText } from '@/components/hr/overview/errorText';
 import { HrScopeLine } from '@/components/hr/HrScopeLine';
 import { HrUnassignedNotice } from '@/components/hr/HrUnassignedNotice';
-import { HR_TABS, isHrTab, type HrPerson, type HrTab } from '@/components/hr/types';
+import { hrTabsFor, isHrTab, type HrPerson, type HrTab } from '@/components/hr/types';
 import { useLeave, type UseLeave } from '@/hooks/useLeave';
 import { useEmployeeDocuments, type UseEmployeeDocuments } from '@/hooks/useEmployeeDocuments';
 import { HrWorkspacePeopleContext, useHrWorkspacePeople } from '@/hooks/useHrWorkspacePeople';
@@ -145,7 +145,10 @@ const NO_WORKSPACE = 'none';
 
 export const HR: React.FC = () => {
   const { user } = useAuth();
-  const { organization } = useOrganization();
+  const { organization, isOwner, hrAccess } = useOrganization();
+  // Somebody the owner gave "HR without pay" has no tab that is about pay.
+  const withoutPay = !isOwner && hrAccess === 'use';
+  const tabs = useMemo(() => hrTabsFor({ isOwner, hrAccess }), [isOwner, hrAccess]);
   const { profilesByUserId, loading, upsert, remove, canManage, canView } =
     useEmployees();
   const orgCurrency = useOrgCurrency();
@@ -161,7 +164,8 @@ export const HR: React.FC = () => {
   // The open tab lives in the address (?tab=leave) so it can be linked to.
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
-  const activeTab: HrTab = isHrTab(tabParam) ? tabParam : 'overview';
+  // A tab that is not this person's to see opens the overview, also when the address names it.
+  const activeTab: HrTab = isHrTab(tabParam) && tabs.some((t) => t.value === tabParam) ? tabParam : 'overview';
   const openTab = useCallback(
     (tab: string) => {
       const next = new URLSearchParams(searchParams);
@@ -419,7 +423,7 @@ export const HR: React.FC = () => {
         <Tabs value={activeTab} onValueChange={openTab} className="flex min-h-0 flex-1 flex-col">
           <div className="shrink-0 overflow-x-auto border-b border-border px-4 lg:px-6">
             <TabsList className="border-b-0">
-              {HR_TABS.map((t) => (
+              {tabs.map((t) => (
                 <TabsTrigger key={t.value} value={t.value}>
                   {t.label}
                 </TabsTrigger>
@@ -470,7 +474,7 @@ export const HR: React.FC = () => {
                     Job titles, employment, and pay rates.
                     {!canManage && (
                       <span className="ml-1 inline-flex items-center gap-1 text-warning-soft-foreground">
-                        <ShieldAlert className="h-3.5 w-3.5" aria-hidden /> Owner-only edits.
+                        <ShieldAlert className="h-3.5 w-3.5" aria-hidden /> {withoutPay ? 'Pay and employment details are not part of your HR access.' : 'Owner-only edits.'}
                       </span>
                     )}
                   </>

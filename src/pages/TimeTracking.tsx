@@ -58,8 +58,10 @@ export const TimeTracking: React.FC<{
   const {
     loading, entries, ownEntries, openEntry,
     clockIn, clockOut, updateEntry, deleteEntry,
-    canViewAll, isOwner,
+    canViewAll, isOwner, canEditEntries,
   } = useTimeTracking();
+  // Who may change and delete entries: the owner, and a member the owner gave all of HR to.
+  const mayEdit = canEditEntries ?? isOwner;
 
   const [busy, setBusy] = useState(false);
   const [notes, setNotes] = useState('');
@@ -130,7 +132,7 @@ export const TimeTracking: React.FC<{
 
   const saveEdit = async () => {
     if (!editing) return;
-    if (!isOwner) {
+    if (!mayEdit) {
       toast.error('Only the organization owner can edit time entries');
       return;
     }
@@ -156,7 +158,7 @@ export const TimeTracking: React.FC<{
   };
 
   const confirmDelete = async () => {
-    if (!deleting || !isOwner) return;
+    if (!deleting || !mayEdit) return;
     setDeleteBusy(true);
     try {
       await deleteEntry(deleting.entryId);
@@ -195,7 +197,7 @@ export const TimeTracking: React.FC<{
 
   const renderEntryRow = (e: TimeEntry) => {
     const userIsSelf = e.userId === user?.userId;
-    const canEdit = isOwner;
+    const canEdit = mayEdit;
     return (
       <tr key={e.entryId} className="min-h-12 border-b border-border/60 last:border-0 text-sm hover:bg-surface-2">
         <td className="px-4 py-2">
@@ -274,7 +276,7 @@ export const TimeTracking: React.FC<{
               <>
                 Clock in / clock out, see your hours.
                 {canViewAll && ' Owner + admin can view the whole team.'}
-                {!isOwner && ' Only the owner can edit time entries.'}
+                {!mayEdit && ' Only the owner can edit time entries.'}
               </>
             }
             actions={<DateRangeFilter value={dateRange} onChange={setDateRange} />}
@@ -434,7 +436,7 @@ export const TimeTracking: React.FC<{
                 <Card>
                   <CardHeader className="pb-2 flex-row items-center justify-between">
                     <CardTitle className="text-sm font-semibold">All time entries</CardTitle>
-                    {!isOwner && (
+                    {!mayEdit && (
                       <span className="text-xs text-muted-foreground inline-flex items-center gap-1">
                         <ShieldAlert className="w-3.5 h-3.5" />
                         View-only — owner edits
@@ -563,7 +565,7 @@ export const TimeTracking: React.FC<{
             <Button
               variant="destructive"
               onClick={() => void confirmDelete()}
-              disabled={deleteBusy || !isOwner}
+              disabled={deleteBusy || !mayEdit}
               aria-busy={deleteBusy}
             >
               {deleteBusy && <Loader2 className="w-4 h-4 animate-spin" aria-hidden />}

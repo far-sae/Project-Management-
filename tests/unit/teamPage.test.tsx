@@ -158,7 +158,7 @@ describe('the pages of one person, chosen by the owner', () => {
   };
   const toggle = (dialog: HTMLElement, label: string) => within(dialog).getByRole('switch', { name: label });
   const isOn = (dialog: HTMLElement, label: string) => toggle(dialog, label).getAttribute('aria-checked') === 'true';
-  const ALL_OFF = { dashboard: 'off', projects_analytics: 'off', workload: 'off', inbox: 'off', reports: 'off', crm: 'off', calls: 'off', email: 'off', social: 'off' } as const;
+  const ALL_OFF = { dashboard: 'off', projects_analytics: 'off', workload: 'off', inbox: 'off', reports: 'off', crm: 'off', calls: 'off', email: 'off', social: 'off', hr: 'off' } as const;
 
   it('is a button on the row of a plain member, and not for the owner, an admin or a viewer', async () => {
     renderTeam();
@@ -177,11 +177,25 @@ describe('the pages of one person, chosen by the owner', () => {
     expect(dialog.textContent).toContain('My Tasks, Calendar, their own projects and their own settings are always on.');
     expect(within(dialog).getByRole('status').textContent).toContain('Nothing was chosen for Alice yet.');
     const names = within(dialog).getAllByRole('switch').map((sw) => sw.getAttribute('aria-label') ?? sw.id);
-    expect(names).toHaveLength(9);
+    expect(names).toHaveLength(10);
     // The Team page is empty for somebody who runs no project, so it is not offered.
     expect(within(dialog).queryByRole('switch', { name: 'Team' })).toBeNull();
     expect(isOn(dialog, 'Workload')).toBe(true);
-    for (const page of ['Project Management', 'Projects analytics', 'Inbox', 'Reports', 'CRM', 'Calls', 'Email', 'Social media']) expect(isOn(dialog, page)).toBe(false);
+    for (const page of ['Project Management', 'Projects analytics', 'Inbox', 'Reports', 'CRM', 'Calls', 'Email', 'Social media', 'HR']) expect(isOn(dialog, page)).toBe(false);
+  });
+
+  it('gives HR to one person, without pay or with everything', async () => {
+    const dialog = await openPages();
+    expect(within(dialog).queryByLabelText('How much of HR')).toBeNull();
+    fireEvent.click(toggle(dialog, 'HR'));
+    const hr = within(dialog).getByLabelText('How much of HR') as HTMLSelectElement;
+    expect([...hr.options].map((o) => o.textContent)).toEqual(['HR without pay', 'Everything, with pay, payroll, expenses and income']);
+    // It starts at the smaller one: nobody is given pay by one press.
+    expect(hr.value).toBe('use');
+    fireEvent.change(hr, { target: { value: 'manage' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.saveMemberPages).toHaveBeenCalledTimes(1));
+    expect(h.saveMemberPages.mock.calls[0]).toEqual(['org1', 'alice', { ...ALL_OFF, workload: 'use', hr: 'manage' }, 'me']);
   });
 
   it('saves a row for every page, on or off, so the choice is exactly what the person gets', async () => {

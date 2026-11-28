@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { hrRights } from "@/lib/memberAccess";
 import { useAuth } from "@/context/AuthContext";
 import { useOrganization } from "@/context/OrganizationContext";
 import {
@@ -26,7 +27,9 @@ const effectiveOrgId = (
 
 export const usePayrollRuns = () => {
   const { user } = useAuth();
-  const { organization, isOwner, isAdmin } = useOrganization();
+  const { organization, isOwner, isAdmin, hrAccess } = useOrganization();
+  // A member with all of HR builds the payroll: draft runs and their payslips. Finalising and paying stay the owner's.
+  const rights = hrRights({ isOwner, isAdmin, hrAccess });
   const orgId = effectiveOrgId(
     organization?.organizationId ?? user?.organizationId ?? null,
     user?.userId,
@@ -51,12 +54,12 @@ export const usePayrollRuns = () => {
   const create = useCallback(
     async (input: CreatePayrollRunInput) => {
       if (!orgId || !user) throw new Error("Not signed in");
-      if (!(isOwner || isAdmin)) {
+      if (!rights.payroll) {
         throw new Error("Only owner or admin can create a payroll run.");
       }
       return createPayrollRun(orgId, user.userId, user.displayName, input);
     },
-    [orgId, user, isOwner, isAdmin],
+    [orgId, user, isOwner, isAdmin, rights.payroll],
   );
 
   const updateRun = useCallback(
@@ -81,7 +84,7 @@ export const usePayrollRuns = () => {
         displayName: user.displayName,
       });
     },
-    [orgId, user, isOwner, isAdmin],
+    [orgId, user, isOwner, isAdmin, rights.payroll],
   );
 
   const remove = useCallback(
@@ -101,15 +104,17 @@ export const usePayrollRuns = () => {
     remove,
     isOwner,
     isAdmin,
-    canView: isOwner || isAdmin,
-    canCreate: isOwner || isAdmin,
+    canView: rights.payroll,
+    canCreate: rights.payroll,
     canFinalize: isOwner,
   };
 };
 
 export const usePayrollRunDetail = (runId: string | null | undefined) => {
   const { user } = useAuth();
-  const { organization, isOwner, isAdmin } = useOrganization();
+  const { organization, isOwner, isAdmin, hrAccess } = useOrganization();
+  // A member with all of HR builds the payroll: draft runs and their payslips. Finalising and paying stay the owner's.
+  const rights = hrRights({ isOwner, isAdmin, hrAccess });
   const orgId = effectiveOrgId(
     organization?.organizationId ?? user?.organizationId ?? null,
     user?.userId,
@@ -169,7 +174,7 @@ export const usePayrollRunDetail = (runId: string | null | undefined) => {
     // hours, and the admin needs to record the correction. Editing a paid run
     // doesn't unmark it; for that, owners use the explicit "Unmark as paid"
     // action which flips the status back to `finalized`.
-    canEdit: isOwner || isAdmin,
+    canEdit: rights.payroll && (!rights.payrollDraftsOnly || run?.status === "draft"),
     canFinalize: isOwner && run?.status === "draft",
     canMarkPaid: isOwner && run?.status === "finalized",
     // Owner + admin safety hatch: revert a paid run back to finalized (e.g. a

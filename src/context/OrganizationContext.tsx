@@ -33,6 +33,13 @@ interface OrganizationContextType {
   /** True until org + custom roles have loaded — guards should wait on this
    *  before deciding page access (avoids a wrong-access flash). */
   permissionsLoading: boolean;
+  /**
+   * HR for this person. The owner has all of it. A member has what the owner
+   * gave them on the Team page: 'use' (HR without pay) or 'manage' (everything).
+   * An admin has 'none' here: what admins do in HR (payroll, expenses, income)
+   * comes from their role, and the HR page itself stays the owner's.
+   */
+  hrAccess: AreaAccess;
   /** What the owner gave this person on a page (Team page, "Pages"). 'none' for a
    *  page that was closed or never chosen. The owner and admins have 'manage'
    *  everywhere; a viewer has 'none'. */
@@ -361,6 +368,7 @@ export const OrganizationProvider: React.FC<{ children: ReactNode; }> = ({ child
       canEditPage: (page: PageKey) => pageLevel(page) === 'edit',
       permissionsLoading: loading || accessLoading,
       areaLevel: (area: AccessArea): AreaAccess => (isAdmin ? 'manage' : role === 'member' ? givenIn(access, area) : 'none'),
+      hrAccess: (isOwner ? 'manage' : role === 'member' ? givenIn(access, 'hr') : 'none') as AreaAccess,
     };
   }, [organization, loading, error, isOwner, isAdmin, isViewer, canInviteMembers, canManageBilling, canManageSettings, role, user?.userId, access, accessLoading]);
 

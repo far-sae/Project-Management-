@@ -137,6 +137,16 @@ describe('sidebar: Calls and Email', () => {
     expect(menu()).toEqual(['Project Management', 'Projects analytics', 'My Tasks', 'Inbox', 'CRM', 'Calls', 'Email', 'Social', 'Calendar', 'Workload', 'Reports']);
   });
 
+  it('shows HR to a member the owner gave it to, at either level', () => {
+    for (const level of ['use', 'manage'] as const) {
+      state.organization = member({ hr: level });
+      const all = labels();
+      expect(all.find((l) => l.text === 'HR')?.href).toBe('/hr');
+      for (const hidden of ['CRM', 'Team', 'Reports', 'Inbox']) expect(all.map((l) => l.text)).not.toContain(hidden);
+      cleanup();
+    }
+  });
+
   it('leaves a page out that the owner switched off, also a standard one, and keeps My Tasks and Calendar', () => {
     state.organization = member({ workload: 'off', crm: 'off', email: 'use' });
     expect(menu()).toEqual(['My Tasks', 'Email', 'Calendar']);

@@ -344,7 +344,7 @@ const router = createBrowserRouter(
               element: (
                 <ProtectedRoute requireSubscription requirePage="hr">
                   {/* Owner-only for now. */}
-                  <OwnerOnlyGate>{lazyAppRoute(<HRPage />)}</OwnerOnlyGate>
+                  <OwnerOnlyGate orHr>{lazyAppRoute(<HRPage />)}</OwnerOnlyGate>
                 </ProtectedRoute>
               ),
             },

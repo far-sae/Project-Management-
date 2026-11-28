@@ -1,4 +1,5 @@
 // Income: the money that came in, and the money still to come.
+import { hrRights } from '@/lib/memberAccess';
 //
 // What came in is one list from three places: payments on invoices, payments
 // written on a client's services, and other income typed in here (or read from
@@ -47,7 +48,9 @@ export const Income: React.FC<{
   /** Inside the HR page: without the page's own top bar. */
   embedded?: boolean;
 }> = ({ embedded = false }) => {
-  const { organization, isAdmin } = useOrganization();
+  const { organization, isAdmin, hrAccess } = useOrganization();
+  // Income is pay: the owner, admins, and a member the owner gave all of HR to.
+  const maySee = hrRights({ isAdmin, hrAccess }).seeIncome;
   const { workspaceId } = useSignroom();
   const companyCurrency = useOrgCurrency();
   const organizationId = organization?.organizationId ?? '';
@@ -68,7 +71,7 @@ export const Income: React.FC<{
     />
   );
 
-  if (!isAdmin) return shell(<>{header()}<EmptyState>Only the owner and admins can see income.</EmptyState></>);
+  if (!maySee) return shell(<>{header()}<EmptyState>Only the owner and admins can see income.</EmptyState></>);
   if (!workspaceId) return shell(<>{header()}<PickWorkspace what="its income" /></>);
   return shell(<IncomeBody key={workspaceId} organizationId={organizationId} workspaceId={workspaceId} companyCurrency={companyCurrency} header={header} />);
 };

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { hrRights } from "@/lib/memberAccess";
 import { useAuth } from "@/context/AuthContext";
 import { useOrganization } from "@/context/OrganizationContext";
 import {
@@ -23,7 +24,7 @@ const effectiveOrgId = (
 
 export const useExpenses = () => {
   const { user } = useAuth();
-  const { organization, isOwner, isAdmin } = useOrganization();
+  const { organization, isOwner, isAdmin, hrAccess } = useOrganization();
   const orgId = effectiveOrgId(
     organization?.organizationId ?? user?.organizationId ?? null,
     user?.userId,
@@ -87,7 +88,7 @@ export const useExpenses = () => {
     remove,
     isOwner,
     isAdmin,
-    canManage: isOwner || isAdmin,
+    canManage: hrRights({ isOwner, isAdmin, hrAccess }).manageExpenses,
   };
 };
 
@@ -98,7 +99,7 @@ export const useExpenses = () => {
  */
 export const useTaskExpenses = (taskId: string | null | undefined) => {
   const { user } = useAuth();
-  const { organization, isOwner, isAdmin } = useOrganization();
+  const { organization, isOwner, isAdmin, hrAccess } = useOrganization();
   const orgId = effectiveOrgId(
     organization?.organizationId ?? user?.organizationId ?? null,
     user?.userId,
@@ -131,7 +132,7 @@ export const useTaskExpenses = (taskId: string | null | undefined) => {
     expenses,
     loading,
     reload,
-    canManage: isOwner || isAdmin,
+    canManage: hrRights({ isOwner, isAdmin, hrAccess }).manageExpenses,
     isOwner,
     isAdmin,
   };

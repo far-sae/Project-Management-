@@ -87,7 +87,7 @@ const QUICK_ITEMS_FULL = [
 // Which of the owner's per-person choices (Team page, "Pages") opens which menu item.
 const AREA_OF_HREF: Record<string, AccessArea> = {
   '/dashboard': 'dashboard', '/dashboard/projects': 'projects_analytics', '/inbox': 'inbox', '/crm': 'crm', '/calls': 'calls',
-  '/email': 'email', '/social': 'social', '/workload': 'workload', '/reports': 'reports',
+  '/email': 'email', '/social': 'social', '/workload': 'workload', '/reports': 'reports', '/hr': 'hr',
 };
 
 // Members get a deliberately small surface: just the personal-productivity

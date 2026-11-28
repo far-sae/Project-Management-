@@ -27,7 +27,7 @@ interface Props {
   onSaved: (access: MemberAccess | undefined) => void;
 }
 
-const GROUPS: AccessPage['group'][] = ['Work', 'Sales and marketing'];
+const GROUPS: AccessPage['group'][] = ['Work', 'Sales and marketing', 'People'];
 
 export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, access, grantedBy, hasFeature, onOpenChange, onSaved }) => {
   const [pages, setPages] = useState<Record<AccessArea, AccessLevel>>(() => pagesFor(access));

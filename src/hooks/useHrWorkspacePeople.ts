@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { hrRights } from '@/lib/memberAccess';
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
 import { useSelectedWorkspace } from '@/hooks/useSelectedWorkspace';
@@ -65,13 +66,13 @@ const messageOf = (error: unknown): string => {
 
 function useLoadedHrWorkspacePeople(enabled: boolean): HrWorkspacePeople {
   const { user } = useAuth();
-  const { organization, isOwner, isAdmin } = useOrganization();
+  const { organization, isOwner, isAdmin, hrAccess } = useOrganization();
   const { selectedId, selected } = useSelectedWorkspace();
 
   const orgId = organization?.organizationId ?? '';
   const actorId = user?.userId ?? null;
   const members = organization?.members ?? NO_MEMBERS;
-  const canAssign = Boolean(isOwner || isAdmin);
+  const canAssign = hrRights({ isOwner, isAdmin, hrAccess }).assignWorkspaces;
   const selectedWorkspaceId = selected?.workspaceId ?? null;
   const selectedName = selected?.name ?? null;
 

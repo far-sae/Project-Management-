@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { hrRights } from "@/lib/memberAccess";
 import { useAuth } from "@/context/AuthContext";
 import { useOrganization } from "@/context/OrganizationContext";
 import {
@@ -25,7 +26,10 @@ const effectiveOrgId = (
 
 export const useTimeTracking = () => {
   const { user } = useAuth();
-  const { organization, isOwner, isAdmin } = useOrganization();
+  const { organization, isOwner, isAdmin, hrAccess } = useOrganization();
+  // A member the owner gave HR to sees everybody's time; with all of HR they also put entries right.
+  const rights = hrRights({ isOwner, isAdmin, hrAccess });
+  const canEditEntries = rights.editTime;
 
   const orgId = effectiveOrgId(
     organization?.organizationId ?? user?.organizationId ?? null,
@@ -102,23 +106,23 @@ export const useTimeTracking = () => {
     async (entryId: string, input: UpdateTimeEntryInput) => {
       if (!orgId) return null;
       // Server RLS enforces owner-only; we surface a friendly error if not.
-      if (!isOwner) {
+      if (!canEditEntries) {
         throw new Error("Only the organization owner can edit time entries.");
       }
       return updateEntrySvc(orgId, entryId, input, user?.userId);
     },
-    [orgId, isOwner, user?.userId],
+    [orgId, canEditEntries, user?.userId],
   );
 
   const deleteEntry = useCallback(
     async (entryId: string) => {
       if (!orgId) return;
-      if (!isOwner) {
+      if (!canEditEntries) {
         throw new Error("Only the organization owner can delete time entries.");
       }
       await deleteEntrySvc(orgId, entryId);
     },
-    [orgId, isOwner],
+    [orgId, canEditEntries],
   );
 
   const ownEntries = useMemo(
@@ -138,6 +142,8 @@ export const useTimeTracking = () => {
     deleteEntry,
     isOwner,
     isAdmin,
-    canViewAll: isAdmin || isOwner,
+    canViewAll: rights.seeAllTime,
+    /** May change and delete anybody's time entries: the owner, and a member with all of HR. */
+    canEditEntries,
   };
 };

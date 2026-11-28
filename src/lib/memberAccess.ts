@@ -7,7 +7,7 @@ import type { PageKey } from './pageCatalog';
 /** The pages the owner can open or close for one person. Each is also a page key. */
 export type AccessArea =
   | 'dashboard' | 'projects_analytics' | 'inbox' | 'workload' | 'reports'
-  | 'crm' | 'calls' | 'email' | 'social';
+  | 'crm' | 'calls' | 'email' | 'social' | 'hr';
 
 /**
  * What a row says. off: the person does not see the page and cannot open it.
@@ -23,7 +23,7 @@ export type MemberAccess = Partial<Record<AccessArea, AccessLevel>>;
 export type AccessPage = {
   area: AccessArea;
   label: string;
-  group: 'Work' | 'Sales and marketing';
+  group: 'Work' | 'Sales and marketing' | 'People';
   /** What the person can do there, in one line. */
   hint: string;
   /** A member sees this page in their menu without the owner choosing anything. */
@@ -51,6 +51,12 @@ export const ACCESS_PAGES: AccessPage[] = [
     area: 'social', label: 'Social media', group: 'Sales and marketing', hint: 'Posts for every platform.',
     manage: { use: 'Posts only', manage: 'Everything, with accounts and the autopilot' },
   },
+  // HR was the owner's. "use" is the HR work without anybody's pay; "manage" is all of it.
+  // The database gives the same two levels: supabase/migrations/224_hr_area_access.sql.
+  {
+    area: 'hr', label: 'HR', group: 'People', hint: 'Attendance, time, leave and documents of the whole team.',
+    manage: { use: 'HR without pay', manage: 'Everything, with pay, payroll, expenses and income' },
+  },
 ];
 
 export const ACCESS_AREAS: AccessArea[] = ACCESS_PAGES.map((p) => p.area);
@@ -65,6 +71,46 @@ export const givenIn = (access: MemberAccess, area: AccessArea): AreaAccess => {
   const level = access[area];
   return level === 'use' || level === 'manage' ? level : 'none';
 };
+
+/**
+ * What somebody who was given HR may do there. `use` is the HR work without
+ * anybody's pay; `manage` is all of it. Nothing for a level that is not known
+ * (a screen that was not told).
+ */
+export const hrGiven = (level: AreaAccess | undefined | null): { use: boolean; manage: boolean } => ({
+  use: level === 'use' || level === 'manage',
+  manage: level === 'manage',
+});
+
+/**
+ * Who may do what in HR, in one place. The owner: everything. An admin: what
+ * admins had (they see people and time, and do payroll, expenses and income).
+ * A member the owner gave HR to: the HR work without pay at 'use', all of it
+ * at 'manage', except finalising and paying a pay run. The database says the
+ * same: supabase/migrations/224_hr_area_access.sql.
+ */
+export function hrRights(who: { isOwner?: boolean; isAdmin?: boolean; hrAccess?: AreaAccess | null }): {
+  seePeople: boolean; editPeople: boolean; assignWorkspaces: boolean; seeAllTime: boolean; editTime: boolean;
+  payroll: boolean; payrollDraftsOnly: boolean; manageExpenses: boolean; seeIncome: boolean;
+} {
+  const owner = Boolean(who.isOwner);
+  const admin = owner || Boolean(who.isAdmin);
+  const hr = hrGiven(who.hrAccess);
+  return {
+    seePeople: admin || hr.use,
+    /** Employee details hold pay: the owner, and a member with all of HR. Not an admin. */
+    editPeople: owner || hr.manage,
+    assignWorkspaces: admin || hr.use,
+    seeAllTime: admin || hr.use,
+    /** Changing and deleting anybody's time entries. Not an admin. */
+    editTime: owner || hr.manage,
+    payroll: admin || hr.manage,
+    /** True for somebody who is in payroll only through HR: they work on draft runs, and do not finalise or pay. */
+    payrollDraftsOnly: !admin && hr.manage,
+    manageExpenses: admin || hr.manage,
+    seeIncome: admin || hr.manage,
+  };
+}
 
 /** True once the owner has chosen this person's pages (a row for any page). */
 export const hasOwnPages = (access: MemberAccess | undefined): boolean => Boolean(access && Object.keys(access).length > 0);
