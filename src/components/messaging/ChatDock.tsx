@@ -21,9 +21,13 @@ interface ChatDockApi {
   openChat: (recipient: DockRecipient) => void;
   /** Keep the dock clear of a panel on the right (in rem); null = default. */
   setRightInset: (rem: number | null) => void;
+  /** Where the "Messages" button is put (ChatLauncher): the first place of the dock. Null while no page asks for it. */
+  launcherSlot?: HTMLElement | null;
+  /** A page says it wants the "Messages" button. The dock is then there with no chat open. */
+  setLauncherOn?: (on: boolean) => void;
 }
 
-const noop: ChatDockApi = { openChat: () => undefined, setRightInset: () => undefined };
+const noop: ChatDockApi = { openChat: () => undefined, setRightInset: () => undefined, launcherSlot: null, setLauncherOn: () => undefined };
 const ChatDockContext = createContext<ChatDockApi>(noop);
 
 export const useChatDock = (): ChatDockApi => useContext(ChatDockContext);
@@ -98,6 +102,8 @@ export const ChatDockProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [userId, dispatch]);
 
   const [insetRem, setInsetRem] = useState<number | null>(null);
+  const [launcherOn, setLauncherOn] = useState(false);
+  const [launcherSlot, setLauncherSlot] = useState<HTMLElement | null>(null);
 
   const api = useMemo<ChatDockApi>(
     () => ({
@@ -106,20 +112,24 @@ export const ChatDockProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         dispatch({ type: 'open', recipient, maxExpanded: maxExpandedForViewport() });
       },
       setRightInset: setInsetRem,
+      launcherSlot,
+      setLauncherOn,
     }),
-    [dispatch, userId],
+    [dispatch, userId, launcherSlot],
   );
 
   return (
     <ChatDockContext.Provider value={api}>
       {children}
-      {userId && dock.chats.length > 0 && (
+      {userId && (dock.chats.length > 0 || launcherOn) && (
         <div
           // z-45: above the project chat (z-40), below dialogs (z-50).
           className="pointer-events-none fixed bottom-0 left-2 right-2 z-[45] flex flex-row-reverse items-end gap-2 overflow-x-auto sm:left-auto sm:right-[var(--chat-dock-right)] sm:max-w-[calc(100vw-var(--chat-dock-right)-1rem)]"
           style={{ ['--chat-dock-right' as string]: `${insetRem ?? DEFAULT_INSET_REM}rem` }}
           aria-label="Chats"
         >
+          {/* The "Messages" button: first, so it is the one nearest the corner. Its own box is not there for the layout. */}
+          {launcherOn && <div ref={setLauncherSlot} className="contents" />}
           {dock.chats.map((c) => (
             <DirectMessageWindow
               key={c.recipient.userId}

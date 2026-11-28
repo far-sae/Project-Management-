@@ -1,4 +1,5 @@
 import { publicMessage } from '@/lib/publicError';
+import { OPEN_PROJECT_CHAT_EVENT } from '@/components/messaging/chatEvents';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { Search, Filter, LayoutGrid, List, Loader2, Settings, GanttChartSquare, ArrowUpDown, Check, CheckCircle2, Download, KeyRound, Lock, Network, Plus } from 'lucide-react';
@@ -281,6 +282,13 @@ export const ProjectView: React.FC = () => {
       /* ignore */
     }
   }, [rightRailOpen]);
+
+  // The "Messages" button on every page leads here for a project's chat: open it, also when this page is already showing.
+  useEffect(() => {
+    const onAsk = () => setRightRailOpen(true);
+    window.addEventListener(OPEN_PROJECT_CHAT_EVENT, onAsk);
+    return () => window.removeEventListener(OPEN_PROJECT_CHAT_EVENT, onAsk);
+  }, []);
 
   const [projectUnlockNonce, setProjectUnlockNonce] = useState(0);
   const [projectPin, setProjectPin] = useState('');

@@ -4,6 +4,7 @@ import { Loader2Icon } from 'lucide-react';
 import { Sidebar } from '@/components/sidebar/Sidebar';
 import { ProjectChromeProvider } from '@/context/ProjectChromeContext';
 import { FirstWorkspaceGate } from '@/components/workspace/FirstWorkspaceGate';
+import { ChatLauncher } from '@/components/messaging/ChatLauncher';
 
 // Pending-invite escape hatch.
 //
@@ -64,6 +65,8 @@ export const AppLayout: React.FC = () => {
             </Suspense>
           </main>
         </div>
+        {/* Chat with anybody in the organisation, from every signed-in page. */}
+        <ChatLauncher />
     </ProjectChromeProvider>
     </FirstWorkspaceGate>
   );
