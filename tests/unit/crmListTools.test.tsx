@@ -248,6 +248,41 @@ describe('Leads page: list tools', () => {
     expect(screen.queryByRole('toolbar')).toBeNull();
   });
 
+  it('puts the ticked leads in a category, a new one or one that exists', async () => {
+    show();
+    tick('Priya Nair');
+    tick('Marcus Bell');
+    fireEvent.click(within(toolbar()).getByRole('button', { name: 'Category' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Put 2 leads in a category' });
+    expect((within(dialog).getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(within(dialog).getByLabelText('Category'), { target: { value: '  Dentists ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('2 leads put in “Dentists”'));
+    expect(h.updateContact.mock.calls).toEqual([['l1', { category: 'Dentists' }], ['l4', { category: 'Dentists' }]]);
+    expect(h.refresh).toHaveBeenCalled();
+    expect(screen.queryByRole('toolbar')).toBeNull();
+  });
+
+  it('takes the ticked leads out of their category', async () => {
+    show();
+    tick('Tom Okafor');
+    fireEvent.click(within(toolbar()).getByRole('button', { name: 'Category' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Put 1 lead in a category' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'No category' }));
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('1 lead taken out of its category'));
+    expect(h.updateContact.mock.calls).toEqual([['l2', { category: null }]]);
+  });
+
+  it('will not save a category name that is too long', async () => {
+    show();
+    tick('Tom Okafor');
+    fireEvent.click(within(toolbar()).getByRole('button', { name: 'Category' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Put 1 lead in a category' });
+    fireEvent.change(within(dialog).getByLabelText('Category'), { target: { value: 'x'.repeat(61) } });
+    expect((within(dialog).getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(dialog.textContent).toContain('Keep the name to 60 characters.');
+  });
+
   it('can give the ticked leads to nobody', async () => {
     show();
     tick('Tom Okafor');

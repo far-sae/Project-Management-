@@ -371,3 +371,29 @@ describe('phone numbers', () => {
     await waitFor(() => expect(h.revealProspects).toHaveBeenCalledWith('ws-1', ['p1'], true, false));
   });
 });
+
+describe('a category for the people who are added', () => {
+  it('puts every added lead in the category that was typed, and none when it is left empty', async () => {
+    h.revealProspects.mockResolvedValue({ people: [revealed('p1', 'Elena', 'elena@northwind.example')], credits: 1, notFound: 0, unverified: 0, phoneRequests: [] });
+    await show();
+    await search();
+    tick('Elena Ro***i');
+    fireEvent.click(screen.getByRole('button', { name: 'Add 1 to leads' }));
+    const ask = screen.getByRole('alertdialog');
+    fireEvent.change(within(ask).getByLabelText('Category for these leads (optional)'), { target: { value: ' Dentists ' } });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Add 1 lead' }));
+    await waitFor(() => expect(h.createContact).toHaveBeenCalledTimes(1));
+    expect((h.createContact.mock.calls[0] as unknown as [{ category?: string }])[0].category).toBe('Dentists');
+  });
+
+  it('offers the categories the workspace already has', async () => {
+    h.leads.items = [{ id: 'lead-1', customFields: {}, category: 'Dentists' } as never, { id: 'lead-2', customFields: {}, category: ' Dentists ' } as never, { id: 'lead-3', customFields: {}, category: 'Agencies' } as never];
+    await show();
+    await search();
+    tick('Elena Ro***i');
+    fireEvent.click(screen.getByRole('button', { name: 'Add 1 to leads' }));
+    const box = within(screen.getByRole('alertdialog')).getByLabelText('Category for these leads (optional)') as HTMLInputElement;
+    const offered = [...(document.getElementById(box.getAttribute('list') ?? '')?.querySelectorAll('option') ?? [])].map((o) => o.getAttribute('value'));
+    expect(offered).toEqual(['Agencies', 'Dentists']);
+  });
+});

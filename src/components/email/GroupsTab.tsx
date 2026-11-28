@@ -1,5 +1,6 @@
 import { publicMessage } from '@/lib/publicError';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { CategoryToGroupDialog } from './CategoryToGroupDialog';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -56,6 +57,8 @@ export const GroupsTab: React.FC<GroupsTabProps> = ({ orgId, workspaceId }) => {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  /** The group a category of leads is being added to. */
+  const [fillingGroup, setFillingGroup] = useState<EmailGroup | null>(null);
 
   const load = useCallback(async (silent = false) => {
     if (!orgId) { setGroups([]); setMemberCounts({}); setLoading(false); return; }
@@ -233,6 +236,14 @@ export const GroupsTab: React.FC<GroupsTabProps> = ({ orgId, workspaceId }) => {
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                       <Button
+                        variant="outline"
+                        size="sm"
+                        aria-label={`Add a category of leads to ${group.name}`}
+                        onClick={() => setFillingGroup(group)}
+                      >
+                        <Plus className="w-4 h-4" /> Add a category
+                      </Button>
+                      <Button
                         variant="ghost"
                         size="icon"
                         aria-label={`Edit ${group.name}`}
@@ -259,6 +270,11 @@ export const GroupsTab: React.FC<GroupsTabProps> = ({ orgId, workspaceId }) => {
           )}
         </CardContent>
       </Card>
+
+      <CategoryToGroupDialog
+        open={fillingGroup !== null} onOpenChange={(open) => { if (!open) setFillingGroup(null); }}
+        organizationId={orgId ?? ''} workspaceId={workspaceId} group={fillingGroup} onDone={() => void load(true)}
+      />
 
       <Dialog open={showDialog} onOpenChange={setShowDialog}>
         <DialogContent className="sm:max-w-[520px]">

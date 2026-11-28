@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
 import { useCrmContacts, useWorkspaceForCreate } from '@/hooks/useCrmHub';
+import { CATEGORY_MAX } from '@/lib/crmCategories';
 import { companyKey } from '@/lib/crmImport';
 import {
   APOLLO_SOURCE, SENIORITY_OPTIONS, SIZE_OPTIONS, addedSentence, hiddenName, knownApolloIds, leadFromPerson, mergePendingPhones,
@@ -116,6 +117,8 @@ export const CrmFindLeadsPage: React.FC<{
   const [chosen, setChosen] = useState<string[]>([]);
   const [confirming, setConfirming] = useState(false);
   const [adding, setAdding] = useState(false);
+  /** The category the people being added are put in. Empty: none. */
+  const [category, setCategory] = useState('');
   /** People added in this visit, before the lead list has been read again. */
   const [added, setAdded] = useState<Set<string>>(() => new Set());
 
@@ -207,6 +210,12 @@ export const CrmFindLeadsPage: React.FC<{
     void run(filters, 1);
   };
 
+  /** The categories the workspace's leads already carry, A to Z. */
+  const knownCategories = useMemo(
+    () => [...new Set(leads.map((lead) => ((lead as { category?: string | null }).category ?? '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    [leads],
+  );
+
   const add = async () => {
     if (!workspaceId || !organizationId || chosen.length === 0) return;
     setConfirming(false);
@@ -228,6 +237,8 @@ export const CrmFindLeadsPage: React.FC<{
           jobTitle: lead.jobTitle,
           companyId: lead.company ? companyIds.get(companyKey(lead.company.name)) ?? null : null,
           source: APOLLO_SOURCE, customFields: lead.customFields,
+          // Named only when one was typed, so a lead with no category is saved as before.
+          ...(category.trim() ? { category: category.trim().slice(0, CATEGORY_MAX) } : {}),
         }, user?.userId ?? null);
         made[lead.apolloId] = { id: created.id, customFields: lead.customFields };
         count += 1;
@@ -447,6 +458,19 @@ export const CrmFindLeadsPage: React.FC<{
               {' '}Anybody who is a lead already is not added again.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <div className="space-y-1.5">
+            <Label htmlFor="find-leads-category">Category for these leads (optional)</Label>
+            <Input
+              id="find-leads-category" list="find-leads-categories" autoComplete="off" maxLength={CATEGORY_MAX}
+              placeholder="For example Dentists, London" value={category} onChange={(e) => setCategory(e.target.value)}
+            />
+            <datalist id="find-leads-categories">
+              {knownCategories.map((name) => <option key={name} value={name} />)}
+            </datalist>
+            <p className="text-xs text-muted-foreground">
+              A category keeps this batch together: filter the Leads list by it, or put the whole category in an email Group.
+            </p>
+          </div>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={() => void add()}>Add {plural(chosen.length, 'lead', 'leads')}</AlertDialogAction>

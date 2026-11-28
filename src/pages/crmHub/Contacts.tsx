@@ -30,7 +30,7 @@ import { PageHeader } from '@/components/common/PageHeader';
 import { StatusPill } from '@/components/common/StatusPill';
 import { ConvertLeadDialog } from '@/components/crmHub/ConvertLeadDialog';
 import { LeadCategoriesDialog } from '@/components/crmHub/LeadCategoriesDialog';
-import { categoryCounts, categorySpellings } from '@/lib/crmCategories';
+import { categoryCounts, categoryProblem, categorySpellings } from '@/lib/crmCategories';
 import { LeadViews } from '@/components/crmHub/LeadViews';
 import { viewsKey, type LeadViewState } from '@/lib/crmSavedViews';
 import { CsvImportWizard } from '@/components/crmHub/CsvImportWizard';
@@ -86,6 +86,8 @@ export const CrmContactsPage: React.FC = () => {
   /** The leads ticked in the list, for doing one thing to many. */
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  /** The window that puts the ticked leads in a category: the name being typed, or null while it is shut. */
+  const [bulkCategoryName, setBulkCategoryName] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [converting, setConverting] = useState<CrmContact | null>(null);
   const [busy, setBusy] = useState(false);
@@ -244,6 +246,24 @@ export const CrmContactsPage: React.FC = () => {
       const who = ownerId ? memberById.get(ownerId)?.displayName || 'the new owner' : 'nobody';
       if (failed > 0) toast.error(`${done} of ${ids.length} leads were given to ${who}. Try the rest again.`);
       else toast.success(`${done} lead${done === 1 ? '' : 's'} given to ${who}`);
+      setSelected(new Set());
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Puts the ticked leads in a category, or (null) takes them out of theirs. */
+  const bulkCategory = async (name: string | null) => {
+    const ids = selectedInView;
+    if (ids.length === 0) return;
+    setBusy(true);
+    try {
+      const { done, failed } = await forEachLead(ids, (id) => updateContact(id, { category: name }));
+      const many = `${done} lead${done === 1 ? '' : 's'}`;
+      if (failed > 0) toast.error(`${done} of ${ids.length} leads were changed. Try the rest again.`);
+      else toast.success(name ? `${many} put in “${name}”` : `${many} taken out of ${done === 1 ? 'its category' : 'their category'}`);
+      setBulkCategoryName(null);
       setSelected(new Set());
       await refresh();
     } finally {
@@ -531,6 +551,7 @@ export const CrmContactsPage: React.FC = () => {
                   ))}
                 </SelectContent>
               </Select>
+              <Button size="sm" variant="outline" onClick={() => setBulkCategoryName('')} disabled={busy}>Category</Button>
               <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" onClick={() => setConfirmBulkDelete(true)} disabled={busy}>
                 Delete
               </Button>
@@ -810,6 +831,35 @@ export const CrmContactsPage: React.FC = () => {
       {organizationId && workspaceId && (
         <LeadFormsDialog open={showForms} onOpenChange={setShowForms} organizationId={organizationId} workspaceId={workspaceId} />
       )}
+
+      <Dialog open={bulkCategoryName !== null} onOpenChange={(o) => { if (!o && !busy) setBulkCategoryName(null); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Put {selectedInView.length} {selectedInView.length === 1 ? 'lead' : 'leads'} in a category</DialogTitle>
+            <DialogDescription>Choose a category you already have, or type a new one. A lead is in one category.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label htmlFor="bulk-category">Category</Label>
+            <Input
+              id="bulk-category" list="bulk-category-names" autoComplete="off" value={bulkCategoryName ?? ''} disabled={busy}
+              onChange={(e) => setBulkCategoryName(e.target.value)}
+            />
+            <datalist id="bulk-category-names">
+              {allCategories.map((name) => <option key={name} value={name} />)}
+            </datalist>
+            {bulkCategoryName !== null && bulkCategoryName.trim() !== '' && categoryProblem(bulkCategoryName) && (
+              <p role="alert" className="text-xs text-destructive">{categoryProblem(bulkCategoryName)}</p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" className="sm:mr-auto" onClick={() => void bulkCategory(null)} disabled={busy}>No category</Button>
+            <Button variant="outline" onClick={() => setBulkCategoryName(null)} disabled={busy}>Cancel</Button>
+            <Button onClick={() => void bulkCategory((bulkCategoryName ?? '').trim())} disabled={busy || categoryProblem(bulkCategoryName ?? '') !== null}>
+              {busy && <Loader2 className="animate-spin" aria-hidden />}Save
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <AlertDialog open={confirmBulkDelete} onOpenChange={(o) => { if (!busy) setConfirmBulkDelete(o); }}>
         <AlertDialogContent>

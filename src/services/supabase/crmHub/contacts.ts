@@ -221,6 +221,52 @@ export const setLeadCategory = async (
   return count ?? 0;
 };
 
+/** A category of a workspace's leads: its name, how many leads carry it, and every way it was typed. */
+export interface LeadCategory {
+  name: string;
+  count: number;
+  spellings: string[];
+}
+
+/** The categories of a workspace's leads, A to Z, with how many leads are in each. */
+export const leadCategoryCounts = async (organizationId: string, workspaceId: string | null | undefined): Promise<LeadCategory[]> => {
+  let q = supabase.from('crm_contacts').select('category').eq('organization_id', organizationId).not('category', 'is', null).limit(20000);
+  if (workspaceId) q = q.eq('workspace_id', workspaceId);
+  const { data, error } = await q;
+  if (error) throw error;
+  const found = new Map<string, { count: number; spellings: Set<string> }>();
+  for (const row of (data ?? []) as Array<{ category: string | null }>) {
+    const name = (row.category ?? '').trim();
+    if (!name) continue;
+    const entry = found.get(name) ?? { count: 0, spellings: new Set<string>() };
+    entry.count += 1;
+    entry.spellings.add(row.category as string);
+    found.set(name, entry);
+  }
+  return [...found.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, entry]) => ({ name, count: entry.count, spellings: [...entry.spellings] }));
+};
+
+/**
+ * Puts every lead of a category into one email group (a lead is in one group
+ * at a time, so it leaves the group it was in). One change on the database,
+ * for the leads this person may change. Returns how many leads were moved.
+ */
+export const putCategoryInGroup = async (
+  organizationId: string,
+  workspaceId: string | null | undefined,
+  spellings: string[],
+  groupId: string,
+): Promise<number> => {
+  if (spellings.length === 0) return 0;
+  let q = supabase.from('crm_contacts').update({ group_id: groupId }, { count: 'exact' }).eq('organization_id', organizationId).in('category', spellings);
+  if (workspaceId) q = q.eq('workspace_id', workspaceId);
+  const { error, count } = await q;
+  if (error) throw error;
+  return count ?? 0;
+};
+
 export const MERGE_NOT_SET_UP_MESSAGE = 'Merging is not set up yet: run supabase/migrations/193_crm_merge_leads.sql in the Supabase SQL editor.';
 
 /**
