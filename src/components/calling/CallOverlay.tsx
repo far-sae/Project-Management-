@@ -7,6 +7,7 @@ import {
   PhoneOff,
   PictureInPicture2,
   UserPlus,
+  Users,
 } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { CallControls } from './CallControls';
@@ -25,6 +26,7 @@ import { ParticipantTile, RemoteAudioSink, ScreenShareStage } from './CallTiles'
 import { MiniCallView } from './MiniCallView';
 import { bestGridLayout } from './gridLayout';
 import { GuestAdmitBanners, type GuestDecision } from './GuestAdmitBanners';
+import { CallPeoplePanel } from './CallPeoplePanel';
 import {
   CALL_BAR_BUTTON,
   CALL_BORDER,
@@ -508,6 +510,8 @@ export const CallOverlay: React.FC = () => {
       />
     ) : null;
   const showInviteGuest = canInviteGuests && !!state.roomName;
+  /** The list of people, opened from the top bar of the call screen. */
+  const [showPeople, setShowPeople] = useState(false);
 
   // If the call ends while we're still recording, finalise the file so the
   // user gets the audio + transcript instead of losing it on hangup.
@@ -929,6 +933,17 @@ export const CallOverlay: React.FC = () => {
             Invite guest
           </button>
         )}
+        <button
+          type="button"
+          className={cn(CALL_BAR_BUTTON, 'px-3', showPeople && 'bg-[#3a3a3a]')}
+          onClick={() => setShowPeople((open) => !open)}
+          aria-label={`People in the call, ${shownPeers.length}${canInviteGuests && waiting.length > 0 ? `, ${waiting.length} waiting` : ''}`}
+          aria-pressed={showPeople}
+          title="Who is in the call"
+        >
+          <Users className="h-4 w-4" aria-hidden />
+          <span className="tabular-nums">{shownPeers.length}</span>
+        </button>
         {floating.support !== 'none' && (
           <button
             type="button"
@@ -984,6 +999,21 @@ export const CallOverlay: React.FC = () => {
         {admitBanners(
           false,
           'absolute bottom-4 left-1/2 -translate-x-1/2 z-20 w-[min(28rem,calc(100%-1.5rem))]',
+        )}
+
+        {/* Beside the tiles on a wide screen; over them on a phone. */}
+        {showPeople && (
+          <CallPeoplePanel
+            people={shownPeers}
+            waiting={waiting}
+            busy={guestBusy}
+            canAdmit={canInviteGuests}
+            onDecide={(id, d) => void handleGuestDecision(id, d)}
+            onInvite={showInviteGuest ? () => void handleInviteGuest() : undefined}
+            inviting={inviting}
+            onClose={() => setShowPeople(false)}
+            className="absolute inset-y-1 right-3 z-30 w-[min(20rem,calc(100%-1.5rem))] md:static md:w-80 md:shrink-0"
+          />
         )}
       </div>
 

@@ -1,6 +1,6 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { CallPeerSnapshot } from '@/services/livekit/LiveKitCallService';
 import { INITIAL_CALL_STATE, type CallState } from '@/services/webrtc/types';
 
@@ -282,5 +282,42 @@ describe('CallOverlay grid with 3 or more people', () => {
     // Two rows plus the gap fit inside the 520px stage.
     expect(h * 2 + 12).toBeLessThanOrEqual(520);
     expect(screen.getByText('Bob')).toBeTruthy();
+  });
+});
+
+describe('CallOverlay — the people of the call', () => {
+  it('says how many are in the call, and opens the list of them', () => {
+    setCall({ participants: [me, alice, waitingGina] });
+    render(<CallOverlay />);
+    // The guest who is waiting is not in the call, so is not counted with the people.
+    const button = screen.getByRole('button', { name: 'People in the call, 2, 1 waiting' });
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+    expect(screen.queryByRole('complementary', { name: 'People in the call' })).toBeNull();
+    fireEvent.click(button);
+    const panel = screen.getByRole('complementary', { name: 'People in the call' });
+    expect(within(panel).getByRole('listitem', { name: 'Me (you)' })).toBeTruthy();
+    expect(within(panel).getByRole('listitem', { name: 'Alice' })).toBeTruthy();
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(within(panel).getByRole('button', { name: 'Close the list of people' }));
+    expect(screen.queryByRole('complementary', { name: 'People in the call' })).toBeNull();
+  });
+
+  it('lets a waiting guest in from the list', async () => {
+    setCall({ participants: [me, alice, waitingGina] });
+    render(<CallOverlay />);
+    fireEvent.click(screen.getByRole('button', { name: /^People in the call/ }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Admit Gina' }));
+    });
+    expect(h.call.actions.admitGuest).toHaveBeenCalledWith('guest:1');
+  });
+
+  it('does not tell a viewer that somebody is waiting, or offer them a link', () => {
+    setCall({ participants: [me, alice, waitingGina] }, false);
+    render(<CallOverlay />);
+    fireEvent.click(screen.getByRole('button', { name: 'People in the call, 2' }));
+    const panel = screen.getByRole('complementary', { name: 'People in the call' });
+    expect(within(panel).queryByText(/Waiting to join/)).toBeNull();
+    expect(within(panel).queryByRole('button', { name: 'Copy a link to invite a guest' })).toBeNull();
   });
 });
