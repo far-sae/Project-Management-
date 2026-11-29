@@ -9,6 +9,8 @@ import {
   listNotes, createNote, updateNote, deleteNote,
 } from '@/services/supabase/crmHub/notes';
 import type { CrmNote } from '@/types/crmHub';
+import { listNoteAttachments, removeNoteFiles, uploadNoteFiles, type NoteAttachment } from '@/services/supabase/crmHub/noteAttachments';
+import { FilePicker, NoteFiles } from './NoteFiles';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
@@ -49,6 +51,10 @@ export const NotesPanel: React.FC<Props> = ({ scopedTo, title = 'Notes' }) => {
   const [busy, setBusy] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingBody, setEditingBody] = useState('');
+  /** Files chosen for the note being written, kept until it is saved. */
+  const [files, setFiles] = useState<File[]>([]);
+  const [attachments, setAttachments] = useState<Map<string, NoteAttachment[]>>(new Map());
+  const [filesReady, setFilesReady] = useState(true);
 
   const scopeOpts = 'contactId' in scopedTo
     ? { contactId: scopedTo.contactId }
@@ -72,6 +78,29 @@ export const NotesPanel: React.FC<Props> = ({ scopedTo, title = 'Notes' }) => {
 
   useEffect(() => { void refresh(); }, [refresh]);
 
+  const noteIds = notes.map((n) => n.id).join(',');
+  const loadFiles = useCallback(async () => {
+    try {
+      const got = await listNoteAttachments(noteIds ? noteIds.split(',') : []);
+      setAttachments(got.byNote);
+      setFilesReady(got.ready);
+    } catch {
+      /* The notes still show; their files are simply not listed. */
+    }
+  }, [noteIds]);
+  useEffect(() => { void loadFiles(); }, [loadFiles]);
+
+  const attach = async (note: Pick<CrmNote, 'id' | 'organizationId'>, chosen: File[]) => {
+    try {
+      const { added, failed } = await uploadNoteFiles(note, chosen);
+      if (failed.length) toast.error(`Not added: ${failed.join(', ')}. Please try again.`);
+      else if (added.length) toast.success(added.length === 1 ? 'File added' : `${added.length} files added`);
+    } catch (err) {
+      toast.error(publicMessage(err, 'The files could not be added. Please try again.'));
+    }
+    await loadFiles();
+  };
+
   useEffect(() => {
     if (!orgId) return;
     const channel = supabase
@@ -87,14 +116,18 @@ export const NotesPanel: React.FC<Props> = ({ scopedTo, title = 'Notes' }) => {
 
   const handleAdd = async () => {
     if (!orgId) return;
-    if (!body.trim()) return;
+    // A note can be files alone: a photo or a document needs no words.
+    const text = body.trim() || (files.length ? 'Files added.' : '');
+    if (!text) return;
     setBusy(true);
     try {
-      await createNote(
-        { organizationId: orgId, body: body.trim(), ...scopeOpts },
+      const note = await createNote(
+        { organizationId: orgId, body: text, ...scopeOpts },
         user?.userId ?? null,
       );
+      if (files.length) await attach(note, files);
       setBody('');
+      setFiles([]);
       await refresh();
     } catch (err) {
       toast.error(publicMessage(err, 'Could not save note'));
@@ -121,6 +154,8 @@ export const NotesPanel: React.FC<Props> = ({ scopedTo, title = 'Notes' }) => {
   const handleDelete = async (id: string) => {
     setBusy(true);
     try {
+      // Its files leave the store first; their rows go with the note.
+      await removeNoteFiles(id);
       await deleteNote(id);
       await refresh();
     } catch (err) {
@@ -147,8 +182,9 @@ export const NotesPanel: React.FC<Props> = ({ scopedTo, title = 'Notes' }) => {
           rows={3}
           disabled={busy}
         />
-        <div className="flex justify-end">
-          <Button size="sm" onClick={handleAdd} disabled={busy || !body.trim()}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {filesReady ? <FilePicker files={files} onChange={setFiles} disabled={busy} /> : <span />}
+          <Button size="sm" onClick={handleAdd} disabled={busy || (!body.trim() && files.length === 0)}>
             {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Save aria-hidden />}
             Save note
           </Button>
@@ -194,6 +230,12 @@ export const NotesPanel: React.FC<Props> = ({ scopedTo, title = 'Notes' }) => {
               ) : (
                 <>
                   <p className="whitespace-pre-wrap break-words text-sm text-foreground">{n.body}</p>
+                  <NoteFiles
+                    files={attachments.get(n.id) ?? []}
+                    onAdd={filesReady ? (chosen) => attach(n, chosen) : undefined}
+                    onRemoved={() => void loadFiles()}
+                    disabled={busy}
+                  />
                   <div className="mt-2 flex items-center justify-between gap-2">
                     <span className="text-xs tabular-nums text-muted-foreground">{formatWhen(n.createdAt)}</span>
                     <div className="flex items-center gap-1">

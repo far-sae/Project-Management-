@@ -1,7 +1,7 @@
 // The notes of a lead: a box to write a new one at the top, then every note,
 // newest first. A note can be changed or deleted, and a changed note keeps its
 // earlier versions ("History").
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { History, Loader2, Pencil, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -13,6 +13,8 @@ import {
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { publicMessage } from '@/lib/publicError';
 import { createNote, deleteNote, listNoteHistory, updateNote, type CrmNoteVersion } from '@/services/supabase/crmHub/notes';
+import { listNoteAttachments, removeNoteFiles, uploadNoteFiles, type NoteAttachment } from '@/services/supabase/crmHub/noteAttachments';
+import { FilePicker, NoteFiles } from './NoteFiles';
 import type { CrmActivity, CrmNote } from '@/types/crmHub';
 
 interface Props {
@@ -52,6 +54,35 @@ export const LeadNotes: React.FC<Props> = ({ organizationId, workspaceId, contac
   const [busyId, setBusyId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<CrmNote | null>(null);
   const [history, setHistory] = useState<{ note: CrmNote; versions: CrmNoteVersion[] | null } | null>(null);
+  /** Files chosen for the note being written, kept until it is saved. */
+  const [files, setFiles] = useState<File[]>([]);
+  const [attachments, setAttachments] = useState<Map<string, NoteAttachment[]>>(new Map());
+  /** False while the files table is not in the database: no file can be added then. */
+  const [filesReady, setFilesReady] = useState(true);
+
+  const noteIds = useMemo(() => notes.map((n) => n.id).join(','), [notes]);
+  const loadFiles = useCallback(async () => {
+    try {
+      const got = await listNoteAttachments(noteIds ? noteIds.split(',') : []);
+      setAttachments(got.byNote);
+      setFilesReady(got.ready);
+    } catch {
+      /* The notes still show; their files are simply not listed. */
+    }
+  }, [noteIds]);
+  useEffect(() => { void loadFiles(); }, [loadFiles]);
+
+  /** Puts files on a note, says which could not be added, and lists the note's files again. */
+  const attach = async (note: Pick<CrmNote, 'id' | 'organizationId'>, chosen: File[]) => {
+    try {
+      const { added, failed } = await uploadNoteFiles(note, chosen);
+      if (failed.length) toast.error(`Not added: ${failed.join(', ')}. Please try again.`);
+      else if (added.length) toast.success(added.length === 1 ? 'File added' : `${added.length} files added`);
+    } catch (error) {
+      toast.error(publicMessage(error, 'The files could not be added. Please try again.'));
+    }
+    await loadFiles();
+  };
 
   const rows = useMemo<Row[]>(() => [
     ...notes.map((n) => ({ key: `n-${n.id}`, at: n.createdAt, note: n, text: n.body })),
@@ -59,13 +90,16 @@ export const LeadNotes: React.FC<Props> = ({ organizationId, workspaceId, contac
   ].sort((a, b) => b.at.getTime() - a.at.getTime()), [notes, activities]);
 
   const add = async () => {
-    const body = draft.trim();
+    // A note can be files alone: a photo or a document needs no words.
+    const body = draft.trim() || (files.length ? 'Files added.' : '');
     if (!body) return;
     setSaving(true);
     try {
-      await createNote({ organizationId, workspaceId, body, contactId }, userId);
-      toast.success('Note added');
+      const note = await createNote({ organizationId, workspaceId, body, contactId }, userId);
+      if (files.length) await attach(note, files);
+      else toast.success('Note added');
       setDraft('');
+      setFiles([]);
       await onChanged();
     } catch (error) {
       toast.error(publicMessage(error, 'The note could not be saved. Please try again.'));
@@ -94,6 +128,8 @@ export const LeadNotes: React.FC<Props> = ({ organizationId, workspaceId, contac
     if (!deleting) return;
     setBusyId(deleting.id);
     try {
+      // Its files leave the store first; their rows go with the note.
+      await removeNoteFiles(deleting.id);
       await deleteNote(deleting.id);
       toast.success('Note deleted');
       setDeleting(null);
@@ -123,8 +159,9 @@ export const LeadNotes: React.FC<Props> = ({ organizationId, workspaceId, contac
           id="contact-note-composer" rows={3} placeholder="Add a note about this lead…" aria-label="Add note"
           value={draft} onChange={(e) => setDraft(e.target.value)} disabled={saving}
         />
-        <div className="flex justify-end">
-          <Button onClick={() => void add()} disabled={saving || !draft.trim()}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {filesReady ? <FilePicker files={files} onChange={setFiles} disabled={saving} /> : <span />}
+          <Button onClick={() => void add()} disabled={saving || (!draft.trim() && files.length === 0)}>
             {saving && <Loader2 className="animate-spin" aria-hidden />}Save note
           </Button>
         </div>
@@ -149,6 +186,13 @@ export const LeadNotes: React.FC<Props> = ({ organizationId, workspaceId, contac
               ) : (
                 <>
                   <p className="whitespace-pre-wrap break-words text-sm text-foreground">{text}</p>
+                  {note && (
+                    <NoteFiles
+                      files={attachments.get(note.id) ?? []}
+                      onAdd={filesReady ? (chosen) => attach(note, chosen) : undefined}
+                      onRemoved={() => void loadFiles()}
+                    />
+                  )}
                   <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                     <span className="tabular-nums">{dateTime(at)}</span>
                     {note && wasEdited(note) && <span>Changed {dateTime(note.updatedAt)}</span>}
@@ -180,7 +224,7 @@ export const LeadNotes: React.FC<Props> = ({ organizationId, workspaceId, contac
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete this note?</AlertDialogTitle>
-            <AlertDialogDescription>The note and its earlier versions are removed for good.</AlertDialogDescription>
+            <AlertDialogDescription>The note, its files and its earlier versions are removed for good.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busyId !== null}>Cancel</AlertDialogCancel>
