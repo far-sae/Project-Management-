@@ -9,7 +9,7 @@
 // list leads to project pages.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { ChevronDown, FolderKanban, MessagesSquare, Search } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
@@ -240,14 +240,18 @@ const Launcher: React.FC = () => {
   );
 };
 
-/** Put on a page (the signed-in layout) to have the Messages button there. It shows nothing where there is no dock. */
+/** A project page has a chat of its own, in the same corner: two chat buttons side by side are one too many. */
+export const hasOwnChat = (pathname: string): boolean => /^\/project\/[^/]+/.test(pathname);
+
+/** Put on a page (the signed-in layout) to have the Messages button there. It shows nothing where there is no dock, and nothing on a project page. */
 export const ChatLauncher: React.FC = () => {
   const { launcherSlot, setLauncherOn } = useChatDock();
+  const wanted = !hasOwnChat(useLocation().pathname);
   useEffect(() => {
-    setLauncherOn?.(true);
+    setLauncherOn?.(wanted);
     return () => setLauncherOn?.(false);
-  }, [setLauncherOn]);
-  if (!launcherSlot) return null;
+  }, [setLauncherOn, wanted]);
+  if (!wanted || !launcherSlot) return null;
   return createPortal(<Launcher />, launcherSlot);
 };
 

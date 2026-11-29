@@ -37,7 +37,7 @@ vi.mock('@/components/messaging/DirectMessageWindow', () => ({
 }));
 
 import { ChatDockProvider } from '@/components/messaging/ChatDock';
-import { ChatLauncher } from '@/components/messaging/ChatLauncher';
+import { ChatLauncher, hasOwnChat } from '@/components/messaging/ChatLauncher';
 import { OPEN_PROJECT_CHAT_EVENT } from '@/components/messaging/chatEvents';
 
 const row = (senderId: string, recipientId: string, body: string, createdAt: string, readAt: string | null = null): DmRow =>
@@ -153,6 +153,23 @@ describe('the Messages button', () => {
     await show();
     cleanup();
     expect(h.stopped).toBe(1);
+  });
+});
+
+describe('the Messages button on a project page', () => {
+  it('is not there: the project has its own chat in that corner', async () => {
+    render(<MemoryRouter initialEntries={['/project/p1']}><ChatDockProvider><ChatLauncher /><Where /></ChatDockProvider></MemoryRouter>);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole('button', { name: /^Messages/ })).toBeNull();
+    expect(screen.queryByLabelText('Chats')).toBeNull();
+    // Nothing is read for a button that is not shown.
+    expect(h.fetchMyDmRows).not.toHaveBeenCalled();
+  });
+
+  it('knows a project page by its address, and no other page', () => {
+    expect(hasOwnChat('/project/p1')).toBe(true);
+    expect(hasOwnChat('/project/p1/board')).toBe(true);
+    for (const other of ['/tasks', '/dashboard/projects', '/projects', '/project', '/crm', '/']) expect(hasOwnChat(other), other).toBe(false);
   });
 });
 

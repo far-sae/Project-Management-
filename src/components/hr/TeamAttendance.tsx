@@ -13,7 +13,7 @@ import {
   subscribeToTimeEntries,
   type TimeEntry,
 } from '@/services/supabase/timeEntries';
-import { STALE_SHIFT_HOURS, buildAttendance, summarizeAttendance, type AttendanceStatus } from '@/lib/attendance';
+import { buildAttendance, summarizeAttendance, type AttendanceStatus } from '@/lib/attendance';
 import { LEAVE_TYPE_LABEL, leaveOnDate, todayYmd, type LeaveLike } from '@/lib/leave';
 
 const STATUS: Record<AttendanceStatus, { label: string; tone: StatusTone }> = {
@@ -94,7 +94,7 @@ export const TeamAttendance: React.FC<{
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Attendance"
-        description={`When your team clocked in and out. The clock runs until the person clocks out, also over midnight. A shift nobody clocked out of is closed after ${STALE_SHIFT_HOURS} hours.`}
+        description="When your team clocked in and out. The clock runs until the person clocks out, also over midnight and for as long as it takes. Nothing clocks anybody out for them."
         actions={
           <>
             {!viewingToday && (

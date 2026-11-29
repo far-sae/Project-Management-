@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as timeEntries from '@/services/supabase/timeEntries';
-import { STALE_SHIFT_HOURS } from '@/lib/attendance';
+import * as attendance from '@/lib/attendance';
 
 /**
  * The clock keeps running until the person clocks out. Closing the tab,
@@ -12,7 +12,8 @@ describe('the clock runs all day', () => {
     expect('clockOutKeepalive' in timeEntries).toBe(false);
   });
 
-  it('closes a forgotten shift only after a whole day', () => {
-    expect(STALE_SHIFT_HOURS).toBe(24);
+  it('has no number of hours after which a shift is closed for the person', () => {
+    expect('STALE_SHIFT_HOURS' in attendance).toBe(false);
+    expect(attendance.CLOCK_STOPS_BY_ITSELF).toBe(false);
   });
 });

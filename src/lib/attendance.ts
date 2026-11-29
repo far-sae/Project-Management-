@@ -24,11 +24,12 @@ export interface AttendanceRow extends AttendancePerson {
 const DAY_MS = 86_400_000;
 
 /**
- * A shift nobody clocked out of is closed for them after this many hours
- * (the database job of migration 218 uses the same number). Until then the
- * clock keeps running: closing the tab or the laptop does not stop it.
+ * The clock stops only when the person clocks out. Nothing closes a shift for
+ * them: not closing the tab or the laptop, and no job in the database (the
+ * one that did was taken away in migration 225). A shift that was closed for
+ * somebody before that still says so (`autoClosed`).
  */
-export const STALE_SHIFT_HOURS = 24;
+export const CLOCK_STOPS_BY_ITSELF = false;
 
 function startOfLocalDay(d: Date): Date {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate());

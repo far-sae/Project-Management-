@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Loader2 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
@@ -16,14 +17,22 @@ import { SetupChecklist } from '@/components/email/SetupChecklist';
 import { PageHeader } from '@/components/common/PageHeader';
 import { WarmupServiceCard } from '@/components/email/WarmupServiceCard';
 import { ClaudeCard } from '@/components/email/ClaudeCard';
-import { EmailMenu, isEmailTab, type EmailTabValue } from '@/components/email/EmailMenu';
 
 /**
- * The parts of the page are in the menu beside it (EmailMenu): who to write to,
- * then writing to them, then the set-up. Campaigns stays the part the page
- * opens on; it is what an admin opens the page to check. A part can be opened
- * by its address ("/email?tab=sequences"), so other pages can lead straight to it.
+ * The parts of the page are tabs along the top. Prospects and Groups lead, in
+ * that order: they are the audience, and every tab after them is something you
+ * do to it. Templates follows them: it is the last thing that exists before a
+ * message does. Campaigns stays the tab the page opens on; it is what an admin
+ * opens the page to check. A tab can be opened by its address
+ * ("/email?tab=sequences"), so other pages can lead straight to it.
  */
+const EMAIL_TABS = [
+  { value: 'prospects', label: 'Prospects' }, { value: 'groups', label: 'Groups' }, { value: 'templates', label: 'Templates' },
+  { value: 'campaigns', label: 'Campaigns' }, { value: 'sequences', label: 'Sequences' }, { value: 'replies', label: 'Inbox' },
+  { value: 'accounts', label: 'Accounts' }, { value: 'suppression', label: 'Suppression' }, { value: 'settings', label: 'Settings' },
+] as const;
+type EmailTabValue = (typeof EMAIL_TABS)[number]['value'];
+const isEmailTab = (value: unknown): value is EmailTabValue => EMAIL_TABS.some((t) => t.value === value);
 
 export const Email: React.FC = () => {
   const { user } = useAuth();
@@ -147,31 +156,24 @@ export const Email: React.FC = () => {
         )}
       </div>
 
-      <div className="lg:grid lg:grid-cols-[190px_minmax(0,1fr)] lg:items-start lg:gap-6">
-        <div className="mb-4 lg:sticky lg:top-0 lg:mb-0">
-          <EmailMenu active={activeTab} onPick={setActiveTab} showLinks={isAdmin} />
-        </div>
-        <div className="min-w-0">
-        {activeTab === 'prospects' && (
-          <>
+      <Tabs value={activeTab} onValueChange={(v) => { if (isEmailTab(v)) setActiveTab(v); }}>
+        <TabsList>
+          {EMAIL_TABS.map((t) => <TabsTrigger key={t.value} value={t.value}>{t.label}</TabsTrigger>)}
+        </TabsList>
+
+        <TabsContent value="prospects">
           <ProspectsTab orgId={orgId} workspaceId={workspaceId} />
-          </>
-        )}
+        </TabsContent>
 
-        {activeTab === 'groups' && (
-          <>
+        <TabsContent value="groups">
           <GroupsTab orgId={orgId} workspaceId={workspaceId} />
-          </>
-        )}
+        </TabsContent>
 
-        {activeTab === 'templates' && (
-          <>
+        <TabsContent value="templates">
           <TemplatesTab orgId={orgId} workspaceId={workspaceId} onUseTemplate={useTemplate} />
-          </>
-        )}
+        </TabsContent>
 
-        {activeTab === 'campaigns' && (
-          <>
+        <TabsContent value="campaigns">
           {/* One surface, two states: the list, or the composer that adds to
               it. Compose was a tab of its own, which read as a third place to
               write an email beside Campaigns and Sequences — and it is not
@@ -193,42 +195,30 @@ export const Email: React.FC = () => {
               onNewCampaign={() => setComposing(true)}
             />
           )}
-          </>
-        )}
+        </TabsContent>
 
-        {activeTab === 'sequences' && (
-          <>
+        <TabsContent value="sequences">
           <SequencesTab orgId={orgId} workspaceId={workspaceId} />
-          </>
-        )}
+        </TabsContent>
 
-        {activeTab === 'replies' && (
-          <>
+        <TabsContent value="replies">
           <RepliesTab orgId={orgId} workspaceId={workspaceId} />
-          </>
-        )}
+        </TabsContent>
 
-        {activeTab === 'accounts' && (
-          <>
+        <TabsContent value="accounts">
           <AccountsTab orgId={orgId} workspaceId={workspaceId} isAdmin={isAdmin} />
-          </>
-        )}
+        </TabsContent>
 
-        {activeTab === 'suppression' && (
-          <>
+        <TabsContent value="suppression">
           <SuppressionTab orgId={orgId} isAdmin={isAdmin} />
-          </>
-        )}
+        </TabsContent>
 
-        {activeTab === 'settings' && (
-          <>
+        <TabsContent value="settings">
           <SettingsTab orgId={orgId} isAdmin={isAdmin} orgTimezone={organization?.settings?.timezone ?? 'UTC'} />
           <WarmupServiceCard orgId={orgId} isAdmin={isAdmin} />
           <ClaudeCard orgId={orgId} userId={user?.userId ?? ''} people={organization?.members ?? []} />
-          </>
-        )}
-        </div>
-      </div>
+        </TabsContent>
+      </Tabs>
       </>
       )}
     </main>
