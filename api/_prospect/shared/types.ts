@@ -4,7 +4,24 @@
  */
 
 /** Whether leads can be found from this workspace. `problem` names what is missing, for the people who run the site. */
-export type ProspectSetup = { configured: boolean; ready: boolean; problem: string | null };
+export type ProspectSetup = {
+  configured: boolean;
+  ready: boolean;
+  problem: string | null;
+  /** Where people are found: People Data Labs, or Apollo. Left out by an older server. */
+  source?: LeadSource;
+  /** Emails can be checked (MillionVerifier) before they are added. */
+  verify?: boolean;
+};
+
+export type LeadSource = "pdl" | "apollo";
+
+/** What an email check found. "valid": safe to write to. "catch_all": the server takes any address, so it may not exist. */
+export type EmailCheck = "valid" | "catch_all" | "unknown" | "invalid" | "disposable";
+
+export type CheckedEmail = { email: string; status: EmailCheck; role: boolean; free: boolean };
+
+export type ProspectVerify = { results: CheckedEmail[] };
 
 /** What to search by. Every list is "any of these". */
 export type ProspectFilters = {
@@ -43,6 +60,24 @@ export type ProspectFilters = {
   hiringTitles?: string[];
   /** The company is hiring in these places now. */
   hiringLocations?: string[];
+
+  // Searched by People Data Labs only.
+  /** The area of work (People Data Labs' job_title_role, shared/options.ts PDL_ROLES). */
+  roles?: string[];
+  /** Years of work experience, from and to. */
+  yearsMin?: number | null;
+  yearsMax?: number | null;
+  skills?: string[];
+  /** Schools or universities the person went to. */
+  schools?: string[];
+  /** Company names, for a company whose website is not known. */
+  companyNames?: string[];
+  /** Started the job they have now within this many months: a fresh start is a good moment to write. */
+  startedWithinMonths?: number | null;
+  /** Only people with a mobile number. */
+  hasMobile?: boolean;
+  /** Only people with a LinkedIn page. */
+  hasLinkedin?: boolean;
 };
 
 /** The filters with every one of them said: what the server works with. */
@@ -64,7 +99,19 @@ export type FoundPerson = {
   hasLocation?: boolean;
 };
 
-export type ProspectSearch = { total: number; page: number; perPage: number; people: FoundPerson[] };
+export type ProspectSearch = {
+  total: number;
+  page: number;
+  perPage: number;
+  people: FoundPerson[];
+  /** People Data Labs: the people with their details, which every search pays for (one credit each). */
+  found?: RevealedPerson[];
+  /** People Data Labs: what to send for the next people, or null at the end. */
+  nextToken?: string | null;
+  /** Credits the search used. */
+  credits?: number;
+  source?: LeadSource;
+};
 
 /** Filters filled in from a description in plain words, and one sentence saying what was understood. */
 export type ProspectAssist = { filters: FullProspectFilters; note: string };
@@ -78,6 +125,8 @@ export type RevealedCompany = {
   state: string;
   country: string;
   phone: string;
+  /** People Data Labs gives the size as a range ("11-50"). */
+  sizeRange?: string;
 };
 
 /** A person whose details were bought with a credit. */
@@ -92,6 +141,8 @@ export type RevealedPerson = {
   city: string;
   state: string;
   country: string;
+  /** The person's own mobile number, when People Data Labs has one. */
+  phone?: string;
   company: RevealedCompany | null;
 };
 

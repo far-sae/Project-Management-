@@ -1,4 +1,4 @@
-import { COMPANY_SIZES, INDUSTRIES, PER_PAGE_OPTIONS, SENIORITIES } from "./shared/options.js";
+import { COMPANY_SIZES, INDUSTRIES, PDL_INDUSTRIES, PDL_ROLES, PER_PAGE_OPTIONS, SENIORITIES } from "./shared/options.js";
 import type { FoundPerson, FullProspectFilters, PhoneType, RevealedCompany, RevealedPerson } from "./shared/types.js";
 
 export { PER_PAGE_OPTIONS, SENIORITIES };
@@ -65,6 +65,13 @@ function amount(raw: unknown): number | null {
   return whole > 0 && whole <= 1_000_000_000_000 ? whole : null;
 }
 
+/** A whole number from `min` to `max`, or null. */
+function whole(raw: unknown, min: number, max: number): number | null {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
+  const n = Math.round(raw);
+  return n >= min && n <= max ? n : null;
+}
+
 /** How many people a page shows: one of the sizes offered, else the usual one. */
 export function readPerPage(raw: unknown): number {
   const asked = Number(raw);
@@ -81,6 +88,9 @@ export function readFilters(raw: unknown): FullProspectFilters {
   const low = amount(f.revenueMin);
   const high = amount(f.revenueMax);
   const swapped = low !== null && high !== null && low > high;
+  const yearsLow = whole(f.yearsMin, 0, 60);
+  const yearsHigh = whole(f.yearsMax, 0, 60);
+  const yearsSwapped = yearsLow !== null && yearsHigh !== null && yearsLow > yearsHigh;
   return {
     titles: list(f.titles),
     locations: list(f.locations),
@@ -96,12 +106,21 @@ export function readFilters(raw: unknown): FullProspectFilters {
     notDomains: list(f.notDomains, bareDomain),
     companyLocations: list(f.companyLocations),
     notCompanyLocations: list(f.notCompanyLocations),
-    // Apollo matches the whole name only, so a name that is not on its list is dropped here and not sent to find nobody.
-    industries: list(f.industries, (t) => t.toLowerCase()).filter((s) => (INDUSTRIES as readonly string[]).includes(s)),
+    // Matched on the whole name only, so a name on neither list (Apollo's, People Data Labs') is dropped here and not sent to find nobody.
+    industries: list(f.industries, (t) => t.toLowerCase()).filter((s) => (INDUSTRIES as readonly string[]).includes(s) || (PDL_INDUSTRIES as readonly string[]).includes(s)),
     revenueMin: swapped ? high : low,
     revenueMax: swapped ? low : high,
     hiringTitles: list(f.hiringTitles),
     hiringLocations: list(f.hiringLocations),
+    roles: list(f.roles, (t) => t.toLowerCase()).filter((s) => (PDL_ROLES as readonly string[]).includes(s)),
+    yearsMin: yearsSwapped ? yearsHigh : yearsLow,
+    yearsMax: yearsSwapped ? yearsLow : yearsHigh,
+    skills: list(f.skills),
+    schools: list(f.schools),
+    companyNames: list(f.companyNames),
+    startedWithinMonths: whole(f.startedWithinMonths, 1, 60),
+    hasMobile: f.hasMobile === true,
+    hasLinkedin: f.hasLinkedin === true,
   };
 }
 
@@ -112,8 +131,10 @@ export function readFilters(raw: unknown): FullProspectFilters {
  */
 export const hasFilters = (f: FullProspectFilters): boolean =>
   f.titles.length + f.locations.length + f.domains.length + f.sizes.length + f.seniorities.length
-    + f.companyLocations.length + f.industries.length + f.hiringTitles.length + f.hiringLocations.length > 0
-  || f.keywords !== "" || f.name !== "" || f.revenueMin !== null || f.revenueMax !== null;
+    + f.companyLocations.length + f.industries.length + f.hiringTitles.length + f.hiringLocations.length
+    + f.roles.length + f.skills.length + f.schools.length + f.companyNames.length > 0
+  || f.keywords !== "" || f.name !== "" || f.revenueMin !== null || f.revenueMax !== null
+  || f.yearsMin !== null || f.yearsMax !== null || f.startedWithinMonths !== null;
 
 /** The request to Apollo's people search. Every name here is Apollo's own (docs.apollo.io, "People API Search"). */
 export function searchUrl(f: FullProspectFilters, page: number, perPage: number = PER_PAGE): string {

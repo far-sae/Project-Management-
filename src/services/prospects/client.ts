@@ -8,7 +8,7 @@
  */
 import { publicMessage } from '@/lib/publicError';
 import { supabase } from '@/services/supabase/config';
-import type { ProspectAssist, ProspectFilters, ProspectPhones, ProspectReveal, ProspectSearch, ProspectSetup } from '../../../api/_prospect/shared/types';
+import type { ProspectAssist, ProspectFilters, ProspectPhones, ProspectReveal, ProspectSearch, ProspectSetup, ProspectVerify } from '../../../api/_prospect/shared/types';
 
 const BASE = '/api/voice/prospects/';
 
@@ -90,3 +90,19 @@ export const revealProspects = (workspaceId: string, ids: string[], verifiedOnly
 /** The phone numbers of earlier reveals, as far as Apollo has found them. */
 export const prospectPhones = (workspaceId: string, requestIds: string[]): Promise<ProspectPhones> =>
   json<ProspectPhones>('phones', { workspaceId, requestIds });
+
+/**
+ * People Data Labs: people who match, with their details. Each person shown
+ * uses one People Data Labs credit, so `perPage` (10, 25, 50 or 100) is the
+ * most it can cost. `nextToken` brings the people after an earlier search;
+ * `excludeEmails` are leads already there, left out so they are not paid for.
+ */
+export const searchPdl = (
+  workspaceId: string,
+  filters: ProspectFilters,
+  opts: { perPage: number; nextToken: string | null; excludeEmails: string[] },
+): Promise<ProspectSearch> => json<ProspectSearch>('search', { workspaceId, filters, ...opts });
+
+/** Whether emails are real (MillionVerifier), at most 100 at a time. Uses one MillionVerifier credit each. */
+export const verifyProspectEmails = (workspaceId: string, emails: string[]): Promise<ProspectVerify> =>
+  json<ProspectVerify>('verify', { workspaceId, emails });

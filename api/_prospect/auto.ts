@@ -1,7 +1,9 @@
 import { ApolloError, BATCH, hasFilters, readFilters, revealBatch, searchPeople } from "./apollo.js";
 import { orgMayProspect, type ProspectConfig } from "./config.js";
-import { APOLLO_SOURCE, companyKeyOf, leadOf } from "./shared/lead.js";
-import type { RevealedPerson } from "./shared/types.js";
+import { PdlError, pdlSearch } from "./pdl.js";
+import { APOLLO_SOURCE, PDL_SOURCE, companyKeyOf, leadOf, pdlLeadOf, type ProspectLead } from "./shared/lead.js";
+import type { FullProspectFilters, RevealedPerson } from "./shared/types.js";
+import { VerifyError, verifyEmails } from "./verify.js";
 
 /**
  * Finding leads by itself. A saved search (crm_lead_searches) that somebody
@@ -96,6 +98,78 @@ function apolloNote(e: ApolloError): string {
 /** A person is worth adding when there is an email, and it is verified when only those were asked for. */
 const usable = (p: RevealedPerson, verifiedOnly: boolean): boolean => p.email !== "" && (!verifiedOnly || p.emailStatus === "verified");
 
+/** People Data Labs' answer as a sentence for the owner. */
+function pdlNote(e: PdlError): string {
+  if (e.status === 401 || e.status === 403) return "People Data Labs did not accept the key. It will try again tomorrow.";
+  if (e.status === 402) return "Your People Data Labs credits are used up. It will try again tomorrow.";
+  if (e.status === 429) return "People Data Labs' limit was reached. It will try again tomorrow.";
+  if (e.status === 400) return "People Data Labs could not read this search. Open it, check the filters and save it again.";
+  return "People Data Labs could not be reached. It will try again tomorrow.";
+}
+
+type Known = { apolloIds: Set<string>; emails: Set<string> };
+
+/** Writes the leads, with their companies, and marks them known. */
+async function insertAll(d: AutoDeps, search: AutoSearch, leads: ProspectLead[], source: string, known: Known): Promise<number> {
+  const companies = leads.flatMap((lead) => (lead.company ? [lead.company] : []));
+  const companyIds = companies.length ? await d.store.companyIds(search.organizationId, search.workspaceId, companies, search.createdBy) : new Map<string, string>();
+  let added = 0;
+  for (const lead of leads) {
+    await d.store.insertLead({
+      organizationId: search.organizationId, workspaceId: search.workspaceId, ownerId: search.createdBy,
+      companyId: lead.company ? companyIds.get(companyKeyOf(lead.company.name)) ?? null : null,
+      firstName: lead.firstName, lastName: lead.lastName, email: lead.email, phone: lead.phone, jobTitle: lead.jobTitle,
+      source, category: search.category.trim(), customFields: lead.customFields,
+    });
+    known.emails.add(lead.email.toLowerCase());
+    known.apolloIds.add(lead.apolloId);
+    added += 1;
+  }
+  return added;
+}
+
+/**
+ * People Data Labs: one search of at most the day's number of people (each one
+ * costs a credit), leaving out everybody who is a lead already. Each email is
+ * checked with MillionVerifier when it is set up, and only the real ones are
+ * added.
+ */
+async function runPdl(d: AutoDeps, config: ProspectConfig, search: AutoSearch, filters: FullProspectFilters, budget: number, known: Known): Promise<{ added: number; note: string }> {
+  let result: Awaited<ReturnType<typeof pdlSearch>>;
+  try {
+    result = await pdlSearch(d.fetch, config.key, filters, budget, null, d.now(), [...known.emails]);
+  } catch (e) {
+    if (e instanceof PdlError) return { added: 0, note: pdlNote(e) };
+    throw e;
+  }
+  const spent = count(result.credits, "People Data Labs credit", "People Data Labs credits");
+  const fresh = result.people.filter((p) => p.email !== "" && !known.emails.has(p.email.toLowerCase()) && !known.apolloIds.has(p.id));
+  if (fresh.length === 0) return { added: 0, note: result.credits ? `Nobody new matched today (${spent} used).` : "Nobody new matched today." };
+
+  const today = d.now().toISOString().slice(0, 10);
+  let keep = fresh;
+  let checked = false;
+  if (config.verifyKey) {
+    try {
+      const results = await verifyEmails(d.fetch, config.verifyKey, fresh.map((p) => p.email));
+      const valid = new Set(results.filter((r) => r.status === "valid").map((r) => r.email.toLowerCase()));
+      keep = fresh.filter((p) => valid.has(p.email.toLowerCase()));
+      checked = true;
+    } catch (e) {
+      if (!(e instanceof VerifyError)) throw e;
+      const why = e.kind === "credits" ? "Your MillionVerifier credits are used up" : "MillionVerifier did not accept the key";
+      return { added: 0, note: `${why}, so nobody was added. The search used ${spent}.` };
+    }
+  }
+  const added = await insertAll(d, search, keep.map((p) => pdlLeadOf(p, checked ? "valid" : "not checked", today)), PDL_SOURCE, known);
+  const failed = fresh.length - keep.length;
+  const what = added > 0 ? `Added ${count(added, "new lead", "new leads")}` : "No new leads were added";
+  let note = `${what}, using ${spent}.`;
+  if (checked && failed > 0) note += ` ${count(failed, "email", "emails")} failed the check and ${failed === 1 ? "was" : "were"} left out.`;
+  if (!checked) note += " Emails were not checked: set up MillionVerifier to check them.";
+  return { added, note };
+}
+
 async function runOne(d: AutoDeps, key: string, config: ProspectConfig, search: AutoSearch): Promise<{ added: number; note: string }> {
   if (!orgMayProspect(config, search.organizationId)) return { added: 0, note: "Finding leads is not switched on for this organisation." };
   const filters = readFilters(search.filters);
@@ -109,6 +183,7 @@ async function runOne(d: AutoDeps, key: string, config: ProspectConfig, search: 
   const read = await d.store.knownLeads(search.organizationId, search.workspaceId);
   // Emails are compared without regard to capitals, however they were typed into the CRM.
   const known = { apolloIds: new Set(read.apolloIds), emails: new Set([...read.emails].map((email) => email.trim().toLowerCase())) };
+  if (config.source === "pdl") return runPdl(d, config, search, filters, budget, known);
 
   // People who are not leads yet and whom Apollo has an email of. Looking is free.
   const wanted: string[] = [];

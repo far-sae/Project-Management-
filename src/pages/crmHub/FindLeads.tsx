@@ -20,6 +20,7 @@ import { createContact, listLeadEmails, updateContact } from '@/services/supabas
 import { PageHeader } from '@/components/common/PageHeader';
 import { AiAssist } from '@/components/crmHub/findLeads/AiAssist';
 import { FilterPanel } from '@/components/crmHub/findLeads/FilterPanel';
+import { PdlLeads } from '@/components/crmHub/findLeads/PdlLeads';
 import { SavedSearches } from '@/components/crmHub/findLeads/SavedSearches';
 import { StatusPill } from '@/components/common/StatusPill';
 import {
@@ -249,7 +250,9 @@ export const CrmFindLeadsPage: React.FC<{
       <div className="flex w-full flex-col gap-6 px-4 py-6 lg:px-6">
         <PageHeader
           title="Find leads"
-          description="Search Apollo for the people you want to reach, then add them as leads. Use the filters, or say who you want in plain words and let the AI fill them in. Searching is free. Adding a person uses 1 Apollo credit."
+          description={setup?.source === 'pdl'
+            ? 'Search People Data Labs for the people you want to reach, check their emails are real, then add them as leads. Use the filters, or say who you want in plain words and let the AI fill them in. Each person shown uses 1 People Data Labs credit.'
+            : 'Search Apollo for the people you want to reach, then add them as leads. Use the filters, or say who you want in plain words and let the AI fill them in. Searching is free. Adding a person uses 1 Apollo credit.'}
         />
         {children}
       </div>
@@ -271,6 +274,9 @@ export const CrmFindLeadsPage: React.FC<{
     );
   }
   if (!setup.ready) return shell(notice(publicText(setup.problem ?? 'Finding leads is not set up yet.')));
+  if (setup.source === 'pdl' && organizationId) {
+    return shell(<PdlLeads workspaceId={workspaceId} organizationId={organizationId} verify={setup.verify === true} />);
+  }
 
   const pages = found ? Math.max(1, Math.ceil(Math.min(found.total, found.perPage * 200) / found.perPage)) : 1;
 

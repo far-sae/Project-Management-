@@ -1,0 +1,207 @@
+// Find leads with People Data Labs: many filters, a search that says what it
+// costs before it runs (one credit for each person shown), the people with
+// their details, emails checked with MillionVerifier, and only real emails
+// added as leads, with where they came from.
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import type { ProspectSearch, RevealedPerson } from '../../api/_prospect/shared/types';
+
+const h = vi.hoisted(() => ({
+  leads: { items: [] as Array<{ id: string; email?: string | null; customFields: Record<string, string> }>, loading: false, error: null, refresh: vi.fn() },
+  prospectSetup: vi.fn(),
+  searchPdl: vi.fn(),
+  verifyProspectEmails: vi.fn(),
+  listLeadEmails: vi.fn(),
+  createContact: vi.fn(),
+  ensureCompaniesByName: vi.fn(),
+  downloadCSV: vi.fn(),
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
+}));
+
+vi.mock('sonner', () => ({ toast: h.toast }));
+vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: { userId: 'u1' } }) }));
+vi.mock('@/context/OrganizationContext', () => ({ useOrganization: () => ({ isAdmin: true, isOwner: true, organization: { organizationId: 'org-1' } }) }));
+vi.mock('@/hooks/useCrmHub', () => ({ useCrmContacts: () => h.leads, useWorkspaceForCreate: () => 'ws-1' }));
+vi.mock('@/services/prospects/client', () => ({
+  prospectSetup: h.prospectSetup, searchPdl: h.searchPdl, verifyProspectEmails: h.verifyProspectEmails,
+  searchProspects: vi.fn(), revealProspects: vi.fn(), prospectPhones: vi.fn(),
+  errorSentence: (e: unknown) => (e instanceof Error && e.message ? e.message : 'The request could not be completed. Please try again.'),
+}));
+vi.mock('@/services/supabase/crmHub/contacts', () => ({ listLeadEmails: h.listLeadEmails, createContact: h.createContact, updateContact: vi.fn() }));
+vi.mock('@/services/supabase/crmHub/companies', () => ({ ensureCompaniesByName: h.ensureCompaniesByName }));
+vi.mock('@/lib/csv', async (orig) => ({ ...(await orig<typeof import('@/lib/csv')>()), downloadCSV: h.downloadCSV }));
+vi.mock('@/components/crmHub/findLeads/SavedSearches', () => ({ SavedSearches: () => null }));
+vi.mock('@/components/crmHub/findLeads/AiAssist', () => ({ AiAssist: () => null }));
+
+import { CrmFindLeadsPage } from '@/pages/crmHub/FindLeads';
+
+const person = (id: string, firstName: string, email: string, over: Partial<RevealedPerson> = {}): RevealedPerson => ({
+  id, firstName, lastName: 'Nair', title: 'Practice Manager', email, emailStatus: '', linkedinUrl: `https://linkedin.com/in/${id}`,
+  city: 'Leeds', state: 'England', country: 'United Kingdom', phone: '+447700900123',
+  company: { name: 'Harbour Dental', website: 'harbour.example', industry: 'Hospital & Health Care', size: null, sizeRange: '11-50', city: 'Leeds', state: 'England', country: 'United Kingdom', phone: '' },
+  ...over,
+});
+const PAGE: ProspectSearch = {
+  source: 'pdl', total: 140, page: 1, perPage: 25, people: [], credits: 3, nextToken: 'next-1',
+  found: [person('p1', 'Priya', 'priya@harbour.example'), person('p2', 'Tom', 'tom@harbour.example'), person('p3', 'Dana', 'dana@harbour.example', { phone: '' })],
+};
+
+const show = async () => {
+  render(<MemoryRouter><CrmFindLeadsPage pollDelay={() => 0} /></MemoryRouter>);
+  await waitFor(() => expect(screen.queryByLabelText('Checking')).toBeNull());
+};
+const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const runSearch = async () => {
+  type('Job titles', 'Practice Manager');
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+  const dialog = await screen.findByRole('alertdialog');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Search' }));
+  await screen.findByRole('table');
+};
+const tick = (name: string) => fireEvent.click(screen.getByRole('checkbox', { name: `Choose ${name}` }));
+const row = (name: string) => screen.getByText(name).closest('tr') as HTMLElement;
+
+beforeEach(() => {
+  for (const fn of [h.prospectSetup, h.searchPdl, h.verifyProspectEmails, h.listLeadEmails, h.createContact, h.ensureCompaniesByName, h.downloadCSV, h.toast.success, h.toast.error, h.toast.warning, h.leads.refresh]) fn.mockReset();
+  h.leads.items = [];
+  h.prospectSetup.mockResolvedValue({ configured: true, ready: true, problem: null, source: 'pdl', verify: true });
+  h.searchPdl.mockResolvedValue(PAGE);
+  h.listLeadEmails.mockResolvedValue([]);
+  h.ensureCompaniesByName.mockImplementation(async (_o: string, _w: string, companies: Array<{ name: string }>) => new Map(companies.map((c) => [c.name.toLowerCase(), 'co-1'])));
+  h.createContact.mockImplementation(async (input: { firstName: string }) => ({ id: `lead-${input.firstName}` }));
+  h.verifyProspectEmails.mockImplementation(async (_ws: string, emails: string[]) => ({
+    results: emails.map((email) => ({ email, status: email.startsWith('tom') ? 'invalid' : email.startsWith('dana') ? 'catch_all' : 'valid', role: false, free: false })),
+  }));
+});
+afterEach(cleanup);
+
+describe('the filters, with People Data Labs', () => {
+  it('offer job areas, experience, skills, schools, a recent job change, company names, mobile and LinkedIn, and no hiring or revenue', async () => {
+    await show();
+    expect(screen.getByText(/Search People Data Labs for the people/)).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Job area' })).toBeTruthy();
+    for (const label of ['Years of experience from', 'Years of experience up to', 'Skills', 'Schools or universities', 'Company names', 'Started their job within']) {
+      expect(screen.getByLabelText(label)).toBeTruthy();
+    }
+    expect(screen.getByLabelText('Only people with a mobile number')).toBeTruthy();
+    expect(screen.getByLabelText('Only people with a LinkedIn page')).toBeTruthy();
+    expect(screen.queryByLabelText('Hiring for these jobs')).toBeNull();
+    expect(screen.queryByLabelText('Revenue from')).toBeNull();
+  });
+});
+
+describe('a search', () => {
+  it('says what it costs first, leaves out leads already there, and sends every filter', async () => {
+    h.leads.items = [{ id: 'l1', email: 'Old@Harbour.example', customFields: {} }];
+    await show();
+    fireEvent.click(within(screen.getByRole('group', { name: 'Job area' })).getByRole('button', { name: 'Sales' }));
+    type('Years of experience from', '5');
+    type('Skills', 'Salesforce, HubSpot');
+    fireEvent.click(screen.getByLabelText('Only people with a mobile number'));
+    type('Job titles', 'Practice Manager');
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('up to 25 People Data Labs credits');
+    expect(h.searchPdl).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Search' }));
+    await screen.findByRole('table');
+    expect(h.searchPdl).toHaveBeenCalledWith('ws-1', expect.objectContaining({
+      titles: ['Practice Manager'], roles: ['sales'], yearsMin: 5, skills: ['Salesforce', 'HubSpot'], hasMobile: true,
+    }), { perPage: 25, nextToken: null, excludeEmails: ['old@harbour.example'] });
+  });
+
+  it('shows each person with their name, email, phone, LinkedIn and place, and what it cost', async () => {
+    await show();
+    await runSearch();
+    const priya = row('Priya Nair');
+    expect(within(priya).getByText('priya@harbour.example')).toBeTruthy();
+    expect(within(priya).getByText('+447700900123')).toBeTruthy();
+    expect(within(priya).getByRole('link', { name: 'LinkedIn of Priya Nair' }).getAttribute('href')).toBe('https://linkedin.com/in/p1');
+    expect(within(priya).getByText('Leeds, United Kingdom')).toBeTruthy();
+    expect(screen.getByText(/3 credits used/)).toBeTruthy();
+    expect(screen.getByText(/140 people found/)).toBeTruthy();
+  });
+
+  it('brings more people from where it stopped, added below', async () => {
+    h.searchPdl.mockResolvedValueOnce(PAGE).mockResolvedValueOnce({ ...PAGE, credits: 1, nextToken: null, found: [person('p4', 'Sam', 'sam@harbour.example')] });
+    await show();
+    await runSearch();
+    fireEvent.click(screen.getByRole('button', { name: /Load 25 more/ }));
+    await screen.findByText('Sam Nair');
+    expect(h.searchPdl).toHaveBeenLastCalledWith('ws-1', expect.anything(), expect.objectContaining({ nextToken: 'next-1' }));
+    expect(screen.getByText('Priya Nair')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Load 25 more/ })).toBeNull();
+  });
+
+  it('can be downloaded as a spreadsheet', async () => {
+    await show();
+    await runSearch();
+    fireEvent.click(screen.getByRole('button', { name: 'Download CSV' }));
+    expect(h.downloadCSV).toHaveBeenCalledWith(expect.stringMatching(/\.csv$/), expect.stringContaining('priya@harbour.example'));
+  });
+});
+
+describe('checking emails and adding leads', () => {
+  it('checks the chosen emails and shows what each one is', async () => {
+    await show();
+    await runSearch();
+    tick('Priya Nair'); tick('Tom Nair'); tick('Dana Nair');
+    fireEvent.click(screen.getByRole('button', { name: 'Check emails' }));
+    await waitFor(() => expect(h.verifyProspectEmails).toHaveBeenCalledWith('ws-1', ['priya@harbour.example', 'tom@harbour.example', 'dana@harbour.example']));
+    expect(within(row('Priya Nair')).getByText('Valid')).toBeTruthy();
+    expect(within(row('Tom Nair')).getByText('Invalid')).toBeTruthy();
+    expect(within(row('Dana Nair')).getByText('Catch-all')).toBeTruthy();
+  });
+
+  it('adds only real emails, with where they came from and the check', async () => {
+    await show();
+    await runSearch();
+    tick('Priya Nair'); tick('Tom Nair'); tick('Dana Nair');
+    fireEvent.click(screen.getByRole('button', { name: /Add 3 to leads/ }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add leads' }));
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalled());
+    expect(h.createContact).toHaveBeenCalledTimes(1);
+    expect(h.createContact).toHaveBeenCalledWith(expect.objectContaining({
+      email: 'priya@harbour.example', phone: '+447700900123', source: 'People Data Labs',
+      customFields: expect.objectContaining({ 'PDL ID': 'p1', 'Email check': 'valid', Found: expect.stringMatching(/^People Data Labs, \d{4}-\d{2}-\d{2}$/) }),
+    }), 'u1');
+    expect(h.toast.success).toHaveBeenCalledWith('Added 1 lead. 2 were left out: their email is not safe to write to.');
+  });
+
+  it('can also add catch-all emails, marked as such', async () => {
+    await show();
+    await runSearch();
+    tick('Priya Nair'); tick('Dana Nair');
+    fireEvent.click(screen.getByRole('button', { name: /Add 2 to leads/ }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByLabelText(/Also add catch-all emails/));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add leads' }));
+    await waitFor(() => expect(h.createContact).toHaveBeenCalledTimes(2));
+    expect(h.createContact).toHaveBeenLastCalledWith(expect.objectContaining({ email: 'dana@harbour.example', customFields: expect.objectContaining({ 'Email check': 'catch_all' }) }), 'u1');
+  });
+
+  it('marks people who are leads already, and does not let them be added', async () => {
+    h.leads.items = [{ id: 'l1', email: 'tom@harbour.example', customFields: {} }, { id: 'l2', email: null, customFields: { 'PDL ID': 'p3' } }];
+    await show();
+    await runSearch();
+    expect(within(row('Tom Nair')).getByText('Already a lead')).toBeTruthy();
+    expect(within(row('Dana Nair')).getByText('Already a lead')).toBeTruthy();
+    expect(screen.queryByRole('checkbox', { name: 'Choose Tom Nair' })).toBeNull();
+  });
+
+  it('adds people unchecked, and says so, when email checking is not set up', async () => {
+    h.prospectSetup.mockResolvedValue({ configured: true, ready: true, problem: null, source: 'pdl', verify: false });
+    await show();
+    expect(screen.getByText(/Emails are not checked/)).toBeTruthy();
+    await runSearch();
+    expect(screen.queryByRole('button', { name: 'Check emails' })).toBeNull();
+    tick('Priya Nair');
+    fireEvent.click(screen.getByRole('button', { name: /Add 1 to leads/ }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Add leads' }));
+    await waitFor(() => expect(h.createContact).toHaveBeenCalledWith(expect.objectContaining({ customFields: expect.objectContaining({ 'Email check': 'not checked' }) }), 'u1'));
+    expect(h.verifyProspectEmails).not.toHaveBeenCalled();
+  });
+});

@@ -72,3 +72,37 @@ export function leadOf(person: RevealedPerson): ProspectLead {
     company,
   };
 }
+
+// ── People Data Labs ────────────────────────────────────────────────────────
+
+/** What a lead's "Source" says when it came from People Data Labs. */
+export const PDL_SOURCE = "People Data Labs";
+/** The custom field that remembers which People Data Labs person a lead is, so nobody is paid for twice. */
+export const PDL_ID_FIELD = "PDL ID";
+/** What the email check found (valid, catch_all, unknown, invalid, disposable, or "not checked"), and the day. */
+export const EMAIL_CHECK_FIELD = "Email check";
+export const EMAIL_CHECKED_FIELD = "Email checked";
+/** Where the lead came from and on which day: the first email to a person found this way has to be able to say so (GDPR Article 14). */
+export const FOUND_FIELD = "Found";
+export const MOBILE = "Mobile";
+
+/**
+ * A person found with People Data Labs as a lead. `check` is what the email
+ * check found ("not checked" when it could not be done); `today` is "2026-11-29".
+ */
+export function pdlLeadOf(person: RevealedPerson, check: string, today: string): ProspectLead {
+  const base = leadOf(person);
+  const customFields: Record<string, string> = { [PDL_ID_FIELD]: person.id };
+  if (person.linkedinUrl) customFields[LINKEDIN_FIELD] = person.linkedinUrl;
+  const where = place(person.city, person.state, person.country);
+  if (where) customFields[LOCATION_FIELD] = where;
+  customFields[EMAIL_CHECK_FIELD] = check;
+  if (check !== "not checked") customFields[EMAIL_CHECKED_FIELD] = today;
+  customFields[FOUND_FIELD] = `${PDL_SOURCE}, ${today}`;
+  const phone = person.phone || null;
+  if (phone) customFields[PHONE_TYPE_FIELD] = MOBILE;
+  const company = base.company
+    ? { ...base.company, ...(person.company?.sizeRange ? { company_size: person.company.sizeRange } : {}) }
+    : null;
+  return { ...base, phone, customFields, company };
+}

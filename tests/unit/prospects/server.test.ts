@@ -85,7 +85,7 @@ describe("the settings", () => {
   it("are off until the key is set, and name no value", () => {
     expect(readProspectConfig({})).toBeNull();
     expect(readProspectConfig({ [KEY_SETTING]: "  " })).toBeNull();
-    expect(readProspectConfig({ [KEY_SETTING]: KEY, [ORGS_SETTING]: ` ${ORG.toUpperCase()} , ${OTHER_ORG}` })).toEqual({ key: KEY, allowedOrgs: [ORG, OTHER_ORG] });
+    expect(readProspectConfig({ [KEY_SETTING]: KEY, [ORGS_SETTING]: ` ${ORG.toUpperCase()} , ${OTHER_ORG}` })).toEqual({ key: KEY, allowedOrgs: [ORG, OTHER_ORG], source: "apollo", verifyKey: null });
   });
 
   it("let nobody use the key until an organisation is named: the credits are one account's", async () => {
@@ -102,12 +102,13 @@ describe("the settings", () => {
     const { ask } = setUp({ env: {} });
     expect((await ask("GET", "setup", {}, OWNER, { workspaceId: WS })).json).toEqual({ configured: false, ready: false, problem: NOT_SET_UP_MESSAGE });
     expect(await ask("POST", "search", { workspaceId: WS, filters: FILTERS })).toEqual({ status: 503, json: { error: NOT_SET_UP_MESSAGE } });
-    expect(NOT_SET_UP_MESSAGE).toContain(KEY_SETTING);
+    // People Data Labs is the source to set up now; Apollo still works while only its key is set.
+    expect(NOT_SET_UP_MESSAGE).toContain("PDL_API_KEY");
   });
 
   it("are ready for the organisation that is named", async () => {
     const { ask } = setUp();
-    expect((await ask("GET", "setup", {}, ADMIN, { workspaceId: WS })).json).toEqual({ configured: true, ready: true, problem: null });
+    expect((await ask("GET", "setup", {}, ADMIN, { workspaceId: WS })).json).toEqual({ configured: true, ready: true, problem: null, source: "apollo", verify: false });
   });
 });
 

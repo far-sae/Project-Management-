@@ -4,7 +4,7 @@
 // is shown as short labels that can be taken off one by one.
 import { describe, expect, it } from 'vitest';
 import {
-  EMPTY_FORM, FILTER_SECTIONS, activeFilters, formToFilters, filtersToForm, industryLabel, isEmptySearch, moneyText, sectionCount, withoutFilter,
+  EMPTY_FORM, FILTER_SECTIONS, activeFilters, formToFilters, filtersToForm, industryLabel, isEmptySearch, moneyText, sectionCount, sectionsFor, withoutFilter,
   type FilterForm,
 } from '@/lib/findLeadsForm';
 
@@ -100,7 +100,9 @@ describe('what is on', () => {
   });
 
   it('is counted for each part of the filters', () => {
-    expect(FILTER_SECTIONS.map((s) => s.title)).toEqual(['People', 'Company', 'Hiring', 'Email and phone']);
+    expect(FILTER_SECTIONS.map((s) => s.title)).toEqual(['People', 'Experience and skills', 'Company', 'Hiring', 'Email and phone']);
+    expect(sectionsFor('pdl').map((s) => s.key)).toEqual(['people', 'experience', 'company', 'contact']);
+    expect(sectionsFor('apollo').map((s) => s.key)).toEqual(['people', 'company', 'hiring', 'contact']);
     expect(sectionCount(on, 'people')).toBe(6);
     expect(sectionCount(on, 'company')).toBe(3);
     expect(sectionCount(on, 'hiring')).toBe(1);
@@ -114,5 +116,34 @@ describe('words for what is shown', () => {
     expect(industryLabel('e-learning')).toBe('E-Learning');
     expect(industryLabel('airlines/aviation')).toBe('Airlines/Aviation');
     expect(moneyText(1500000)).toBe('1,500,000');
+  });
+});
+
+describe('the People Data Labs filters', () => {
+  const form = {
+    ...EMPTY_FORM, roles: ['sales', 'human_resources'], yearsMin: '5', yearsMax: '15', skills: 'Salesforce, HubSpot', schools: 'University of Leeds',
+    companyNames: 'Harbour Dental', startedWithinMonths: '6', hasMobile: true, hasLinkedin: true,
+  };
+
+  it('go to the search, and come back from a saved one', () => {
+    const filters = formToFilters(form);
+    expect(filters).toMatchObject({
+      roles: ['sales', 'human_resources'], yearsMin: 5, yearsMax: 15, skills: ['Salesforce', 'HubSpot'], schools: ['University of Leeds'],
+      companyNames: ['Harbour Dental'], startedWithinMonths: 6, hasMobile: true, hasLinkedin: true,
+    });
+    expect(isEmptySearch(filters)).toBe(false);
+    expect(filtersToForm(filters)).toEqual({ ...form, titles: '', locations: '', domains: '' });
+    expect(formToFilters(EMPTY_FORM)).not.toHaveProperty('roles');
+  });
+
+  it('are shown as labels that can be taken off', () => {
+    const texts = activeFilters(form).map((a) => a.text);
+    expect(texts).toEqual(expect.arrayContaining([
+      'Job area: Sales', 'Job area: Human resources', 'Experience: 5 to 15 years', 'Skill: Salesforce', 'School: University of Leeds',
+      'New in the job: the last 6 months', 'Company name: Harbour Dental', 'With a mobile number', 'With a LinkedIn page',
+    ]));
+    const years = activeFilters(form).find((a) => a.field === 'years')!;
+    expect(withoutFilter(form, years)).toMatchObject({ yearsMin: '', yearsMax: '' });
+    expect(sectionCount(form, 'experience')).toBe(7);
   });
 });

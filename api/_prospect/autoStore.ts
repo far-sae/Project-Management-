@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AutoSearch, AutoStore, CompanySeed, NewLead } from "./auto.js";
-import { APOLLO_ID_FIELD, companyKeyOf } from "./shared/lead.js";
+import { APOLLO_ID_FIELD, PDL_ID_FIELD, companyKeyOf } from "./shared/lead.js";
 
 /**
  * The database behind finding leads by itself, with the service role: the run
@@ -59,8 +59,11 @@ export function supabaseAutoStore(sb: SupabaseClient): AutoStore {
         for (const row of rows) {
           if (typeof row.email === "string" && row.email.trim()) emails.add(row.email.trim().toLowerCase());
           const fields = row.custom_fields && typeof row.custom_fields === "object" ? (row.custom_fields as Record<string, unknown>) : {};
-          const apolloId = fields[APOLLO_ID_FIELD];
-          if (typeof apolloId === "string" && apolloId.trim()) apolloIds.add(apolloId.trim());
+          // The person's id at whichever source found them (Apollo or People Data Labs), so nobody is paid for twice.
+          for (const field of [APOLLO_ID_FIELD, PDL_ID_FIELD]) {
+            const id = fields[field];
+            if (typeof id === "string" && id.trim()) apolloIds.add(id.trim());
+          }
         }
         if (rows.length < PAGE) return { apolloIds, emails };
       }
