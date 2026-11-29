@@ -88,6 +88,10 @@ describe("SR draft rules", () => {
   it("tells the AI to use no bold or italic marks, and to name each blank in words", () => {
     expect(AI_DRAFT_SYSTEM).toContain("Never put ** or __ or a single * around words");
     expect(AI_DRAFT_SYSTEM).toContain("{{monthly_fee}}");
+    // Blanks are for short facts only the person knows; every clause is written in full.
+    expect(AI_DRAFT_SYSTEM).toContain("Use a placeholder only for a short fact only the user can give");
+    expect(AI_DRAFT_SYSTEM).toContain("Never leave a clause, a definition, a list or any other wording as a placeholder");
+    expect(AI_DRAFT_SYSTEM).toContain("at most four snake_case words");
     expect(AI_DRAFT_SYSTEM).not.toContain("Markdown");
   });
 

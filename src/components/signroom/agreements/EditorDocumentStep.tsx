@@ -93,15 +93,19 @@ export const EditorDocumentStep: React.FC<EditorDocumentStepProps> = ({
             <Button type="button" variant="outline" disabled={busy} onClick={onWriteInstead}>Write instead</Button>
           </div>
         ) : (
-          <div className={workspaceId ? 'grid items-start gap-5 xl:grid-cols-2' : undefined}>
-          <div className="flex min-w-0 flex-col gap-2">
+          // On a wide screen the writing page is on the left from the top, and the blanks and the preview are beside it.
+          // On a narrow one the blanks come first, then the page, then the preview.
+          <div className={workspaceId ? 'grid items-start gap-5 xl:grid-cols-2' : 'flex flex-col gap-3'}>
+          <div className="min-w-0 xl:col-start-2 xl:row-start-1 empty:hidden">
+            <BlanksPanel content={draft.content} onFill={onText} disabled={busy} />
+          </div>
+          <div className="flex min-w-0 flex-col gap-2 xl:col-start-1 xl:row-span-2 xl:row-start-1" data-testid="agreement-writing">
             {aiWritten && (
               <Notice icon={<TriangleAlert />} className="text-foreground">
                 <span className="font-medium">This text was written by AI.</span>{' '}
                 <span>{AI_REVIEW_SENTENCE}</span>
               </Notice>
             )}
-            <BlanksPanel content={draft.content} onFill={onText} disabled={busy} />
             {/* Written like a document. A formal reading font: an agreement is read, not coded; the exact font of the PDF is the one chosen in Document settings. */}
             <AgreementTextEditor
               value={draft.content}
@@ -112,7 +116,7 @@ export const EditorDocumentStep: React.FC<EditorDocumentStepProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="min-w-0 flex-1 basis-60 text-xs text-muted-foreground">
                 {blanksLeft > 0
-                  ? `Fill in the ${blanksLeft === 1 ? 'blank' : `${blanksLeft} blanks`} above before preparing the PDF.`
+                  ? `Fill in the ${blanksLeft === 1 ? 'blank' : `${blanksLeft} blanks`} before preparing the PDF.`
                   : 'What you see here is what the PDF shows, in the font of your Document settings.'}
               </p>
               <Button type="button" disabled={busy || blanksLeft > 0} onClick={onPrepare}>
@@ -123,7 +127,7 @@ export const EditorDocumentStep: React.FC<EditorDocumentStepProps> = ({
             </div>
           </div>
           {workspaceId && (
-            <AgreementLivePreview workspaceId={workspaceId} agreementId={draft.id} title={draft.title} content={draft.content} className="min-w-0 xl:sticky xl:top-4" />
+            <AgreementLivePreview workspaceId={workspaceId} agreementId={draft.id} title={draft.title} content={draft.content} className="min-w-0 xl:sticky xl:top-4 xl:col-start-2 xl:row-start-2" />
           )}
           </div>
         )}

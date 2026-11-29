@@ -122,6 +122,24 @@ describe('the blanks to fill in', () => {
     expect(onFill).toHaveBeenCalledWith('Between Harbour Dental and us. Fee {{monthly_fee}}. Again Harbour Dental.');
   });
 
+  it('sit in a box of their own height that scrolls, so a long list never pushes the page away', () => {
+    const many = Array.from({ length: 33 }, (_, n) => `{{detail_${n + 1}}}`).join(' ');
+    render(<BlanksPanel content={many} onFill={vi.fn()} />);
+    const list = screen.getByRole('group', { name: 'Blanks' });
+    expect(list.className).toContain('overflow-y-auto');
+    expect(list.className).toMatch(/max-h-/);
+    expect(within(list).getAllByRole('textbox')).toHaveLength(33);
+  });
+
+  it('can be folded away and opened again', () => {
+    render(<BlanksPanel content={TEXT} onFill={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Hide the blanks' }));
+    expect(screen.queryByRole('group', { name: 'Blanks' })).toBeNull();
+    expect(screen.getByRole('heading').textContent).toBe('2 blanks to fill in');
+    fireEvent.click(screen.getByRole('button', { name: 'Show the blanks' }));
+    expect(screen.getByRole('group', { name: 'Blanks' })).toBeTruthy();
+  });
+
   it('are not shown when there is nothing to fill in', () => {
     render(<BlanksPanel content="All done." onFill={vi.fn()} />);
     expect(screen.queryByRole('region', { name: 'Blanks to fill in' })).toBeNull();

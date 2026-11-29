@@ -4,7 +4,7 @@
 // PDF, the editor and the AI all read it with these rules.
 import { describe, expect, it } from 'vitest';
 import {
-  blankLabel, blanksOf, fillBlanks, parseInline, parseLine, plainOf, stripEmphasis,
+  blankLabel, blanksOf, fillBlanks, parseInline, parseLine, plainOf, showBlanks, stripEmphasis,
 } from '../../../../api/_signroom/shared/agreementMarkup';
 
 describe('a line', () => {
@@ -107,5 +107,21 @@ describe('the blanks', () => {
 
   it('take what is typed as words: an answer cannot add a heading, a blank or a page break', () => {
     expect(fillBlanks('Name: {{name}}', { name: 'A\n# Heading\n---PAGE BREAK--- {{other}}' })).toBe('Name: A # Heading ---PAGE BREAK--- other');
+  });
+});
+
+describe('a blank with a long name', () => {
+  const long = 'clause_9_exact_source_wording_controller_and_processor_roles_and_duties';
+
+  it('is found, named and filled like any other, so it never blocks the PDF unseen', () => {
+    expect(long.length).toBeGreaterThan(60);
+    const text = `Roles: {{${long}}}.`;
+    expect(blanksOf(text)).toEqual([long]);
+    expect(blankLabel(long)).toBe('Clause 9 exact source wording controller and processor roles and duties');
+    expect(fillBlanks(text, { [long]: 'As set out in the DPA' })).toBe('Roles: As set out in the DPA.');
+  });
+
+  it('is shown in the preview as its name in brackets', () => {
+    expect(showBlanks(`Fee: {{monthly_fee}}. Roles: {{${long}}}.`)).toBe('Fee: [Monthly fee]. Roles: [Clause 9 exact source wording controller and processor roles and duties].');
   });
 });

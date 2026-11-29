@@ -9,7 +9,7 @@ import type { Agreement } from "./shared/types.js";
 import { checkPdf, looksLikePdf } from "./upload.js";
 import { scanPdf } from "./virusScan.js";
 import { minutes, refuseVerdict, spend as realSpend, userLimitKey } from "./host/rateLimit.js";
-import { blankLabel } from "./shared/agreementMarkup.js";
+import { showBlanks } from "./shared/agreementMarkup.js";
 
 type Body = Record<string, unknown>;
 
@@ -66,7 +66,7 @@ export async function previewAgreement(d: MailDeps, user: SignedInUser, id: stri
   );
   // A blank still to fill in is drawn as its name in brackets, so the document can be seen while it is written.
   // Only the preview does this: the PDF signers get is not made while a blank is left.
-  const shown = content.replace(/\{\{\s*([A-Za-z0-9_.\- ]{1,60}?)\s*\}\}/g, (_whole, name: string) => `[${blankLabel(name)}]`);
+  const shown = showBlanks(content);
   return (await authoredPdf(title, shown, brandingOf(ctx.workspace), (w, h) => d.store.getBlob(w, h))).bytes;
 }
 

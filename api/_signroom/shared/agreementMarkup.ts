@@ -117,7 +117,8 @@ export function stripEmphasis(text: string): string {
     .join("\n");
 }
 
-const BLANK = /\{\{\s*([A-Za-z0-9_.\- ]{1,60}?)\s*\}\}/g;
+// Names up to 120 letters: a longer one the AI wrote must still be found, or it would block the PDF without ever being listed.
+const BLANK = /\{\{\s*([A-Za-z0-9_.\- ]{1,120}?)\s*\}\}/g;
 
 /** The blanks still to fill in, once each, in the order they come. */
 export function blanksOf(text: string): string[] {
@@ -147,4 +148,9 @@ export function fillBlanks(text: string, answers: Record<string, string>): strin
     const answer = (answers[name] ?? "").replace(/\s+/g, " ").replace(/\{\{|\}\}/g, "").trim();
     return answer ? answer : whole;
   });
+}
+
+/** The text with every blank shown as its name in brackets ("[Monthly fee]"): for a preview while blanks are left. */
+export function showBlanks(text: string): string {
+  return text.replace(BLANK, (_whole, name: string) => `[${blankLabel(name)}]`);
 }
