@@ -74,7 +74,12 @@ describe('the page', () => {
     expect(screen.getByRole('region', { name: 'AI help' })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Saved searches' })).toBeTruthy();
     // Before a search: what to do, and no table.
-    expect(screen.getByText(/Fill in the filters on the left, or describe who you are looking for above/)).toBeTruthy();
+    // Before a search: where to start, with example searches that fill the filters in.
+    expect(screen.getByRole('heading', { name: 'Who do you want to reach?' })).toBeTruthy();
+    expect(within(screen.getByRole('list', { name: 'Example searches' })).getAllByRole('button')).toHaveLength(4);
+    // The top bar says where people come from, and the quick search is above the results.
+    expect(within(screen.getByRole('region', { name: 'Lead source' })).getByText('Source: Apollo')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Quick search' })).toBeTruthy();
     expect(screen.queryByRole('table')).toBeNull();
   });
 });

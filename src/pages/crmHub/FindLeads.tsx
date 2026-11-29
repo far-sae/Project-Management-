@@ -22,6 +22,8 @@ import { AiAssist } from '@/components/crmHub/findLeads/AiAssist';
 import { FilterPanel } from '@/components/crmHub/findLeads/FilterPanel';
 import { PdlLeads } from '@/components/crmHub/findLeads/PdlLeads';
 import { SavedSearches } from '@/components/crmHub/findLeads/SavedSearches';
+import { ExampleSearches, Initials, QuickSearch, SelectionBar, SourceBar } from '@/components/crmHub/findLeads/LeadsChrome';
+import { StatStrip } from '@/components/common/StatStrip';
 import { StatusPill } from '@/components/common/StatusPill';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -98,6 +100,8 @@ export const CrmFindLeadsPage: React.FC<{
   const [category, setCategory] = useState('');
   /** People added in this visit, before the lead list has been read again. */
   const [added, setAdded] = useState<Set<string>>(() => new Set());
+  /** Apollo credits used on this visit. */
+  const [creditsUsed, setCreditsUsed] = useState(0);
 
   useEffect(() => {
     if (!isAdmin || !workspaceId) return;
@@ -235,6 +239,7 @@ export const CrmFindLeadsPage: React.FC<{
       // Everybody who was paid for is marked, added or not: none of them should be bought again.
       setAdded((old) => new Set([...old, ...bought.people.map((p) => p.id)]));
       setChosen((old) => old.filter((personId) => !bought.people.some((p) => p.id === personId)));
+      setCreditsUsed((n) => n + bought.credits);
       toast.success(addedSentence({ added: count, credits: bought.credits, already: already.length, unverified: bought.unverified, notFound: bought.notFound }));
       if (bought.stopped) toast.warning(publicText(bought.stopped));
       void refreshLeads();
@@ -282,7 +287,11 @@ export const CrmFindLeadsPage: React.FC<{
 
   return shell(
     <>
-      <AiAssist workspaceId={workspaceId} onFilled={takeFilters} />
+      <SourceBar source="apollo" verify={setup.verify === true} credits={creditsUsed} />
+      <QuickSearch
+        form={form} onChange={(patch) => setForm((old) => ({ ...old, ...patch }))} onSearch={search} searching={searching} source="apollo"
+        ai={<AiAssist bare workspaceId={workspaceId} onFilled={takeFilters} />}
+      />
 
       {pendingPhones && (
         <p role="status" className={cn(BOX, 'flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground')}>
@@ -322,11 +331,19 @@ export const CrmFindLeadsPage: React.FC<{
             </ul>
           )}
 
-          {!found && notice('Fill in the filters on the left, or describe who you are looking for above, then press Search.')}
+          {!found && <ExampleSearches onPick={(patch) => { setForm({ ...EMPTY_FORM, ...patch }); setProblem(null); }} />}
 
       {found && (
         found.people.length === 0 ? notice('Nobody matches. Try fewer or wider filters.') : (
           <section className="flex flex-col gap-3" aria-label="People found">
+            <StatStrip
+              items={[
+                { label: 'People found', value: found.total.toLocaleString('en-GB') },
+                { label: 'On this page', value: String(people.length), note: found.total > found.perPage ? `Page ${found.page} of ${pages.toLocaleString('en-GB')}` : undefined },
+                { label: 'With an email', value: String(people.filter((p) => p.hasEmail).length) },
+                { label: 'Leads already', value: String(people.filter((p) => isLead(p.id) || added.has(p.id)).length) },
+              ]}
+            />
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-sm text-muted-foreground">
                 <span className="font-medium text-foreground">{plural(found.total, 'person', 'people')} found</span>
@@ -349,14 +366,10 @@ export const CrmFindLeadsPage: React.FC<{
                 <Button variant="outline" size="sm" disabled={searching || found.page >= pages} onClick={() => asked && void run(asked, found.page + 1)}>
                   Next page
                 </Button>
-                <Button disabled={adding || chosen.length === 0} onClick={() => setConfirming(true)}>
-                  {adding ? <Loader2 className="animate-spin" aria-hidden /> : <UserPlus aria-hidden />}
-                  {chosen.length ? `Add ${chosen.length} to leads` : 'Add to leads'}
-                </Button>
               </div>
             </div>
 
-            <div className="overflow-x-auto rounded-lg border border-border">
+            <div className="overflow-x-auto rounded-xl border border-border bg-card">
               <table className="w-full min-w-[52rem] text-sm">
                 <thead>
                   <tr className="border-b border-border bg-muted/40 text-left text-xs text-muted-foreground">
@@ -381,7 +394,7 @@ export const CrmFindLeadsPage: React.FC<{
                     const lead = isLead(person.id);
                     const done = added.has(person.id);
                     return (
-                      <tr key={person.id} className="border-b border-border last:border-b-0 hover:bg-muted/40">
+                      <tr key={person.id} className={cn('border-b border-border last:border-b-0 hover:bg-muted/40', chosen.includes(person.id) && 'bg-primary/[0.04]')}>
                         <td className="px-3 py-2">
                           {!lead && !done && (
                             <input
@@ -391,7 +404,12 @@ export const CrmFindLeadsPage: React.FC<{
                             />
                           )}
                         </td>
-                        <td className="px-3 py-2 font-medium text-foreground">{name}</td>
+                        <td className="px-3 py-2">
+                          <span className="flex items-center gap-2.5">
+                            <Initials name={name} />
+                            <span className="font-medium text-foreground">{name}</span>
+                          </span>
+                        </td>
                         <td className="px-3 py-2 text-muted-foreground">{person.title || '—'}</td>
                         <td className="px-3 py-2 text-muted-foreground">{person.company || '—'}</td>
                         <td className="px-3 py-2">
@@ -413,6 +431,12 @@ export const CrmFindLeadsPage: React.FC<{
             <p className="text-xs text-muted-foreground">
               The full name and the email are shown once a person is added. That is the moment the credit is used.
             </p>
+            <SelectionBar count={chosen.length} onClear={() => setChosen([])}>
+              <Button disabled={adding || chosen.length === 0} onClick={() => setConfirming(true)}>
+                {adding ? <Loader2 className="animate-spin" aria-hidden /> : <UserPlus aria-hidden />}
+                {chosen.length ? `Add ${chosen.length} to leads` : 'Add to leads'}
+              </Button>
+            </SelectionBar>
           </section>
         )
       )}

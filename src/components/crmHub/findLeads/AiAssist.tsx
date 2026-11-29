@@ -16,9 +16,11 @@ interface Props {
   workspaceId: string;
   /** The filters the AI filled in. They replace what was typed. */
   onFilled: (filters: ProspectFilters) => void;
+  /** Inside another card: no border of its own. */
+  bare?: boolean;
 }
 
-export const AiAssist: React.FC<Props> = ({ workspaceId, onFilled }) => {
+export const AiAssist: React.FC<Props> = ({ workspaceId, onFilled, bare = false }) => {
   const [text, setText] = useState('');
   const [asking, setAsking] = useState(false);
   /** What the AI said it understood, shown until the next question. */
@@ -42,7 +44,7 @@ export const AiAssist: React.FC<Props> = ({ workspaceId, onFilled }) => {
   };
 
   return (
-    <section aria-label="AI help" className="flex flex-col gap-2 rounded-lg border border-border bg-card p-4">
+    <section aria-label="AI help" className={bare ? 'flex flex-col gap-2' : 'flex flex-col gap-2 rounded-lg border border-border bg-card p-4'}>
       <div className="flex items-center gap-2">
         <Sparkles className="h-4 w-4 text-primary" aria-hidden />
         <h2 className="text-sm font-semibold text-foreground">Describe who you are looking for</h2>

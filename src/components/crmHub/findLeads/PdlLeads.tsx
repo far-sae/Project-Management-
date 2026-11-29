@@ -22,6 +22,8 @@ import { AiAssist } from '@/components/crmHub/findLeads/AiAssist';
 import { FilterPanel } from '@/components/crmHub/findLeads/FilterPanel';
 import { SavedSearches } from '@/components/crmHub/findLeads/SavedSearches';
 import { StatusPill } from '@/components/common/StatusPill';
+import { StatStrip } from '@/components/common/StatStrip';
+import { ExampleSearches, Initials, QuickSearch, SelectionBar, SourceBar } from '@/components/crmHub/findLeads/LeadsChrome';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -217,7 +219,11 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, verify 
 
   return (
     <>
-      <AiAssist workspaceId={workspaceId} onFilled={(filters) => { setForm(filtersToForm(filters)); setProblem(null); }} />
+      <SourceBar source="pdl" verify={verify} credits={credits} />
+      <QuickSearch
+        form={form} onChange={(patch) => setForm((old) => ({ ...old, ...patch }))} onSearch={askToSearch} searching={searching} source="pdl"
+        ai={<AiAssist bare workspaceId={workspaceId} onFilled={(filters) => { setForm(filtersToForm(filters)); setProblem(null); }} />}
+      />
       {!verify && (
         <p role="status" className={cn(BOX, 'px-4 py-3 text-sm text-muted-foreground')}>
           Emails are not checked yet. Set up MillionVerifier so only real emails are added and your mailboxes do not bounce.
@@ -250,30 +256,32 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, verify 
             </ul>
           )}
 
-          {!people && notice('Fill in the filters on the left, or describe who you are looking for above, then press Search.')}
+          {problem && !people && <p role="alert" className="text-sm text-destructive">{problem}</p>}
+          {!people && <ExampleSearches onPick={(patch) => { setForm({ ...EMPTY_FORM, ...patch }); setProblem(null); }} />}
           {people && shown.length === 0 && notice('Nobody new matches. Try fewer or wider filters.')}
           {people && shown.length > 0 && (
             <section className="flex flex-col gap-3" aria-label="People found">
+              <StatStrip
+                items={[
+                  { label: 'People found', value: total.toLocaleString('en-GB') },
+                  { label: 'Shown', value: String(shown.length) },
+                  { label: 'With a mobile', value: String(shown.filter((p) => p.phone).length) },
+                  {
+                    label: 'Emails checked',
+                    value: String(shown.filter((p) => checks.has(p.email.toLowerCase())).length),
+                    note: `${shown.filter((p) => checks.get(p.email.toLowerCase()) === 'valid').length} valid`,
+                  },
+                ]}
+              />
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-sm text-muted-foreground">
                   <span className="font-medium text-foreground">{plural(total, 'person', 'people')} found</span>
-                  {' · '}{plural(shown.length, 'shown', 'shown')}{' · '}{plural(credits, 'credit', 'credits')} used
+                  {' · '}{shown.length.toLocaleString('en-GB')} shown
                 </p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button variant="outline" size="sm" onClick={downloadFound}><Download aria-hidden /> Download CSV</Button>
-                  {verify && (
-                    <Button variant="outline" size="sm" disabled={checking || choosable.length === 0} onClick={() => void checkChosen()}>
-                      {checking ? <Loader2 className="animate-spin" aria-hidden /> : <MailCheck aria-hidden />} Check emails
-                    </Button>
-                  )}
-                  <Button size="sm" disabled={adding || chosen.length === 0} onClick={() => setConfirmAdd(true)}>
-                    {adding ? <Loader2 className="animate-spin" aria-hidden /> : <UserPlus aria-hidden />}
-                    {chosen.length ? `Add ${chosen.length} to leads` : 'Add to leads'}
-                  </Button>
-                </div>
+                <Button variant="outline" size="sm" onClick={downloadFound}><Download aria-hidden /> Download CSV</Button>
               </div>
 
-              <div className="overflow-x-auto rounded-lg border border-border">
+              <div className="overflow-x-auto rounded-xl border border-border bg-card">
                 <table className="w-full min-w-[60rem] text-sm">
                   <thead>
                     <tr className="border-b border-border bg-muted/40 text-left text-xs text-muted-foreground">
@@ -299,7 +307,7 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, verify 
                       const done = added.has(p.id);
                       const status = checks.get(p.email.toLowerCase());
                       return (
-                        <tr key={p.id} className="border-b border-border align-top last:border-b-0 hover:bg-muted/40">
+                        <tr key={p.id} className={cn('border-b border-border align-top last:border-b-0 hover:bg-muted/40', chosen.includes(p.id) && 'bg-primary/[0.04]')}>
                           <td className="px-3 py-2">
                             {!lead && !done && p.email !== '' && (
                               <input
@@ -309,15 +317,25 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, verify 
                             )}
                           </td>
                           <td className="px-3 py-2">
-                            <span className="font-medium text-foreground">{name}</span>
-                            {p.linkedinUrl && (
-                              <a href={p.linkedinUrl} target="_blank" rel="noopener noreferrer" aria-label={`LinkedIn of ${name}`} className="ml-1.5 text-xs text-primary hover:underline">in</a>
-                            )}
+                            <span className="flex items-center gap-2.5">
+                              <Initials name={name} />
+                              <span className="font-medium text-foreground">{name}</span>
+                              {p.linkedinUrl && (
+                                <a
+                                  href={p.linkedinUrl} target="_blank" rel="noopener noreferrer" aria-label={`LinkedIn of ${name}`}
+                                  className="inline-flex h-5 w-5 items-center justify-center rounded bg-[#0a66c2] text-[10px] font-bold text-white hover:opacity-90"
+                                >
+                                  in
+                                </a>
+                              )}
+                            </span>
                           </td>
                           <td className="px-3 py-2 text-muted-foreground">{p.title || '—'}</td>
                           <td className="px-3 py-2 text-muted-foreground">
-                            {p.company?.name || '—'}
-                            {p.company?.sizeRange && <span className="block text-xs">{p.company.sizeRange} people</span>}
+                            <span className="block text-foreground">{p.company?.name || '—'}</span>
+                            {(p.company?.website || p.company?.sizeRange) && (
+                              <span className="block text-xs">{[p.company?.website, p.company?.sizeRange && `${p.company.sizeRange} people`].filter(Boolean).join(' · ')}</span>
+                            )}
                           </td>
                           <td className="px-3 py-2 text-muted-foreground">{placeOf(p) || '—'}</td>
                           <td className="px-3 py-2">
@@ -337,6 +355,17 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, verify 
                   </tbody>
                 </table>
               </div>
+              <SelectionBar count={chosen.length} onClear={() => setChosen([])}>
+                {verify && (
+                  <Button variant="outline" size="sm" disabled={checking || choosable.length === 0} onClick={() => void checkChosen()}>
+                    {checking ? <Loader2 className="animate-spin" aria-hidden /> : <MailCheck aria-hidden />} Check emails
+                  </Button>
+                )}
+                <Button size="sm" disabled={adding || chosen.length === 0} onClick={() => setConfirmAdd(true)}>
+                  {adding ? <Loader2 className="animate-spin" aria-hidden /> : <UserPlus aria-hidden />}
+                  {chosen.length ? `Add ${chosen.length} to leads` : 'Add to leads'}
+                </Button>
+              </SelectionBar>
               {nextToken && asked && (
                 <div className="flex justify-center">
                   <Button variant="outline" disabled={searching} onClick={() => void run(asked, nextToken)}>

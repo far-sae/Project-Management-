@@ -3,7 +3,7 @@
 // Labs), where they work, whether the company is hiring (Apollo), and what is
 // fetched when somebody is added. Each part says how many of its filters are on.
 import React, { useId, useMemo, useState } from 'react';
-import { Loader2, Search } from 'lucide-react';
+import { Building2, GraduationCap, Loader2, Mail, Megaphone, Search, SlidersHorizontal, UserRound } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -27,6 +27,14 @@ interface Props {
   /** Which service searches: the filters it understands are shown. Apollo when left out. */
   source?: LeadSource;
 }
+
+const SECTION_ICON: Record<SectionKey, React.ReactNode> = {
+  people: <UserRound className="h-4 w-4" aria-hidden />,
+  experience: <GraduationCap className="h-4 w-4" aria-hidden />,
+  company: <Building2 className="h-4 w-4" aria-hidden />,
+  hiring: <Megaphone className="h-4 w-4" aria-hidden />,
+  contact: <Mail className="h-4 w-4" aria-hidden />,
+};
 
 /** A row of choices where any number can be on. */
 const Chips: React.FC<{ label: string; options: Array<{ value: string; label: string }>; chosen: string[]; onChange: (next: string[]) => void }> = ({ label, options, chosen, onChange }) => (
@@ -196,7 +204,8 @@ export const FilterPanel: React.FC<Props> = ({ form, onChange, withPhones, onWit
       onSubmit={(event) => { event.preventDefault(); onSearch(); }}
     >
       <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
-        <h2 className="text-sm font-semibold text-foreground">
+        <h2 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+          <SlidersHorizontal className="h-4 w-4 text-muted-foreground" aria-hidden />
           Filters{total > 0 && <span className="ml-1.5 rounded-full bg-foreground px-1.5 py-0.5 text-xs font-medium text-background tabular-nums">{total}</span>}
         </h2>
         {total > 0 && <Button type="button" variant="ghost" size="sm" onClick={onClear}>Clear all</Button>}
@@ -208,7 +217,8 @@ export const FilterPanel: React.FC<Props> = ({ form, onChange, withPhones, onWit
           // People and Company are what most searches use: they start open.
           <details key={section.key} open={section.key !== 'hiring'} className="group border-b border-border">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-medium text-foreground hover:bg-foreground/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
-              <span>
+              <span className="flex items-center gap-2">
+                <span className="flex h-6 w-6 items-center justify-center rounded-md bg-muted text-muted-foreground">{SECTION_ICON[section.key]}</span>
                 {section.title}
                 {on > 0 && <span className="ml-1.5 rounded-full border border-border px-1.5 py-0.5 text-xs text-muted-foreground tabular-nums" aria-label={`${on} on`}>{on}</span>}
               </span>

@@ -397,3 +397,38 @@ describe('a category for the people who are added', () => {
     expect(offered).toEqual(['Agencies', 'Dentists']);
   });
 });
+
+describe('the new layout', () => {
+  it('searches from the quick search at the top, with the same filters as the column', async () => {
+    await show();
+    type('Quick search: job title', 'Practice Manager');
+    type('Quick search: place', 'Leeds');
+    type('Quick search: company', 'harbour.example');
+    expect((screen.getByLabelText('Job titles') as HTMLInputElement).value).toBe('Practice Manager');
+    fireEvent.click(screen.getByRole('button', { name: 'Find people' }));
+    await screen.findByRole('table');
+    expect(h.searchProspects).toHaveBeenCalledWith('ws-1', expect.objectContaining({ titles: ['Practice Manager'], locations: ['Leeds'], domains: ['harbour.example'] }), 1);
+  });
+
+  it('starts from an example search, which fills the filters in and searches nothing', async () => {
+    await show();
+    fireEvent.click(screen.getByRole('button', { name: 'Practice managers at dental clinics in the UK' }));
+    expect((screen.getByLabelText('Job titles') as HTMLInputElement).value).toBe('Practice Manager');
+    expect((screen.getByLabelText('Where they live') as HTMLInputElement).value).toBe('United Kingdom');
+    expect(h.searchProspects).not.toHaveBeenCalled();
+  });
+
+  it('shows the people found in figures, and keeps the chosen ones in a bar with what to do', async () => {
+    await show();
+    await search();
+    const figures = screen.getAllByText('People found').find((el) => el.tagName === 'DT')!.parentElement!;
+    expect(figures.textContent).toContain('60');
+    const bar = screen.getByRole('region', { name: 'Chosen people' });
+    expect(within(bar).getByText('Tick people to add them')).toBeTruthy();
+    tick('Elena Ro***i');
+    expect(within(bar).getByText('1 chosen')).toBeTruthy();
+    expect(within(bar).getByRole('button', { name: 'Add 1 to leads' })).toBeTruthy();
+    fireEvent.click(within(bar).getByRole('button', { name: 'Clear' }));
+    expect((screen.getByRole('checkbox', { name: 'Choose Elena Ro***i' }) as HTMLInputElement).checked).toBe(false);
+  });
+});
