@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
   Loader2, RefreshCw, Mail, ChevronDown, ChevronRight, Send, Clock, CheckCircle2,
-  AlertCircle, PauseCircle, FileEdit, Reply, MailWarning, Plus, Pause, Play, Trash2,
+  AlertCircle, PauseCircle, FileEdit, Plus, Pause, Play, Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
@@ -18,8 +18,11 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import type { EmailCampaign, EmailMessage, CampaignStatus, MessageStatus } from '@/lib/email/types';
+import type { EmailCampaign, EmailMessage, CampaignStatus } from '@/lib/email/types';
+import { campaignFigures, campaignTotals, share } from '@/lib/email/campaignStats';
+import { cn } from '@/lib/utils';
 import { FullEmailDialog } from './FullEmailDialog';
+import { CampaignResults } from './CampaignResults';
 
 interface CampaignsTabProps {
   orgId: string;
@@ -80,45 +83,25 @@ const campaignStatusBadge = (status: CampaignStatus) => {
   }
 };
 
-const messageStatusBadge = (status: MessageStatus) => {
-  switch (status) {
-    case 'sent':
-      return <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30">Sent</Badge>;
-    case 'failed':
-      return <Badge className="bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/30">Failed</Badge>;
-    case 'suppressed':
-      return <Badge variant="secondary">Suppressed</Badge>;
-    case 'sending':
-      return <Badge className="bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30">Sending</Badge>;
-    default:
-      return <Badge variant="outline">Queued</Badge>;
-  }
-};
+/** One figure of a campaign in its row: the word for it, the number, and what the number is a share of. */
+const RowFigure: React.FC<{ label: string; value: React.ReactNode; note?: string; tone?: string; title?: string }> = ({ label, value, note, tone, title }) => (
+  <div className="min-w-[3.5rem]" title={title}>
+    <dt className="text-xs text-muted-foreground">{label}</dt>
+    <dd className={cn('text-sm font-semibold tabular-nums', tone)}>
+      {value}
+      {note && <span className="ml-1 text-xs font-normal text-muted-foreground">{note}</span>}
+    </dd>
+  </div>
+);
 
-/**
- * Reply/bounce is a fact about a message ALONGSIDE its send status (a `sent`
- * row can also have been replied to or bounced later), not a replacement for
- * it — so this renders next to `messageStatusBadge`, never instead of it.
- * Bounced wins over replied when somehow both are set, since it is the one
- * with a consequence the recipient row still needs to explain.
- */
-const inboxBadge = (message: EmailMessage) => {
-  if (message.bouncedAt) {
-    return (
-      <Badge className="bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/30">
-        <MailWarning className="w-3 h-3 mr-1" />Bounced
-      </Badge>
-    );
-  }
-  if (message.repliedAt) {
-    return (
-      <Badge className="bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30">
-        <Reply className="w-3 h-3 mr-1" />Replied
-      </Badge>
-    );
-  }
-  return null;
-};
+/** One figure of all campaigns together, above the list. */
+const SummaryTile: React.FC<{ label: string; value: React.ReactNode; note: string; tone?: string }> = ({ label, value, note, tone }) => (
+  <div className="rounded-lg border border-border bg-card px-4 py-3">
+    <dt className="text-xs text-muted-foreground">{label}</dt>
+    <dd className={cn('mt-0.5 text-2xl font-semibold tabular-nums text-foreground', tone)}>{value}</dd>
+    <dd className="text-xs text-muted-foreground">{note}</dd>
+  </div>
+);
 
 /** One line under each campaign saying what its buttons will do. */
 const CONTROL_HINT: Record<CampaignStatus, string> = {
@@ -181,6 +164,8 @@ export const CampaignsTab: React.FC<CampaignsTabProps> = ({
    * states here. A bar for it would invite exactly the comparison it exists
    * to prevent.
    */
+  const totals = useMemo(() => campaignTotals(campaigns), [campaigns]);
+
   const chartData = useMemo<StackedDatum[]>(
     () => campaigns.slice(0, CHART_CAMPAIGNS).reverse().map((c) => ({
       label: axisLabel(c.name),
@@ -285,6 +270,18 @@ export const CampaignsTab: React.FC<CampaignsTabProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* All campaigns together. The rates are of the emails that were sent. */}
+      {!loading && campaigns.length > 0 && (
+        <dl aria-label="All campaigns together" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+          <SummaryTile label="Campaigns" value={totals.campaigns} note={totals.sending > 0 ? `${totals.sending} going out or waiting` : 'none going out now'} />
+          <SummaryTile label="Emails sent" value={totals.sent} note={totals.stillToSend > 0 ? `${totals.stillToSend} still to send` : `to ${totals.people} people`} tone="text-emerald-600 dark:text-emerald-400" />
+          <SummaryTile label="Replies" value={totals.replied} note={`${share(totals.replyRate)} of sent`} tone="text-blue-600 dark:text-blue-400" />
+          <SummaryTile label="Opened" value={totals.opened} note={`${share(totals.openRate)} of sent · an estimate`} tone="text-violet-600 dark:text-violet-400" />
+          <SummaryTile label="Bounced" value={totals.bounced} note={`${share(totals.bounceRate)} of sent`} tone={totals.bounced > 0 ? 'text-amber-600 dark:text-amber-400' : undefined} />
+          <SummaryTile label="Failed" value={totals.failed} note="could not be sent" tone={totals.failed > 0 ? 'text-red-600 dark:text-red-400' : undefined} />
+        </dl>
+      )}
+
       {/* One campaign is not a comparison, and a chart of a single bar says
           less than the row underneath it already does — so below two, there
           is nothing here at all. */}
@@ -351,6 +348,7 @@ export const CampaignsTab: React.FC<CampaignsTabProps> = ({
               {campaigns.map((campaign) => {
                 const expanded = expandedId === campaign.id;
                 const messages = messagesByCampaign[campaign.id] ?? [];
+                const figures = campaignFigures(campaign);
                 return (
                   <div key={campaign.id} data-campaign={campaign.id} className="border border-border rounded-lg overflow-hidden">
                     <div
@@ -358,7 +356,7 @@ export const CampaignsTab: React.FC<CampaignsTabProps> = ({
                       tabIndex={0}
                       onClick={() => toggleExpand(campaign)}
                       onKeyDown={(e) => { if (e.key === 'Enter') toggleExpand(campaign); }}
-                      className="flex items-center justify-between gap-4 p-4 bg-secondary/40 hover:bg-secondary/70 cursor-pointer"
+                      className="flex flex-col gap-3 p-4 bg-secondary/40 hover:bg-secondary/70 cursor-pointer lg:flex-row lg:items-center lg:justify-between lg:gap-4"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         {canDelete(campaign) && (
@@ -383,52 +381,38 @@ export const CampaignsTab: React.FC<CampaignsTabProps> = ({
                           </p>
                         </div>
                       </div>
-                      <div className="flex items-center gap-4 text-sm shrink-0">
-                        <span title="Queued">Q {campaign.queuedCount}</span>
-                        <span className="text-emerald-600 dark:text-emerald-400" title="Sent">S {campaign.sentCount}</span>
-                        <span className="text-red-600 dark:text-red-400" title="Failed">F {campaign.failedCount}</span>
-                        <span className="text-muted-foreground" title="Suppressed">X {campaign.suppressedCount}</span>
-                        {/* Stored columns (migration 157d increments them
-                            directly), rendered unconditionally exactly like
-                            the four counts to their left — never derived from
-                            the expanded recipient list, which loads lazily and
-                            would otherwise make this row show nothing, not
-                            even a zero, until an admin happened to expand it. */}
-                        {/* Two numbers, never one. `openedCount` excludes the
-                            opens that looked automatic and `openedPrefetchCount`
-                            is how many those were, so the second is what says
-                            how much to trust the first. Merged into a single
-                            figure this would report a campaign to sixty iPhone
-                            users as sixty opens with nobody having opened
-                            anything; dropped entirely it would hide that the
-                            first number is a floor.
-
-                            It sits to the LEFT of replies rather than being the
-                            headline, deliberately. A reply is a fact; an open is
-                            a signal. */}
-                        <span
-                          className="text-violet-600 dark:text-violet-400"
+                      {/* In words. These are the counters kept on the campaign, shown before
+                          its people are loaded, so the row never waits for the list below.
+                          Opened and its automatic part are two numbers, never one: the
+                          second says how much to trust the first. A reply is a fact; an
+                          open is a signal, so replies come first. */}
+                      <dl className="flex shrink-0 flex-wrap items-start gap-x-5 gap-y-2 pl-7 lg:pl-0">
+                        <RowFigure label="Sent" value={figures.sent} note={`of ${figures.people}`} tone="text-emerald-600 dark:text-emerald-400" />
+                        <RowFigure label="Replied" value={figures.replied} note={share(figures.replyRate)} tone="text-blue-600 dark:text-blue-400" />
+                        <RowFigure
+                          label="Opened" value={figures.opened} tone="text-violet-600 dark:text-violet-400"
+                          note={figures.openedAuto > 0 ? `${share(figures.openRate)} · +${figures.openedAuto} auto` : share(figures.openRate)}
                           title={
-                            campaign.openedPrefetchCount > 0
-                              ? `Opened by a person (estimate). A further ${campaign.openedPrefetchCount} ` +
-                                'were opened automatically — Apple Mail and most security scanners ' +
-                                'load images without anybody reading the message — and are not counted here.'
-                              : 'Opened (estimate — clients that block images record nothing, ' +
-                                'so this is a floor)'
+                            figures.openedAuto > 0
+                              ? `Opened by a person (estimate). A further ${figures.openedAuto} were opened automatically — Apple Mail and most security scanners load images without anybody reading the message — and are not counted here.`
+                              : 'Opened (estimate — clients that block images record nothing, so this is a floor)'
                           }
-                        >
-                          O {campaign.openedCount}
-                          {campaign.openedPrefetchCount > 0 && (
-                            <span className="text-muted-foreground">
-                              {' '}
-                              +{campaign.openedPrefetchCount} auto
-                            </span>
-                          )}
-                        </span>
-                        <span className="text-blue-600 dark:text-blue-400" title="Replied">R {campaign.repliedCount}</span>
-                        <span className="text-amber-600 dark:text-amber-400" title="Bounced">B {campaign.bouncedCount}</span>
-                      </div>
+                        />
+                        <RowFigure label="Bounced" value={figures.bounced} note={share(figures.bounceRate)} tone={figures.bounced > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'} />
+                        {figures.failed > 0 && <RowFigure label="Failed" value={figures.failed} tone="text-red-600 dark:text-red-400" title="Could not be sent" />}
+                        {figures.leftOut > 0 && <RowFigure label="Left out" value={figures.leftOut} tone="text-muted-foreground" title={'On the "do not email" list, so nothing was sent to them'} />}
+                        {figures.stillToSend > 0 && <RowFigure label="Still to send" value={figures.stillToSend} />}
+                      </dl>
                     </div>
+                    {/* How far it has got, while there is still something to send. */}
+                    {figures.stillToSend > 0 && figures.people > 0 && (
+                      <div
+                        role="progressbar" aria-label={`${campaign.name}: ${Math.round(figures.progress * 100)}% sent`}
+                        aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(figures.progress * 100)} className="h-1 w-full bg-muted"
+                      >
+                        <div className="h-full bg-emerald-500" style={{ width: `${figures.progress * 100}%` }} />
+                      </div>
+                    )}
                     {/* Outside the row above, which opens the campaign when pressed. */}
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2">
                       <p className="text-xs text-muted-foreground">{CONTROL_HINT[campaign.status]}</p>
@@ -460,61 +444,7 @@ export const CampaignsTab: React.FC<CampaignsTabProps> = ({
                       </div>
                     </div>
                     {expanded && (
-                      <div className="border-t border-border">
-                        {messagesLoading[campaign.id] ? (
-                          <div className="py-8 text-center text-muted-foreground">
-                            <Loader2 className="w-6 h-6 mx-auto animate-spin" />
-                          </div>
-                        ) : messages.length === 0 ? (
-                          <p className="px-4 py-6 text-sm text-center text-muted-foreground">No recipients queued.</p>
-                        ) : (
-                          <div className="max-h-72 overflow-y-auto divide-y divide-border">
-                            {messages.map((message) => (
-                              <div key={message.id} className="flex items-center justify-between gap-3 px-4 py-2">
-                                <div className="min-w-0">
-                                  <p className="text-sm truncate">{message.toEmail}</p>
-                                  {message.status === 'failed' && message.lastError && (
-                                    <p className="text-xs text-red-600 dark:text-red-400 truncate">{message.lastError}</p>
-                                  )}
-                                  {/* The consequence an admin will ask about: a
-                                      bounce also suppresses the address
-                                      (migration 157d), which is why it won't
-                                      receive future campaigns either. */}
-                                  {message.bouncedAt && (
-                                    <p className="text-xs text-muted-foreground truncate">
-                                      Added to the suppression list — won&apos;t be mailed again.
-                                    </p>
-                                  )}
-                                  {/* Said in words rather than shown as a
-                                      timestamp and a count, because the count is
-                                      the part people misread: fifty fetches is
-                                      one person's client re-rendering the same
-                                      message, not fifty readers. And an open
-                                      that looked automatic says so here, on the
-                                      row, rather than only being netted out of
-                                      the total above. */}
-                                  {message.openedAt && (
-                                    <p className="text-xs text-muted-foreground truncate">
-                                      {message.openWasPrefetch
-                                        ? 'Opened automatically by a mail client or scanner — not counted as a read.'
-                                        : `Opened ${format(message.openedAt, 'MMM d, HH:mm')}`}
-                                      {message.openCount > 1 &&
-                                        ` · loaded ${message.openCount} times`}
-                                    </p>
-                                  )}
-                                </div>
-                                <div className="flex items-center gap-2 shrink-0">
-                                  {inboxBadge(message)}
-                                  {messageStatusBadge(message.status)}
-                                  <Button size="sm" variant="ghost" aria-label={`View the email to ${message.toEmail}`} onClick={() => setViewing(message.id)}>
-                                    View
-                                  </Button>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
+                      <CampaignResults campaign={campaign} messages={messages} loading={!!messagesLoading[campaign.id]} onView={setViewing} />
                     )}
                   </div>
                 );
