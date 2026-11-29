@@ -1,23 +1,18 @@
 import React, { useId, useRef } from 'react';
 import {
-  ArrowRight, Download, FilePlus, FileUp, Heading1, List, Loader2, PenLine, ShieldCheck, Table, TriangleAlert,
+  ArrowRight, Download, FileUp, Loader2, PenLine, ShieldCheck, TriangleAlert,
 } from 'lucide-react';
 import { AI_REVIEW_SENTENCE } from '@/lib/signroom/aiDraft';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
 import PdfViewer from '@/components/signroom/PdfViewer';
 import type { Agreement } from '../../../../api/_signroom/shared/types';
 import { AgreementLivePreview } from './AgreementLivePreview';
+import { AgreementTextEditor } from './AgreementTextEditor';
+import { BlanksPanel } from './BlanksPanel';
+import { blanksOf } from '../../../../api/_signroom/shared/agreementMarkup';
 import { Card, Notice } from './Card';
-
-const INSERTS: { label: string; icon: React.ReactNode; text: string }[] = [
-  { label: 'Heading', icon: <Heading1 aria-hidden />, text: '\n# Heading\n' },
-  { label: 'List', icon: <List aria-hidden />, text: '\n- First item\n- Second item\n' },
-  { label: 'Table', icon: <Table aria-hidden />, text: '\n| Item | Details |\n| --- | --- |\n| Service | Description |\n' },
-  { label: 'Page break', icon: <FilePlus aria-hidden />, text: '\n---PAGE BREAK---\n' },
-];
 
 interface EditorDocumentStepProps {
   draft: Agreement;
@@ -45,14 +40,7 @@ export const EditorDocumentStep: React.FC<EditorDocumentStepProps> = ({
 }) => {
   const id = useId();
   const file = useRef<HTMLInputElement>(null);
-  const editor = useRef<HTMLTextAreaElement>(null);
-
-  const insert = (value: string) => {
-    const area = editor.current;
-    if (!area) return;
-    onText(draft.content.slice(0, area.selectionStart) + value + draft.content.slice(area.selectionEnd));
-    area.focus();
-  };
+  const blanksLeft = blanksOf(draft.content).length;
 
   return (
     <Card
@@ -113,28 +101,21 @@ export const EditorDocumentStep: React.FC<EditorDocumentStepProps> = ({
                 <span>{AI_REVIEW_SENTENCE}</span>
               </Notice>
             )}
-            <div className="flex flex-wrap items-center gap-1.5" role="toolbar" aria-label="Document formatting">
-              {INSERTS.map((item) => (
-                <Button key={item.label} type="button" variant="outline" size="sm" onClick={() => insert(item.text)}>
-                  {item.icon} {item.label}
-                </Button>
-              ))}
-            </div>
-            <Label htmlFor={`${id}-content`} className="sr-only">Agreement content</Label>
-            <Textarea
-              id={`${id}-content`}
-              ref={editor}
+            <BlanksPanel content={draft.content} onFill={onText} disabled={busy} />
+            {/* Written like a document. A formal reading font: an agreement is read, not coded; the exact font of the PDF is the one chosen in Document settings. */}
+            <AgreementTextEditor
               value={draft.content}
-              onChange={(e) => onText(e.target.value)}
-              // A formal reading font: an agreement is read, not coded. The exact font of the PDF is the one chosen in Document settings.
-              className="min-h-[24rem] resize-y font-serif text-base leading-7 xl:min-h-[70vh]"
-              placeholder="Write the agreement terms here. Use the toolbar for headings, lists, tables and page breaks. The sender is responsible for the terms."
+              onChange={onText}
+              disabled={busy}
+              placeholder="Write the agreement terms here. Use the toolbar for headings, bold, lists, tables, alignment and page breaks. The sender is responsible for the terms."
             />
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="min-w-0 flex-1 basis-60 text-xs text-muted-foreground">
-                Formatting uses # headings, - lists and | table cells |. HTML is removed when preparing the PDF.
+                {blanksLeft > 0
+                  ? `Fill in the ${blanksLeft === 1 ? 'blank' : `${blanksLeft} blanks`} above before preparing the PDF.`
+                  : 'What you see here is what the PDF shows, in the font of your Document settings.'}
               </p>
-              <Button type="button" disabled={busy} onClick={onPrepare}>
+              <Button type="button" disabled={busy || blanksLeft > 0} onClick={onPrepare}>
                 {busy && <Loader2 className="animate-spin" aria-hidden />}
                 {busy ? 'Preparing…' : draft.documentHash ? 'Rebuild PDF' : 'Prepare signing PDF'}
                 {!busy && <ArrowRight aria-hidden />}

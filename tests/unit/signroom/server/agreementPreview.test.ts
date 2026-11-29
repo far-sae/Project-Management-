@@ -59,8 +59,18 @@ describe("previewing a draft agreement", () => {
   it("says what is wrong with the text in the same words as preparing does", async () => {
     const s = await setup();
     expect((await refusal(previewAgreement(s.d, OWNER, s.a.id, { content: "   " }))).message).toBe("Write the agreement before preparing the PDF.");
-    expect((await refusal(previewAgreement(s.d, OWNER, s.a.id, { content: "Dear {{client_name}}," }))).message).toBe("Resolve all {{placeholders}} before preparing the PDF.");
   });
+
+  it("draws a blank still to fill in as its name, so the document can be seen while it is written", async () => {
+    const s = await setup();
+    const bytes = await previewAgreement(s.d, OWNER, s.a.id, { content: "Dear {{client_name}}, the fee is {{ monthly_fee }}." });
+    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(bytes), useSystemFonts: false }).promise;
+    const text = (await (await doc.getPage(1)).getTextContent()).items.map((it) => ("str" in it ? it.str : "")).join(" ").replace(/\s+/g, " ");
+    expect(text).toContain("[Client name]");
+    expect(text).toContain("[Monthly fee]");
+    expect(text).not.toContain("{{");
+  }, 30000);
 
   it("is for the sender and the workspace owner only", async () => {
     const s = await setup();

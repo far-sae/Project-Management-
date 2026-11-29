@@ -1,7 +1,8 @@
-import { PDFDocument, rgb } from "pdf-lib";
+import { PDFDocument, rgb, type PDFFont } from "pdf-lib";
 import { AppError } from "./errors.js";
 import { font, drawBranding, type BlobLoader } from "./pdf.js";
 import { PAPER } from "./shared/letterhead.js";
+import { parseInline, parseLine, plainOf, type Align, type Run } from "./shared/agreementMarkup.js";
 import type { Agreement, Branding, PageInfo } from "./shared/types.js";
 
 type Built = { bytes: Uint8Array; pages: PageInfo[] };
@@ -13,7 +14,13 @@ export const AGREEMENT_SAMPLE = {
     "# A clear, consistent company document\nThis sample shows your saved logo, letterhead, colours and typography.\n\nNew agreements, invoices and receipts use these settings. Existing issued documents retain their original branding.",
 };
 
-/** Draws an agreement from its text. Ported from SR pdf.ts authoredPdf; returns the bytes rather than storing them. */
+/**
+ * Draws an agreement from its text (the marks are in shared/agreementMarkup.ts):
+ * headings in bold, lists with bullets or numbers, tables, page breaks, lines
+ * across the page, centred and right-aligned lines, and bold, italic and
+ * underlined words. Ported from SR pdf.ts authoredPdf; returns the bytes
+ * rather than storing them.
+ */
 export async function authoredPdf(
   title: string,
   content: string,
@@ -26,10 +33,27 @@ export async function authoredPdf(
   const pdf = await PDFDocument.create();
   pdf.setTitle(title);
   pdf.setProducer("TaskCalendar");
-  const f = await font(pdf, branding?.fontFamily, {
-    bold: branding?.bodyBold,
-    italic: branding?.bodyItalic,
-  });
+
+  // The body's own style (Document settings) is where each word starts; a bold or italic word adds to it.
+  const baseBold = Boolean(branding?.bodyBold);
+  const baseItalic = Boolean(branding?.bodyItalic);
+  const fonts = new Map<string, PDFFont>();
+  const fontFor = async (bold: boolean, italic: boolean): Promise<PDFFont> => {
+    const key = `${bold}:${italic}`;
+    let found = fonts.get(key);
+    if (!found) {
+      found = await font(pdf, branding?.fontFamily, { bold, italic });
+      fonts.set(key, found);
+    }
+    return found;
+  };
+  const f = await fontFor(baseBold, baseItalic);
+  const bold = await fontFor(true, baseItalic);
+
+  const ink = rgb(0.13, 0.18, 0.2);
+  const LEFT = 48;
+  const WIDTH = 499;
+  const bodySize = branding?.fontSize || 12;
   const top = branding?.design ? PAPER.height - branding.design.headerHeight - 34 : branding ? 695 : 780;
   const bottom = branding?.design ? branding.design.footerHeight + 16 : 65;
   let page = pdf.addPage([595.28, 841.89]),
@@ -38,67 +62,126 @@ export async function authoredPdf(
     page = pdf.addPage([595.28, 841.89]);
     y = top;
   };
-  const row = (value: string, size = branding?.fontSize || 12) => {
-    if (y < bottom) add();
-    page.drawText(value, { x: 48, y, size, font: f, color: rgb(0.13, 0.18, 0.2) });
-    y -= size * 1.65;
-  };
-  const wrap = (value: string, size = branding?.fontSize || 12) => {
-    let line = "";
-    for (const word of value.split(/\s+/)) {
-      if (f.widthOfTextAtSize(line + word, size) > 495 && line) {
-        row(line, size);
-        line = "";
-      }
-      if (f.widthOfTextAtSize(word, size) > 490) {
-        for (const char of word) {
-          if (f.widthOfTextAtSize(line + char, size) > 490) {
-            row(line, size);
-            line = "";
-          }
-          line += char;
-        }
-        line += " ";
-      } else line += word + " ";
+
+  type Word = { text: string; font: PDFFont; underline: boolean };
+  /** A line's words with the font each is drawn in. Spaces are kept as their own words so a line can be measured. */
+  const wordsOf = async (runs: Run[], forceBold = false): Promise<Word[]> => {
+    const out: Word[] = [];
+    for (const run of runs) {
+      const runFont = await fontFor(forceBold || baseBold || run.bold, baseItalic || run.italic);
+      for (const piece of run.text.split(/(\s+)/)) if (piece) out.push({ text: /^\s+$/.test(piece) ? " " : piece, font: runFont, underline: run.underline });
     }
-    row(line, size);
+    return out;
   };
-  wrap(title, 22);
+
+  /**
+   * Draws words wrapped to the width, starting at `indent`. `lead` is drawn
+   * once in front of the first line (a bullet or a number) and later lines
+   * start under the words, not under it.
+   */
+  const paragraph = (words: Word[], size: number, align: Align, indent = 0, lead = "") => {
+    const leadWidth = lead ? f.widthOfTextAtSize(lead, size) : 0;
+    const startX = LEFT + indent + leadWidth;
+    const room = WIDTH - indent - leadWidth;
+    const width = (w: Word) => w.font.widthOfTextAtSize(w.text, size);
+    const lines: Word[][] = [];
+    let line: Word[] = [];
+    let used = 0;
+    const push = () => {
+      while (line.length && line[line.length - 1].text === " ") line.pop();
+      lines.push(line);
+      line = [];
+      used = 0;
+    };
+    for (let word of words) {
+      if (word.text === " " && line.length === 0) continue;
+      let w = width(word);
+      if (used + w > room && line.length) push();
+      if (word.text === " " && line.length === 0) continue;
+      // A word longer than the whole line is cut where it must be.
+      if (w > room) {
+        let part = "";
+        for (const char of word.text) {
+          if (word.font.widthOfTextAtSize(part + char, size) > room && part) {
+            line.push({ ...word, text: part });
+            push();
+            part = "";
+          }
+          part += char;
+        }
+        word = { ...word, text: part };
+        w = width(word);
+      }
+      line.push(word);
+      used += w;
+    }
+    push();
+    lines.forEach((words, index) => {
+      if (y < bottom) add();
+      const lineWidth = words.reduce((sum, w) => sum + width(w), 0);
+      let x = align === "center" ? LEFT + indent + (WIDTH - indent - lineWidth) / 2 : align === "right" ? LEFT + WIDTH - lineWidth : startX;
+      if (index === 0 && lead && align === "left") page.drawText(lead, { x: LEFT + indent, y, size, font: f, color: ink });
+      for (const w of words) {
+        const ww = width(w);
+        if (w.text !== " ") page.drawText(w.text, { x, y, size, font: w.font, color: ink });
+        if (w.underline) page.drawLine({ start: { x, y: y - size * 0.15 }, end: { x: x + ww, y: y - size * 0.15 }, thickness: Math.max(0.5, size / 20), color: ink });
+        x += ww;
+      }
+      y -= size * 1.65;
+    });
+  };
+
+  paragraph(await wordsOf([{ text: title, bold: false, italic: false, underline: false }]), 22, "left");
   y -= 18;
-  for (const raw of content.split("\n")) {
-    if (raw.trim() === "---PAGE BREAK---") {
+
+  const lines = content.split("\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    const block = parseLine(lines[i]);
+    if (block.kind === "pagebreak") {
       add();
       continue;
     }
-    if (/^\s*\|/.test(raw)) {
-      const cells = raw
-        .split("|")
-        .slice(1, -1)
-        .map((s) => s.trim());
-      if (cells.every((s) => /^[-:]+$/.test(s))) continue;
+    if (block.kind === "divider") continue;
+    if (block.kind === "blank") {
+      y -= bodySize * 0.8;
+      continue;
+    }
+    if (block.kind === "rule") {
+      if (y < bottom + 10) add();
+      y -= 4;
+      page.drawLine({ start: { x: LEFT, y: y + bodySize * 0.4 }, end: { x: LEFT + WIDTH, y: y + bodySize * 0.4 }, thickness: 0.7, color: rgb(0.75, 0.78, 0.8) });
+      y -= bodySize;
+      continue;
+    }
+    if (block.kind === "row") {
+      // The first row of a table is its header when a divider row follows it.
+      const header = parseLine(lines[i + 1] ?? "").kind === "divider";
       if (y < bottom + 20) add();
-      const w = 499 / Math.max(1, cells.length);
-      cells.forEach((cell, i) => {
-        page.drawRectangle({
-          x: 48 + i * w,
-          y: y - 10,
-          width: w,
-          height: 26,
-          borderWidth: 0.6,
-          borderColor: rgb(0.8, 0.83, 0.8),
-        });
-        let label = cell;
-        while (f.widthOfTextAtSize(label, 9) > w - 12) label = label.slice(0, -1);
-        page.drawText(label, { x: 54 + i * w, y: y - 1, size: 9, font: f });
+      const w = WIDTH / Math.max(1, block.cells.length);
+      const cellFont = header ? bold : f;
+      block.cells.forEach((cell, n) => {
+        page.drawRectangle({ x: LEFT + n * w, y: y - 10, width: w, height: 26, borderWidth: 0.6, borderColor: rgb(0.8, 0.83, 0.8) });
+        let label = plainOf(cell);
+        while (label && cellFont.widthOfTextAtSize(label, 9) > w - 12) label = label.slice(0, -1);
+        page.drawText(label, { x: LEFT + 6 + n * w, y: y - 1, size: 9, font: cellFont, color: ink });
       });
       y -= 29;
       continue;
     }
-    const match = raw.match(/^(#{1,3})\s+(.*)/);
-    if (match) {
+    if (block.kind === "heading") {
       y -= 9;
-      wrap(match[2], match[1].length === 1 ? 18 : 14);
-    } else wrap(raw.replace(/^[-*] /, "• "));
+      paragraph(await wordsOf(parseInline(block.text), true), block.level === 1 ? 18 : block.level === 2 ? 14 : 12.5, block.align);
+      continue;
+    }
+    if (block.kind === "bullet") {
+      paragraph(await wordsOf(parseInline(block.text)), bodySize, block.align, 0, "• ");
+      continue;
+    }
+    if (block.kind === "number") {
+      paragraph(await wordsOf(parseInline(block.text)), bodySize, block.align, 0, `${block.number}. `);
+      continue;
+    }
+    paragraph(await wordsOf(parseInline(block.text)), bodySize, block.align);
   }
   if (pdf.getPageCount() > 100) throw new AppError("The document exceeds the 100-page limit.");
   if (!branding?.design)

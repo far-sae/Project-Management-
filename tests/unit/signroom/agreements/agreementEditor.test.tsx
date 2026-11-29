@@ -110,6 +110,13 @@ describe('opening the editor', () => {
   });
 });
 
+
+/** Types into the agreement's page as a person would: the words change, then the page says so. */
+const typeInto = (el: HTMLElement, text: string) => {
+  el.innerHTML = text.split('\n').map((line) => `<p>${line}</p>`).join('');
+  fireEvent.input(el);
+};
+
 describe('the document step', () => {
   it('is written in a formal reading font, with the document shown beside it as it will look', async () => {
     renderEditor();
@@ -165,12 +172,12 @@ describe('the document step', () => {
   it('asks before a text change clears placed fields, and saves it as approved', async () => {
     renderEditor();
     const text = await screen.findByLabelText('Agreement content');
-    fireEvent.change(text, { target: { value: 'New terms.' } });
+    typeInto(text, 'New terms.');
     const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).getByText('Changing the document clears all placed fields and requires a new PDF review. Continue?')).toBeTruthy();
-    expect((text as HTMLTextAreaElement).value).toBe('These are the terms.');
+    expect(text.getAttribute('data-text')).toBe('These are the terms.');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Change document' }));
-    await waitFor(() => expect((screen.getByLabelText('Agreement content') as HTMLTextAreaElement).value).toBe('New terms.'));
+    await waitFor(() => expect(screen.getByLabelText('Agreement content').getAttribute('data-text')).toBe('New terms.'));
     fireEvent.click(button(/Save draft/));
     await waitFor(() => expect(posted('agreements/a1/save')).toHaveLength(1));
     expect(posted('agreements/a1/save')[0]).toMatchObject({ content: 'New terms.', fields: [], clearFields: true });
@@ -178,10 +185,12 @@ describe('the document step', () => {
 
   it('keeps the text and the fields when the change is declined', async () => {
     renderEditor();
-    fireEvent.change(await screen.findByLabelText('Agreement content'), { target: { value: 'New terms.' } });
+    typeInto(await screen.findByLabelText('Agreement content'), 'New terms.');
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Keep fields' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-    expect((screen.getByLabelText('Agreement content') as HTMLTextAreaElement).value).toBe('These are the terms.');
+    expect(screen.getByLabelText('Agreement content').getAttribute('data-text')).toBe('These are the terms.');
+    // And the page shows it again, not what was typed.
+    expect(screen.getByLabelText('Agreement content').textContent).toBe('These are the terms.');
     expect(screen.getByRole('status').textContent).toContain('All changes saved');
   });
 

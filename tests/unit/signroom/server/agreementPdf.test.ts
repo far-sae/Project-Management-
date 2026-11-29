@@ -64,6 +64,58 @@ describe("authoredPdf", () => {
     await expect(authoredPdf("T", "a".repeat(200001))).rejects.toThrow("The document is too long.");
   });
 
+  it("draws bold, italic and underlined words as words, never their marks", async () => {
+    const out = await authoredPdf(
+      "Marks",
+      "# **Fees** and terms\nThe client pays **£500** within *30 days* to __the account below__.\n***Important***: late fees apply.",
+    );
+    const text = await textOf(out.bytes);
+    expect(text).toContain("Fees and terms");
+    expect(text).toContain("£500");
+    expect(text).toContain("30 days");
+    expect(text).toContain("the account below");
+    expect(text).toContain("Important");
+    expect(text).not.toContain("**");
+    expect(text).not.toContain("__");
+    expect(text).not.toMatch(/\*30/);
+  }, 30000);
+
+  it("numbers a numbered list, bullets a list, and draws a line and placed lines", async () => {
+    const out = await authoredPdf(
+      "Lists",
+      "[center] # Service Agreement\n[right] Date: 1 December 2026\n1. Scope of work\n2. Payment\n- Logo\n* Website\n---\nThe end.",
+    );
+    const text = await textOf(out.bytes);
+    expect(text).toContain("Service Agreement");
+    expect(text).toContain("Date: 1 December 2026");
+    expect(text).not.toContain("[center]");
+    expect(text).not.toContain("[right]");
+    expect(text).toMatch(/1\. Scope of work/);
+    expect(text).toMatch(/2\. Payment/);
+    expect(text).toMatch(/• Logo/);
+    expect(text).toMatch(/• Website/);
+    expect(text).not.toMatch(/---/);
+    expect(out.pages).toHaveLength(1);
+  }, 30000);
+
+  it("draws a table with its words, without the marks of the cells", async () => {
+    const out = await authoredPdf("Table", "| Item | **Price** |\n| --- | --- |\n| Logo | £500 |");
+    const text = await textOf(out.bytes);
+    expect(text).toContain("Item");
+    expect(text).toContain("Price");
+    expect(text).toContain("£500");
+    expect(text).not.toContain("**");
+    expect(text).not.toContain("---");
+  }, 30000);
+
+  it("keeps a long run of bold words on the page by wrapping it", async () => {
+    const long = Array.from({ length: 80 }, (_, n) => `word${n}`).join(" ");
+    const out = await authoredPdf("Wrap", `**${long}**`);
+    const text = await textOf(out.bytes);
+    expect(text).toContain("word0");
+    expect(text).toContain("word79");
+  }, 30000);
+
   it("draws the branded sample", async () => {
     const out = await authoredPdf(AGREEMENT_SAMPLE.title, AGREEMENT_SAMPLE.content, brand);
     expect(await textOf(out.bytes)).toContain("A clear, consistent company document");

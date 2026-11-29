@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Loader2, PenLine, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, Loader2, MessageCircleQuestion, PenLine, TriangleAlert } from 'lucide-react';
 import { useSignroom } from '@/hooks/useSignroom';
 import {
   AI_REPLACE_SENTENCE, AI_REQUIREMENT_PROMPTS, AI_REQUIREMENTS_MAX, AI_REVIEW_SENTENCE, AI_WRITER_SENTENCE,
@@ -7,6 +7,7 @@ import {
 } from '@/lib/signroom/aiDraft';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import {
@@ -31,7 +32,31 @@ export interface AiDraftDialogProps {
   onUse: (content: string) => void;
 }
 
-type Phase = 'write' | 'waiting' | 'review';
+type Phase = 'write' | 'asking' | 'questions' | 'waiting' | 'review';
+
+/** A detail the AI asked for before drafting. */
+export type DraftQuestion = { key: string; question: string; example: string };
+
+/** The longest answer to one question. */
+const ANSWER_MAX = 300;
+
+/**
+ * The requirements with the answers to the questions: what was answered is
+ * given as it is, and what was not is to be left as a named blank, so it shows
+ * up afterwards as something to fill in.
+ */
+export function withAnswers(requirements: string, questions: DraftQuestion[], answers: Record<string, string>): string {
+  const given = questions.filter((q) => (answers[q.key] ?? '').trim());
+  const left = questions.filter((q) => !(answers[q.key] ?? '').trim());
+  let out = requirements.trim();
+  if (given.length) {
+    out += `\n\nDetails from the sender, to use exactly as written:\n${given.map((q) => `- ${q.question} ${(answers[q.key] ?? '').replace(/\s+/g, ' ').trim().slice(0, ANSWER_MAX)}`).join('\n')}`;
+  }
+  if (left.length) {
+    out += `\n\nNot known yet. Leave each as a blank with exactly this name:\n${left.map((q) => `- {{${q.key}}} (${q.question})`).join('\n')}`;
+  }
+  return out;
+}
 
 /**
  * Draft with AI: the person describes what the agreement must cover, waits
@@ -50,6 +75,10 @@ export const AiDraftDialog: React.FC<AiDraftDialogProps> = ({
   const [note, setNote] = useState('');
   const [confirming, setConfirming] = useState(false);
   const [company, setCompany] = useState('');
+  /** Ask the AI what is missing before it drafts. On unless the person switches it off. */
+  const [askFirst, setAskFirst] = useState(true);
+  const [questions, setQuestions] = useState<DraftQuestion[]>([]);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
   /** The request being waited for. Cancelling moves this on, so a reply that arrives late matches nothing and is dropped. */
   const request = useRef(0);
   const running = useRef(false);
@@ -70,8 +99,9 @@ export const AiDraftDialog: React.FC<AiDraftDialogProps> = ({
   const problem = requirementsProblem(requirements);
   const tooLong = text.length > AI_REQUIREMENTS_MAX;
 
-  const start = async () => {
-    if (running.current || problem) return;
+  /** Asks for the draft. `sendText` is the requirements as they are sent: with the answers, when there were questions. */
+  const draftWith = async (sendText: string, saveFirst: boolean) => {
+    if (running.current) return;
     running.current = true;
     request.current += 1;
     const mine = request.current;
@@ -79,12 +109,12 @@ export const AiDraftDialog: React.FC<AiDraftDialogProps> = ({
     setNote('');
     setPhase('waiting');
     try {
-      if (beforeDraft && !(await beforeDraft())) {
+      if (saveFirst && beforeDraft && !(await beforeDraft())) {
         if (request.current === mine) setPhase('write');
         return;
       }
       if (request.current !== mine) return;
-      const reply = await client.call<AiDraft>(`agreements/${agreement.id}/ai-draft`, { requirements: text });
+      const reply = await client.call<AiDraft>(`agreements/${agreement.id}/ai-draft`, { requirements: sendText });
       if (request.current !== mine) return;
       if (typeof reply?.content !== 'string' || !reply.content.trim()) throw new Error('The draft came back empty. Try again.');
       setResult(reply.content);
@@ -97,6 +127,50 @@ export const AiDraftDialog: React.FC<AiDraftDialogProps> = ({
       if (request.current === mine) running.current = false;
     }
   };
+
+  /**
+   * Draft pressed. With "ask first", the AI is first asked what is missing; its
+   * questions are shown for the person to answer. Questions are a help, never a
+   * wall: when there are none, or they cannot be had, the draft is written at once.
+   */
+  const start = async () => {
+    if (running.current || problem) return;
+    if (!askFirst) {
+      await draftWith(text, true);
+      return;
+    }
+    running.current = true;
+    request.current += 1;
+    const mine = request.current;
+    setError('');
+    setNote('');
+    setPhase('asking');
+    let asked: DraftQuestion[] = [];
+    try {
+      if (beforeDraft && !(await beforeDraft())) {
+        if (request.current === mine) { setPhase('write'); running.current = false; }
+        return;
+      }
+      if (request.current !== mine) return;
+      const reply = await client.call<{ questions?: DraftQuestion[] }>(`agreements/${agreement.id}/ai-questions`, { requirements: text });
+      asked = Array.isArray(reply?.questions) ? reply.questions.filter((q) => q && typeof q.key === 'string' && typeof q.question === 'string') : [];
+    } catch {
+      asked = [];
+    }
+    if (request.current !== mine) return;
+    running.current = false;
+    if (asked.length === 0) {
+      // Saved already, just above.
+      await draftWith(text, false);
+      return;
+    }
+    setQuestions(asked);
+    setAnswers({});
+    setPhase('questions');
+  };
+
+  const withDetails = withAnswers(text, questions, answers);
+  const detailsTooLong = withDetails.length > AI_REQUIREMENTS_MAX;
 
   /** Stops waiting. The server cannot be stopped, so its reply is simply ignored when it comes. */
   const cancel = () => {
@@ -128,7 +202,7 @@ export const AiDraftDialog: React.FC<AiDraftDialogProps> = ({
       open={open}
       onOpenChange={(next) => {
         // While a draft is being written only Cancel stops the wait, so a stray click outside does not lose it.
-        if (!next && phase === 'waiting') return;
+        if (!next && (phase === 'waiting' || phase === 'asking')) return;
         if (!next) setConfirming(false);
         onOpenChange(next);
       }}
@@ -141,7 +215,11 @@ export const AiDraftDialog: React.FC<AiDraftDialogProps> = ({
               ? 'Read the draft. Use it to put it in the document, or discard it.'
               : phase === 'waiting'
                 ? 'Your draft is being written.'
-                : `Describe what this agreement must cover. ${AI_WRITER_SENTENCE}`}
+                : phase === 'asking'
+                  ? 'Checking what the agreement still needs to know.'
+                  : phase === 'questions'
+                    ? 'Answer what you know. Anything you leave empty becomes a blank to fill in later.'
+                    : `Describe what this agreement must cover. ${AI_WRITER_SENTENCE}`}
           </DialogDescription>
         </DialogHeader>
 
@@ -193,11 +271,49 @@ export const AiDraftDialog: React.FC<AiDraftDialogProps> = ({
               </ul>
             </div>
 
+            <label className="flex items-start gap-2 text-sm text-foreground">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-primary" checked={askFirst} onChange={(e) => setAskFirst(e.target.checked)} />
+              <span className="min-w-0">
+                Ask me for missing details first
+                <span className="block text-xs text-muted-foreground">The AI asks for amounts, dates and other facts your requirements leave out, so the draft has fewer blanks.</span>
+              </span>
+            </label>
+
             <Notice icon={<TriangleAlert />}>{AI_REVIEW_SENTENCE}</Notice>
 
             {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             {note && !error && <p className="text-sm text-muted-foreground">{note}</p>}
           </div>
+        )}
+
+        {phase === 'asking' && (
+          <div role="status" aria-live="polite" className="flex flex-col items-center gap-3 rounded-lg border border-border bg-secondary/50 px-4 py-10 text-center">
+            <Loader2 className="h-5 w-5 animate-spin text-muted-foreground motion-reduce:animate-none" aria-hidden />
+            <p className="text-sm font-medium text-foreground">Checking what is missing…</p>
+          </div>
+        )}
+
+        {phase === 'questions' && (
+          <form
+            aria-label="Missing details" className="flex min-w-0 flex-col gap-3"
+            onSubmit={(e) => { e.preventDefault(); if (!detailsTooLong) void draftWith(withDetails, false); }}
+          >
+            <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+              <MessageCircleQuestion className="h-4 w-4 text-primary" aria-hidden /> The AI needs to know
+            </div>
+            <div className="flex max-h-[45vh] flex-col gap-3 overflow-y-auto pr-1">
+              {questions.map((q) => (
+                <div key={q.key} className="flex flex-col gap-1.5">
+                  <Label htmlFor={`${id}-q-${q.key}`}>{q.question}</Label>
+                  <Input
+                    id={`${id}-q-${q.key}`} maxLength={ANSWER_MAX} value={answers[q.key] ?? ''} placeholder={q.example ? `For example: ${q.example}` : 'Leave empty to fill in later'}
+                    onChange={(e) => setAnswers((old) => ({ ...old, [q.key]: e.target.value }))}
+                  />
+                </div>
+              ))}
+            </div>
+            {detailsTooLong && <p role="alert" className="text-sm text-destructive">The requirements and the answers together are too long. Shorten the answers or the requirements.</p>}
+          </form>
         )}
 
         {phase === 'waiting' && (
@@ -245,7 +361,15 @@ export const AiDraftDialog: React.FC<AiDraftDialogProps> = ({
               </Button>
             </>
           )}
-          {phase === 'waiting' && <Button type="button" variant="outline" onClick={cancel}>Cancel</Button>}
+          {(phase === 'waiting' || phase === 'asking') && <Button type="button" variant="outline" onClick={cancel}>Cancel</Button>}
+          {phase === 'questions' && (
+            <>
+              <Button type="button" variant="outline" onClick={() => setPhase('write')}><ArrowLeft aria-hidden /> Back</Button>
+              <Button type="button" disabled={detailsTooLong} onClick={() => void draftWith(withDetails, false)}>
+                <PenLine aria-hidden /> Write the draft
+              </Button>
+            </>
+          )}
           {phase === 'review' && !confirming && (
             <>
               <Button type="button" variant="outline" onClick={discard}>Discard</Button>

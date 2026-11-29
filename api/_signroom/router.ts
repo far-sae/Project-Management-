@@ -3,7 +3,7 @@ import type { SignedInUser } from "./context.js";
 import { agreementAction, agreementArtifactUrl, createAgreement, getAgreement, listAgreements, listTemplates } from "./agreements.js";
 import { finishUpload, prepareAgreement, previewAgreement, uploadUrl } from "./agreementDocument.js";
 import { deleteTemplate, getTemplate, renameTemplate } from "./agreementTemplates.js";
-import { draftAgreement, type DraftDeps } from "./aiDraft.js";
+import { draftAgreement, draftQuestions, type DraftDeps } from "./aiDraft.js";
 import { readReceipt, RECEIPT_SIZE_MESSAGE } from "./receiptReader.js";
 import { cancelAgreement, releaseFirst, resendInvitations, sendAgreement, signFirst } from "./agreementSend.js";
 import { billingAction, billingArtifact, billingDelivery, billingPreview, billingSend, deleteInvoice } from "./billing.js";
@@ -217,6 +217,7 @@ async function userRoute(deps: RouteDeps, r: RouteRequest, user: NonNullable<Rou
     if (n === 3 && method === "POST" && third === "delete") return ok(await scheduleDeletion(store, user, second));
     if (n === 3 && method === "POST" && third === "delete-now") return ok(await deleteAgreementNow(store, user, second));
     if (n === 3 && method === "POST" && third === "ai-draft") return ok(await draftAgreement(deps.mail, deps.draft ?? { claude: null }, user, second, body));
+    if (n === 3 && method === "POST" && third === "ai-questions") return ok(await draftQuestions(deps.mail, deps.draft ?? { claude: null }, user, second, body));
     const action = AGREEMENT_ACTIONS.find((a) => a === third);
     if (n === 3 && method === "POST" && action) return ok(await agreementAction(store, user, second, action, body));
     return notFound();

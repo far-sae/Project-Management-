@@ -78,9 +78,23 @@ describe("SR draft rules", () => {
     const raw = `**Bloom & Co. (UK)** ("Receiving Party") and A+B Ltd [Trading] (Discloser) agree. ${"x".repeat(80)}`;
     const out = finishDraft(raw, i, true);
     expect(out.startsWith("# Mutual confidentiality — parties and reciprocal scope\n\nA+B Ltd [Trading] and Bloom & Co. (UK) are each a party")).toBe(true);
-    expect(out).toContain("**Bloom & Co. (UK)**");
-    expect(out).not.toContain('**Bloom & Co. (UK)** ("Receiving Party")');
+    // The bold marks are taken out, and the fixed role with them.
+    expect(out).toContain("Bloom & Co. (UK) and A+B Ltd [Trading] agree.");
+    expect(out).not.toContain("**");
+    expect(out).not.toContain('("Receiving Party")');
     expect(out).not.toContain("(Discloser)");
+  });
+
+  it("tells the AI to use no bold or italic marks, and to name each blank in words", () => {
+    expect(AI_DRAFT_SYSTEM).toContain("Never put ** or __ or a single * around words");
+    expect(AI_DRAFT_SYSTEM).toContain("{{monthly_fee}}");
+    expect(AI_DRAFT_SYSTEM).not.toContain("Markdown");
+  });
+
+  it("takes the bold and italic marks out of what the AI wrote, and keeps headings, lists, tables and blanks", () => {
+    const raw = `# **Services**\n\n**1. Scope.** The provider builds a *website*.\n* Hosting\n| **Item** | Fee |\n| --- | --- |\nFee: **{{monthly_fee}}** ${"x".repeat(60)}`;
+    const out = finishDraft(raw, input, false);
+    expect(out).toBe(`# Services\n\n1. Scope. The provider builds a website.\n- Hosting\n| Item | Fee |\n| --- | --- |\nFee: {{monthly_fee}} ${"x".repeat(60)}`);
   });
 });
 

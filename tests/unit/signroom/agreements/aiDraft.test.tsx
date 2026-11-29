@@ -72,7 +72,7 @@ const renderEditor = () => render(
   </MemoryRouter>,
 );
 const posted = (path: string) => sr.call.mock.calls.filter((c) => c[0] === path && c[1] !== undefined).map((c) => c[1]);
-const editorText = () => (screen.getByLabelText('Agreement content') as HTMLTextAreaElement).value;
+const editorText = () => screen.getByLabelText('Agreement content').getAttribute('data-text');
 const openDialog = async () => {
   fireEvent.click(await screen.findByRole('button', { name: /Draft with AI/ }));
   return screen.findByRole('dialog');
@@ -356,5 +356,80 @@ describe('the draft that comes back', () => {
     const dialog = await askForDraft();
     expect((await within(dialog).findByRole('alert')).textContent).toBe('The draft came back empty. Try again.');
     expect(within(dialog).queryByRole('button', { name: 'Use this draft' })).toBeNull();
+  });
+});
+
+describe('asking for the missing details first', () => {
+  const QUESTIONS = 'agreements/a1/ai-questions';
+  const asked = {
+    questions: [
+      { key: 'monthly_fee', question: 'How much is the monthly fee?', example: '£1,500 a month' },
+      { key: 'start_date', question: 'When does the work start?', example: '' },
+    ],
+  };
+
+  it('is on to begin with, and shows the questions before anything is drafted', async () => {
+    serve({ [QUESTIONS]: () => asked });
+    renderEditor();
+    const dialog = await openDialog();
+    expect((within(dialog).getByRole('checkbox', { name: /Ask me for missing details first/ }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.change(requirementsBox(dialog), { target: { value: REQUIREMENTS } });
+    fireEvent.click(draftButton(dialog));
+    const form = await within(dialog).findByRole('form', { name: 'Missing details' });
+    expect(posted(QUESTIONS)).toEqual([{ requirements: REQUIREMENTS }]);
+    expect(posted(AI)).toEqual([]);
+    expect((within(form).getByLabelText('How much is the monthly fee?') as HTMLInputElement).placeholder).toBe('For example: £1,500 a month');
+    expect((within(form).getByLabelText('When does the work start?') as HTMLInputElement).placeholder).toBe('Leave empty to fill in later');
+  });
+
+  it('drafts with what was answered, and leaves what was not as a named blank', async () => {
+    serve({ [QUESTIONS]: () => asked });
+    renderEditor();
+    const dialog = await askForDraft();
+    const form = await within(dialog).findByRole('form', { name: 'Missing details' });
+    fireEvent.change(within(form).getByLabelText('How much is the monthly fee?'), { target: { value: '  £1,500   a month ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Write the draft' }));
+    await waitFor(() => expect(posted(AI)).toHaveLength(1));
+    expect(posted(AI)[0]).toEqual({
+      requirements: `${REQUIREMENTS}\n\nDetails from the sender, to use exactly as written:\n- How much is the monthly fee? £1,500 a month\n\nNot known yet. Leave each as a blank with exactly this name:\n- {{start_date}} (When does the work start?)`,
+    });
+    expect(await within(dialog).findByRole('button', { name: 'Use this draft' })).toBeTruthy();
+  });
+
+  it('goes back to the requirements without drafting', async () => {
+    serve({ [QUESTIONS]: () => asked });
+    renderEditor();
+    const dialog = await askForDraft();
+    await within(dialog).findByRole('form', { name: 'Missing details' });
+    fireEvent.click(within(dialog).getByRole('button', { name: /Back/ }));
+    expect(requirementsBox(dialog).value).toBe(REQUIREMENTS);
+    expect(posted(AI)).toEqual([]);
+  });
+
+  it('drafts at once when nothing is missing', async () => {
+    serve({ [QUESTIONS]: () => ({ questions: [] }) });
+    renderEditor();
+    const dialog = await askForDraft();
+    expect(await within(dialog).findByRole('button', { name: 'Use this draft' })).toBeTruthy();
+    expect(posted(AI)).toEqual([{ requirements: REQUIREMENTS }]);
+  });
+
+  it('drafts anyway when the questions cannot be had', async () => {
+    serve({ [QUESTIONS]: () => { throw new SignroomError('The questions could not be prepared just now.', 503); } });
+    renderEditor();
+    const dialog = await askForDraft();
+    expect(await within(dialog).findByRole('button', { name: 'Use this draft' })).toBeTruthy();
+    expect(posted(AI)).toEqual([{ requirements: REQUIREMENTS }]);
+  });
+
+  it('is not asked when it is switched off', async () => {
+    serve({ [QUESTIONS]: () => asked });
+    renderEditor();
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Ask me for missing details first/ }));
+    fireEvent.change(requirementsBox(dialog), { target: { value: REQUIREMENTS } });
+    fireEvent.click(draftButton(dialog));
+    expect(await within(dialog).findByRole('button', { name: 'Use this draft' })).toBeTruthy();
+    expect(posted(QUESTIONS)).toEqual([]);
   });
 });
