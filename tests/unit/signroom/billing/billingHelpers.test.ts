@@ -65,8 +65,8 @@ describe('live totals', () => {
       ],
     });
     expect(lineDrafts(saved)).toEqual([
-      { description: 'Design', quantity: '1.5', rate: '10.00', billingType: 'Monthly', billingLabel: '', taxPercent: '20' },
-      { description: 'Hosting', quantity: '1', rate: '2.50', billingType: 'Custom', billingLabel: 'Per site', taxPercent: '5' },
+      { description: 'Design', quantity: '1.5', rate: '10.00', billingType: 'Monthly', billingLabel: '', taxPercent: '20', discount: '' },
+      { description: 'Hosting', quantity: '1', rate: '2.50', billingType: 'Custom', billingLabel: 'Per site', taxPercent: '5', discount: '' },
     ]);
     expect(taxModeOf(saved)).toBe('line');
     expect(taxModeOf(invoice({ lines: [saved.lines[0]!] }))).toBe('invoice');

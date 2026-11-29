@@ -33,7 +33,11 @@ export function totals(
       rateMinor = decimal(v.rate, 2);
     if (!description || !quantityMilli)
       throw new AppError("Each line needs a description and quantity greater than zero.");
-    const totalMinor = Number((BigInt(quantityMilli) * BigInt(rateMinor) + BigInt(500)) / BigInt(1000));
+    // A discount on the line, as Xero has it: the percent comes off quantity x price, before tax.
+    const discountBps = v.discountPercent === undefined || String(v.discountPercent).trim() === "" ? 0 : decimal(v.discountPercent, 2);
+    if (discountBps > 10000) throw new AppError("A discount must be between 0 and 100 percent.");
+    const grossMinor = (BigInt(quantityMilli) * BigInt(rateMinor) + BigInt(500)) / BigInt(1000);
+    const totalMinor = Number((grossMinor * BigInt(10000 - discountBps) + BigInt(5000)) / BigInt(10000));
     if (totalMinor > 1e12) throw new AppError("Line total is too large.");
     const billingType = String(v.billingType || "One-off");
     if (!["One-off", "Monthly", "Quarterly", "Yearly", "Custom"].includes(billingType))
@@ -54,6 +58,7 @@ export function totals(
       totalMinor,
       billingType: billingType as NonNullable<InvoiceLine["billingType"]>,
       ...(billingType === "Custom" ? { billingLabel } : {}),
+      ...(discountBps ? { discountBps } : {}),
       ...(perItem ? { taxBps, taxMinor } : {}),
     };
   });
@@ -65,6 +70,28 @@ export function totals(
     ? lines.reduce((sum, l) => sum + (l.taxMinor || 0), 0)
     : Number((BigInt(subtotalMinor) * BigInt(taxBps) + BigInt(5000)) / BigInt(10000));
   return { lines, taxBps, subtotalMinor, taxMinor, totalMinor: subtotalMinor + taxMinor };
+}
+
+/** The tax of an invoice added up per rate, highest rate first: one line each on the invoice ("Total VAT 20%"). */
+export function taxByRate(i: Pick<Invoice, "lines" | "taxBps" | "taxMinor">): Array<{ bps: number; taxMinor: number }> {
+  const perLine = i.lines.some((l) => l.taxBps !== undefined);
+  if (!perLine) return i.taxBps || i.taxMinor ? [{ bps: i.taxBps, taxMinor: i.taxMinor }] : [];
+  const sums = new Map<number, number>();
+  for (const l of i.lines) {
+    const bps = l.taxBps ?? i.taxBps;
+    sums.set(bps, (sums.get(bps) ?? 0) + (l.taxMinor ?? 0));
+  }
+  return [...sums.entries()]
+    .filter(([bps, taxMinor]) => bps > 0 || taxMinor > 0)
+    .sort((a, b) => b[0] - a[0])
+    .map(([bps, taxMinor]) => ({ bps, taxMinor }));
+}
+
+/** What tax is called where the money is used: VAT in the UK, Europe and the Emirates, GST in India, Australia, New Zealand and Canada. */
+export function taxWord(currency: string): "VAT" | "GST" | "Tax" {
+  if (["GBP", "EUR", "AED"].includes(currency)) return "VAT";
+  if (["INR", "AUD", "NZD", "CAD"].includes(currency)) return "GST";
+  return "Tax";
 }
 
 export function money(minor: number, currency: string): string {

@@ -131,6 +131,8 @@ export type InvoiceLine = {
   billingLabel?: string;
   taxBps?: number;
   taxMinor?: number;
+  /** A discount on the line in hundredths of a percent (1000 = 10%). totalMinor is after it. */
+  discountBps?: number;
   description: string;
   quantityMilli: number;
   rateMinor: number;

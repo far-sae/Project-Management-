@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Ban, Copy, Download, Eye, EyeOff, Loader2, MoreHorizontal, Send, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
-import { balance } from '../../../../api/_signroom/shared/invoiceMath';
+import { balance, taxByRate, taxWord } from '../../../../api/_signroom/shared/invoiceMath';
 import type { Invoice, Payment, ProjectList } from '../../../../api/_signroom/shared/types';
 import { useSignroom } from '@/hooks/useSignroom';
 import {
@@ -56,6 +56,10 @@ export const InvoiceRecord: React.FC<Props> = ({ invoice, delivery, startWithPay
   const email = invoice.customer?.email ?? '';
   const money = (minor: number) => formatMinor(minor, invoice.currency);
   const perLineTax = invoice.lines.some((l) => l.taxBps !== undefined);
+  const discounted = invoice.lines.some((l) => (l.discountBps ?? 0) > 0);
+  const word = taxWord(invoice.currency);
+  const taxName = word === 'Tax' ? 'tax' : word;
+  const taxRows = taxByRate(invoice);
 
   // The billing plan this invoice counts towards, when it has one (the server calls a plan a "client project").
   const plans = useServerData<ProjectList>(invoice.projectId ? `client-projects/${invoice.clientId}` : null);
@@ -209,6 +213,7 @@ export const InvoiceRecord: React.FC<Props> = ({ invoice, delivery, startWithPay
                 <th scope="col" className={TH}>Billing type</th>
                 <th scope="col" className={TH_RIGHT}>Quantity</th>
                 <th scope="col" className={TH_RIGHT}>Unit price</th>
+                {discounted && <th scope="col" className={TH_RIGHT}>Disc. %</th>}
                 {perLineTax && <th scope="col" className={TH_RIGHT}>Tax %</th>}
                 <th scope="col" className={TH_RIGHT}>{perLineTax ? 'Total with tax' : 'Amount'}</th>
               </tr>
@@ -222,6 +227,7 @@ export const InvoiceRecord: React.FC<Props> = ({ invoice, delivery, startWithPay
                   </td>
                   <td className={TD_MONEY}>{l.quantityMilli / 1000}</td>
                   <td className={TD_MONEY}>{money(l.rateMinor)}</td>
+                  {discounted && <td className={TD_MONEY}>{l.discountBps ? l.discountBps / 100 : ''}</td>}
                   {perLineTax && <td className={TD_MONEY}>{(l.taxBps ?? invoice.taxBps) / 100}</td>}
                   <td className={`${TD_MONEY} font-medium`}>{money(l.totalMinor + (l.taxMinor ?? 0))}</td>
                 </tr>
@@ -249,10 +255,27 @@ export const InvoiceRecord: React.FC<Props> = ({ invoice, delivery, startWithPay
           <dl className="ml-auto grid w-full max-w-xs grid-cols-[1fr_auto] gap-x-6 gap-y-1 text-sm" aria-label="Invoice totals">
             <dt className="text-muted-foreground">Subtotal</dt>
             <dd className="text-right tabular-nums">{money(invoice.subtotalMinor)}</dd>
-            <dt className="text-muted-foreground">Tax{perLineTax ? '' : ` (${invoice.taxBps / 100}%)`}</dt>
-            <dd className="text-right tabular-nums">{money(invoice.taxMinor)}</dd>
+            {taxRows.length > 0 ? taxRows.map((row) => (
+              <React.Fragment key={row.bps}>
+                <dt className="text-muted-foreground">Total {taxName} {row.bps / 100}%</dt>
+                <dd className="text-right tabular-nums">{money(row.taxMinor)}</dd>
+              </React.Fragment>
+            )) : (
+              <>
+                <dt className="text-muted-foreground">Total {taxName}</dt>
+                <dd className="text-right tabular-nums">{money(invoice.taxMinor)}</dd>
+              </>
+            )}
             <dt className="border-t border-border pt-1 font-semibold text-foreground">Total</dt>
             <dd className="border-t border-border pt-1 text-right font-semibold tabular-nums text-foreground">{money(invoice.totalMinor)}</dd>
+            {invoice.payments.length > 0 && (
+              <>
+                <dt className="text-muted-foreground">Less amount paid</dt>
+                <dd className="text-right tabular-nums">{money(paidMinor(invoice))}</dd>
+                <dt className="border-t border-border pt-1 font-semibold text-foreground">Amount due</dt>
+                <dd className="border-t border-border pt-1 text-right font-semibold tabular-nums text-foreground">{money(owed)}</dd>
+              </>
+            )}
           </dl>
         </div>
       </Card>

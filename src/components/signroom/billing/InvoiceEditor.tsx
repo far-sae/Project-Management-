@@ -4,10 +4,11 @@ import { Link } from 'react-router-dom';
 import { Eye, EyeOff, Loader2, Plus, Send, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Invoice, ProjectList } from '../../../../api/_signroom/shared/types';
+import { taxByRate, taxWord } from '../../../../api/_signroom/shared/invoiceMath';
 import { useSignroom } from '@/hooks/useSignroom';
 import {
-  BILLING_TYPES, INVOICE_CURRENCIES, billingToday, emptyLine, errorSentence, formatMinor, lineDrafts,
-  linesForServer, liveTotals, taxModeOf, type BillingType, type LineDraft, type TaxMode,
+  BILLING_TYPES, INVOICE_CURRENCIES, PAYMENT_TERMS, billingToday, dueDateFor, emptyLine, errorSentence, formatMinor, lineDrafts,
+  linesForServer, liveTotals, taxModeOf, termOf, type BillingType, type LineDraft, type PaymentTerm, type TaxMode,
 } from '@/lib/signroom/billing';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -87,6 +88,22 @@ export const InvoiceEditor: React.FC<Props> = ({
   const money = (minor: number) => formatMinor(minor, currency);
 
   const touch = <T,>(set: (value: T) => void) => (value: T) => { set(value); setDirty(true); };
+  // Payment terms, as Xero has them: a term sets the due date, and keeps it when the invoice date moves.
+  const term = termOf(issueDate, dueDate);
+  const changeIssueDate = (next: string) => {
+    setIssueDate(next);
+    if (term !== 'custom' && next) setDueDate(dueDateFor(next, term));
+    setDirty(true);
+  };
+  const changeTerm = (next: string) => {
+    // The picker can report an empty value while its list changes; only a real term moves the date.
+    if (!issueDate || !PAYMENT_TERMS.some((t) => t.id === next)) return;
+    setDueDate(dueDateFor(issueDate, next as PaymentTerm));
+    setDirty(true);
+  };
+  const word = taxWord(currency);
+  const taxName = word === 'Tax' ? 'tax' : word;
+  const taxRows = live.totals ? taxByRate(live.totals) : [];
   const editLine = (index: number, patch: Partial<LineDraft>) => {
     setLines((old) => old.map((l, n) => (n === index ? { ...l, ...patch } : l)));
     setDirty(true);
@@ -206,22 +223,23 @@ export const InvoiceEditor: React.FC<Props> = ({
       onSubmit={(event) => { event.preventDefault(); void save(); }}
     >
       <Card title="Details">
-        <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className={FIELD}>
-            <Label htmlFor={`${id}-currency`}>Currency</Label>
-            <Select value={currency} onValueChange={changeCurrency} disabled={busy}>
-              <SelectTrigger id={`${id}-currency`}><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {INVOICE_CURRENCIES.map((code) => <SelectItem key={code} value={code}>{code}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
+        <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3" role="group" aria-label="Invoice details">
           <div className={FIELD}>
             <Label htmlFor={`${id}-issue-date`}>Invoice date</Label>
             <Input
               id={`${id}-issue-date`} type="date" required className="tabular-nums" disabled={busy}
-              value={issueDate} onChange={(e) => touch(setIssueDate)(e.target.value)}
+              value={issueDate} onChange={(e) => changeIssueDate(e.target.value)}
             />
+          </div>
+          <div className={FIELD}>
+            <Label htmlFor={`${id}-terms`}>Payment terms</Label>
+            <Select value={term} onValueChange={changeTerm} disabled={busy}>
+              <SelectTrigger id={`${id}-terms`}><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {PAYMENT_TERMS.map((t) => <SelectItem key={t.id} value={t.id}>{t.label}</SelectItem>)}
+                {term === 'custom' && <SelectItem value="custom">Custom date</SelectItem>}
+              </SelectContent>
+            </Select>
           </div>
           <div className={FIELD}>
             <Label htmlFor={`${id}-due-date`}>Due date</Label>
@@ -231,11 +249,24 @@ export const InvoiceEditor: React.FC<Props> = ({
             />
           </div>
           <div className={FIELD}>
+            <span className="text-sm font-medium leading-none">Invoice number</span>
+            <p className="flex h-11 items-center rounded-md border border-input md:h-8 bg-muted/40 px-3 text-sm font-medium tabular-nums">{invoice.number}</p>
+          </div>
+          <div className={FIELD}>
             <Label htmlFor={`${id}-project`}>Reference (optional)</Label>
             <Input
               id={`${id}-project`} maxLength={200} disabled={busy} placeholder="Project or purchase order"
               value={project} onChange={(e) => touch(setProject)(e.target.value)}
             />
+          </div>
+          <div className={FIELD}>
+            <Label htmlFor={`${id}-currency`}>Currency</Label>
+            <Select value={currency} onValueChange={changeCurrency} disabled={busy}>
+              <SelectTrigger id={`${id}-currency`}><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {INVOICE_CURRENCIES.map((code) => <SelectItem key={code} value={code}>{code}</SelectItem>)}
+              </SelectContent>
+            </Select>
           </div>
           {plans.data && planChoices.length > 0 && (
             <div className={`${FIELD} sm:col-span-2`}>
@@ -255,7 +286,7 @@ export const InvoiceEditor: React.FC<Props> = ({
             </div>
           )}
           {(planNote || plans.error || (plans.data && planChoices.length === 0 && otherCurrencies.length > 0)) && (
-            <p role="status" className="text-xs text-muted-foreground sm:col-span-2 lg:col-span-4">
+            <p role="status" className="text-xs text-muted-foreground sm:col-span-2 lg:col-span-3">
               {planNote
                 || (plans.error && `Billing plans: ${plans.error}`)
                 || `This company's billing plans are in ${otherCurrencies.join(' and ')}, so a ${currency} invoice cannot be linked to one.`}
@@ -289,13 +320,14 @@ export const InvoiceEditor: React.FC<Props> = ({
           </div>
 
           <div className="overflow-x-auto rounded-md border border-border" role="region" aria-label="Invoice line items" tabIndex={0}>
-            <table className="w-full min-w-[52rem] text-sm">
+            <table className="w-full min-w-[58rem] text-sm">
               <thead>
                 <tr className={HEAD_ROW}>
                   <th scope="col" className={TH}>Description</th>
                   <th scope="col" className={TH}>Billing type</th>
                   <th scope="col" className={TH_RIGHT}>Quantity</th>
                   <th scope="col" className={TH_RIGHT}>Unit price ({currency})</th>
+                  <th scope="col" className={TH_RIGHT}>Disc. %</th>
                   {taxMode === 'line' && <th scope="col" className={TH_RIGHT}>Tax %</th>}
                   <th scope="col" className={TH_RIGHT}>{taxMode === 'line' ? 'Total with tax' : 'Amount'}</th>
                   <th scope="col" className={TH_RIGHT}><span className="sr-only">Remove</span></th>
@@ -350,6 +382,14 @@ export const InvoiceEditor: React.FC<Props> = ({
                           onChange={(e) => editLine(n, { rate: e.target.value })}
                         />
                       </td>
+                      <td className="w-20 p-2">
+                        <Input
+                          aria-label={`Discount percent for item ${n + 1}`}
+                          inputMode="decimal" disabled={busy} className="text-right tabular-nums" placeholder="0"
+                          value={l.discount}
+                          onChange={(e) => editLine(n, { discount: e.target.value })}
+                        />
+                      </td>
                       {taxMode === 'line' && (
                         <td className="w-24 p-2">
                           <Input
@@ -399,8 +439,17 @@ export const InvoiceEditor: React.FC<Props> = ({
             <dl className="ml-auto grid w-full max-w-xs grid-cols-[1fr_auto] gap-x-6 gap-y-1 text-sm" aria-live="polite" aria-label="Invoice totals">
               <dt className="text-muted-foreground">Subtotal</dt>
               <dd className="text-right tabular-nums">{live.totals ? money(live.totals.subtotalMinor) : '—'}</dd>
-              <dt className="text-muted-foreground">Tax</dt>
-              <dd className="text-right tabular-nums">{live.totals ? money(live.totals.taxMinor) : '—'}</dd>
+              {taxRows.length > 0 ? taxRows.map((row) => (
+                <React.Fragment key={row.bps}>
+                  <dt className="text-muted-foreground">Total {taxName} {row.bps / 100}%</dt>
+                  <dd className="text-right tabular-nums">{money(row.taxMinor)}</dd>
+                </React.Fragment>
+              )) : (
+                <>
+                  <dt className="text-muted-foreground">Total {taxName}</dt>
+                  <dd className="text-right tabular-nums">{live.totals ? money(live.totals.taxMinor) : '—'}</dd>
+                </>
+              )}
               <dt className="border-t border-border pt-1 font-semibold text-foreground">Total</dt>
               <dd className="border-t border-border pt-1 text-right font-semibold tabular-nums text-foreground">
                 {live.totals ? money(live.totals.totalMinor) : '—'}

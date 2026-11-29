@@ -27,6 +27,8 @@ export interface LineDraft {
   billingType: BillingType;
   billingLabel: string;
   taxPercent: string;
+  /** Percent off the line, empty for none. */
+  discount: string;
 }
 
 export type InvoiceTotals = ReturnType<typeof totals>;
@@ -59,7 +61,7 @@ export const errorStatus = (error: unknown): number | null => {
 // ---------------------------------------------------------------- lines and totals
 
 export const emptyLine = (): LineDraft => ({
-  description: '', quantity: '1', rate: '0.00', billingType: 'One-off', billingLabel: '', taxPercent: '0',
+  description: '', quantity: '1', rate: '0.00', billingType: 'One-off', billingLabel: '', taxPercent: '0', discount: '',
 });
 
 /** The saved lines as text for the editor. A draft with no lines starts with one empty line. */
@@ -72,6 +74,7 @@ export function lineDrafts(invoice: Pick<Invoice, 'lines' | 'taxBps'>): LineDraf
     billingType: l.billingType || 'One-off',
     billingLabel: l.billingLabel || '',
     taxPercent: String((l.taxBps ?? invoice.taxBps) / 100),
+    discount: l.discountBps ? String(l.discountBps / 100) : '',
   }));
 }
 
@@ -82,9 +85,44 @@ export function taxModeOf(invoice: Pick<Invoice, 'lines'>): TaxMode {
 }
 
 /** The lines as the server reads them: no rate on a line means the invoice's one rate applies. */
-export function linesForServer(lines: LineDraft[], mode: TaxMode): Array<Omit<LineDraft, 'taxPercent'> & { taxPercent?: string }> {
-  if (mode === 'line') return lines.map((l) => ({ ...l }));
-  return lines.map(({ taxPercent: _unused, ...rest }) => rest);
+export function linesForServer(lines: LineDraft[], mode: TaxMode): Array<Omit<LineDraft, 'taxPercent' | 'discount'> & { taxPercent?: string; discountPercent?: string }> {
+  return lines.map(({ taxPercent, discount, ...rest }) => {
+    // A discount is sent only when there is one, so a line without it is saved as before.
+    const off = (discount ?? '').trim();
+    const withDiscount = off && Number(off) !== 0 ? { discountPercent: off } : {};
+    return mode === 'line' ? { ...rest, taxPercent, ...withDiscount } : { ...rest, ...withDiscount };
+  });
+}
+
+// ---------------------------------------------------------------- payment terms
+
+/** The usual payment terms. Choosing one sets the due date from the invoice date. */
+export const PAYMENT_TERMS = [
+  { id: 'receipt', label: 'Due on receipt' },
+  { id: 'net7', label: 'Net 7' },
+  { id: 'net14', label: 'Net 14' },
+  { id: 'net30', label: 'Net 30' },
+  { id: 'next-month-end', label: 'End of next month' },
+] as const;
+export type PaymentTerm = (typeof PAYMENT_TERMS)[number]['id'];
+
+const NET_DAYS: Record<string, number> = { receipt: 0, net7: 7, net14: 14, net30: 30 };
+const isoOf = (d: Date): string => d.toISOString().slice(0, 10);
+
+/** The due date for an invoice date and a payment term. */
+export function dueDateFor(issueDate: string, term: PaymentTerm): string {
+  const day = new Date(`${issueDate}T12:00:00Z`);
+  // A date still being typed, or a term the list does not have, leaves the date as it is.
+  if (Number.isNaN(day.getTime()) || !PAYMENT_TERMS.some((t) => t.id === term)) return issueDate;
+  if (term === 'next-month-end') return isoOf(new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth() + 2, 0, 12)));
+  day.setUTCDate(day.getUTCDate() + NET_DAYS[term]!);
+  return isoOf(day);
+}
+
+/** Which payment term the two dates make, or "custom" for a date typed by hand. */
+export function termOf(issueDate: string, dueDate: string): PaymentTerm | 'custom' {
+  if (!issueDate || !dueDate) return 'custom';
+  return PAYMENT_TERMS.find((t) => dueDateFor(issueDate, t.id) === dueDate)?.id ?? 'custom';
 }
 
 // ---------------------------------------------------------------- a copy of an invoice

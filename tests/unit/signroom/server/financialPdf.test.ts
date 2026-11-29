@@ -182,6 +182,64 @@ describe("financialPdf", () => {
     });
   });
 
+  describe("laid out like a Xero invoice", () => {
+    it("has the customer, the invoice facts and who it is from side by side", async () => {
+      const text = await textOf(await financialPdf(invoice({ project: "PO 7781", customer: { name: "Harbour Dental", contactName: "Priya Nair", email: "accounts@harbour.example", companyNumber: "", billingAddress: "4 Quay Road\nBristol" } })));
+      expect(text).toContain("INVOICE");
+      expect(text).toContain("Harbour Dental");
+      expect(text).toContain("4 Quay Road");
+      expect(text).toContain("Invoice date 15 November 2026");
+      expect(text).toContain("Invoice number INV-2026-00001");
+      expect(text).toContain("Reference PO 7781");
+      expect(text).toContain("VAT number GB123");
+      expect(text).toContain("Acme Studio Ltd");
+      expect(text).toContain("1 High Street");
+      expect(text).toContain("Company no. 12345678");
+    });
+
+    it("lists the lines under Description, Qty, Unit price, VAT and Amount", async () => {
+      const text = await textOf(await financialPdf(invoice()));
+      expect(text).toMatch(/DESCRIPTION QTY UNIT PRICE VAT AMOUNT GBP/);
+      expect(text).toContain("Website design");
+      expect(text).not.toContain("DISC.");
+    });
+
+    it("shows a discount column only when a line has a discount", async () => {
+      const lines = [{ description: "Website design", quantityMilli: 1000, rateMinor: 1000, totalMinor: 900, discountBps: 1000 }];
+      const text = await textOf(await financialPdf(invoice({ lines, subtotalMinor: 900, taxMinor: 180, totalMinor: 1080 })));
+      expect(text).toMatch(/DESCRIPTION QTY UNIT PRICE DISC\. VAT AMOUNT GBP/);
+      expect(text).toContain("10%");
+    });
+
+    it("adds up subtotal, VAT per rate and a bold total", async () => {
+      const text = await textOf(await financialPdf(invoice()));
+      expect(text).toContain("Subtotal GBP 15.00");
+      expect(text).toContain("Total VAT 20% GBP 3.00");
+      expect(text).toContain("TOTAL GBP GBP 18.00");
+      expect(text).not.toContain("Less amount paid");
+    });
+
+    it("takes off what was paid and shows the amount due", async () => {
+      const text = await textOf(await financialPdf(invoice({ status: "Part paid", payments: [payment] })));
+      expect(text).toContain("Less amount paid GBP 5.00");
+      expect(text).toContain("AMOUNT DUE GBP GBP 13.00");
+    });
+
+    it("says tax instead of VAT for dollars", async () => {
+      const text = await textOf(await financialPdf(invoice({ currency: "USD" })));
+      expect(text).toMatch(/UNIT PRICE TAX AMOUNT USD/);
+      expect(text).toContain("Total tax 20%");
+    });
+
+    it("puts the due date in words and the payment details under the lines", async () => {
+      const text = await textOf(await financialPdf(invoice()));
+      expect(text).toContain("Due date: 29 November 2026");
+      expect(text).toContain("Payment details");
+      expect(text).toContain("Pay by bank transfer.");
+      expect(text).toContain("Please use INV-2026-00001 as the payment reference.");
+    });
+  });
+
   describe("sampleFinancial", () => {
     it("makes a sample receipt carrying its receipt number", async () => {
       const text = await textOf(await sampleFinancial(brand, true));

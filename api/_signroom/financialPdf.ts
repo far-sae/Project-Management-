@@ -1,5 +1,6 @@
-import { PDFDocument, rgb } from "pdf-lib";
-import type { Branding, Invoice, Payment } from "./shared/types.js";
+import { PDFDocument, rgb, type PDFFont } from "pdf-lib";
+import type { Branding, Invoice, InvoiceLine, Payment } from "./shared/types.js";
+import { taxByRate, taxWord } from "./shared/invoiceMath.js";
 import { AppError } from "./errors.js";
 import { font, drawBranding, type BlobLoader } from "./pdf.js";
 import { PAPER } from "./shared/letterhead.js";
@@ -11,6 +12,15 @@ const money = (n: number, c: string) =>
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(n / 100);
+/** "1,250.00": an amount in a column whose heading names the currency. */
+const plain = (n: number) =>
+  new Intl.NumberFormat("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n / 100);
+/** The brand colour for the accent lines; the house green when it cannot be read. */
+function colorOf(hex: string | undefined) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex ?? "");
+  const n = m ? parseInt(m[1]!, 16) : 0x24543b;
+  return rgb(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255);
+}
 const date = (s: string) =>
   new Date(s + "T12:00:00Z").toLocaleDateString("en-GB", {
     day: "numeric",
@@ -51,6 +61,7 @@ export async function financialPdf(
     H = PAPER.height,
     L = 48,
     R = W - 48;
+  const bold = await font(pdf, brand.fontFamily, { bold: true });
   const top = brand.design ? H - brand.design.headerHeight - 26 : H - 122,
     bottom = brand.design ? brand.design.footerHeight + 18 : 70;
   const ink = rgb(0.13, 0.2, 0.19),
@@ -79,12 +90,12 @@ export async function financialPdf(
   function ensure(height: number) {
     if (y - height < bottom) next();
   }
-  function text(s: string, x: number, yy: number, size = base, color = ink) {
-    page.drawText(s, { x, y: yy, font: f, size, color });
+  function text(s: string, x: number, yy: number, size = base, color = ink, face: PDFFont = f) {
+    page.drawText(s, { x, y: yy, font: face, size, color });
   }
-  function right(s: string, x: number, yy: number, size = 10, color = ink) {
-    while (f.widthOfTextAtSize(s, size) > 125 && size > 6) size -= 0.5;
-    text(s, x - f.widthOfTextAtSize(s, size), yy, size, color);
+  function right(s: string, x: number, yy: number, size = 10, color = ink, face: PDFFont = f) {
+    while (face.widthOfTextAtSize(s, size) > 125 && size > 6) size -= 0.5;
+    text(s, x - face.widthOfTextAtSize(s, size), yy, size, color, face);
   }
   function wrap(value: string, width: number, size: number) {
     const rows: string[] = [];
@@ -123,83 +134,98 @@ export async function financialPdf(
     });
   }
   const draft = i.status === "Draft" && !payment;
+  const word = taxWord(i.currency);
+  const accent = colorOf(brand.color);
+  // Title, top left, as on a Xero invoice. The logo is part of the letterhead.
   text(
     payment ? "PAYMENT RECEIPT" : draft ? "DRAFT - INVOICE" : "INVOICE",
     L,
     y,
     payment ? 26 : 30,
+    ink,
+    bold,
   );
-  y -= 28;
-  text(payment ? payment.receiptNumber : i.number, L, y, 11, muted);
-  y -= 25;
-  const blockTop = y;
-  text(payment ? "RECEIVED FROM" : "BILL TO", L, y, 8, muted);
-  y -= 20;
+  y -= 40;
+
+  // Three columns: who it is for, the invoice's own facts, and who it is from.
   const customer = i.customer!;
   const buyer = [
     customer.name,
     customer.contactName,
     customer.billingAddress,
     customer.email,
-    customer.companyNumber && "Company " + customer.companyNumber,
+    customer.companyNumber && "Company no. " + customer.companyNumber,
   ]
     .filter(Boolean)
     .join("\n");
-  const buyerLines = wrap(buyer, 245, Math.min(base, 12));
-  const metadata: [string, string][] = payment
+  const facts: [string, string][] = payment
     ? [
         ["Payment date", date(payment.paidOn)],
+        ["Receipt number", payment.receiptNumber],
         ["For invoice", i.number],
-        ["Currency", i.currency],
       ]
     : [
-        ["Date of issue", date(i.issueDate)],
-        ["Date due", date(i.dueDate)],
-        ["Currency", i.currency],
+        ["Invoice date", date(i.issueDate)],
+        ["Invoice number", i.number],
       ];
-  if (i.project) metadata.unshift(["Project", i.project]);
-  if (buyerLines.length * 16 > y - bottom - 80) {
-    paragraph(buyer, Math.min(base, 12), ink);
-    y -= 12;
-    for (const [label, value] of metadata)
-      paragraph(`${label}: ${value}`, 10, ink);
+  if (i.project) facts.push(["Reference", i.project]);
+  if (brand.taxNumber) facts.push([word === "Tax" ? "Tax number" : `${word} number`, brand.taxNumber]);
+  const seller = [
+    brand.companyName,
+    // A letterhead design that prints the address already keeps it in one place.
+    brand.design?.elements.address.visible ? "" : brand.address,
+    brand.companyNumber && "Company no. " + brand.companyNumber,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const COL2 = L + 180,
+    COL3 = L + 340;
+  const columns: Array<{ x: number; width: number; label: string; body: string }> = [
+    { x: L, width: 165, label: payment ? "RECEIVED FROM" : "BILL TO", body: buyer },
+    { x: COL3, width: R - COL3, label: "FROM", body: seller },
+  ];
+  const size = Math.min(base, 11);
+  const tallest =
+    Math.max(...columns.map((c) => wrap(c.body, c.width, size).length)) * 15 + 40;
+  if (tallest > y - bottom - 120) {
+    // Too long for side by side: one under the other.
+    for (const c of columns) {
+      text(c.label, L, y, 8, muted);
+      y -= 16;
+      paragraph(c.body, size, ink);
+      y -= 10;
+    }
+    for (const [label, value] of facts) paragraph(`${label}: ${value}`, 10, ink);
     y -= 20;
   } else {
-    for (const row of buyerLines) {
-      text(row, L, y, Math.min(base, 12));
-      y -= 16;
-    }
-    const buyerEnd = y;
-    let metaY = blockTop;
-    for (const [label, value] of metadata) {
-      text(label, 330, metaY, 8, muted);
-      const rows = wrap(value, R - 395, 10);
-      for (const row of rows) {
-        text(row, 395, metaY, 10);
-        metaY -= 14;
+    const blockTop = y;
+    let lowest = y;
+    for (const c of columns) {
+      let cy = blockTop;
+      text(c.label, c.x, cy, 8, muted);
+      cy -= 16;
+      for (const row of wrap(c.body, c.width, size)) {
+        text(row, c.x, cy, size);
+        cy -= 15;
       }
-      metaY -= 8;
+      lowest = Math.min(lowest, cy);
     }
-    // No fixed spacer: the table follows the taller details column.
-    y = Math.min(buyerEnd, metaY) - 20;
+    let fy = blockTop;
+    for (const [label, value] of facts) {
+      text(label, COL2, fy, 8, muted);
+      fy -= 13;
+      for (const row of wrap(value, COL3 - COL2 - 16, 10)) {
+        text(row, COL2, fy, 10, ink, label === "Invoice number" ? bold : f);
+        fy -= 13;
+      }
+      fy -= 7;
+    }
+    lowest = Math.min(lowest, fy);
+    // No fixed spacer: the table follows the tallest column.
+    y = lowest - 16;
   }
-  function tableHeader() {
-    ensure(40);
-    page.drawRectangle({
-      x: L,
-      y: y - 26,
-      width: R - L,
-      height: 28,
-      color: pale,
-    });
-    text("DESCRIPTION", L + 10, y - 15, 8, muted);
-    right("QTY", 315, y - 15, 8, muted);
-    right("UNIT PRICE", 407, y - 15, 8, muted);
-    right("TAX", 448, y - 15, 8, muted);
-    right("AMOUNT", R - 8, y - 15, 8, muted);
-    y -= 42;
-  }
-  tableHeader();
+
+  // The lines: Description, Qty, Unit price, (Disc.), VAT, Amount, as Xero prints them.
   const lines = payment
     ? [
         {
@@ -207,16 +233,33 @@ export async function financialPdf(
           quantityMilli: 1000,
           rateMinor: payment.amountMinor,
           totalMinor: payment.amountMinor,
-        },
+        } as InvoiceLine,
       ]
     : i.lines;
+  const discounted = lines.some((l) => (l.discountBps ?? 0) > 0);
+  const X = discounted
+    ? { qty: 292, price: 372, disc: 414, tax: 456, describe: 190 }
+    : { qty: 312, price: 400, disc: 0, tax: 452, describe: 205 };
+  function tableHeader() {
+    ensure(40);
+    page.drawLine({ start: { x: L, y: y + 2 }, end: { x: R, y: y + 2 }, color: accent, thickness: 1.5 });
+    page.drawRectangle({ x: L, y: y - 26, width: R - L, height: 28, color: pale });
+    text("DESCRIPTION", L + 10, y - 15, 8, muted, bold);
+    right("QTY", X.qty, y - 15, 8, muted, bold);
+    right("UNIT PRICE", X.price, y - 15, 8, muted, bold);
+    if (discounted) right("DISC.", X.disc, y - 15, 8, muted, bold);
+    right(word.toUpperCase(), X.tax, y - 15, 8, muted, bold);
+    right(`AMOUNT ${i.currency}`, R - 8, y - 15, 8, muted, bold);
+    y -= 42;
+  }
+  tableHeader();
   for (const l of lines) {
     const rows = wrap(
       l.description +
-        ("billingType" in l && l.billingType && l.billingType !== "One-off"
-          ? ` · ${l.billingType === "Custom" && "billingLabel" in l ? l.billingLabel : l.billingType}`
+        (l.billingType && l.billingType !== "One-off"
+          ? ` · ${l.billingType === "Custom" ? l.billingLabel : l.billingType}`
           : ""),
-      205,
+      X.describe,
       base,
     );
     let first = true;
@@ -233,17 +276,11 @@ export async function financialPdf(
         y -= leading;
       }
       if (first) {
-        right(String(l.quantityMilli / 1000), 315, start, 10);
-        right(money(l.rateMinor, i.currency), 407, start, 10);
-        right(
-          payment
-            ? "—"
-            : `${("taxBps" in l && l.taxBps !== undefined ? l.taxBps : i.taxBps) / 100}%`,
-          448,
-          start,
-          9,
-        );
-        right(money(l.totalMinor, i.currency), R - 8, start, 10);
+        right(String(l.quantityMilli / 1000), X.qty, start, 10);
+        right(plain(l.rateMinor), X.price, start, 10);
+        if (discounted) right(l.discountBps ? `${l.discountBps / 100}%` : "", X.disc, start, 9);
+        right(payment ? "—" : `${(l.taxBps ?? i.taxBps) / 100}%`, X.tax, start, 9);
+        right(plain(l.totalMinor), R - 8, start, 10);
         first = false;
       }
       y -= 8;
@@ -255,52 +292,44 @@ export async function financialPdf(
       }
     }
   }
-  ensure(payment ? 142 : 115);
+
+  // Totals, on the right under the lines.
+  const paid = i.payments.reduce((n, p) => n + p.amountMinor, 0);
+  const groups = payment ? [] : taxByRate(i);
+  ensure(payment ? 142 : 80 + groups.length * 22 + (paid ? 50 : 0));
   y -= 8;
-  const totalRow = (label: string, value: string) => {
-    text(label, 310, y, 10, muted);
-    right(value, R - 8, y, 11);
-    y -= 23;
+  const TX = 318;
+  const totalRow = (label: string, value: string, strong = false) => {
+    text(label, TX, y, 10, strong ? ink : muted, strong ? bold : f);
+    right(value, R - 8, y, strong ? 11 : 10.5, ink, strong ? bold : f);
+    y -= 22;
+  };
+  const box = (label: string, value: string) => {
+    page.drawRectangle({ x: TX - 12, y: y - 21, width: R - TX + 12, height: 39, color: ink });
+    text(label, TX, y - 6, 8.5, rgb(1, 1, 1), bold);
+    right(value, R - 10, y - 7, 14, rgb(1, 1, 1), bold);
+    y -= 48;
   };
   if (payment) {
     totalRow("Invoice total", money(i.totalMinor, i.currency));
     const previous = i.payments.reduce((n, p) => n + p.amountMinor, 0);
     totalRow("Previously received", money(previous, i.currency));
-    totalRow(
-      "Remaining balance",
-      money(i.totalMinor - previous - payment.amountMinor, i.currency),
-    );
+    totalRow("Remaining balance", money(i.totalMinor - previous - payment.amountMinor, i.currency));
+    box("PAYMENT RECEIVED", money(payment.amountMinor, i.currency));
   } else {
     totalRow("Subtotal", money(i.subtotalMinor, i.currency));
-    totalRow(
-      i.lines.some((l) => l.taxBps !== undefined && l.taxBps !== i.taxBps)
-        ? "Tax (by item)"
-        : `Tax (${i.taxBps / 100}%)`,
-      money(i.taxMinor, i.currency),
-    );
+    const taxName = word === "Tax" ? "tax" : word;
+    for (const g of groups) totalRow(`Total ${taxName} ${g.bps / 100}%`, money(g.taxMinor, i.currency));
+    if (paid) {
+      page.drawLine({ start: { x: TX, y: y + 14 }, end: { x: R, y: y + 14 }, color: ink, thickness: 0.8 });
+      totalRow(`TOTAL ${i.currency}`, money(i.totalMinor, i.currency), true);
+      totalRow("Less amount paid", money(paid, i.currency));
+      box(`AMOUNT DUE ${i.currency}`, money(i.totalMinor - paid, i.currency));
+    } else {
+      box(`TOTAL ${i.currency}`, money(i.totalMinor, i.currency));
+    }
   }
-  page.drawRectangle({
-    x: 300,
-    y: y - 21,
-    width: R - 300,
-    height: 39,
-    color: ink,
-  });
-  text(
-    payment ? "PAYMENT RECEIVED" : draft ? "DRAFT TOTAL" : "TOTAL DUE",
-    312,
-    y - 6,
-    8,
-    rgb(1, 1, 1),
-  );
-  right(
-    money(payment ? payment.amountMinor : i.totalMinor, i.currency),
-    R - 10,
-    y - 7,
-    14,
-    rgb(1, 1, 1),
-  );
-  y -= 58;
+
   if (payment) {
     paragraph("Payment method: " + payment.method, 10, ink);
     paragraph("Reference: " + (payment.reference || "Not provided"), 10, ink);
@@ -310,30 +339,28 @@ export async function financialPdf(
       9,
     );
   } else {
+    ensure(30);
+    text(`Due date: ${date(i.dueDate)}`, L, y, 11, ink, bold);
+    y -= 22;
     if (i.notes) {
       ensure(35);
-      text("NOTES", L, y, 8, muted);
-      y -= 18;
+      text("Notes", L, y, 10, ink, bold);
+      y -= 15;
       paragraph(i.notes, 10, ink);
-      y -= 14;
+      y -= 8;
     }
     ensure(35);
-    text("PAYMENT INSTRUCTIONS", L, y, 8, muted);
-    y -= 18;
-    paragraph(
-      brand.paymentInstructions ||
-        "Contact the issuer for payment instructions.",
-      10,
-      ink,
-    );
-  }
-  if (brand.address && !brand.design?.elements.address.visible) {
-    y -= 18;
-    ensure(30);
-    paragraph("Issued by: " + brand.companyName, 9);
-    paragraph(brand.address, 9);
+    text("Payment details", L, y, 10, ink, bold);
+    y -= 15;
+    paragraph(brand.paymentInstructions || "Contact the issuer for payment instructions.", 10, ink);
+    paragraph(`Please use ${i.number} as the payment reference.`, 10, ink);
   }
   await drawBranding(pdf, brand, load);
+  if (!brand.design)
+    pdf.getPages().forEach((p) => {
+      // The accent colour along the bottom of each page, as in Xero's invoice look.
+      p.drawLine({ start: { x: L, y: 58 }, end: { x: R, y: 58 }, color: accent, thickness: 1.5 });
+    });
   if (!brand.design)
     pdf.getPages().forEach((p, n) =>
       p.drawText(`${n + 1} / ${pdf.getPageCount()}`, {

@@ -9,7 +9,7 @@ import { useCrmCompanies, useCrmDeals } from '@/hooks/useCrmHub';
 import { useSignroom } from '@/hooks/useSignroom';
 import { formatCurrency } from '@/lib/crmCurrency';
 import { dealCurrency } from '@/lib/crmDealMoney';
-import { INVOICE_CURRENCIES, dealFirstLine, defaultInvoiceCurrency, emptyLine, errorSentence } from '@/lib/signroom/billing';
+import { INVOICE_CURRENCIES, dealFirstLine, defaultInvoiceCurrency, emptyLine, errorSentence, linesForServer } from '@/lib/signroom/billing';
 import { clientForCompany } from '@/services/signroom/clients';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -143,7 +143,7 @@ export const NewInvoiceDialog: React.FC<NewInvoiceDialogProps> = ({ open, onOpen
         try {
           invoice = await client.call<Invoice>(`billing/${invoice.id}/save`, {
             revision: invoice.revision,
-            lines: [{ ...emptyLine(), ...serviceLine(service), ...(noPriceIn ? { rate: '0.00' } : {}) }],
+            lines: linesForServer([{ ...emptyLine(), ...serviceLine(service), ...(noPriceIn ? { rate: '0.00' } : {}) }], 'line'),
             // The amount is in the service's currency, so the invoice is too.
             currency: defaultInvoiceCurrency((noPriceIn ? null : service.currency) || customer.account?.currency, companyCurrency, invoice.currency),
             issueDate: invoice.issueDate,
@@ -160,7 +160,7 @@ export const NewInvoiceDialog: React.FC<NewInvoiceDialogProps> = ({ open, onOpen
         try {
           invoice = await client.call<Invoice>(`billing/${invoice.id}/save`, {
             revision: invoice.revision,
-            lines: [dealStart.line],
+            lines: linesForServer([dealStart.line], 'line'),
             currency: dealStart.currency ?? defaultInvoiceCurrency(customer.account?.currency, companyCurrency, invoice.currency),
             issueDate: invoice.issueDate,
             dueDate: invoice.dueDate,

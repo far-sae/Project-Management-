@@ -609,3 +609,82 @@ describe('Deleting an invoice from its page', () => {
     expect(await screen.findByText('The list of invoices')).toBeTruthy();
   });
 });
+
+describe('Draft invoice, laid out like Xero', () => {
+  const choose = async (combo: string, option: string) => {
+    fireEvent.keyDown(screen.getByRole('combobox', { name: combo }), { key: 'ArrowDown' });
+    fireEvent.keyDown(await screen.findByRole('option', { name: option }), { key: 'Enter' });
+  };
+  const value = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value;
+
+  it('sets the due date from the payment terms, and keeps the terms when the invoice date moves', async () => {
+    serve(invoice());
+    await open();
+    expect(screen.getByRole('combobox', { name: 'Payment terms' }).textContent).toBe('Net 30');
+    await choose('Payment terms', 'Net 14');
+    expect(value('Due date')).toBe('2026-11-15');
+    type('Invoice date', '2026-11-10');
+    expect(value('Due date')).toBe('2026-11-24');
+    await choose('Payment terms', 'End of next month');
+    expect(value('Due date')).toBe('2026-12-31');
+    type('Due date', '2026-12-03');
+    expect(screen.getByRole('combobox', { name: 'Payment terms' }).textContent).toBe('Custom date');
+    expect(screen.getByText('Unsaved changes')).toBeTruthy();
+  });
+
+  it('shows the invoice number in the details', async () => {
+    serve(invoice());
+    await open();
+    expect(within(screen.getByRole('group', { name: 'Invoice details' })).getByText('INV-0001')).toBeTruthy();
+  });
+
+  it('takes a discount off a line, and adds the VAT up per rate', async () => {
+    serve(invoice(), { save: () => savedDraft() });
+    await open();
+    type('Description for item 1', 'Design');
+    type('Quantity for item 1', '1.5');
+    type('Unit price for item 1', '10.00');
+    type('Tax percent for item 1', '20');
+    type('Discount percent for item 1', '10');
+    expect(screen.getByLabelText('Total for item 1').textContent).toBe('£16.20');
+    expect(totals().getByText('£13.50')).toBeTruthy();
+    expect(totals().getByText('Total VAT 20%')).toBeTruthy();
+    expect(totals().getByText('£2.70')).toBeTruthy();
+
+    press(/Add line/);
+    type('Description for item 2', 'Print');
+    type('Unit price for item 2', '10.00');
+    type('Tax percent for item 2', '5');
+    expect(totals().getByText('Total VAT 5%')).toBeTruthy();
+    expect(totals().getByText('£0.50')).toBeTruthy();
+
+    press('Save draft');
+    await waitFor(() => expect(bodyOf('billing/i1/save')).toBeTruthy());
+    expect((bodyOf('billing/i1/save') as { lines: unknown[] }).lines[0]).toMatchObject({ description: 'Design', discountPercent: '10', taxPercent: '20' });
+    expect((bodyOf('billing/i1/save') as { lines: unknown[] }).lines[1]).not.toHaveProperty('discountPercent');
+  });
+});
+
+describe('Issued invoice, laid out like Xero', () => {
+  it('shows a discount column, the VAT per rate, what was paid and the amount due', async () => {
+    const discounted = { ...designLine, discountBps: 1000, totalMinor: 1350, taxMinor: 270 };
+    serve(issued({ status: 'Part paid', lines: [discounted], subtotalMinor: 1350, taxMinor: 270, totalMinor: 1620, payments: [payment({ amountMinor: 620 })] }));
+    await open();
+    const table = within(screen.getByRole('region', { name: 'Invoice line items' }));
+    expect(table.getByRole('columnheader', { name: 'Disc. %' })).toBeTruthy();
+    expect(table.getByText('10')).toBeTruthy();
+    expect(totals().getByText('Total VAT 20%')).toBeTruthy();
+    expect(totals().getByText('£2.70')).toBeTruthy();
+    expect(totals().getByText('Less amount paid')).toBeTruthy();
+    expect(totals().getByText('£6.20')).toBeTruthy();
+    expect(totals().getByText('Amount due')).toBeTruthy();
+    expect(totals().getByText('£10.00')).toBeTruthy();
+  });
+
+  it('leaves the discount column and the paid rows off when there are none', async () => {
+    serve(issued());
+    await open();
+    expect(within(screen.getByRole('region', { name: 'Invoice line items' })).queryByRole('columnheader', { name: 'Disc. %' })).toBeNull();
+    expect(totals().queryByText('Less amount paid')).toBeNull();
+  });
+});
