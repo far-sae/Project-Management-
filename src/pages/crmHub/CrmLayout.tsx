@@ -1,6 +1,8 @@
 import React, { useEffect } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
-import { Loader2, Layers } from 'lucide-react';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { Loader2, Layers, Lock } from 'lucide-react';
+import { usePartOpen } from '@/hooks/usePartOpen';
+import { partForPath } from '@/lib/memberAccess';
 import { CrmCurrencyProvider } from '@/context/CrmCurrencyContext';
 import { useSelectedWorkspace } from '@/hooks/useSelectedWorkspace';
 import { cn } from '@/lib/utils';
@@ -32,6 +34,14 @@ export const CrmLayout: React.FC = () => (
 
 const CrmLayoutInner: React.FC = () => {
   const { selected, isAll, isUnassigned, select, DEFAULT_WORKSPACE_ID, workspaces, loading } = useSelectedWorkspace();
+  // The owner can close one part of the CRM for one person (Team page): it leaves the menu and its pages stay shut.
+  const partOpen = usePartOpen();
+  const { pathname } = useLocation();
+  const openHere = (path: string) => {
+    const part = partForPath(path);
+    return !part || partOpen(part);
+  };
+  const tabs = CRM_TABS.filter(({ to }) => openHere(to));
 
   // The CRM always works inside one workspace: leads, deals and the projects
   // they turn into belong together.
@@ -60,7 +70,7 @@ const CrmLayoutInner: React.FC = () => {
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
       <div className="flex items-end justify-between gap-3 border-b border-border px-4 lg:px-6">
         <nav aria-label="CRM sections" className="-mb-px flex min-w-0 items-stretch gap-1 overflow-x-auto">
-          {CRM_TABS.map(({ to, label }) => (
+          {tabs.map(({ to, label }) => (
             <NavLink
               key={to}
               to={to}
@@ -86,7 +96,15 @@ const CrmLayoutInner: React.FC = () => {
         </div>
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <Outlet />
+        {openHere(pathname) ? <Outlet /> : (
+          <div role="status" className="grid flex-1 place-items-center p-6 text-center">
+            <div className="flex max-w-sm flex-col items-center gap-2">
+              <Lock className="h-5 w-5 text-muted-foreground" aria-hidden />
+              <p className="text-sm font-medium text-foreground">This part of the CRM is not open for you.</p>
+              <p className="text-sm text-muted-foreground">Ask the owner of your organisation if you need it.</p>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { usePartOpen } from '@/hooks/usePartOpen';
+import { partForTab } from '@/lib/memberAccess';
 import { useSearchParams } from 'react-router-dom';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Loader2 } from 'lucide-react';
@@ -40,7 +42,11 @@ export const Email: React.FC = () => {
   const { selected, isAll, isUnassigned, select, loading: workspaceLoading, preferredWorkspaceId } = useSelectedWorkspace();
   const [params, setParams] = useSearchParams();
   const named = params.get('tab');
-  const activeTab: EmailTabValue = isEmailTab(named) ? named : 'campaigns';
+  // The owner can close one tab for one person (Team page): it is not shown, and its address opens another.
+  const partOpen = usePartOpen();
+  const shownTabs = EMAIL_TABS.filter((t) => partOpen(partForTab('email', t.value)));
+  const firstTab: EmailTabValue = shownTabs.some((t) => t.value === 'campaigns') ? 'campaigns' : shownTabs[0]?.value ?? 'campaigns';
+  const activeTab: EmailTabValue = isEmailTab(named) && shownTabs.some((t) => t.value === named) ? named : firstTab;
   const setActiveTab = useCallback((tab: EmailTabValue) => {
     setParams((before) => {
       const next = new URLSearchParams(before);
@@ -158,7 +164,7 @@ export const Email: React.FC = () => {
 
       <Tabs value={activeTab} onValueChange={(v) => { if (isEmailTab(v)) setActiveTab(v); }}>
         <TabsList>
-          {EMAIL_TABS.map((t) => <TabsTrigger key={t.value} value={t.value}>{t.label}</TabsTrigger>)}
+          {shownTabs.map((t) => <TabsTrigger key={t.value} value={t.value}>{t.label}</TabsTrigger>)}
         </TabsList>
 
         <TabsContent value="prospects">

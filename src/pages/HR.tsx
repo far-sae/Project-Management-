@@ -1,4 +1,6 @@
 import { publicMessage } from '@/lib/publicError';
+import { usePartOpen } from '@/hooks/usePartOpen';
+import { partForTab } from '@/lib/memberAccess';
 import React, { useCallback, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -148,7 +150,9 @@ export const HR: React.FC = () => {
   const { organization, isOwner, hrAccess } = useOrganization();
   // Somebody the owner gave "HR without pay" has no tab that is about pay.
   const withoutPay = !isOwner && hrAccess === 'use';
-  const tabs = useMemo(() => hrTabsFor({ isOwner, hrAccess }), [isOwner, hrAccess]);
+  // The owner can also close one tab for one person (Team page).
+  const partOpen = usePartOpen();
+  const tabs = useMemo(() => hrTabsFor({ isOwner, hrAccess }).filter((t) => partOpen(partForTab('hr', t.value))), [isOwner, hrAccess, partOpen]);
   const { profilesByUserId, loading, upsert, remove, canManage, canView } =
     useEmployees();
   const orgCurrency = useOrgCurrency();

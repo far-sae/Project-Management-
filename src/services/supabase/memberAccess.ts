@@ -2,7 +2,7 @@
 // The database lets a person read their own rows, and the owner and admins
 // read and change all rows of their organisation.
 import { supabase } from '@/services/supabase/config';
-import { ACCESS_AREAS, ACCESS_NOT_SET_UP_MESSAGE, isAccessArea, isAccessLevel, type AccessArea, type AccessLevel, type MemberAccess } from '@/lib/memberAccess';
+import { ACCESS_AREAS, ACCESS_NOT_SET_UP_MESSAGE, isAccessKey, isAccessLevel, isPartKey, type AccessArea, type AccessLevel, type MemberAccess } from '@/lib/memberAccess';
 
 type Row = Record<string, unknown>;
 type DbError = { code?: string; message?: string } | null;
@@ -13,7 +13,7 @@ const notSetUp = (error: DbError): boolean =>
 
 const accessOf = (rows: Row[]): MemberAccess => {
   const out: MemberAccess = {};
-  for (const r of rows) if (isAccessArea(r.area) && isAccessLevel(r.level)) out[r.area] = r.level;
+  for (const r of rows) if (isAccessKey(r.area) && isAccessLevel(r.level)) out[r.area as AccessArea] = r.level;
   return out;
 };
 
@@ -40,7 +40,7 @@ export async function loadOrgAccess(organizationId: string): Promise<OrgAccess> 
   const byUser: Record<string, MemberAccess> = {};
   for (const r of (data ?? []) as Row[]) {
     const id = typeof r.user_id === 'string' ? r.user_id : '';
-    if (id && isAccessArea(r.area) && isAccessLevel(r.level)) byUser[id] = { ...byUser[id], [r.area]: r.level };
+    if (id && isAccessKey(r.area) && isAccessLevel(r.level)) byUser[id] = { ...byUser[id], [r.area as string]: r.level };
   }
   return { ready: true, byUser };
 }
@@ -55,11 +55,17 @@ const failure = (error: DbError): Error => {
  * owner chose is exactly what the person gets. Only the owner and admins are
  * let through.
  */
-export async function saveMemberPages(organizationId: string, userId: string, pages: Record<AccessArea, AccessLevel>, grantedBy?: string): Promise<void> {
+export async function saveMemberPages(
+  organizationId: string, userId: string, pages: Record<AccessArea, AccessLevel>, grantedBy?: string,
+  /** The parts of pages (tabs and windows) by key: 'off' closes one, 'use' opens it again. */
+  parts?: Record<string, AccessLevel>,
+): Promise<void> {
   const now = new Date().toISOString();
-  const rows = ACCESS_AREAS.map((area) => ({
-    organization_id: organizationId, user_id: userId, area, level: isAccessLevel(pages[area]) ? pages[area] : 'off', granted_by: grantedBy ?? null, updated_at: now,
-  }));
+  const row = (area: string, level: AccessLevel) => ({ organization_id: organizationId, user_id: userId, area, level, granted_by: grantedBy ?? null, updated_at: now });
+  const rows = [
+    ...ACCESS_AREAS.map((area) => row(area, isAccessLevel(pages[area]) ? pages[area] : 'off')),
+    ...Object.entries(parts ?? {}).filter(([key, level]) => isPartKey(key) && isAccessLevel(level)).map(([key, level]) => row(key, level)),
+  ];
   const { error } = await supabase.from('org_member_access').upsert(rows, { onConflict: 'organization_id,user_id,area' });
   if (error) throw failure(error);
 }

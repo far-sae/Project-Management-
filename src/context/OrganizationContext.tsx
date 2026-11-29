@@ -7,7 +7,7 @@ import { getOrganization } from '@/services/supabase/organizations';
 import { supabase } from '@/services/supabase/config';
 import { resolvePagePermissions, type BuiltinRole } from "@/lib/pagePermissions";
 import { type PageKey, type PageAccessLevel } from "@/lib/pageCatalog";
-import { givenIn, type AccessArea, type AreaAccess, type MemberAccess } from '@/lib/memberAccess';
+import { givenIn, partOpen as partIsOpen, type AccessArea, type AreaAccess, type MemberAccess } from '@/lib/memberAccess';
 import { loadMyAccess } from '@/services/supabase/memberAccess';
 
 interface OrganizationContextType {
@@ -33,6 +33,8 @@ interface OrganizationContextType {
   /** True until org + custom roles have loaded — guards should wait on this
    *  before deciding page access (avoids a wrong-access flash). */
   permissionsLoading: boolean;
+  /** Whether a part of a page (a tab or a window, see ACCESS_PARTS) is open for this person. */
+  partOpen?: (key: string) => boolean;
   /**
    * HR for this person. The owner has all of it. A member has what the owner
    * gave them on the Team page: 'use' (HR without pay) or 'manage' (everything).
@@ -369,6 +371,8 @@ export const OrganizationProvider: React.FC<{ children: ReactNode; }> = ({ child
       permissionsLoading: loading || accessLoading,
       areaLevel: (area: AccessArea): AreaAccess => (isAdmin ? 'manage' : role === 'member' ? givenIn(access, area) : 'none'),
       hrAccess: (isOwner ? 'manage' : role === 'member' ? givenIn(access, 'hr') : 'none') as AreaAccess,
+      // A part of a page (a tab or a window) the owner closed for this member. The owner and admins have every part.
+      partOpen: (key: string): boolean => isAdmin || role !== 'member' || partIsOpen(access, key),
     };
   }, [organization, loading, error, isOwner, isAdmin, isViewer, canInviteMembers, canManageBilling, canManageSettings, role, user?.userId, access, accessLoading]);
 

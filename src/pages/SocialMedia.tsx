@@ -1,4 +1,5 @@
 import { publicMessage, publicText } from '@/lib/publicError';
+import { usePartOpen } from '@/hooks/usePartOpen';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, CalendarDays, Check, Clock, Film, ImageIcon, LayoutList, Library, Loader2, Plus, RotateCcw, Rows3, Share2, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
@@ -55,7 +56,9 @@ export const SocialMedia: React.FC = () => {
   const [accessToken, setAccessToken] = useState('');
   const [refreshToken, setRefreshToken] = useState('');
   const [composing, setComposing] = useState(false);
-  const [tab, setTab] = useState('library');
+  // The owner can close one tab for one person (Team page): the page opens on the first one that is open.
+  const partOpen = usePartOpen();
+  const [tab, setTab] = useState(() => ['library', 'calendar', 'accounts', 'analytics', 'autopilot'].find((t) => partOpen(`social_${t}`)) ?? 'library');
   // The posts as a table (every platform a row), or as cards (one for each press). The choice is remembered.
   const [postsView, setPostsView] = useState<PostsView>(readPostsView);
   /** Opens the posts table on some filters, from another tab. */
@@ -196,7 +199,7 @@ export const SocialMedia: React.FC = () => {
 
   return <main className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6 md:p-8">
     <div className="mb-6 flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-3xl font-bold">Social Media Marketing</h1><p className="text-muted-foreground">Plan, approve and measure content for <b>{selected.name}</b>.</p></div><Button onClick={() => setComposing(true)}><Plus className="mr-1 h-4 w-4" />New post</Button></div>
-    {loading ? <div className="py-20 text-center"><Loader2 className="mx-auto h-8 w-8 animate-spin" /></div> : <Tabs value={tab} onValueChange={setTab}><TabsList className="flex flex-wrap h-auto"><TabsTrigger value="library"><Library className="mr-1 h-4 w-4" />Posts</TabsTrigger><TabsTrigger value="calendar"><CalendarDays className="mr-1 h-4 w-4" />Calendar</TabsTrigger><TabsTrigger value="accounts"><Share2 className="mr-1 h-4 w-4" />Accounts</TabsTrigger><TabsTrigger value="analytics"><BarChart3 className="mr-1 h-4 w-4" />Analytics</TabsTrigger><TabsTrigger value="autopilot"><Sparkles className="mr-1 h-4 w-4" />Autopilot</TabsTrigger></TabsList>
+    {loading ? <div className="py-20 text-center"><Loader2 className="mx-auto h-8 w-8 animate-spin" /></div> : <Tabs value={tab} onValueChange={setTab}><TabsList className="flex flex-wrap h-auto">{partOpen('social_library') && <TabsTrigger value="library"><Library className="mr-1 h-4 w-4" />Posts</TabsTrigger>}{partOpen('social_calendar') && <TabsTrigger value="calendar"><CalendarDays className="mr-1 h-4 w-4" />Calendar</TabsTrigger>}{partOpen('social_accounts') && <TabsTrigger value="accounts"><Share2 className="mr-1 h-4 w-4" />Accounts</TabsTrigger>}{partOpen('social_analytics') && <TabsTrigger value="analytics"><BarChart3 className="mr-1 h-4 w-4" />Analytics</TabsTrigger>}{partOpen('social_autopilot') && <TabsTrigger value="autopilot"><Sparkles className="mr-1 h-4 w-4" />Autopilot</TabsTrigger>}</TabsList>
       <TabsContent value="library" className="space-y-3">
         <div className="flex justify-end pt-3">
           <div role="group" aria-label="How the posts are shown" className="inline-flex rounded-md border border-border p-0.5">

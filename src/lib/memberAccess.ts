@@ -18,7 +18,10 @@ export type AccessLevel = 'off' | 'use' | 'manage';
 export type AreaAccess = 'none' | 'use' | 'manage';
 
 /** One person's rows, by page. A page without a row: what a member had before the owner chose. */
-export type MemberAccess = Partial<Record<AccessArea, AccessLevel>>;
+export type MemberAccess = Partial<Record<AccessArea, AccessLevel>> & {
+  /** A part of a page (a tab or a window), by its key: 'off' closes it. See ACCESS_PARTS. */
+  [part: string]: AccessLevel | undefined;
+};
 
 export type AccessPage = {
   area: AccessArea;
@@ -130,3 +133,81 @@ export function pagesFor(access: MemberAccess | undefined): Record<AccessArea, A
 export const pagesOn = (pages: Record<AccessArea, AccessLevel>): number => ACCESS_AREAS.filter((a) => pages[a] !== 'off').length;
 
 export const ACCESS_NOT_SET_UP_MESSAGE = 'Choosing the pages of one person is not set up yet. Run supabase/crm_setup.sql in the Supabase SQL editor, then reload.';
+
+// ── the parts of a page ─────────────────────────────────────────────────────
+//
+// Inside a page the owner can close one part for one person: a tab or a window
+// (CRM → Invoices, Email → Sequences, HR → Payroll…). A part is open unless a
+// row closes it, so giving a page gives all of it until a part is switched off.
+// The rows sit in the same table as the pages (org_member_access), under the
+// part's key; the database takes any key of small letters and _.
+
+export type AccessPart = {
+  key: string;
+  area: AccessArea;
+  label: string;
+  /** The addresses the part covers (a page of its own). */
+  paths?: string[];
+  /** The tab of the page it is (?tab= or the tab's value). */
+  tab?: string;
+};
+
+const crm = (key: string, label: string, ...paths: string[]): AccessPart => ({ key: `crm_${key}`, area: 'crm', label, paths });
+const tabOf = (area: 'email' | 'hr' | 'social', tab: string, label: string): AccessPart => ({ key: `${area}_${tab.replace(/-/g, '_')}`, area, label, tab });
+
+export const ACCESS_PARTS: AccessPart[] = [
+  crm('overview', 'Overview', '/crm/dashboard'),
+  crm('leads', 'Leads', '/crm/contacts'),
+  crm('inbox', 'Inbox', '/crm/inbox'),
+  crm('companies', 'Companies', '/crm/companies'),
+  crm('deals', 'Deals', '/crm/deals'),
+  crm('agreements', 'Agreements', '/crm/agreements', '/crm/templates'),
+  crm('invoices', 'Invoices', '/crm/invoices', '/crm/accounts-overview', '/crm/document-settings'),
+  crm('accounts', 'Accounts', '/crm/accounts'),
+  crm('tasks', 'Follow-ups', '/crm/tasks'),
+  crm('automation', 'Automation', '/crm/automation'),
+  crm('activity', 'Activity', '/crm/activity'),
+  crm('reports', 'Reports', '/crm/reports'),
+  crm('tags', 'Tags', '/crm/tags'),
+  crm('settings', 'Settings', '/crm/settings'),
+  crm('find_leads', 'Find leads', '/find-leads'),
+  tabOf('email', 'prospects', 'Prospects'), tabOf('email', 'groups', 'Groups'), tabOf('email', 'templates', 'Templates'),
+  tabOf('email', 'campaigns', 'Campaigns'), tabOf('email', 'sequences', 'Sequences'), tabOf('email', 'replies', 'Inbox'),
+  tabOf('email', 'accounts', 'Accounts'), tabOf('email', 'suppression', 'Suppression'), tabOf('email', 'settings', 'Settings'),
+  tabOf('hr', 'overview', 'Overview'), tabOf('hr', 'people', 'People'), tabOf('hr', 'attendance', 'Attendance'), tabOf('hr', 'leave', 'Leave'),
+  tabOf('hr', 'time-tracking', 'Time tracking'), tabOf('hr', 'payroll', 'Payroll'), tabOf('hr', 'expenses', 'Expenses'),
+  tabOf('hr', 'income', 'Income'), tabOf('hr', 'documents', 'Documents'),
+  tabOf('social', 'library', 'Posts'), tabOf('social', 'calendar', 'Calendar'), tabOf('social', 'accounts', 'Accounts'),
+  tabOf('social', 'analytics', 'Analytics'), tabOf('social', 'autopilot', 'Autopilot'),
+];
+
+const PART_KEYS = new Set(ACCESS_PARTS.map((p) => p.key));
+
+export const partsOf = (area: AccessArea): AccessPart[] => ACCESS_PARTS.filter((p) => p.area === area);
+export const isPartKey = (value: unknown): value is string => typeof value === 'string' && PART_KEYS.has(value);
+/** A page or a part: what a row of org_member_access may name. */
+export const isAccessKey = (value: unknown): boolean => isAccessArea(value) || isPartKey(value);
+
+/** The part of a page an address is in, the longest match first; null outside every part. */
+export function partForPath(pathname: string): string | null {
+  let best: { key: string; len: number } | null = null;
+  for (const part of ACCESS_PARTS) {
+    for (const path of part.paths ?? []) {
+      if ((pathname === path || pathname.startsWith(`${path}/`)) && (!best || path.length > best.len)) best = { key: part.key, len: path.length };
+    }
+  }
+  return best?.key ?? null;
+}
+
+/** The part of a page a tab is, by the page and the tab's value. */
+export const partForTab = (area: 'email' | 'hr' | 'social', tab: string): string => `${area}_${tab.replace(/-/g, '_')}`;
+
+/** Open unless a row closes it. */
+export const partOpen = (access: MemberAccess | undefined, key: string): boolean => access?.[key as AccessArea] !== 'off';
+
+/** The parts closed for a person, as rows to keep: only the closed ones say anything. */
+export const closedParts = (access: MemberAccess | undefined): Record<string, AccessLevel> => {
+  const out: Record<string, AccessLevel> = {};
+  for (const part of ACCESS_PARTS) if (!partOpen(access, part.key)) out[part.key] = 'off';
+  return out;
+};

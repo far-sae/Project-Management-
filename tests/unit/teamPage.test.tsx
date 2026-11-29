@@ -283,6 +283,45 @@ describe('the pages of one person, chosen by the owner', () => {
     expect(isOn(await screen.findByRole('dialog'), 'CRM')).toBe(false);
   });
 
+  it('fills the whole window, with a switch for each part of a page once the page is on', async () => {
+    const dialog = await openPages();
+    expect(dialog.className).toContain('w-screen');
+    expect(within(dialog).queryByRole('switch', { name: 'CRM: Invoices' })).toBeNull();
+    fireEvent.click(toggle(dialog, 'CRM'));
+    for (const part of ['Leads', 'Deals', 'Agreements', 'Invoices', 'Find leads']) expect(isOn(dialog, `CRM: ${part}`)).toBe(true);
+    expect(within(dialog).getByText('Parts of CRM · 15 of 15 open')).toBeTruthy();
+  });
+
+  it('closes one part of a page and keeps the rest open', async () => {
+    const dialog = await openPages();
+    fireEvent.click(toggle(dialog, 'CRM'));
+    fireEvent.click(toggle(dialog, 'CRM: Invoices'));
+    expect(within(dialog).getByText('Parts of CRM · 14 of 15 open')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.saveMemberPages).toHaveBeenCalledTimes(1));
+    expect(h.saveMemberPages.mock.calls[0]).toEqual(['org1', 'alice', { ...ALL_OFF, workload: 'use', crm: 'use' }, 'me', { crm_invoices: 'off' }]);
+  });
+
+  it('opens a closed part again, and says so to the database', async () => {
+    h.loadOrgAccess.mockResolvedValue({ ready: true, byUser: { alice: { ...ALL_OFF, crm: 'use', crm_invoices: 'off', crm_deals: 'off' } } });
+    const dialog = await openPages();
+    expect(isOn(dialog, 'CRM: Invoices')).toBe(false);
+    fireEvent.click(toggle(dialog, 'CRM: Invoices'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.saveMemberPages).toHaveBeenCalledTimes(1));
+    expect(h.saveMemberPages.mock.calls[0]?.[4]).toEqual({ crm_deals: 'off', crm_invoices: 'use' });
+  });
+
+  it('closes or opens all parts of a page at once, and finds a page or a part by name', async () => {
+    const dialog = await openPages();
+    fireEvent.click(toggle(dialog, 'HR'));
+    fireEvent.click(within(within(dialog).getByText(/Parts of HR/).parentElement as HTMLElement).getByRole('button', { name: 'Close all' }));
+    expect(within(dialog).getByText('Parts of HR · 0 of 9 open')).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText('Find a page or a part'), { target: { value: 'payroll' } });
+    expect(within(dialog).getByRole('switch', { name: 'HR' })).toBeTruthy();
+    expect(within(dialog).queryByRole('switch', { name: 'CRM' })).toBeNull();
+  });
+
   it('offers no button while the database cannot keep it, and tells the people who run the site which step is missing', async () => {
     h.loadOrgAccess.mockResolvedValue({ ready: false, byUser: {} });
     renderTeam();
