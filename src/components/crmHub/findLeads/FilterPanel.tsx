@@ -1,7 +1,7 @@
 // The filters of Find leads, in a column beside the results, in parts that
-// open and close: who the person is, their experience and skills (People Data
-// Labs), where they work, whether the company is hiring (Apollo), and what is
-// fetched when somebody is added. Each part says how many of its filters are on.
+// open and close: who the person is, their experience and skills, where they
+// work, and what each person found must have (a work email, a mobile, a
+// LinkedIn page). Each part says how many of its filters are on.
 import React, { useId, useMemo, useState } from 'react';
 import { Building2, GraduationCap, Loader2, Mail, Megaphone, Search, SlidersHorizontal, UserRound } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -10,21 +10,19 @@ import { Label } from '@/components/ui/label';
 import { SIZE_OPTIONS } from '@/lib/crmProspects';
 import { ROLE_CHOICES, SENIORITY_CHOICES, STARTED_CHOICES, activeFilters, industryLabel, sectionCount, sectionsFor, type FilterForm, type SectionKey } from '@/lib/findLeadsForm';
 import { cn } from '@/lib/utils';
-import { INDUSTRIES, PDL_INDUSTRIES } from '../../../../api/_prospect/shared/options';
+import { PDL_INDUSTRIES } from '../../../../api/_prospect/shared/options';
 import type { LeadSource } from '../../../../api/_prospect/shared/types';
 
 interface Props {
   form: FilterForm;
   onChange: (patch: Partial<FilterForm>) => void;
   /** Whether the person's own phone number is fetched when somebody is added (8 credits more). */
-  withPhones: boolean;
-  onWithPhones: (on: boolean) => void;
   onSearch: () => void;
   onClear: () => void;
   searching: boolean;
   /** Why the search was not started, in words. */
   problem: string | null;
-  /** Which service searches: the filters it understands are shown. Apollo when left out. */
+  /** Which service searches: the filters it understands are shown. People Data Labs when left out. */
   source?: LeadSource;
 }
 
@@ -90,10 +88,9 @@ const Industries: React.FC<{ chosen: string[]; onChange: (next: string[]) => voi
   );
 };
 
-export const FilterPanel: React.FC<Props> = ({ form, onChange, withPhones, onWithPhones, onSearch, onClear, searching, problem, source = 'apollo' }) => {
+export const FilterPanel: React.FC<Props> = ({ form, onChange, onSearch, onClear, searching, problem, source = 'pdl' }) => {
   const id = useId();
   const total = activeFilters(form).length;
-  const pdl = source === 'pdl';
   const tickBox = (key: 'hasMobile' | 'hasLinkedin' | 'verifiedOnly', label: string, hint?: string) => (
     <label className="flex items-start gap-2 text-sm text-foreground">
       <input type="checkbox" aria-label={label} className="mt-0.5 h-4 w-4 shrink-0 accent-primary" checked={form[key]} onChange={(e) => onChange({ [key]: e.target.checked })} />
@@ -149,51 +146,21 @@ export const FilterPanel: React.FC<Props> = ({ form, onChange, withPhones, onWit
     company: (
       <>
         {field('domains', 'Company websites', 'northwind.example', 'Only people who work at these companies.')}
-        {pdl && field('companyNames', 'Company names', 'Harbour Dental', 'When you do not know the website.')}
+        {field('companyNames', 'Company names', 'Harbour Dental', 'When you do not know the website.')}
         {field('notDomains', 'Companies to leave out', 'harbour.example', 'Websites of companies you already work with.')}
         {field('companyLocations', 'Head office in', 'Leeds, Germany', 'Where the company is, not where the person lives.')}
         {field('notCompanyLocations', 'Head office not in', 'London')}
-        <Industries chosen={form.industries} onChange={(industries) => onChange({ industries })} names={pdl ? PDL_INDUSTRIES : INDUSTRIES} />
+        <Industries chosen={form.industries} onChange={(industries) => onChange({ industries })} names={PDL_INDUSTRIES} />
         <Chips label="Company size (people)" options={SIZE_OPTIONS} chosen={form.sizes} onChange={(sizes) => onChange({ sizes })} />
-        {!pdl && (
-          <>
-            <div className="grid grid-cols-2 gap-2">
-              {field('revenueMin', 'Revenue from', '500,000')}
-              {field('revenueMax', 'Revenue up to', '5m')}
-            </div>
-            <p className="-mt-1 text-xs text-muted-foreground">What the company turns over in a year. Write 500,000 or 5m, without a currency sign.</p>
-          </>
-        )}
       </>
     ),
-    hiring: (
-      <>
-        {field('hiringTitles', 'Hiring for these jobs', 'Sales Manager, SDR', 'Companies that have these jobs open now.')}
-        {field('hiringLocations', 'Hiring in these places', 'Manchester')}
-      </>
-    ),
-    contact: pdl ? (
+    // Not offered: People Data Labs cannot search by it. Kept so a search saved with it still opens.
+    hiring: null,
+    contact: (
       <>
         {tickBox('verifiedOnly', 'Only people with a work email')}
         {tickBox('hasMobile', 'Only people with a mobile number')}
         {tickBox('hasLinkedin', 'Only people with a LinkedIn page')}
-      </>
-    ) : (
-      <>
-        <label className="flex items-start gap-2 text-sm text-foreground">
-          <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-primary" checked={form.verifiedOnly} onChange={(e) => onChange({ verifiedOnly: e.target.checked })} />
-          <span>Only people with a verified email</span>
-        </label>
-        <label className="flex items-start gap-2 text-sm text-foreground">
-          <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-primary" checked={withPhones} onChange={(e) => onWithPhones(e.target.checked)} />
-          <span className="min-w-0">
-            Also get phone numbers
-            <span className="block text-xs text-muted-foreground">
-              8 more credits for each person a number is found for. Only numbers Apollo marks as valid are kept.
-              Untick this to pay only for the email.
-            </span>
-          </span>
-        </label>
       </>
     ),
   };
@@ -240,7 +207,7 @@ export const FilterPanel: React.FC<Props> = ({ form, onChange, withPhones, onWit
           Search
         </Button>
         <span className="text-center text-xs text-muted-foreground">
-          {pdl ? 'Each person shown uses 1 People Data Labs credit. You are asked first.' : 'No credit is used until you add somebody.'}
+          Each person shown uses 1 People Data Labs credit. You are asked first.
         </span>
       </div>
     </form>

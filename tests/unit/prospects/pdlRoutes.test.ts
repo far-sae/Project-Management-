@@ -1,19 +1,24 @@
 // @vitest-environment node
-// Finding leads through People Data Labs, and checking emails with
-// MillionVerifier: the settings, the routes, and the daily search that runs by
-// itself. Nothing here touches the network.
+// Finding leads through People Data Labs, with every email checked: the
+// settings, who may, the routes, and the daily search that runs by itself.
+// Nothing here touches the network: domain lookups are pretend ones too.
 import { describe, expect, it, vi } from "vitest";
-import { runAutoSearches, type AutoSearch, type AutoStore, type NewLead } from "../../../api/_prospect/auto";
-import { KEY_SETTING, OLD_ORGS_SETTING, ORGS_SETTING, PDL_KEY_SETTING, VERIFY_KEY_SETTING, readProspectConfig } from "../../../api/_prospect/config";
+import { AUTO_EVERY_HOURS, ORG_DAILY_MAX, runAutoSearches, type AutoSearch, type AutoStore, type NewLead } from "../../../api/_prospect/auto";
+import { OLD_ORGS_SETTING, ORGS_SETTING, PDL_KEY_SETTING, VERIFY_KEY_SETTING, readProspectConfig } from "../../../api/_prospect/config";
+import type { MxResolver } from "../../../api/_prospect/ownCheck";
 import {
-  PDL_CREDITS_MESSAGE, PDL_KEY_REFUSED_MESSAGE, VERIFY_CREDITS_MESSAGE, VERIFY_KEY_REFUSED_MESSAGE, VERIFY_NOT_SET_UP_MESSAGE, route, type ProspectDeps,
+  ADMINS_ONLY_MESSAGE, NOT_SET_UP_MESSAGE, PDL_CREDITS_MESSAGE, PDL_KEY_REFUSED_MESSAGE, VERIFY_CREDITS_MESSAGE, VERIFY_KEY_REFUSED_MESSAGE,
+  orgNotAllowedMessage, route, type ProspectDeps,
 } from "../../../api/_prospect/router";
 import { EMAIL_CHECK_FIELD, EMAIL_CHECKED_FIELD, PDL_ID_FIELD, PDL_SOURCE } from "../../../api/_prospect/shared/lead";
 import type { ProspectSearch, ProspectVerify } from "../../../api/_prospect/shared/types";
 
 const ORG = "0b000000-0000-4000-8000-000000000001";
+const OTHER_ORG = "0b000000-0000-4000-8000-000000000002";
 const WS = "0a000000-0000-4000-8000-000000000001";
+const OTHER_WS = "0a000000-0000-4000-8000-000000000002";
 const OWNER = "0c000000-0000-4000-8000-000000000001";
+const ADMIN = "0c000000-0000-4000-8000-000000000002";
 const MEMBER = "0c000000-0000-4000-8000-000000000003";
 const NOW = new Date("2026-11-29T09:00:00Z");
 
@@ -24,7 +29,18 @@ const record = (id: string, over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+/** Every domain takes mail except nomail.example. */
+const dns: MxResolver = {
+  mx: async (domain) => {
+    if (domain === "nomail.example") throw Object.assign(new Error("x"), { code: "ENODATA" });
+    return [{ exchange: `mx.${domain}`, priority: 10 }];
+  },
+  a: async () => { throw Object.assign(new Error("x"), { code: "ENOTFOUND" }); },
+};
+
 type Answer = { status: number; json: unknown; headers?: Record<string, string> };
+const FULL_ENV = { [PDL_KEY_SETTING]: "pdl-key", [VERIFY_KEY_SETTING]: "mv-key", [ORGS_SETTING]: ORG };
+
 function setUp(over: { env?: Record<string, string | undefined>; pdl?: (url: URL) => Answer; mv?: (email: string) => Answer } = {}) {
   const calls: URL[] = [];
   const fetchFake = vi.fn(async (raw: string) => {
@@ -35,36 +51,69 @@ function setUp(over: { env?: Record<string, string | undefined>; pdl?: (url: URL
       : (over.mv ?? ((email: string) => ({ status: 200, json: { result: email.startsWith("p2") ? "invalid" : "ok", error: "" } })))(url.searchParams.get("email") ?? "");
     return new Response(JSON.stringify(out.json), { status: out.status, headers: { "content-type": "application/json", ...(out.headers ?? {}) } });
   });
-  const env = over.env ?? { [PDL_KEY_SETTING]: "pdl-key", [VERIFY_KEY_SETTING]: "mv-key", [ORGS_SETTING]: ORG };
+  const env = over.env ?? FULL_ENV;
+  const roles: Record<string, string> = { [OWNER]: "owner", [ADMIN]: "admin", [MEMBER]: "member" };
   const deps: ProspectDeps = {
-    store: { workspaceOrg: async (id) => (id === WS ? ORG : null), orgRole: async (_o, user) => (user === OWNER ? "owner" : user === MEMBER ? "member" : null) },
+    store: {
+      workspaceOrg: async (id) => (id === WS ? ORG : id === OTHER_WS ? OTHER_ORG : null),
+      orgRole: async (_o, user) => roles[user] ?? null,
+    },
     config: () => readProspectConfig(env),
     fetch: fetchFake as unknown as typeof fetch,
+    dns,
   };
   const ask = (method: string, path: string, body: Record<string, unknown> = {}, user = OWNER, query: Record<string, string> = {}) =>
     route(deps, { method, path: ["prospects", ...path.split("/")], body, query, user: { id: user } }, NOW);
-  return { ask, calls, deps, fetchFake };
+  return { ask, calls, deps };
 }
 
 describe("the settings", () => {
-  it("use People Data Labs when its key is set, else Apollo, and take either name for the organisations", () => {
-    expect(readProspectConfig({ [PDL_KEY_SETTING]: "p", [KEY_SETTING]: "a", [ORGS_SETTING]: ORG, [VERIFY_KEY_SETTING]: " m " }))
-      .toEqual({ key: "p", allowedOrgs: [ORG], source: "pdl", verifyKey: "m" });
-    expect(readProspectConfig({ [KEY_SETTING]: "a", [OLD_ORGS_SETTING]: ORG })).toEqual({ key: "a", allowedOrgs: [ORG], source: "apollo", verifyKey: null });
-    expect(readProspectConfig({ [VERIFY_KEY_SETTING]: "m" })).toBeNull();
+  it("need the People Data Labs key, and take either name for the organisations", () => {
+    expect(readProspectConfig({ [PDL_KEY_SETTING]: "p", [ORGS_SETTING]: ` ${ORG.toUpperCase()} , ${OTHER_ORG}`, [VERIFY_KEY_SETTING]: " m " }))
+      .toEqual({ key: "p", allowedOrgs: [ORG, OTHER_ORG], verifyKey: "m" });
+    expect(readProspectConfig({ [PDL_KEY_SETTING]: "p", [OLD_ORGS_SETTING]: ORG })).toEqual({ key: "p", allowedOrgs: [ORG], verifyKey: null });
+    expect(readProspectConfig({ APOLLO_API_KEY: "a", [ORGS_SETTING]: ORG })).toBeNull();
+    expect(readProspectConfig({ [PDL_KEY_SETTING]: "  " })).toBeNull();
   });
 });
 
-describe("the routes, with People Data Labs", () => {
-  it("say which source is on and whether emails can be checked", async () => {
+describe("who may find leads", () => {
+  it("is the owner and admins only", async () => {
     const t = setUp();
-    expect((await t.ask("GET", "setup", {}, OWNER, { workspaceId: WS })).json).toEqual({ configured: true, ready: true, problem: null, source: "pdl", verify: true });
+    expect(await t.ask("POST", "search", { workspaceId: WS, filters: { titles: ["CEO"] } }, MEMBER)).toEqual({ status: 403, json: { error: ADMINS_ONLY_MESSAGE } });
+    expect((await t.ask("GET", "setup", {}, ADMIN, { workspaceId: WS })).status).toBe(200);
+    expect(t.calls).toHaveLength(0);
+  });
+
+  it("is nobody until the organisation is named: the credits are one account's", async () => {
+    const t = setUp({ env: { [PDL_KEY_SETTING]: "p" } });
+    expect((await t.ask("GET", "setup", {}, OWNER, { workspaceId: WS })).json).toEqual({ configured: true, ready: false, problem: orgNotAllowedMessage(ORG) });
+    expect(await t.ask("POST", "search", { workspaceId: WS, filters: { titles: ["CEO"] } })).toEqual({ status: 403, json: { error: orgNotAllowedMessage(ORG) } });
+    expect(t.calls).toHaveLength(0);
+  });
+
+  it("says what is missing when there is no key", async () => {
+    const t = setUp({ env: {} });
+    expect((await t.ask("GET", "setup", {}, OWNER, { workspaceId: WS })).json).toEqual({ configured: false, ready: false, problem: NOT_SET_UP_MESSAGE });
+    expect(NOT_SET_UP_MESSAGE).toContain("PDL_API_KEY");
+  });
+
+  it("is the same rule for another organisation's workspace", async () => {
+    const t = setUp();
+    expect((await t.ask("POST", "search", { workspaceId: OTHER_WS, filters: { titles: ["CEO"] } })).status).toBe(403);
+  });
+});
+
+describe("the routes", () => {
+  it("say the source, that emails are checked, and whether MillionVerifier checks too", async () => {
+    expect((await setUp().ask("GET", "setup", {}, OWNER, { workspaceId: WS })).json).toEqual({ configured: true, ready: true, problem: null, source: "pdl", verify: true, deepVerify: true });
+    const noDeep = setUp({ env: { [PDL_KEY_SETTING]: "p", [ORGS_SETTING]: ORG } });
+    expect((await noDeep.ask("GET", "setup", {}, OWNER, { workspaceId: WS })).json).toMatchObject({ verify: true, deepVerify: false });
   });
 
   it("search with the size asked for and give back the people with their details, what it cost, and the token for more", async () => {
     const t = setUp();
     const out = await t.ask("POST", "search", { workspaceId: WS, filters: { titles: ["Practice Manager"] }, perPage: 10, excludeEmails: ["old@harbour.example"] });
-    expect(out.status).toBe(200);
     const json = out.json as ProspectSearch;
     expect(json).toMatchObject({ source: "pdl", total: 2, perPage: 10, credits: 2, nextToken: "t1", people: [] });
     expect(json.found?.map((p) => p.email)).toEqual(["p1@harbour.example", "p2@harbour.example"]);
@@ -79,54 +128,73 @@ describe("the routes, with People Data Labs", () => {
     expect(t.calls[0]!.searchParams.get("scroll_token")).toBe("t1");
   });
 
-  it("say in our own words when the key is refused or the credits are used up", async () => {
-    expect((await setUp({ pdl: () => ({ status: 401, json: {} }) }).ask("POST", "search", { workspaceId: WS, filters: { titles: ["CEO"] } })).json).toEqual({ error: PDL_KEY_REFUSED_MESSAGE });
-    expect((await setUp({ pdl: () => ({ status: 402, json: {} }) }).ask("POST", "search", { workspaceId: WS, filters: { titles: ["CEO"] } }))).toEqual({ status: 402, json: { error: PDL_CREDITS_MESSAGE } });
+  it("need something to search by", async () => {
+    expect((await setUp().ask("POST", "search", { workspaceId: WS, filters: { notTitles: ["Intern"] } })).status).toBe(400);
   });
 
-  it("check emails for the owner and admins only", async () => {
+  it("say in our own words when the key is refused or the credits are used up", async () => {
+    expect((await setUp({ pdl: () => ({ status: 401, json: {} }) }).ask("POST", "search", { workspaceId: WS, filters: { titles: ["CEO"] } })).json).toEqual({ error: PDL_KEY_REFUSED_MESSAGE });
+    expect(await setUp({ pdl: () => ({ status: 402, json: {} }) }).ask("POST", "search", { workspaceId: WS, filters: { titles: ["CEO"] } })).toEqual({ status: 402, json: { error: PDL_CREDITS_MESSAGE } });
+  });
+
+  it("check emails with our own check, then MillionVerifier, for the owner and admins only", async () => {
     const t = setUp();
-    const out = await t.ask("POST", "verify", { workspaceId: WS, emails: ["p1@harbour.example", "p2@harbour.example"] });
-    expect((out.json as ProspectVerify).results).toEqual([
-      { email: "p1@harbour.example", status: "valid", role: false, free: false },
-      { email: "p2@harbour.example", status: "invalid", role: false, free: false },
+    const out = await t.ask("POST", "verify", { workspaceId: WS, emails: ["p1@harbour.example", "p2@harbour.example", "x@nomail.example"] });
+    expect((out.json as ProspectVerify).results.map((r) => [r.email, r.status])).toEqual([
+      ["p1@harbour.example", "valid"], ["p2@harbour.example", "invalid"], ["x@nomail.example", "invalid"],
     ]);
+    // MillionVerifier was asked only about the two our own check passed.
+    expect(t.calls).toHaveLength(2);
     expect((await t.ask("POST", "verify", { workspaceId: WS, emails: ["a@b.example"] }, MEMBER)).status).toBe(403);
     expect((await t.ask("POST", "verify", { workspaceId: WS, emails: Array.from({ length: 101 }, (_, i) => `a${i}@b.example`) })).status).toBe(400);
   });
 
-  it("say when emails cannot be checked, and why", async () => {
-    expect((await setUp({ env: { [PDL_KEY_SETTING]: "p", [ORGS_SETTING]: ORG } }).ask("POST", "verify", { workspaceId: WS, emails: ["a@b.example"] }))).toEqual({ status: 503, json: { error: VERIFY_NOT_SET_UP_MESSAGE } });
+  it("check emails with our own check alone when MillionVerifier is not set up", async () => {
+    const t = setUp({ env: { [PDL_KEY_SETTING]: "p", [ORGS_SETTING]: ORG } });
+    const out = await t.ask("POST", "verify", { workspaceId: WS, emails: ["a@harbour.example", "b@nomail.example", "c@mailinator.com"] });
+    expect((out.json as ProspectVerify).results.map((r) => r.status)).toEqual(["domain_ok", "invalid", "disposable"]);
+    expect(t.calls).toHaveLength(0);
+  });
+
+  it("say why MillionVerifier could not check", async () => {
     expect((await setUp({ mv: () => ({ status: 200, json: { error: "Invalid api key" } }) }).ask("POST", "verify", { workspaceId: WS, emails: ["a@b.example"] })).json).toEqual({ error: VERIFY_KEY_REFUSED_MESSAGE });
     expect((await setUp({ mv: () => ({ status: 200, json: { error: "Insufficient credits" } }) }).ask("POST", "verify", { workspaceId: WS, emails: ["a@b.example"] })).json).toEqual({ error: VERIFY_CREDITS_MESSAGE });
   });
 
-  it("do not buy details from Apollo while People Data Labs is the source", async () => {
+  it("have no Apollo routes left", async () => {
     const t = setUp();
-    expect((await t.ask("POST", "reveal", { workspaceId: WS, ids: ["p1"] })).status).toBe(400);
-    expect(t.calls).toHaveLength(0);
+    expect((await t.ask("POST", "reveal", { workspaceId: WS, ids: ["p1"] })).status).toBe(404);
+    expect((await t.ask("POST", "phones", { workspaceId: WS, requestIds: ["1"] })).status).toBe(404);
   });
 });
 
-describe("the daily search, with People Data Labs", () => {
+describe("the daily search", () => {
   const search = (over: Partial<AutoSearch> = {}): AutoSearch => ({
     id: "s1", organizationId: ORG, workspaceId: WS, name: "UK dentists", filters: { titles: ["Practice Manager"], verifiedOnly: true },
     dailyLimit: 5, category: "Dentists", createdBy: OWNER, totalAdded: 0, ...over,
   });
-  function run(env?: Record<string, string | undefined>) {
-    const t = setUp(env ? { env } : {});
+  function run(over: { env?: Record<string, string | undefined>; searches?: AutoSearch[]; addedToday?: number } = {}) {
+    const t = setUp(over.env ? { env: over.env } : {});
     const leads: NewLead[] = [];
     const finished: Array<{ note: string; added: number }> = [];
+    const asked: { before?: string; limit?: number } = {};
     const store: AutoStore = {
-      dueSearches: async () => [search()],
+      dueSearches: async (before, limit) => { asked.before = before; asked.limit = limit; return (over.searches ?? [search()]).slice(0, limit); },
       knownLeads: async () => ({ apolloIds: new Set(), emails: new Set(["old@harbour.example"]) }),
-      addedSince: async () => 0,
+      addedSince: async () => over.addedToday ?? 0,
       companyIds: async (_o, _w, companies) => new Map(companies.map((c) => [c.name.toLowerCase(), "company-1"])),
       insertLead: async (lead) => { leads.push(lead); },
       finishRun: async (_id, r) => { finished.push(r); },
     };
-    return { t, leads, finished, go: () => runAutoSearches({ store, config: t.deps.config, fetch: t.deps.fetch, now: () => NOW }) };
+    return { t, leads, finished, asked, go: () => runAutoSearches({ store, config: t.deps.config, fetch: t.deps.fetch, now: () => NOW, dns }) };
   }
+
+  it("runs the searches that are switched on and have not run for most of a day, one at a time", async () => {
+    const r = run();
+    await r.go();
+    expect(AUTO_EVERY_HOURS).toBe(20);
+    expect(r.asked).toEqual({ before: "2026-11-28T13:00:00.000Z", limit: 1 });
+  });
 
   it("leaves out people who are leads already, checks each email, and adds only the real ones", async () => {
     const r = run();
@@ -134,7 +202,6 @@ describe("the daily search, with People Data Labs", () => {
     const pdlCall = r.t.calls.find((c) => c.hostname.includes("peopledatalabs"))!;
     expect(pdlCall.searchParams.get("size")).toBe("5");
     expect(pdlCall.searchParams.get("query")).toContain("old@harbour.example");
-    expect(r.leads).toHaveLength(1);
     expect(r.leads[0]).toMatchObject({
       email: "p1@harbour.example", source: PDL_SOURCE, category: "Dentists", phone: "+447700900123",
       customFields: { [PDL_ID_FIELD]: "p1", [EMAIL_CHECK_FIELD]: "valid", [EMAIL_CHECKED_FIELD]: "2026-11-29" },
@@ -142,11 +209,25 @@ describe("the daily search, with People Data Labs", () => {
     expect(r.finished[0]!.note).toBe("Added 1 new lead, using 2 People Data Labs credits. 1 email failed the check and was left out.");
   });
 
-  it("adds people unchecked, and says so, when email checking is not set up", async () => {
-    const r = run({ [PDL_KEY_SETTING]: "p", [ORGS_SETTING]: ORG });
+  it("checks with our own check alone when MillionVerifier is not set up", async () => {
+    const r = run({ env: { [PDL_KEY_SETTING]: "p", [ORGS_SETTING]: ORG } });
     await r.go();
     expect(r.leads).toHaveLength(2);
-    expect(r.leads[0]!.customFields[EMAIL_CHECK_FIELD]).toBe("not checked");
-    expect(r.finished[0]!.note).toContain("Emails were not checked");
+    expect(r.leads[0]!.customFields[EMAIL_CHECK_FIELD]).toBe("domain_ok");
+  });
+
+  it("adds nobody for an organisation that is not named, or past the day's limit", async () => {
+    const other = run({ searches: [search({ organizationId: OTHER_ORG })] });
+    expect(await other.go()).toEqual({ ran: 1, added: 0 });
+    expect(other.t.calls).toHaveLength(0);
+    const full = run({ addedToday: ORG_DAILY_MAX });
+    await full.go();
+    expect(full.leads).toHaveLength(0);
+    expect(full.finished[0]!.note).toContain("limit");
+  });
+
+  it("does nothing while the key is not set", async () => {
+    const r = run({ env: {} });
+    expect(await r.go()).toEqual({ ran: 0, added: 0 });
   });
 });

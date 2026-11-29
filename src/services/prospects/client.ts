@@ -1,14 +1,14 @@
 /**
  * The browser's connection to the lead-finding server (/api/voice/prospects):
- * can leads be found here, search for people, and buy the details of the ones
- * chosen. The Apollo key never reaches the browser.
+ * can leads be found here, search People Data Labs, and check emails. No key
+ * ever reaches the browser.
  *
  * Every request carries the person's sign-in token; the server checks it, and
  * that the person is an owner or admin, every time.
  */
 import { publicMessage } from '@/lib/publicError';
 import { supabase } from '@/services/supabase/config';
-import type { ProspectAssist, ProspectFilters, ProspectPhones, ProspectReveal, ProspectSearch, ProspectSetup, ProspectVerify } from '../../../api/_prospect/shared/types';
+import type { ProspectAssist, ProspectFilters, ProspectSearch, ProspectSetup, ProspectVerify } from '../../../api/_prospect/shared/types';
 
 const BASE = '/api/voice/prospects/';
 
@@ -66,30 +66,13 @@ export const NO_PROSPECTING: ProspectSetup = { configured: false, ready: false, 
 export const prospectSetup = (workspaceId: string): Promise<ProspectSetup> =>
   json<ProspectSetup>(`setup?workspaceId=${encodeURIComponent(workspaceId)}`);
 
-/** People who match. Free: no Apollo credit is used. `perPage` is 25 unless said (25, 50 or 100). */
-export const searchProspects = (workspaceId: string, filters: ProspectFilters, page: number, perPage?: number): Promise<ProspectSearch> =>
-  json<ProspectSearch>('search', perPage ? { workspaceId, filters, page, perPage } : { workspaceId, filters, page });
-
 /**
  * The filters for a description in plain words ("marketing managers at
  * software companies in Germany"), filled in by the AI. It searches nothing
- * and uses no Apollo credit: the person looks at the filters and searches.
+ * and uses no credit: the person looks at the filters and searches.
  */
 export const assistProspects = (workspaceId: string, text: string): Promise<ProspectAssist> =>
   json<ProspectAssist>('assist', { workspaceId, text });
-
-/**
- * The email and details of the chosen people. Uses 1 Apollo credit for each
- * person found. With `phones`, Apollo also starts looking for their phone
- * numbers (8 credits more for each one found); those are fetched afterwards
- * with prospectPhones().
- */
-export const revealProspects = (workspaceId: string, ids: string[], verifiedOnly: boolean, phones = false): Promise<ProspectReveal> =>
-  json<ProspectReveal>('reveal', { workspaceId, ids, verifiedOnly, phones });
-
-/** The phone numbers of earlier reveals, as far as Apollo has found them. */
-export const prospectPhones = (workspaceId: string, requestIds: string[]): Promise<ProspectPhones> =>
-  json<ProspectPhones>('phones', { workspaceId, requestIds });
 
 /**
  * People Data Labs: people who match, with their details. Each person shown

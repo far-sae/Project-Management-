@@ -7,7 +7,7 @@ import type { EmailCheck } from '../../../api/_prospect/shared/types';
 /** The custom field the check is kept in (the same name the server writes). */
 export const EMAIL_CHECK_FIELD = 'Email check';
 
-const CHECKS: readonly EmailCheck[] = ['valid', 'catch_all', 'unknown', 'invalid', 'disposable'];
+const CHECKS: readonly EmailCheck[] = ['valid', 'domain_ok', 'catch_all', 'unknown', 'invalid', 'disposable'];
 const FAILED: readonly EmailCheck[] = ['invalid', 'disposable'];
 
 /** What the check found, or null when it was not checked. */

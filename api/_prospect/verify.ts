@@ -1,3 +1,4 @@
+import { ownChecks, type MxResolver } from "./ownCheck.js";
 import type { CheckedEmail, EmailCheck } from "./shared/types.js";
 
 /**
@@ -69,4 +70,20 @@ export async function verifyEmails(fetchFn: typeof fetch, key: string, emails: s
     out.push(...(await Promise.all(list.slice(i, i + AT_ONCE).map((e) => verifyEmail(fetchFn, key, e)))));
   }
   return out;
+}
+
+/**
+ * Our own check on every address (free), then MillionVerifier on the ones it
+ * passed, when its key is set. Without MillionVerifier an address that passed
+ * our check is "domain_ok": the domain takes mail, the mailbox is not known.
+ */
+export async function checkEmails(fetchFn: typeof fetch, dns: MxResolver, verifyKey: string | null, emails: string[]): Promise<CheckedEmail[]> {
+  const own = await ownChecks(emails, dns);
+  if (!verifyKey) return own;
+  const passed = own.filter((c) => c.status === "domain_ok").map((c) => c.email);
+  const deep = new Map((passed.length ? await verifyEmails(fetchFn, verifyKey, passed) : []).map((c) => [c.email.toLowerCase(), c]));
+  return own.map((c) => {
+    const d = deep.get(c.email.toLowerCase());
+    return d ? { email: c.email, status: d.status, role: c.role || d.role, free: c.free || d.free } : c;
+  });
 }

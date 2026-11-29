@@ -70,7 +70,7 @@ function years(text: string): number | null {
   return n <= 60 ? n : null;
 }
 
-/** The seniorities the page offers: Apollo's, with "Intern" which the first page left out. */
+/** The seniorities the page offers: from owner to intern. */
 export const SENIORITY_CHOICES: Array<{ value: string; label: string }> = [...SENIORITY_OPTIONS, { value: 'intern', label: 'Intern' }];
 
 /** "1,500,000", "£2m", "750k", "2bn" → the whole amount, or null. */

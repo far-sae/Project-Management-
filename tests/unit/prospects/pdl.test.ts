@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
-import { readFilters } from "../../../api/_prospect/apollo";
+import { readFilters } from "../../../api/_prospect/filters";
 import { PDL_URL, PdlError, pdlIndustry, pdlQuery, pdlSearch } from "../../../api/_prospect/pdl";
 
 /**

@@ -2,7 +2,7 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import * as z from "zod/v4";
 import { AI_MODEL, AiError, FALLBACK_BETA, aiAppError, type AutoClaude } from "../_automation/ai.js";
 import { AppError } from "../_signroom/errors.js";
-import { hasFilters, readFilters } from "./apollo.js";
+import { hasFilters, readFilters } from "./filters.js";
 import { COMPANY_SIZES, INDUSTRIES, SENIORITIES } from "./shared/options.js";
 import type { ProspectAssist } from "./shared/types.js";
 
@@ -13,7 +13,7 @@ import type { ProspectAssist } from "./shared/types.js";
  * same rules as what a person types (readFilters), so the model can put
  * nothing in a search that a person could not.
  *
- * It finds nobody and spends nothing at Apollo: the person looks at the
+ * It finds nobody and spends no search credit: the person looks at the
  * filters and presses Search themselves.
  */
 

@@ -1,5 +1,5 @@
 // The AI help of Find leads: say who you are looking for in plain words, and
-// the filters are filled in. It searches nothing and spends no Apollo credit:
+// the filters are filled in. It searches nothing and spends no search credit:
 // the person looks at what was filled in and presses Search themselves.
 import React, { useState } from 'react';
 import { Loader2, Sparkles } from 'lucide-react';

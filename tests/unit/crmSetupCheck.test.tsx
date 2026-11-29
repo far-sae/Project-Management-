@@ -174,8 +174,8 @@ describe('Set-up check', () => {
     render(<SetupCheck />);
     await screen.findByText('Phone provider settings');
     const text = row('Find leads settings').textContent ?? '';
-    expect(text).toContain('APOLLO_API_KEY');
-    expect(text).toContain('APOLLO_ALLOWED_ORGS');
+    expect(text).toContain('PDL_API_KEY');
+    expect(text).toContain('LEADS_ALLOWED_ORGS');
     expect(text).toContain('0b000000-0000-4000-8000-000000000001');
   });
 

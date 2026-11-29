@@ -2,8 +2,8 @@
 // back with one choice. Kept for the workspace, for the owner and admins.
 //
 // A saved search can also find leads by itself: once a day the server runs it
-// and adds the new people it finds (api/_prospect/auto.ts). That spends Apollo
-// credits with nobody watching, so it is off until somebody switches it on
+// and adds the new people it finds (api/_prospect/auto.ts). That spends People
+// Data Labs credits with nobody watching, so it is off until somebody switches it on
 // here, it says what it will cost first, and it says what the last run did.
 import React, { useCallback, useEffect, useState } from 'react';
 import { format } from 'date-fns';
@@ -206,11 +206,11 @@ export const SavedSearches: React.FC<Props> = ({ organizationId, workspaceId, cu
           {confirmingAuto && (
             <div role="alertdialog" aria-label="Switch on finding leads by itself" className="flex flex-col gap-2 rounded-md border border-border bg-background p-3 text-sm">
               <p className="text-foreground">
-                This uses up to <span className="font-semibold tabular-nums">{limitNow}</span> Apollo {limitNow === 1 ? 'credit' : 'credits'} a day, every day, without asking again,
+                This uses up to <span className="font-semibold tabular-nums">{limitNow}</span> People Data Labs {limitNow === 1 ? 'credit' : 'credits'} a day, every day, without asking again,
                 until you switch it off.
               </p>
               <p className="text-xs text-muted-foreground">
-                1 credit for each new person. No phone numbers are fetched. Nobody who is a lead already is paid for.
+                1 credit for each new person found. Each email is checked and only real ones are added. Nobody who is a lead already is paid for.
               </p>
               <div className="flex gap-2">
                 <Button type="button" size="sm" disabled={busy} onClick={() => void saveAuto({ autoEnabled: true, autoDailyLimit: limitNow, autoCategory: categoryText }, `“${open.name}” now finds leads by itself, up to ${limitNow} a day.`)}>

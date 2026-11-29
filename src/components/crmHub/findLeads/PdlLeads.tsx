@@ -1,9 +1,10 @@
 // Find leads with People Data Labs. A search shows the people with their
 // details, so it is paid for when it runs (one credit for each person shown):
 // it says the most it can cost and asks first. Leads already in the workspace
-// are left out of the search, so they are not paid for again. Emails are
-// checked with MillionVerifier, and only real ones are added (catch-all ones
-// when asked), each lead saying where it came from and what the check found.
+// are left out of the search, so they are not paid for again. Every email is
+// checked (our own check, and MillionVerifier too when it is set up), and only
+// the ones that pass are added (catch-all ones when asked), each lead saying
+// where it came from and what the check found.
 import React, { useMemo, useState } from 'react';
 import { Download, Loader2, MailCheck, UserPlus, Users, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -49,6 +50,7 @@ const placeOf = (p: RevealedPerson): string => [p.city, p.country].filter(Boolea
 
 const CHECK_PILL: Record<EmailCheck, { tone: 'success' | 'warning' | 'neutral' | 'danger'; text: string; hint: string }> = {
   valid: { tone: 'success', text: 'Valid', hint: 'The mailbox exists.' },
+  domain_ok: { tone: 'success', text: 'Domain OK', hint: 'Written right, and the company takes mail. The mailbox itself was not checked.' },
   catch_all: { tone: 'warning', text: 'Catch-all', hint: 'The company takes mail for any address, so this one may not exist.' },
   unknown: { tone: 'neutral', text: 'Unknown', hint: 'The check could not tell. Try again later.' },
   invalid: { tone: 'danger', text: 'Invalid', hint: 'The mailbox does not exist. Writing to it would bounce.' },
@@ -58,11 +60,11 @@ const CHECK_PILL: Record<EmailCheck, { tone: 'success' | 'warning' | 'neutral' |
 interface Props {
   workspaceId: string;
   organizationId: string;
-  /** Emails can be checked (MillionVerifier). */
-  verify: boolean;
+  /** MillionVerifier checks each mailbox too, after our own check. */
+  deepVerify: boolean;
 }
 
-export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, verify }) => {
+export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVerify }) => {
   const { user } = useAuth();
   const { items: leads, refresh: refreshLeads } = useCrmContacts();
 
@@ -166,12 +168,11 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, verify 
     setAdding(true);
     try {
       const picked = shown.filter((p) => chosen.includes(p.id) && p.email !== '');
-      const results = verify ? await check(picked) : new Map<string, EmailCheck>();
-      const statusOf = (p: RevealedPerson): string => (verify ? results.get(p.email.toLowerCase()) ?? 'unknown' : 'not checked');
+      const results = await check(picked);
+      const statusOf = (p: RevealedPerson): string => results.get(p.email.toLowerCase()) ?? 'unknown';
       const safe = (p: RevealedPerson): boolean => {
-        if (!verify) return true;
         const s = statusOf(p);
-        return s === 'valid' || (alsoCatchAll && s === 'catch_all');
+        return s === 'valid' || s === 'domain_ok' || (alsoCatchAll && s === 'catch_all');
       };
       const existing = new Set((await listLeadEmails(organizationId, workspaceId)).map((e) => e.trim().toLowerCase()));
       const fresh = picked.filter((p) => safe(p) && !existing.has(p.email.toLowerCase()));
@@ -219,23 +220,17 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, verify 
 
   return (
     <>
-      <SourceBar source="pdl" verify={verify} credits={credits} />
+      <SourceBar source="pdl" verify deepVerify={deepVerify} credits={credits} />
       <QuickSearch
         form={form} onChange={(patch) => setForm((old) => ({ ...old, ...patch }))} onSearch={askToSearch} searching={searching} source="pdl"
         ai={<AiAssist bare workspaceId={workspaceId} onFilled={(filters) => { setForm(filtersToForm(filters)); setProblem(null); }} />}
       />
-      {!verify && (
-        <p role="status" className={cn(BOX, 'px-4 py-3 text-sm text-muted-foreground')}>
-          Emails are not checked yet. Set up MillionVerifier so only real emails are added and your mailboxes do not bounce.
-        </p>
-      )}
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[20rem_minmax(0,1fr)]">
         <div className="flex flex-col gap-4 lg:sticky lg:top-0 lg:max-h-[calc(100vh-1.5rem)] lg:overflow-y-auto lg:pr-1">
           <SavedSearches organizationId={organizationId} workspaceId={workspaceId} current={nothingToSearch ? null : filtersNow} onLoad={(filters) => { setForm(filtersToForm(filters)); setProblem(null); }} />
           <FilterPanel
             source="pdl" form={form} onChange={(patch) => setForm((old) => ({ ...old, ...patch }))}
-            withPhones={false} onWithPhones={() => undefined}
             onSearch={askToSearch} onClear={() => { setForm(EMPTY_FORM); setProblem(null); }} searching={searching} problem={problem}
           />
         </div>
@@ -256,7 +251,6 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, verify 
             </ul>
           )}
 
-          {problem && !people && <p role="alert" className="text-sm text-destructive">{problem}</p>}
           {!people && <ExampleSearches onPick={(patch) => { setForm({ ...EMPTY_FORM, ...patch }); setProblem(null); }} />}
           {people && shown.length === 0 && notice('Nobody new matches. Try fewer or wider filters.')}
           {people && shown.length > 0 && (
@@ -356,11 +350,9 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, verify 
                 </table>
               </div>
               <SelectionBar count={chosen.length} onClear={() => setChosen([])}>
-                {verify && (
-                  <Button variant="outline" size="sm" disabled={checking || choosable.length === 0} onClick={() => void checkChosen()}>
-                    {checking ? <Loader2 className="animate-spin" aria-hidden /> : <MailCheck aria-hidden />} Check emails
-                  </Button>
-                )}
+                <Button variant="outline" size="sm" disabled={checking || choosable.length === 0} onClick={() => void checkChosen()}>
+                  {checking ? <Loader2 className="animate-spin" aria-hidden /> : <MailCheck aria-hidden />} Check emails
+                </Button>
                 <Button size="sm" disabled={adding || chosen.length === 0} onClick={() => setConfirmAdd(true)}>
                   {adding ? <Loader2 className="animate-spin" aria-hidden /> : <UserPlus aria-hidden />}
                   {chosen.length ? `Add ${chosen.length} to leads` : 'Add to leads'}
@@ -409,13 +401,13 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, verify 
           <AlertDialogHeader>
             <AlertDialogTitle>Add {plural(chosen.length, 'person', 'people')} as leads?</AlertDialogTitle>
             <AlertDialogDescription>
-              {verify
-                ? 'Each email is checked first (1 MillionVerifier credit each, unless it was checked already). Only real emails are added, so your mailboxes do not bounce.'
-                : 'Emails are not checked: MillionVerifier is not set up.'}
+              {deepVerify
+                ? 'Each email is checked first: by our own check, then by MillionVerifier (1 credit each, unless it was checked already). Only real emails are added, so your mailboxes do not bounce.'
+                : 'Each email is checked first by our own check: written right, the company takes mail, and not a throw-away address. Only emails that pass are added.'}
               {' '}Anybody who is a lead already is not added again.
             </AlertDialogDescription>
           </AlertDialogHeader>
-          {verify && (
+          {deepVerify && (
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" className="mt-0.5 h-4 w-4 accent-primary" checked={alsoCatchAll} onChange={(e) => setAlsoCatchAll(e.target.checked)} />
               <span>

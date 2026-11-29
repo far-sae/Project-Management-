@@ -10,14 +10,20 @@ export type ProspectSetup = {
   problem: string | null;
   /** Where people are found: People Data Labs, or Apollo. Left out by an older server. */
   source?: LeadSource;
-  /** Emails can be checked (MillionVerifier) before they are added. */
+  /** Emails are checked before they are added (our own check, always on). */
   verify?: boolean;
+  /** MillionVerifier also checks the mailbox itself. */
+  deepVerify?: boolean;
 };
 
 export type LeadSource = "pdl" | "apollo";
 
-/** What an email check found. "valid": safe to write to. "catch_all": the server takes any address, so it may not exist. */
-export type EmailCheck = "valid" | "catch_all" | "unknown" | "invalid" | "disposable";
+/**
+ * What an email check found. "valid": MillionVerifier found the mailbox. "domain_ok": our own check passed
+ * (the domain takes mail) and the mailbox itself was not checked. "catch_all": the server takes any address,
+ * so it may not exist.
+ */
+export type EmailCheck = "valid" | "domain_ok" | "catch_all" | "unknown" | "invalid" | "disposable";
 
 export type CheckedEmail = { email: string; status: EmailCheck; role: boolean; free: boolean };
 

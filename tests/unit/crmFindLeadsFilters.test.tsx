@@ -1,6 +1,6 @@
 // Find leads laid out like a people-search tool: filters in a column, in
-// parts; more filters; the AI that fills them in from plain words; searches
-// that can be saved; and more to see about each person found.
+// parts; the AI that fills them in from plain words; and searches that can be
+// saved, and run by themselves once a day.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -18,7 +18,7 @@ vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: { userId: 'u1'
 vi.mock('@/context/OrganizationContext', () => ({ useOrganization: () => ({ isAdmin: true, isOwner: true, organization: { organizationId: 'org-1' } }) }));
 vi.mock('@/hooks/useCrmHub', () => ({ useCrmContacts: () => ({ items: [], loading: false, error: null, refresh: vi.fn() }), useWorkspaceForCreate: () => 'ws-1' }));
 vi.mock('@/services/prospects/client', () => ({
-  prospectSetup: h.prospectSetup, searchProspects: h.searchProspects, assistProspects: h.assistProspects, revealProspects: vi.fn(), prospectPhones: vi.fn(),
+  prospectSetup: h.prospectSetup, searchPdl: h.searchProspects, assistProspects: h.assistProspects, verifyProspectEmails: vi.fn(),
   errorSentence: (e: unknown) => (e instanceof Error && e.message ? e.message : 'The request could not be completed. Please try again.'),
 }));
 vi.mock('@/services/supabase/crmHub/contacts', () => ({ listLeadEmails: vi.fn(), createContact: vi.fn(), updateContact: vi.fn() }));
@@ -31,13 +31,14 @@ vi.mock('@/services/supabase/crmHub/leadSearches', () => ({
 import { setInternalsVisible } from '@/lib/publicError';
 import { CrmFindLeadsPage } from '@/pages/crmHub/FindLeads';
 
+const person = (id: string, firstName: string, company: string) => ({
+  id, firstName, lastName: 'Rossi', title: 'Practice Manager', email: `${id}@${company.split(' ')[0]!.toLowerCase()}.example`, emailStatus: '',
+  linkedinUrl: '', city: 'Leeds', state: '', country: 'United Kingdom', phone: '',
+  company: { name: company, website: '', industry: '', size: null, city: '', state: '', country: '', phone: '' },
+});
 const FOUND: ProspectSearch = {
-  total: 240, page: 1, perPage: 25,
-  people: [
-    { id: 'p1', firstName: 'Elena', lastNameHidden: 'Ro***i', title: 'Practice Manager', company: 'Harbour Dental', hasEmail: true, hasPhone: 'yes', refreshedAt: '2026-11-04', hasLocation: true },
-    { id: 'p2', firstName: 'Tom', lastNameHidden: 'Ok***r', title: 'Clinic Manager', company: 'Northwind Studio', hasEmail: true, hasPhone: 'maybe', refreshedAt: null, hasLocation: false },
-    { id: 'p3', firstName: 'Priya', lastNameHidden: 'Na***r', title: 'Owner', company: 'Fieldway Logistics', hasEmail: true },
-  ],
+  source: 'pdl', total: 240, page: 1, perPage: 25, people: [], credits: 3, nextToken: null,
+  found: [person('p1', 'Elena', 'Harbour Dental'), person('p2', 'Tom', 'Northwind Studio'), person('p3', 'Priya', 'Fieldway Logistics')],
 };
 const saved = (id: string, name: string, filters: Record<string, unknown>) => ({
   id, name, filters, autoEnabled: false, autoDailyLimit: 10, autoCategory: '', lastRunAt: null, lastRunAdded: 0, lastRunNote: '', totalAdded: 0,
@@ -53,14 +54,15 @@ const type = (label: string, value: string) => fireEvent.change(screen.getByLabe
 const value = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value;
 const pressSearch = async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+  // Each person shown costs a credit, so the page asks first.
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Search' }));
   await screen.findByRole('table');
 };
 
 beforeEach(() => {
   for (const fn of [h.prospectSetup, h.searchProspects, h.assistProspects, h.listLeadSearches, h.createLeadSearch, h.updateLeadSearch, h.deleteLeadSearch, h.toast.success, h.toast.error, h.toast.warning]) fn.mockReset();
   window.localStorage.clear();
-  window.localStorage.setItem('crm.findLeads.withPhones', 'off');
-  h.prospectSetup.mockResolvedValue({ configured: true, ready: true, problem: null });
+  h.prospectSetup.mockResolvedValue({ configured: true, ready: true, problem: null, source: 'pdl', verify: true, deepVerify: false });
   h.searchProspects.mockResolvedValue(FOUND);
   h.listLeadSearches.mockResolvedValue({ searches: [saved('s1', 'UK dentists', DENTISTS)], ready: true });
 });
@@ -70,7 +72,7 @@ describe('the page', () => {
   it('has the filters in a column, in parts, with the AI help and the saved searches', async () => {
     await show();
     const filters = screen.getByRole('form', { name: 'Filters' });
-    expect(Array.from(filters.querySelectorAll('summary')).map((s) => s.textContent?.replace(/Show|Hide/g, '').trim())).toEqual(['People', 'Company', 'Hiring', 'Email and phone']);
+    expect(Array.from(filters.querySelectorAll('summary')).map((s) => s.textContent?.replace(/Show|Hide/g, '').trim())).toEqual(['People', 'Experience and skills', 'Company', 'Email and phone']);
     expect(screen.getByRole('region', { name: 'AI help' })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Saved searches' })).toBeTruthy();
     // Before a search: what to do, and no table.
@@ -78,7 +80,7 @@ describe('the page', () => {
     expect(screen.getByRole('heading', { name: 'Who do you want to reach?' })).toBeTruthy();
     expect(within(screen.getByRole('list', { name: 'Example searches' })).getAllByRole('button')).toHaveLength(4);
     // The top bar says where people come from, and the quick search is above the results.
-    expect(within(screen.getByRole('region', { name: 'Lead source' })).getByText('Source: Apollo')).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Lead source' })).getByText('Source: People Data Labs')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Quick search' })).toBeTruthy();
     expect(screen.queryByRole('table')).toBeNull();
   });
@@ -93,8 +95,6 @@ describe('the filters', () => {
     type('Name', 'Elena');
     type('Head office in', 'Leeds');
     type('Companies to leave out', 'harbour.example');
-    type('Revenue from', '1m');
-    type('Hiring for these jobs', 'Sales Manager');
     fireEvent.click(within(screen.getByRole('group', { name: 'Seniority' })).getByRole('button', { name: 'Intern' }));
     type('Search industries', 'retai');
     fireEvent.click(within(screen.getByRole('group', { name: 'Industry' })).getByRole('checkbox', { name: 'Retail' }));
@@ -102,8 +102,8 @@ describe('the filters', () => {
     expect(h.searchProspects).toHaveBeenCalledWith('ws-1', {
       titles: ['CEO', 'Founder'], locations: [], keywords: '', domains: [], sizes: [], seniorities: ['intern'], verifiedOnly: true,
       name: 'Elena', exactTitles: true, notTitles: ['Intern'], notDomains: ['harbour.example'], companyLocations: ['Leeds'],
-      industries: ['retail'], revenueMin: 1000000, hiringTitles: ['Sales Manager'],
-    }, 1);
+      industries: ['retail'],
+    }, { perPage: 25, nextToken: null, excludeEmails: [] });
   });
 
   it('say how many are on, in all and in each part', async () => {
@@ -112,7 +112,7 @@ describe('the filters', () => {
     type('Head office in', 'Leeds');
     const filters = screen.getByRole('form', { name: 'Filters' });
     expect(within(filters).getByRole('heading', { name: /Filters/ }).textContent).toBe('Filters3');
-    expect(Array.from(filters.querySelectorAll('summary')).map((s) => s.textContent?.replace(/Show|Hide/g, '').trim())).toEqual(['People2', 'Company1', 'Hiring', 'Email and phone']);
+    expect(Array.from(filters.querySelectorAll('summary')).map((s) => s.textContent?.replace(/Show|Hide/g, '').trim())).toEqual(['People2', 'Experience and skills', 'Company1', 'Email and phone']);
   });
 
   it('show what is on beside the results, and take one off with one press', async () => {
@@ -129,10 +129,10 @@ describe('the filters', () => {
   it('are all emptied with "Clear all"', async () => {
     await show();
     type('Job titles', 'CEO');
-    type('Revenue up to', '5m');
+    type('Skills', 'Bookkeeping');
     fireEvent.click(screen.getByRole('button', { name: 'Clear all' }));
     expect(value('Job titles')).toBe('');
-    expect(value('Revenue up to')).toBe('');
+    expect(value('Skills')).toBe('');
     expect(screen.queryByRole('list', { name: 'Filters that are on' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Clear all' })).toBeNull();
   });
@@ -146,40 +146,12 @@ describe('the filters', () => {
   });
 });
 
-describe('the people found', () => {
-  it('say whether there is a phone number and when the person was last checked', async () => {
-    await show();
-    type('Job titles', 'Practice Manager');
-    await pressSearch();
-    expect(screen.getAllByRole('columnheader').map((c) => c.textContent).slice(1)).toEqual(['Name', 'Job title', 'Company', 'Email', 'Phone', 'Checked']);
-    const cells = (name: string) => within(screen.getByText(name).closest('tr') as HTMLElement).getAllByRole('cell').map((c) => c.textContent);
-    expect(cells('Elena Ro***i').slice(5)).toEqual(['Has a number', '2026-11-04']);
-    expect(cells('Tom Ok***r').slice(5)).toEqual(['May have one', '—']);
-    expect(cells('Priya Na***r').slice(5)).toEqual(['—', '—']);
-  });
-
-  it('can be shown a hundred to a page, from the first page again', async () => {
-    await show();
-    type('Job titles', 'Practice Manager');
-    await pressSearch();
-    h.searchProspects.mockClear();
-    h.searchProspects.mockResolvedValue({ ...FOUND, perPage: 100 });
-    fireEvent.change(screen.getByLabelText('People on a page'), { target: { value: '100' } });
-    await waitFor(() => expect(h.searchProspects).toHaveBeenCalledTimes(1));
-    expect(h.searchProspects).toHaveBeenCalledWith('ws-1', expect.objectContaining({ titles: ['Practice Manager'] }), 1, 100);
-    // The next page keeps the hundred.
-    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    await waitFor(() => expect(h.searchProspects).toHaveBeenCalledTimes(2));
-    expect(h.searchProspects.mock.calls[1]).toEqual(['ws-1', expect.objectContaining({ titles: ['Practice Manager'] }), 2, 100]);
-  });
-});
-
 describe('the AI help', () => {
   const describeIt = (text: string) => fireEvent.change(screen.getByLabelText('Describe who you are looking for'), { target: { value: text } });
 
   it('fills the filters in from plain words, and searches nothing by itself', async () => {
     h.assistProspects.mockResolvedValue({
-      filters: { ...DENTISTS, titles: ['Practice Manager', 'Clinic Manager'], revenueMin: 500000 },
+      filters: { ...DENTISTS, titles: ['Practice Manager', 'Clinic Manager'], yearsMin: 5 },
       note: 'Managers of health practices of 11 to 50 people in the United Kingdom.',
     });
     await show();
@@ -189,7 +161,7 @@ describe('the AI help', () => {
     await waitFor(() => expect(value('Job titles')).toBe('Practice Manager, Clinic Manager'));
     expect(h.assistProspects).toHaveBeenCalledWith('ws-1', 'practice managers at dental clinics in the UK, 11-50 staff');
     expect(value('Where they live')).toBe('United Kingdom');
-    expect(value('Revenue from')).toBe('500000');
+    expect(value('Years of experience from')).toBe('5');
     expect((within(screen.getByRole('group', { name: 'Industry' })).getByRole('checkbox', { name: 'Hospital & Health Care' }) as HTMLInputElement).checked).toBe(true);
     // What was typed before is replaced: the filters are what the AI understood, and nothing else.
     expect(value('Keywords')).toBe('');
@@ -303,8 +275,8 @@ describe('a saved search that finds leads by itself', () => {
     const group = await openSaved();
     fireEvent.click(box(group));
     const ask = within(group).getByRole('alertdialog', { name: 'Switch on finding leads by itself' });
-    expect(ask.textContent).toContain('This uses up to 10 Apollo credits a day, every day, without asking again');
-    expect(ask.textContent).toContain('No phone numbers are fetched');
+    expect(ask.textContent).toContain('This uses up to 10 People Data Labs credits a day, every day, without asking again');
+    expect(ask.textContent).toContain('Each email is checked and only real ones are added');
     expect(h.updateLeadSearch).not.toHaveBeenCalled();
     fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
     expect(within(group).queryByRole('alertdialog')).toBeNull();
@@ -317,7 +289,7 @@ describe('a saved search that finds leads by itself', () => {
     fireEvent.change(within(group).getByLabelText('New people a day, at most'), { target: { value: '25' } });
     fireEvent.change(within(group).getByLabelText('Category for the new leads'), { target: { value: 'Dentists' } });
     fireEvent.click(box(group));
-    expect(within(group).getByRole('alertdialog').textContent).toContain('up to 25 Apollo credits a day');
+    expect(within(group).getByRole('alertdialog').textContent).toContain('up to 25 People Data Labs credits a day');
     fireEvent.click(within(group).getByRole('button', { name: 'Switch on' }));
     await waitFor(() => expect(h.updateLeadSearch).toHaveBeenCalledWith('s1', { autoEnabled: true, autoDailyLimit: 25, autoCategory: 'Dentists' }));
     await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('“UK dentists” now finds leads by itself, up to 25 a day.'));
@@ -328,7 +300,7 @@ describe('a saved search that finds leads by itself', () => {
     const group = await openSaved();
     fireEvent.change(within(group).getByLabelText('New people a day, at most'), { target: { value: '5000' } });
     fireEvent.click(box(group));
-    expect(within(group).getByRole('alertdialog').textContent).toContain('up to 50 Apollo credits a day');
+    expect(within(group).getByRole('alertdialog').textContent).toContain('up to 50 People Data Labs credits a day');
   });
 
   it('is switched off at once, without being asked', async () => {

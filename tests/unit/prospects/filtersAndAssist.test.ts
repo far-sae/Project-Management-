@@ -1,14 +1,14 @@
 // @vitest-environment node
-// Finding leads the way Apollo's own search works: every filter the page has,
-// what each becomes in the request to Apollo, and the AI help that fills the
-// filters in from plain words.
+// The filters of Find leads made safe (readFilters), and the AI help that
+// fills them in from plain words. What each filter becomes in the People Data
+// Labs query is in pdl.test.ts.
 import { describe, expect, it, vi } from "vitest";
-import { KEY_SETTING, ORGS_SETTING, readProspectConfig } from "../../../api/_prospect/config";
-import { PER_PAGE_OPTIONS, hasFilters, readFilters, readPerPage, searchUrl } from "../../../api/_prospect/apollo";
+import { ORGS_SETTING, PDL_KEY_SETTING, readProspectConfig } from "../../../api/_prospect/config";
+import { hasFilters, readFilters } from "../../../api/_prospect/filters";
 import { ASSIST_TEXT_MAX, ASSIST_TOO_SHORT_MESSAGE, draftFilters } from "../../../api/_prospect/assist";
 import { INDUSTRIES } from "../../../api/_prospect/shared/options";
 import { ADMINS_ONLY_MESSAGE, route, type ProspectDeps } from "../../../api/_prospect/router";
-import type { ProspectAssist, ProspectSearch } from "../../../api/_prospect/shared/types";
+import type { ProspectAssist } from "../../../api/_prospect/shared/types";
 import { AI_FAILED_MESSAGE, AI_OFF_MESSAGE } from "../../../api/_automation/messages";
 import { AppError } from "../../../api/_signroom/errors";
 import { fakeClaude, reply } from "../automation/server/helpers";
@@ -17,29 +17,23 @@ const ORG = "0b000000-0000-4000-8000-000000000001";
 const WS = "0a000000-0000-4000-8000-000000000001";
 const OWNER = "0c000000-0000-4000-8000-000000000001";
 const MEMBER = "0c000000-0000-4000-8000-000000000003";
-const KEY = "apollo-key-for-tests-0123456789";
+const KEY = "pdl-key-for-tests-0123456789";
 
-const person = (id: string, over: Record<string, unknown> = {}) => ({
-  id, first_name: "Elena", last_name_obfuscated: "Ro***i", title: "Head of Operations", has_email: true,
-  organization: { name: "Northwind Studio" }, ...over,
-});
-
-function setUp(over: { people?: unknown[]; ai?: ProspectDeps["ai"] } = {}) {
+function setUp(over: { ai?: ProspectDeps["ai"] } = {}) {
   const urls: string[] = [];
   const fetchFake = vi.fn(async (url: string) => {
     urls.push(String(url));
-    return new Response(JSON.stringify({ total_entries: 1, people: over.people ?? [person("p1")] }), { status: 200, headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify({ status: 200, total: 0, data: [] }), { status: 200, headers: { "content-type": "application/json" } });
   });
   const deps: ProspectDeps = {
     store: { workspaceOrg: async (id) => (id === WS ? ORG : null), orgRole: async (_org, user) => (user === OWNER ? "owner" : user === MEMBER ? "member" : null) },
-    config: () => readProspectConfig({ [KEY_SETTING]: KEY, [ORGS_SETTING]: ORG }),
+    config: () => readProspectConfig({ [PDL_KEY_SETTING]: KEY, [ORGS_SETTING]: ORG }),
     fetch: fetchFake as unknown as typeof fetch,
     ai: over.ai,
   };
   const ask = (path: string, body: Record<string, unknown>, user = OWNER) => route(deps, { method: "POST", path: ["prospects", path], body, user: { id: user } });
   return { ask, urls };
 }
-const params = (url: string) => new URL(url).searchParams;
 
 describe("the filters", () => {
   const all = {
@@ -50,42 +44,20 @@ describe("the filters", () => {
     revenueMin: 500000, revenueMax: 5000000, hiringTitles: ["Sales Manager"], hiringLocations: ["Manchester"], verifiedOnly: true,
   };
 
-  it("each become what Apollo's people search calls them", () => {
-    const q = params(searchUrl(readFilters(all), 1));
-    expect(q.getAll("person_titles[]")).toEqual(["Head of Operations"]);
-    expect(q.get("include_similar_titles")).toBe("false");
-    expect(q.getAll("person_not_titles[]")).toEqual(["Intern", "Assistant"]);
-    expect(q.get("q_person_name")).toBe("Elena Rossi");
-    // "intern" is one of Apollo's seniorities too.
-    expect(q.getAll("person_seniorities[]")).toEqual(["director", "intern"]);
-    expect(q.getAll("person_locations[]")).toEqual(["United Kingdom"]);
-    expect(q.getAll("person_not_locations[]")).toEqual(["London"]);
-    expect(q.get("q_keywords")).toBe("dental");
-    expect(q.getAll("q_organization_domains_list[]")).toEqual(["northwind.example"]);
-    expect(q.getAll("not_organization_websites_list[]")).toEqual(["harbour.example"]);
-    expect(q.getAll("organization_locations[]")).toEqual(["Leeds"]);
-    expect(q.getAll("organization_not_locations[]")).toEqual(["Scotland"]);
-    expect(q.getAll("organization_num_employees_ranges[]")).toEqual(["11,50"]);
-    expect(q.get("revenue_range[min]")).toBe("500000");
-    expect(q.get("revenue_range[max]")).toBe("5000000");
-    expect(q.getAll("q_organization_job_titles[]")).toEqual(["Sales Manager"]);
-    expect(q.getAll("organization_job_locations[]")).toEqual(["Manchester"]);
-    expect(q.getAll("contact_email_status[]")).toEqual(["verified"]);
+  it("are trimmed, without repeats, and keep only what can be searched", () => {
+    const f = readFilters(all);
+    expect(f).toMatchObject({
+      titles: ["Head of Operations"], exactTitles: true, notTitles: ["Intern", "Assistant"], name: "Elena Rossi", seniorities: ["director", "intern"],
+      locations: ["United Kingdom"], notLocations: ["London"], keywords: "dental", domains: ["northwind.example"], notDomains: ["harbour.example"],
+      companyLocations: ["Leeds"], notCompanyLocations: ["Scotland"], sizes: ["11,50"], verifiedOnly: true,
+    });
   });
 
-  it("take only an industry Apollo knows by that exact name, in Apollo's own small letters", () => {
+  it("take only an industry by an exact name on the list, in small letters", () => {
     expect(readFilters(all).industries).toEqual(["hospital & health care", "marketing & advertising"]);
-    expect(params(searchUrl(readFilters(all), 1)).getAll("organization_industries[]")).toEqual(["hospital & health care", "marketing & advertising"]);
     expect(INDUSTRIES).toContain("information technology & services");
     expect(INDUSTRIES.every((name) => name === name.toLowerCase())).toBe(true);
     expect(new Set(INDUSTRIES).size).toBe(INDUSTRIES.length);
-  });
-
-  it("send nothing for what was left empty: an old search is the same request as before", () => {
-    const q = params(searchUrl(readFilters({ titles: ["CEO"], verifiedOnly: false }), 1));
-    expect([...q.keys()].sort()).toEqual(["page", "per_page", "person_titles[]"]);
-    // Similar titles are Apollo's own default: nothing is said about them unless exact ones are asked for.
-    expect(params(searchUrl(readFilters({ exactTitles: true, locations: ["Leeds"] }), 1)).get("include_similar_titles")).toBeNull();
   });
 
   it("keep money to whole amounts that make sense, the smaller one first", () => {
@@ -99,38 +71,10 @@ describe("the filters", () => {
     for (const one of [{ name: "Elena" }, { companyLocations: ["Leeds"] }, { industries: ["retail"] }, { revenueMin: 100000 }, { hiringTitles: ["Sales Manager"] }, { hiringLocations: ["Leeds"] }]) {
       expect(hasFilters(readFilters(one)), JSON.stringify(one)).toBe(true);
     }
-    // Leaving people out of everybody is still everybody: Apollo's whole database.
+    // Leaving people out of everybody is still everybody: the whole database.
     for (const one of [{ notTitles: ["Intern"] }, { notLocations: ["London"] }, { notDomains: ["harbour.example"] }, { notCompanyLocations: ["Leeds"] }, { exactTitles: true }, {}]) {
       expect(hasFilters(readFilters(one)), JSON.stringify(one)).toBe(false);
     }
-  });
-});
-
-describe("how many people a page shows", () => {
-  it("is one of the sizes offered, 25 unless asked", async () => {
-    expect([...PER_PAGE_OPTIONS]).toEqual([25, 50, 100]);
-    expect(readPerPage(50)).toBe(50);
-    expect(readPerPage("100")).toBe(100);
-    for (const odd of [undefined, 0, 10, 26, 1000, "many"]) expect(readPerPage(odd)).toBe(25);
-    const { ask, urls } = setUp();
-    const out = (await ask("search", { workspaceId: WS, filters: { titles: ["CEO"] }, perPage: 100, page: 3 })).json as ProspectSearch;
-    expect(out.perPage).toBe(100);
-    expect(params(urls[0]!).get("per_page")).toBe("100");
-    expect(params(urls[0]!).get("page")).toBe("3");
-  });
-});
-
-describe("a person in the results", () => {
-  it("says whether Apollo has a phone number, and when it last checked the person", async () => {
-    const { ask } = setUp({ people: [
-      person("p1", { has_direct_phone: "Yes", last_refreshed_at: "2026-11-04T23:20:32.690+00:00", has_city: true, has_country: true }),
-      person("p2", { has_direct_phone: "Maybe: please request direct dial via people/bulk_match", has_country: true }),
-      person("p3"),
-    ] });
-    const out = (await ask("search", { workspaceId: WS, filters: { titles: ["CEO"] } })).json as ProspectSearch;
-    expect(out.people.map((p) => [p.id, p.hasPhone, p.refreshedAt, p.hasLocation])).toEqual([
-      ["p1", "yes", "2026-11-04", true], ["p2", "maybe", null, true], ["p3", "no", null, false],
-    ]);
   });
 });
 
@@ -184,7 +128,7 @@ describe("filling the filters in from plain words", () => {
     await expect(draftFilters(cut.claude, "practice managers in the UK")).rejects.toBeInstanceOf(AppError);
   });
 
-  it("is for the owner and admins, is counted against the person's hourly limit, and spends nothing at Apollo", async () => {
+  it("is for the owner and admins, is counted against the person's hourly limit, and searches nobody", async () => {
     const ai = fakeClaude();
     ai.next(drafted);
     const spend = vi.fn(async () => undefined);

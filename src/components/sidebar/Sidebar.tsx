@@ -65,7 +65,7 @@ const QUICK_ITEMS_FULL = [
   { icon: TrendingUp, label: 'Projects analytics', href: '/dashboard/projects', page: 'projects_analytics' as PageKey },
   { icon: CheckSquare, label: 'My Tasks', href: '/tasks', page: 'my_tasks' as PageKey },
   { icon: Inbox, label: 'Inbox', href: '/inbox', page: 'inbox' as PageKey },
-  // Searching for new people to reach (Apollo). Where leads come from, so it stands before the
+  // Searching for new people to reach (People Data Labs). Where leads come from, so it stands before the
   // CRM and not inside it. It spends credits: the owner and admins only (it is not in
   // AREA_OF_HREF, so no member is given it), where the CRM is shown.
   { icon: UserSearch, label: 'Find leads', href: '/find-leads', feature: 'crm' as const, page: 'crm' as PageKey },

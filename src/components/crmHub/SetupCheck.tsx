@@ -142,16 +142,17 @@ export const SetupCheck: React.FC = () => {
             : <StatusPill tone={callingState.tone}>{callingState.label}</StatusPill>}
         </li>
 
-        {/* Finding leads spends the credits of one Apollo account, so it is named for one organisation. */}
+        {/* Finding leads spends the credits of one People Data Labs account, so it is named for one organisation. */}
         {isOwner && organization?.organizationId && (
           <li className="flex items-start justify-between gap-3 px-4 py-3">
             <div className="min-w-0">
               <p className="text-sm font-medium text-foreground">Find leads settings</p>
-              <p className="text-xs text-muted-foreground">The settings on the server that let the CRM search Apollo and add people as leads.</p>
+              <p className="text-xs text-muted-foreground">The settings on the server that let the CRM search People Data Labs, check emails, and add people as leads.</p>
               <p className="mt-1.5 text-pretty text-xs text-muted-foreground">
-                Add two settings in Vercel, then deploy again: <code className={CODE}>APOLLO_API_KEY</code> with the API key
-                from your Apollo account, and <code className={CODE}>APOLLO_ALLOWED_ORGS</code> with this
+                Add these in Vercel, then deploy again: <code className={CODE}>PDL_API_KEY</code> with the API key
+                from your People Data Labs account, and <code className={CODE}>LEADS_ALLOWED_ORGS</code> with this
                 value: <code className={`break-all ${CODE}`}>{organization.organizationId}</code>.
+                Every email is checked by our own check. To also check each mailbox, add <code className={CODE}>MILLIONVERIFIER_API_KEY</code>.
                 The Find leads page (in the menu) says whether it is ready.
               </p>
             </div>

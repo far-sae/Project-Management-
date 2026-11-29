@@ -177,7 +177,7 @@ describe('sidebar: Calls and Email', () => {
   });
 });
 
-// Finding new people (Apollo) is its own place in the menu, before the CRM:
+// Finding new people (People Data Labs) is its own place in the menu, before the CRM:
 // it is where leads come from, not a button inside the Leads page.
 describe('sidebar: Find leads', () => {
   it('has its own entry for an owner or admin, right before the CRM', () => {

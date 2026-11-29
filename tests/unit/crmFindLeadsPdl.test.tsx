@@ -66,7 +66,7 @@ const row = (name: string) => screen.getByText(name).closest('tr') as HTMLElemen
 beforeEach(() => {
   for (const fn of [h.prospectSetup, h.searchPdl, h.verifyProspectEmails, h.listLeadEmails, h.createContact, h.ensureCompaniesByName, h.downloadCSV, h.toast.success, h.toast.error, h.toast.warning, h.leads.refresh]) fn.mockReset();
   h.leads.items = [];
-  h.prospectSetup.mockResolvedValue({ configured: true, ready: true, problem: null, source: 'pdl', verify: true });
+  h.prospectSetup.mockResolvedValue({ configured: true, ready: true, problem: null, source: 'pdl', verify: true, deepVerify: true });
   h.searchPdl.mockResolvedValue(PAGE);
   h.listLeadEmails.mockResolvedValue([]);
   h.ensureCompaniesByName.mockImplementation(async (_o: string, _w: string, companies: Array<{ name: string }>) => new Map(companies.map((c) => [c.name.toLowerCase(), 'co-1'])));
@@ -192,16 +192,71 @@ describe('checking emails and adding leads', () => {
     expect(screen.queryByRole('checkbox', { name: 'Choose Tom Nair' })).toBeNull();
   });
 
-  it('adds people unchecked, and says so, when email checking is not set up', async () => {
-    h.prospectSetup.mockResolvedValue({ configured: true, ready: true, problem: null, source: 'pdl', verify: false });
+  it('checks with our own check alone when MillionVerifier is not set up, and adds what passes', async () => {
+    h.prospectSetup.mockResolvedValue({ configured: true, ready: true, problem: null, source: 'pdl', verify: true, deepVerify: false });
+    h.verifyProspectEmails.mockImplementation(async (_ws: string, emails: string[]) => ({
+      results: emails.map((email) => ({ email, status: email.startsWith('tom') ? 'invalid' : 'domain_ok', role: false, free: false })),
+    }));
     await show();
-    expect(screen.getByText(/Emails are not checked/)).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Lead source' })).getByText('Emails checked before adding')).toBeTruthy();
     await runSearch();
-    expect(screen.queryByRole('button', { name: 'Check emails' })).toBeNull();
+    tick('Priya Nair'); tick('Tom Nair');
+    fireEvent.click(screen.getByRole('button', { name: /Add 2 to leads/ }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('checked first by our own check');
+    // Catch-all is something only MillionVerifier can tell.
+    expect(within(dialog).queryByLabelText(/Also add catch-all emails/)).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add leads' }));
+    await waitFor(() => expect(h.createContact).toHaveBeenCalledTimes(1));
+    expect(h.createContact).toHaveBeenCalledWith(expect.objectContaining({ email: 'priya@harbour.example', customFields: expect.objectContaining({ 'Email check': 'domain_ok' }) }), 'u1');
+  });
+
+  it('shows our own check as Domain OK', async () => {
+    h.verifyProspectEmails.mockImplementation(async (_ws: string, emails: string[]) => ({ results: emails.map((email) => ({ email, status: 'domain_ok', role: false, free: false })) }));
+    await show();
+    await runSearch();
     tick('Priya Nair');
-    fireEvent.click(screen.getByRole('button', { name: /Add 1 to leads/ }));
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Add leads' }));
-    await waitFor(() => expect(h.createContact).toHaveBeenCalledWith(expect.objectContaining({ customFields: expect.objectContaining({ 'Email check': 'not checked' }) }), 'u1'));
-    expect(h.verifyProspectEmails).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Check emails' }));
+    expect(await within(row('Priya Nair')).findByText('Domain OK')).toBeTruthy();
+  });
+});
+
+describe('the page around the search', () => {
+  it('says what is missing while it is not set up, in plain words for a visitor', async () => {
+    h.prospectSetup.mockResolvedValue({ configured: false, ready: false, problem: "Finding leads is not set up yet: PDL_API_KEY (People Data Labs) is missing in Vercel's environment variables." });
+    await show();
+    expect(screen.getByText(/Finding leads is not set up yet/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Search' })).toBeNull();
+  });
+
+  it('searches from the quick search at the top, after saying what it costs', async () => {
+    await show();
+    type('Quick search: job title', 'Practice Manager');
+    type('Quick search: place', 'Leeds');
+    type('Quick search: company', 'Harbour Dental');
+    expect((screen.getByLabelText('Job titles') as HTMLInputElement).value).toBe('Practice Manager');
+    expect((screen.getByLabelText('Company names') as HTMLInputElement).value).toBe('Harbour Dental');
+    fireEvent.click(screen.getByRole('button', { name: 'Find people' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Search' }));
+    await screen.findByRole('table');
+    expect(h.searchPdl).toHaveBeenCalledWith('ws-1', expect.objectContaining({ titles: ['Practice Manager'], locations: ['Leeds'], companyNames: ['Harbour Dental'] }), expect.anything());
+  });
+
+  it('starts from an example search, which fills the filters in and searches nothing', async () => {
+    await show();
+    fireEvent.click(screen.getByRole('button', { name: 'Practice managers at dental clinics in the UK' }));
+    expect((screen.getByLabelText('Job titles') as HTMLInputElement).value).toBe('Practice Manager');
+    expect(h.searchPdl).not.toHaveBeenCalled();
+  });
+
+  it('keeps the chosen people in a bar at the bottom, with what to do', async () => {
+    await show();
+    await runSearch();
+    const bar = screen.getByRole('region', { name: 'Chosen people' });
+    expect(within(bar).getByText('Tick people to add them')).toBeTruthy();
+    tick('Priya Nair');
+    expect(within(bar).getByText('1 chosen')).toBeTruthy();
+    fireEvent.click(within(bar).getByRole('button', { name: 'Clear' }));
+    expect((screen.getByRole('checkbox', { name: 'Choose Priya Nair' }) as HTMLInputElement).checked).toBe(false);
   });
 });
