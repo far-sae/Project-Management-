@@ -129,7 +129,8 @@ export const EditorRecipientsStep: React.FC<EditorRecipientsStepProps> = ({ draf
           </CheckRow>
         </div>
 
-        <div className="grid gap-3 lg:grid-cols-2">
+        {/* One under the other, the width of the step: a short line and a longer note, with no hole beside either. */}
+        <div className="grid gap-3">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={`${id}-subject`}>Invitation subject</Label>
             <Input

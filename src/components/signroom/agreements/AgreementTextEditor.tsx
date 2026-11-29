@@ -30,7 +30,7 @@ interface Props {
 /** A toolbar button that does not take the focus: the words chosen in the page must stay chosen. */
 const Tool: React.FC<{ label: string; icon: React.ReactNode; onClick: () => void; disabled?: boolean; active?: boolean }> = ({ label, icon, onClick, disabled, active }) => (
   <Button
-    type="button" variant="ghost" size="sm" className={cn('h-8 px-2', active && 'bg-secondary text-foreground')}
+    type="button" variant="ghost" size="sm" className={cn('h-8 shrink-0 px-1.5', active && 'bg-secondary text-foreground')}
     title={label} aria-label={label} aria-pressed={active} disabled={disabled}
     onMouseDown={(e) => e.preventDefault()} onClick={onClick}
   >
@@ -127,7 +127,7 @@ export const AgreementTextEditor: React.FC<Props> = ({ value, onChange, disabled
 
   return (
     <div className={cn('flex min-w-0 flex-col rounded-md border border-input bg-background focus-within:ring-2 focus-within:ring-ring', className)}>
-      <div role="toolbar" aria-label="Document formatting" className="flex flex-wrap items-center gap-0.5 border-b border-border px-1.5 py-1">
+      <div role="toolbar" aria-label="Document formatting" className="flex flex-nowrap items-center gap-0.5 overflow-x-auto border-b border-border px-1 py-1">
         <Tool label="Undo" icon={<Undo2 />} onClick={() => exec('undo')} disabled={disabled} />
         <Tool label="Redo" icon={<Redo2 />} onClick={() => exec('redo')} disabled={disabled} />
         <Divider />
@@ -192,7 +192,7 @@ export const AgreementTextEditor: React.FC<Props> = ({ value, onChange, disabled
         onMouseUp={remember}
         onPaste={paste}
         className={cn(
-          'agreement-page min-h-[24rem] max-w-none overflow-y-auto px-4 py-3 font-serif text-base leading-7 text-foreground focus-visible:outline-none xl:min-h-[70vh]',
+          'agreement-page min-h-[28rem] max-w-none overflow-y-auto px-5 py-4 font-serif text-base leading-7 text-foreground focus-visible:outline-none',
           'empty:before:pointer-events-none empty:before:text-muted-foreground empty:before:content-[attr(data-placeholder)]',
           '[&_h1]:mb-2 [&_h1]:mt-4 [&_h1]:text-2xl [&_h1]:font-semibold [&_h2]:mb-2 [&_h2]:mt-3 [&_h2]:text-xl [&_h2]:font-semibold',
           '[&_h3]:mb-1 [&_h3]:mt-3 [&_h3]:text-lg [&_h3]:font-semibold [&_p]:my-1.5 [&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-6',

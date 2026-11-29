@@ -90,7 +90,7 @@ export const EditorFieldsStep: React.FC<EditorFieldsStepProps> = ({ draft, updat
             <Button type="button" onClick={() => onGoTo('document')}>Back to document</Button>
           </div>
         ) : (
-          <div className="grid items-start gap-4 p-4 lg:grid-cols-[13rem_minmax(0,1fr)] 2xl:grid-cols-[13rem_minmax(0,1fr)_16rem]">
+          <div className="grid items-start gap-4 p-4 lg:grid-cols-[14rem_minmax(0,1fr)] xl:grid-cols-[14rem_minmax(0,1fr)_17rem]">
             <aside className="flex flex-col gap-3" aria-label="Field choices">
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor={`${id}-recipient`}>Assign fields to</Label>
@@ -103,7 +103,7 @@ export const EditorFieldsStep: React.FC<EditorFieldsStepProps> = ({ draft, updat
               </div>
               <div className="flex flex-col gap-1.5">
                 <span id={`${id}-kinds`} className="text-sm font-medium">Fields</span>
-                <div role="radiogroup" aria-labelledby={`${id}-kinds`} className="grid grid-cols-2 gap-1.5 lg:grid-cols-1">
+                <div role="radiogroup" aria-labelledby={`${id}-kinds`} className="grid grid-cols-2 gap-1.5">
                   {FIELD_TYPES.map((k) => (
                     <button
                       key={k}
@@ -112,7 +112,7 @@ export const EditorFieldsStep: React.FC<EditorFieldsStepProps> = ({ draft, updat
                       aria-checked={kind === k}
                       onClick={() => setKind(k)}
                       className={cn(
-                        'flex min-h-[40px] items-center gap-2 rounded-md border px-2.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8 [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0',
+                        'flex min-h-[40px] items-center gap-1.5 rounded-md border px-2 text-left text-[13px] leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8 [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0',
                         kind === k ? 'border-foreground bg-secondary font-medium' : 'border-border text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
                       )}
                     >
@@ -134,7 +134,7 @@ export const EditorFieldsStep: React.FC<EditorFieldsStepProps> = ({ draft, updat
               onPlace={place}
             />
 
-            <aside className="flex flex-col gap-3 rounded-lg border border-border p-3 lg:col-span-2 2xl:col-span-1" aria-label="Field inspector">
+            <aside className="flex flex-col gap-3 rounded-lg border border-border p-3 lg:col-span-2 xl:sticky xl:top-4 xl:col-span-1" aria-label="Field inspector">
               <h3 className="text-sm font-semibold">Field inspector</h3>
               {active ? (
                 <>

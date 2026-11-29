@@ -93,7 +93,7 @@ export const EditorDocumentStep: React.FC<EditorDocumentStepProps> = ({
             <Button type="button" variant="outline" disabled={busy} onClick={onWriteInstead}>Write instead</Button>
           </div>
         ) : (
-          <div className={workspaceId ? 'grid gap-4 xl:grid-cols-2' : undefined}>
+          <div className={workspaceId ? 'grid items-start gap-5 xl:grid-cols-2' : undefined}>
           <div className="flex min-w-0 flex-col gap-2">
             {aiWritten && (
               <Notice icon={<TriangleAlert />} className="text-foreground">
@@ -123,7 +123,7 @@ export const EditorDocumentStep: React.FC<EditorDocumentStepProps> = ({
             </div>
           </div>
           {workspaceId && (
-            <AgreementLivePreview workspaceId={workspaceId} agreementId={draft.id} title={draft.title} content={draft.content} className="min-w-0" />
+            <AgreementLivePreview workspaceId={workspaceId} agreementId={draft.id} title={draft.title} content={draft.content} className="min-w-0 xl:sticky xl:top-4" />
           )}
           </div>
         )}
