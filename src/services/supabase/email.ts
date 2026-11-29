@@ -1,3 +1,4 @@
+import { withoutFailedChecks } from '@/lib/email/emailCheck';
 import Papa from "papaparse";
 import { supabase } from "./config";
 import { logger } from "@/lib/logger";
@@ -263,6 +264,8 @@ interface CrmContactRow {
   /** Migration 162d. Optional here: a database that has not run it yet. */
   pain_point?: string | null;
   group_id?: string | null;
+  /** What the email check found is kept here ("Email check"), when the lead came from Find leads. */
+  custom_fields?: unknown;
 }
 
 /**
@@ -1212,6 +1215,8 @@ export const listInboxEvents = async (orgId: string, limit = 50): Promise<InboxE
 export const contactsForCampaign = async (
   orgId: string,
   workspaceId: string | null,
+  /** Told how many leads were left out because their email failed the check. */
+  onLeftOut?: (count: number) => void,
 ): Promise<Recipient[]> => {
   let query = supabase
     .from("crm_contacts")
@@ -1240,7 +1245,10 @@ export const contactsForCampaign = async (
     throw error;
   }
 
-  const rows = (data ?? []) as unknown as CrmContactRow[];
+  // A lead whose email failed the check (it does not exist, or is a throw-away
+  // one) is never written to: it would bounce, and bounces pause mailboxes.
+  const { kept: rows, leftOut } = withoutFailedChecks((data ?? []) as unknown as CrmContactRow[]);
+  onLeftOut?.(leftOut);
 
   // The angle, per group, in one read — and reported rather than thrown if it
   // fails. A recipient list without the angle still sends; a recipient list

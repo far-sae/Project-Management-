@@ -124,7 +124,7 @@ export const FilterPanel: React.FC<Props> = ({ form, onChange, withPhones, onWit
           {field('yearsMin', 'Years of experience from', '3')}
           {field('yearsMax', 'Years of experience up to', '15')}
         </div>
-        {field('skills', 'Skills', 'Salesforce, dentistry', 'Any of these. Put a comma between them.')}
+        {field('skills', 'Skills', 'Bookkeeping, dentistry', 'Any of these. Put a comma between them.')}
         {field('schools', 'Schools or universities', 'University of Leeds')}
         <div className="flex flex-col gap-1.5">
           <Label htmlFor={`${id}-started`}>Started their job within</Label>

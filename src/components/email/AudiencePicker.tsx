@@ -104,6 +104,8 @@ export const AudiencePicker: React.FC<AudiencePickerProps> = ({
   const [search, setSearch] = useState('');
   const [selectedOnly, setSelectedOnly] = useState(false);
 
+  /** Leads left out because their email failed the check. */
+  const [failedChecks, setFailedChecks] = useState(0);
   const [pasteText, setPasteText] = useState('');
   const [csvFileName, setCsvFileName] = useState('');
   const [csvText, setCsvText] = useState('');
@@ -118,7 +120,7 @@ export const AudiencePicker: React.FC<AudiencePickerProps> = ({
     setLoadError(null);
     try {
       const [people, segments] = await Promise.all([
-        contactsForCampaign(orgId, workspaceId),
+        contactsForCampaign(orgId, workspaceId, setFailedChecks),
         listGroups(orgId, workspaceId),
       ]);
       setContacts(people);
@@ -418,6 +420,11 @@ export const AudiencePicker: React.FC<AudiencePickerProps> = ({
                   </div>
                 )}
               </div>
+              {!loading && !loadError && failedChecks > 0 && (
+                <p role="status" className="border-b border-border px-3 py-2 text-xs text-muted-foreground">
+                  {plural(failedChecks, 'lead is', 'leads are')} left out: the email check found the address does not exist or is a throw-away one.
+                </p>
+              )}
               {loading ? (
                 <div className="text-center py-16 text-muted-foreground">
                   <Loader2 className="w-10 h-10 mx-auto mb-4 animate-spin text-muted-foreground/60" />
