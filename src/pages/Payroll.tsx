@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/dialog';
 import {
   Wallet, Plus, Loader2, ChevronLeft, Lock, ShieldAlert, CheckCircle2,
-  Trash2,
+  Trash2, AlertTriangle, XCircle, FileDown, Download,
 } from 'lucide-react';
 import { AppHeader } from '@/components/layout/AppHeader';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -22,6 +22,12 @@ import { usePayrollRuns, usePayrollRunDetail } from '@/hooks/usePayroll';
 import { useEmployees } from '@/hooks/useEmployees';
 import { useFormatMoney } from '@/hooks/useFormatMoney';
 import { useHrWorkspacePeople } from '@/hooks/useHrWorkspacePeople';
+import { usePayRunExtras } from '@/hooks/usePayRunExtras';
+import { useOrganization } from '@/context/OrganizationContext';
+import { downloadCSV } from '@/lib/csv';
+import { yearStartFor } from '@/lib/payLines';
+import { dayText, paymentListCsv, payslipOf, runChecks, runSummary, variance, type PayProfile } from '@/lib/payRun';
+import { payslipPdf } from '@/lib/payslipPdf';
 import {
   PayrollItem, PayrollRun, PayrollStatus, computeRunTotals, getPayrollRun,
 } from '@/services/supabase/payroll';
@@ -152,6 +158,28 @@ const NewRunDialog: React.FC<{
   );
 };
 
+/** Saves a PDF made in the browser. */
+const savePdfFile = (bytes: Uint8Array, name: string) => {
+  const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'application/pdf' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+};
+
+/** "▲ 12%" or "▼ 5%" against the last run; "New" for someone who was not on it. */
+const ChangeCell: React.FC<{ change: number | null | 'new' }> = ({ change }) => {
+  if (change === 'new') return <span className="text-xs text-muted-foreground">New</span>;
+  if (change === null || change === 0) return <span className="text-muted-foreground">—</span>;
+  const big = Math.abs(change) > 20;
+  return (
+    <span className={big ? 'font-medium text-warning' : 'text-muted-foreground'}>
+      {change > 0 ? '▲' : '▼'} {Math.abs(change)}%
+    </span>
+  );
+};
+
 const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
   runId,
   onBack,
@@ -160,7 +188,9 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
     run, items, loading, reload, updateItem,
     canEdit, canFinalize, canMarkPaid, canUnmarkPaid, isOwner,
   } = usePayrollRunDetail(runId);
-  const { updateRun, remove } = usePayrollRuns();
+  const { runs, updateRun, remove } = usePayrollRuns();
+  const { organization } = useOrganization();
+  const { profiles } = useEmployees();
   const fmt = useFormatMoney();
   const [busy, setBusy] = useState<string | null>(null);
   const [editing, setEditing] = useState<PayrollItem | null>(null);
@@ -191,6 +221,24 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
     [scoped, items, inScope],
   );
   const shownTotals = useMemo(() => (scoped ? computeRunTotals(shownItems) : null), [scoped, shownItems]);
+
+  // As payroll tools do: the run before to compare with, checks before finalising, and the cost to the company.
+  const extras = usePayRunExtras(run, runs);
+  const payProfiles: PayProfile[] = useMemo(
+    () => profiles.map((p) => ({ userId: p.userId, bankLast4: p.bankLast4, taxIdLast4: p.taxIdLast4, department: p.department })),
+    [profiles],
+  );
+  const shownPrevious = useMemo(
+    () => (extras.previousItems ? extras.previousItems.filter((i) => !scoped || inScope(i.userId)) : null),
+    [extras.previousItems, scoped, inScope],
+  );
+  const checks = useMemo(
+    () => (run ? runChecks({ run, items: shownItems, previous: shownPrevious, money: fmt, profiles: payProfiles }) : []),
+    [run, shownItems, shownPrevious, fmt, payProfiles],
+  );
+  const summary = useMemo(() => runSummary(shownItems, extras.linesByItem), [shownItems, extras.linesByItem]);
+  const [confirmFinalize, setConfirmFinalize] = useState(false);
+  const [making, setMaking] = useState<string | null>(null);
 
   if (loading || !run || hrScope.waiting) {
     return (
@@ -266,6 +314,44 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
     }
   };
 
+  const errors = checks.filter((c) => c.level === 'error');
+  const previousNet = new Map((shownPrevious ?? []).map((i) => [i.userId, i.netPay]));
+  const changeFor = (i: PayrollItem): number | null | 'new' => {
+    if (!shownPrevious) return null;
+    if (!previousNet.has(i.userId)) return 'new';
+    return variance(i.netPay, previousNet.get(i.userId));
+  };
+  const periodName = format(run.periodEnd, 'yyyy-MM');
+
+  /** Payslips as a PDF: one person, or everyone shown on the run. */
+  const makePayslips = async (who: PayrollItem[], key: string) => {
+    setMaking(key);
+    try {
+      const yearStart = organization?.settings?.payrollYearStart || yearStartFor(organization?.country);
+      let ytd = new Map<string, { gross: number; tax: number; net: number }>();
+      try {
+        ytd = await extras.loadYearToDate(shownItems, yearStart);
+      } catch {
+        // The payslips are still made, without the year to date.
+      }
+      const slips = who.map((item) => payslipOf({
+        company: organization?.name ?? '',
+        run,
+        item,
+        lines: extras.linesByItem.get(item.itemId) ?? [],
+        profile: payProfiles.find((p) => p.userId === item.userId) ?? null,
+        ytd: ytd.get(item.userId) ?? null,
+      }));
+      const bytes = await payslipPdf(slips);
+      const name = who.length === 1 ? `payslip-${(who[0]!.userName || 'employee').replace(/[^\w-]+/g, '-').toLowerCase()}-${periodName}.pdf` : `payslips-${periodName}.pdf`;
+      savePdfFile(bytes, name);
+    } catch (e) {
+      toast.error(publicMessage(e, 'The payslips could not be made. Please try again.'));
+    } finally {
+      setMaking(null);
+    }
+  };
+
   const handleDelete = async () => {
     try {
       await remove(runId);
@@ -323,8 +409,19 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
                   <Trash2 aria-hidden /> Delete
                 </Button>
               )}
+              {shownItems.length > 0 && (
+                <>
+                  <Button variant="outline" onClick={() => void makePayslips(shownItems, 'all')} disabled={making !== null}>
+                    {making === 'all' ? <Loader2 className="animate-spin" aria-hidden /> : <FileDown aria-hidden />}
+                    All payslips
+                  </Button>
+                  <Button variant="outline" onClick={() => downloadCSV(`payment-list-${periodName}.csv`, paymentListCsv(run, shownItems, payProfiles))}>
+                    <Download aria-hidden /> Payment list
+                  </Button>
+                </>
+              )}
               {canFinalize && (
-                <Button onClick={() => setStatus('finalized')} disabled={busy === 'finalized'}>
+                <Button onClick={() => setConfirmFinalize(true)} disabled={busy === 'finalized' || errors.length > 0}>
                   {busy === 'finalized' && <Loader2 className="animate-spin" aria-hidden />}
                   Finalize
                 </Button>
@@ -348,10 +445,16 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
       <div className="flex flex-col gap-2">
         <StatStrip
           items={[
+            { label: 'People paid', value: String(summary.people) },
             { label: 'Gross', value: fmt(totals.totalGross, totalsCurrency) },
             { label: 'Reimbursements', value: fmt(totals.totalReimbursement, totalsCurrency) },
             { label: 'Deductions', value: fmt(totals.totalDeduction, totalsCurrency) },
             { label: 'Net pay', value: fmt(totals.totalNet, totalsCurrency) },
+            {
+              label: 'Employer cost',
+              value: fmt(summary.cost, totalsCurrency),
+              note: summary.employer > 0 ? `Includes ${fmt(summary.employer, totalsCurrency)} paid by the employer` : 'Pay, bonuses and expenses',
+            },
           ]}
         />
         {scoped && hrScope.figureNote && (
@@ -360,6 +463,36 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
           </p>
         )}
       </div>
+
+      {run.status === 'draft' && shownItems.length > 0 && (
+        <section aria-label="Checks before finalizing" className="rounded-lg border border-border">
+          <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2.5">
+            <h2 className="text-sm font-semibold">Checks before finalizing</h2>
+            <span className="text-xs text-muted-foreground">
+              {checks.length === 0 ? 'Nothing to look at' : `${errors.length} to fix · ${checks.length - errors.length} to look at`}
+            </span>
+          </div>
+          {checks.length === 0 ? (
+            <p className="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground">
+              <CheckCircle2 className="h-4 w-4 text-success" aria-hidden /> All checks passed.
+            </p>
+          ) : (
+            <ul className="flex flex-col divide-y divide-border">
+              {checks.map((c, n) => (
+                <li key={n} className="flex items-start gap-2 px-4 py-2 text-sm">
+                  {c.level === 'error'
+                    ? <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-label="Must be fixed" />
+                    : <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-label="Worth a look" />}
+                  <span>{c.text}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {errors.length > 0 && (
+            <p className="border-t border-border px-4 py-2 text-xs font-medium text-destructive">Fix the errors above before you finalize.</p>
+          )}
+        </section>
+      )}
 
       {/* Items table */}
       <div className="overflow-hidden rounded-lg border border-border">
@@ -379,7 +512,7 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] text-left text-sm">
+            <table className="w-full min-w-[880px] text-left text-sm">
               <thead>
                 <tr className="h-10 border-b border-border bg-surface-2 text-xs text-muted-foreground">
                   <th scope="col" className="px-4 font-medium">Employee</th>
@@ -389,6 +522,7 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
                   <th scope="col" className="px-4 text-right font-medium">Reimb.</th>
                   <th scope="col" className="px-4 text-right font-medium">Deductions</th>
                   <th scope="col" className="px-4 text-right font-medium">Net</th>
+                  <th scope="col" className="px-4 text-right font-medium">vs last run</th>
                   <th scope="col" className="px-4 text-right font-medium">
                     <span className="sr-only">Actions</span>
                   </th>
@@ -428,7 +562,16 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
                     <td className="whitespace-nowrap px-4 text-right font-semibold tabular-nums">
                       {fmt(i.netPay, i.currency)}
                     </td>
-                    <td className="px-4 text-right">
+                    <td className="whitespace-nowrap px-4 text-right text-xs tabular-nums">
+                      <ChangeCell change={changeFor(i)} />
+                    </td>
+                    <td className="whitespace-nowrap px-4 text-right">
+                      <Button
+                        size="sm" variant="ghost" aria-label={`Payslip for ${i.userName ?? 'Unknown'}`} title="Payslip (PDF)"
+                        disabled={making !== null} onClick={() => void makePayslips([i], i.itemId)}
+                      >
+                        {making === i.itemId ? <Loader2 className="animate-spin" aria-hidden /> : <FileDown aria-hidden />}
+                      </Button>
                       {canEdit ? (
                         <Button size="sm" variant="ghost" onClick={() => openEdit(i)}>
                           Edit
@@ -580,6 +723,32 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
             <Button onClick={saveEdit} disabled={saving}>
               {saving && <Loader2 className="animate-spin" aria-hidden />}
               Save
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={confirmFinalize} onOpenChange={setConfirmFinalize}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Finalize pay for {summary.people === 1 ? '1 person' : `${summary.people} people`}?</DialogTitle>
+            <DialogDescription>
+              {fmt(totals.totalNet, totalsCurrency)} net pay
+              {run.payDate ? `, to be paid on ${dayText(run.payDate)}` : ''}. The run costs the company {fmt(summary.cost, totalsCurrency)}.
+              Payslips are locked for normal editing once the run is finalized.
+              {checks.length > 0 && ` ${checks.length} ${checks.length === 1 ? 'warning was' : 'warnings were'} found: check them first.`}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmFinalize(false)}>Cancel</Button>
+            <Button
+              disabled={busy === 'finalized' || errors.length > 0}
+              onClick={async () => {
+                setConfirmFinalize(false);
+                await setStatus('finalized');
+              }}
+            >
+              Finalize pay
             </Button>
           </DialogFooter>
         </DialogContent>

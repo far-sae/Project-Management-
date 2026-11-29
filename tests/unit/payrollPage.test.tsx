@@ -1,6 +1,6 @@
 // Payroll page: the list of runs with their status, and one run's payslips.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 const run = (runId: string, status: string, end: string, net: number) => ({
   runId,
@@ -18,11 +18,34 @@ const run = (runId: string, status: string, end: string, net: number) => ({
   updatedAt: new Date(`${end}T00:00:00`),
 });
 
+const alice = () => ({
+  itemId: 'i1', runId: 'r1', userId: 'u1', userName: 'Alice', jobTitle: 'Designer', payType: 'hourly',
+  regularHours: 40, overtimeHours: 2, hourlyRate: 20, overtimeMultiplier: 1.5, salaryAmount: 0, bonus: 0,
+  deduction: 5, taxWithholding: 5, expenseReimbursementTotal: 10, grossPay: 860,
+  netPay: 860, currency: 'USD', notes: null,
+});
+
 const h = vi.hoisted(() => ({
   canView: true,
   runs: [] as Array<Record<string, unknown>>,
   detail: null as Record<string, unknown> | null,
+  items: [] as Array<Record<string, unknown>>,
+  previousItems: null as Array<Record<string, unknown>> | null,
+  lines: new Map<string, Array<{ kind: string; label: string; amount: number }>>(),
+  updateRun: vi.fn(),
+  payslipPdf: vi.fn(),
+  downloadCSV: vi.fn(),
+  loadYearToDate: vi.fn(),
 }));
+vi.mock('@/hooks/usePayRunExtras', () => ({
+  usePayRunExtras: () => ({ previousRun: null, previousItems: h.previousItems, linesByItem: h.lines, loadYearToDate: h.loadYearToDate }),
+}));
+vi.mock('@/lib/payslipPdf', () => ({ payslipPdf: h.payslipPdf }));
+vi.mock('@/lib/csv', async (orig) => ({ ...(await orig<typeof import('@/lib/csv')>()), downloadCSV: h.downloadCSV }));
+vi.mock('@/context/OrganizationContext', () => {
+  const org = { organization: { name: 'Fieldway Logistics Ltd', country: 'GB', settings: {} } };
+  return { useOrganization: () => org };
+});
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/hooks/usePayroll', () => ({
@@ -32,19 +55,12 @@ vi.mock('@/hooks/usePayroll', () => ({
     canView: h.canView,
     canCreate: true,
     create: vi.fn(),
-    updateRun: vi.fn(),
+    updateRun: h.updateRun,
     remove: vi.fn(),
   }),
   usePayrollRunDetail: () => ({
     run: h.detail,
-    items: [
-      {
-        itemId: 'i1', runId: 'r1', userName: 'Alice', jobTitle: 'Designer', payType: 'hourly',
-        regularHours: 40, overtimeHours: 2, hourlyRate: 20, salaryAmount: 0, bonus: 0,
-        deduction: 5, taxWithholding: 5, expenseReimbursementTotal: 10, grossPay: 860,
-        netPay: 860, currency: 'USD', notes: null,
-      },
-    ],
+    items: h.items,
     loading: false,
     reload: vi.fn(),
     updateItem: vi.fn(),
@@ -103,7 +119,16 @@ beforeEach(() => {
     run('r2', 'finalized', '2026-10-31', 700),
     run('r3', 'paid', '2026-10-17', 600),
   ];
-  h.detail = run('r1', 'draft', '2026-11-14', 800);
+  h.detail = { ...run('r1', 'draft', '2026-11-14', 800), payDate: new Date('2099-11-20T00:00:00Z') };
+  h.items = [alice()];
+  h.previousItems = null;
+  h.lines = new Map();
+  for (const f of [h.updateRun, h.payslipPdf, h.downloadCSV, h.loadYearToDate]) f.mockReset();
+  h.payslipPdf.mockResolvedValue(new Uint8Array([37, 80, 68, 70]));
+  h.loadYearToDate.mockResolvedValue(new Map([['u1', { gross: 2000, tax: 50, net: 1900 }]]));
+  h.updateRun.mockResolvedValue(undefined);
+  URL.createObjectURL = vi.fn(() => 'blob:x');
+  URL.revokeObjectURL = vi.fn();
   window.history.replaceState(null, '', '/payroll');
 });
 afterEach(cleanup);
@@ -151,5 +176,75 @@ describe('Payroll page', () => {
     render(<Payroll embedded />);
     expect(screen.queryByRole('banner')).toBeNull();
     expect(screen.getByRole('heading', { level: 1, name: 'Payroll' })).toBeTruthy();
+  });
+});
+
+describe('A pay run, run like payroll tools run it', () => {
+  const openRun = () => {
+    render(<Payroll />);
+    fireEvent.click(within(screen.getAllByRole('listitem')[0]).getByRole('button'));
+  };
+  const figure = (label: string) =>
+    screen.getAllByText(label).find((el) => el.tagName === 'DT')?.nextElementSibling?.textContent;
+
+  it('checks the run before it is finalised and shows the change against the last run', () => {
+    h.previousItems = [{ ...alice(), itemId: 'p1', runId: 'r0', netPay: 600 }];
+    openRun();
+    const checks = screen.getByRole('region', { name: 'Checks before finalizing' });
+    expect(within(checks).getByText('Alice: net pay is up 43% on the last run.')).toBeTruthy();
+    const row = screen.getAllByRole('row').find((r) => within(r).queryByText('Alice'))!;
+    expect(within(row).getByText('▲ 43%')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Finalize' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('cannot be finalised while a check finds an error', () => {
+    h.items = [{ ...alice(), netPay: -20 }];
+    openRun();
+    const checks = screen.getByRole('region', { name: 'Checks before finalizing' });
+    expect(within(checks).getByText('Alice: net pay is below zero ($-20.00). Lower the deductions or add pay.')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Finalize' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('Fix the errors above before you finalize.')).toBeTruthy();
+  });
+
+  it('says so when every check passes', () => {
+    openRun();
+    expect(within(screen.getByRole('region', { name: 'Checks before finalizing' })).getByText('All checks passed.')).toBeTruthy();
+  });
+
+  it('asks before finalising, with the totals', async () => {
+    openRun();
+    fireEvent.click(screen.getByRole('button', { name: 'Finalize' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Finalize pay for 1 person?')).toBeTruthy();
+    expect(dialog.textContent).toContain('$800.00 net pay');
+    expect(dialog.textContent).toContain('20 Nov 2099');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Finalize pay' }));
+    await waitFor(() => expect(h.updateRun).toHaveBeenCalledWith('r1', { status: 'finalized' }));
+  });
+
+  it('shows how many people are paid and what the run costs the company', () => {
+    h.lines = new Map([['i1', [{ kind: 'employer', label: 'Employer pension', amount: 40 }]]]);
+    openRun();
+    expect(figure('People paid')).toBe('1');
+    expect(figure('Employer cost')).toBe('$910.00');
+  });
+
+  it('makes a payslip PDF for one person, with the year to date', async () => {
+    h.lines = new Map([['i1', [{ kind: 'deduction', label: 'Pension', amount: 5 }]]]);
+    openRun();
+    fireEvent.click(screen.getByRole('button', { name: 'Payslip for Alice' }));
+    await waitFor(() => expect(h.payslipPdf).toHaveBeenCalledTimes(1));
+    const [slips] = h.payslipPdf.mock.calls[0]!;
+    expect(slips).toHaveLength(1);
+    expect(slips[0]).toMatchObject({ company: 'Fieldway Logistics Ltd', netPay: 860, draft: true, ytd: { gross: 2000, tax: 50, net: 1900 } });
+    expect(slips[0].deductions).toContainEqual({ label: 'Pension', amount: 5 });
+  });
+
+  it('makes every payslip in one PDF, and the payment list for the bank', async () => {
+    openRun();
+    fireEvent.click(screen.getByRole('button', { name: 'All payslips' }));
+    await waitFor(() => expect(h.payslipPdf).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Payment list' }));
+    expect(h.downloadCSV).toHaveBeenCalledWith(expect.stringMatching(/^payment-list-.*\.csv$/), expect.stringContaining('Alice,860.00,USD'));
   });
 });
