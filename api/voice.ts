@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { Readable } from "node:stream";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { validateRequest } from "twilio/lib/webhooks/webhooks";
@@ -7,6 +8,12 @@ import { refuseOversize } from "./_signroom/host/bodySize.js";
 import { refuseForeign } from "./_signroom/host/origin.js";
 import { accountChecker } from "./_voice/check.js";
 import { readConfig } from "./_voice/config.js";
+import { claudeClient } from "./_automation/ai.js";
+import { AppError } from "./_signroom/errors.js";
+import { refuseVerdict, spend, userLimitKey } from "./_signroom/host/rateLimit.js";
+import { ASSIST_PER_HOUR, assistLimitMessage } from "./_prospect/assist.js";
+import { runAutoSearches } from "./_prospect/auto.js";
+import { supabaseAutoStore } from "./_prospect/autoStore.js";
 import { readProspectConfig } from "./_prospect/config.js";
 import { route as prospectRoute } from "./_prospect/router.js";
 import { route as realRoute, webhook as realWebhook, WEBHOOKS, type RouteRequest, type RouteResult, type VoiceDeps, type Webhook, type WebhookRequest } from "./_voice/router.js";
@@ -45,7 +52,50 @@ export type VoiceHandlerDeps = {
    * sign-in and the same "owner or admin" check, and the plan allows no more functions.
    */
   prospects?: (deps: VoiceDeps, r: RouteRequest) => Promise<RouteResult>;
+  /**
+   * Finding leads by itself (prospects/ops/run): Vercel's cron call. It has no
+   * sign-in and no Origin, and is checked by "Authorization: Bearer
+   * <CRON_SECRET>" instead. Null when the database is not configured.
+   */
+  prospectsCron?: () => Promise<{ ran: number; added: number } | null>;
+  /** CRON_SECRET when omitted (tests pass their own). */
+  cronSecret?: () => string | undefined;
 };
+
+/**
+ * "Authorization: Bearer <secret>" against the cron secret, in constant time
+ * over their sha256 (so any length compares, and nothing about the secret
+ * leaks through timing).
+ */
+function cronSecretMatches(req: VercelRequest, secret: string): boolean {
+  const h = req.headers.authorization;
+  const m = /^Bearer (\S+)$/.exec((Array.isArray(h) ? h[0] : h) ?? "");
+  if (!m) return false;
+  const digest = (text: string) => createHash("sha256").update(text, "utf8").digest();
+  return timingSafeEqual(digest(m[1]), digest(secret));
+}
+
+/** The scheduled run of the saved searches that find leads by themselves. Nothing of it is answered but two numbers. */
+async function prospectsCronRun(d: VoiceHandlerDeps, req: VercelRequest, res: VercelResponse): Promise<void> {
+  const secret = d.cronSecret ? d.cronSecret() : process.env.CRON_SECRET;
+  res.setHeader("Cache-Control", "private, no-store");
+  // No secret set: nobody can be the scheduler, so nobody is.
+  if (!secret || !cronSecretMatches(req, secret)) {
+    res.status(401).json({ error: "Not allowed." });
+    return;
+  }
+  try {
+    const out = d.prospectsCron ? await d.prospectsCron() : null;
+    if (!out) {
+      res.status(503).json({ error: UNAVAILABLE_MESSAGE });
+      return;
+    }
+    res.status(200).json(out);
+  } catch (e) {
+    console.error("[prospect] scheduled run failed", e instanceof Error ? e.name : "unknown");
+    res.status(500).json({ error: FAILED_MESSAGE });
+  }
+}
 
 export function splitPath(raw: string | string[] | undefined): string[] {
   const parts = Array.isArray(raw) ? raw : [raw ?? ""];
@@ -144,6 +194,9 @@ export function voiceHandler(d: VoiceHandlerDeps) {
     const path = splitPath((req.query ?? {}).path);
     if (req.method === "POST" && path.length === 1 && (WEBHOOKS as readonly string[]).includes(path[0])) return fromProvider(d, req, res, path[0] as Webhook);
 
+    // Vercel's cron sends no Origin and no sign-in: the scheduled run is checked by its secret instead.
+    if ((req.method === "GET" || req.method === "POST") && path.length === 3 && path[0] === "prospects" && path[1] === "ops" && path[2] === "run") return prospectsCronRun(d, req, res);
+
     if (refuseForeign(req, res)) return;
     if (refuseOversize(req, res, MAX_BODY_BYTES, BODY_TOO_LARGE_MESSAGE)) return;
     const who = await d.signedIn(req, res);
@@ -191,11 +244,32 @@ function buildDeps(): VoiceDeps | null {
   return sb ? { store: supabaseStore(sb), config: () => readConfig(), token: callToken, fetch, check, site: siteOrigin } : null;
 }
 
+/**
+ * The AI help of Find leads: the model (null without ANTHROPIC_API_KEY, and
+ * the route then says it is not set up), and each person's limit for an hour.
+ * A use is counted before the model is asked, so the limit holds also when
+ * the model fails.
+ */
+function prospectAi() {
+  return {
+    claude: claudeClient(process.env.ANTHROPIC_API_KEY),
+    spend: async (userId: string): Promise<void> => {
+      const sb = adminClient();
+      if (!sb) throw new AppError(UNAVAILABLE_MESSAGE, 503);
+      refuseVerdict(await spend(sb, "prospect_assist", userLimitKey(userId), ASSIST_PER_HOUR, 60), assistLimitMessage);
+    },
+  };
+}
+
 export default voiceHandler({
   signedIn: realSignedIn,
   route: realRoute,
   webhook: realWebhook,
   build: buildDeps,
   authToken: () => readConfig().config?.authToken ?? null,
-  prospects: (deps, r) => prospectRoute({ store: deps.store, fetch: deps.fetch, config: () => readProspectConfig() }, r),
+  prospects: (deps, r) => prospectRoute({ store: deps.store, fetch: deps.fetch, config: () => readProspectConfig(), ai: prospectAi() }, r),
+  prospectsCron: async () => {
+    const sb = adminClient();
+    return sb ? runAutoSearches({ store: supabaseAutoStore(sb), config: () => readProspectConfig(), fetch, now: () => new Date() }) : null;
+  },
 });

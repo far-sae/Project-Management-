@@ -1,7 +1,9 @@
 import { AppError } from "../_signroom/errors.js";
-import { ApolloError, BATCH, MAX_PAGE, PER_PAGE, REQUEST_ID, RETRY_SECONDS, hasFilters, phoneResult, readFilters, revealBatch, searchPeople } from "./apollo.js";
+import { ApolloError, BATCH, MAX_PAGE, REQUEST_ID, RETRY_SECONDS, hasFilters, phoneResult, readFilters, readPerPage, revealBatch, searchPeople } from "./apollo.js";
+import { ASSIST_TEXT_MAX, ASSIST_TOO_SHORT_MESSAGE, draftFilters, type AssistClaude } from "./assist.js";
+import { AI_OFF_MESSAGE } from "../_automation/messages.js";
 import { KEY_SETTING, ORGS_SETTING, orgMayProspect, type ProspectConfig } from "./config.js";
-import type { ProspectPhones, ProspectReveal, ProspectSearch, ProspectSetup, RevealedPerson } from "./shared/types.js";
+import type { ProspectAssist, ProspectPhones, ProspectReveal, ProspectSearch, ProspectSetup, RevealedPerson } from "./shared/types.js";
 
 /**
  * Finding leads in Apollo, reached as /api/voice/prospects/<path> (the calling
@@ -10,6 +12,7 @@ import type { ProspectPhones, ProspectReveal, ProspectSearch, ProspectSetup, Rev
  *
  *   GET  prospects/setup?workspaceId=   can leads be found from this workspace
  *   POST prospects/search               people who match the filters (free)
+ *   POST prospects/assist               filters filled in from a description in plain words (AI; nothing is asked of Apollo)
  *   POST prospects/reveal               the email and details of chosen people (1 credit each);
  *                                       with `phones`, Apollo also starts looking for their numbers
  *   POST prospects/phones               the phone numbers of earlier reveals, once Apollo has them
@@ -31,6 +34,11 @@ export type ProspectDeps = {
   store: ProspectStore;
   config: () => ProspectConfig | null;
   fetch: typeof fetch;
+  /**
+   * The AI help. `spend` counts one use against the person's hourly limit and
+   * throws when they are over it. Left out on a server that has none.
+   */
+  ai?: { claude: AssistClaude | null; spend: (userId: string) => Promise<void> };
 };
 
 export type RouteRequest = { method: string; path: string[]; body: Record<string, unknown>; query?: Record<string, string>; user: { id: string } };
@@ -96,8 +104,21 @@ async function search(d: ProspectDeps, r: RouteRequest): Promise<RouteResult> {
   if (!hasFilters(filters)) throw new AppError(NO_FILTER_MESSAGE, 400);
   const asked = Number(r.body.page);
   const page = Number.isInteger(asked) && asked >= 1 ? Math.min(asked, MAX_PAGE) : 1;
-  const found = await searchPeople(d.fetch, key, filters, page);
-  const out: ProspectSearch = { total: found.total, page, perPage: PER_PAGE, people: found.people };
+  const perPage = readPerPage(r.body.perPage);
+  const found = await searchPeople(d.fetch, key, filters, page, perPage);
+  const out: ProspectSearch = { total: found.total, page, perPage, people: found.people };
+  return { status: 200, json: out };
+}
+
+/** The filters for a description in plain words. It reads and writes nothing, and asks nothing of Apollo. */
+async function assist(d: ProspectDeps, r: RouteRequest): Promise<RouteResult> {
+  // The same people, and the same organisations, as the search itself.
+  readyKey(d, await adminOrg(d, r, r.body.workspaceId));
+  if (!d.ai) throw new AppError(AI_OFF_MESSAGE, 503);
+  const text = typeof r.body.text === "string" ? r.body.text.replace(/\s+/g, " ").trim().slice(0, ASSIST_TEXT_MAX) : "";
+  if (text.length < 4) throw new AppError(ASSIST_TOO_SHORT_MESSAGE, 400);
+  await d.ai.spend(r.user.id);
+  const out: ProspectAssist = await draftFilters(d.ai.claude, text);
   return { status: 200, json: out };
 }
 
@@ -176,6 +197,7 @@ export async function route(d: ProspectDeps, r: RouteRequest): Promise<RouteResu
     const [, a] = r.path;
     if (r.path.length === 2 && a === "setup" && r.method === "GET") return await setup(d, r);
     if (r.path.length === 2 && a === "search" && r.method === "POST") return await search(d, r);
+    if (r.path.length === 2 && a === "assist" && r.method === "POST") return await assist(d, r);
     if (r.path.length === 2 && a === "reveal" && r.method === "POST") return await reveal(d, r);
     if (r.path.length === 2 && a === "phones" && r.method === "POST") return await phones(d, r);
     return { status: 404, json: { error: "not found" } };

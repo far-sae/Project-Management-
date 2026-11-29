@@ -164,8 +164,8 @@ describe("searching", () => {
     expect(out).toEqual({
       total: 2, page: 1, perPage: 25,
       people: [
-        { id: "p1", firstName: "Elena", lastNameHidden: "Ro***i", title: "Head of Operations", company: "Northwind Studio", hasEmail: true },
-        { id: "p2", firstName: "Priya", lastNameHidden: "Ro***i", title: "Head of Operations", company: "Northwind Studio", hasEmail: true },
+        { id: "p1", firstName: "Elena", lastNameHidden: "Ro***i", title: "Head of Operations", company: "Northwind Studio", hasEmail: true, hasPhone: "no", refreshedAt: null, hasLocation: false },
+        { id: "p2", firstName: "Priya", lastNameHidden: "Ro***i", title: "Head of Operations", company: "Northwind Studio", hasEmail: true, hasPhone: "no", refreshedAt: null, hasLocation: false },
       ],
     });
   });

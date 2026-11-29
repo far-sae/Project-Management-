@@ -284,7 +284,9 @@ describe("vercel.json", () => {
     expect(v.crons).toContainEqual({ path: "/api/social/publish", schedule: "*/5 * * * *" });
     // The social media autopilot has a timer of its own (tests/unit/social/autopilot.test.ts).
     expect(v.crons).toContainEqual({ path: "/api/social/publish?autopilot=tick", schedule: "*/5 * * * *" });
-    expect(v.crons).toHaveLength(4);
+    // The saved searches that find leads by themselves (tests/unit/prospects/auto.test.ts): every ten minutes, one search a call.
+    expect(v.crons).toContainEqual({ path: "/api/voice?path=prospects/ops/run", schedule: "*/10 * * * *" });
+    expect(v.crons).toHaveLength(5);
   });
 
   it("rewrites /api/automation/* to the function before the SPA rewrite, and leaves the documents rewrite alone", () => {

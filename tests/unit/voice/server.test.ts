@@ -989,6 +989,43 @@ describe("calling: the way in", () => {
     process.env = { ...saved };
   });
 
+  it("runs the searches that find leads by themselves only for the scheduler, by its secret", async () => {
+    const cronReq = (authorization?: string, method = "GET") =>
+      ({ method, url: "/api/voice?path=prospects/ops/run", headers: authorization ? { authorization } : {}, query: { path: "prospects/ops/run" }, body: {} }) as never;
+    const prospectsCron = vi.fn(async () => ({ ran: 1, added: 4 }));
+    const d = handlerDeps({ prospectsCron, cronSecret: () => "cron-secret-for-tests" } as never);
+
+    // The scheduler sends no Origin and no sign-in: neither is asked for, and nobody is signed in for it.
+    const ok = res();
+    await voiceHandler(d)(cronReq("Bearer cron-secret-for-tests"), ok as never);
+    expect(ok.statusCode).toBe(200);
+    expect(ok.body).toEqual({ ran: 1, added: 4 });
+    expect(d.signedIn).not.toHaveBeenCalled();
+    expect(d.route).not.toHaveBeenCalled();
+
+    // Anybody else, signed in or not, with a wrong secret or none: nothing runs.
+    for (const header of [undefined, "Bearer wrong", "cron-secret-for-tests", "Bearer "]) {
+      prospectsCron.mockClear();
+      const no = res();
+      await voiceHandler(d)(cronReq(header), no as never);
+      expect(no.statusCode, String(header)).toBe(401);
+      expect(prospectsCron).not.toHaveBeenCalled();
+    }
+
+    // No secret set on the server: nobody can be the scheduler.
+    const unset = handlerDeps({ prospectsCron, cronSecret: () => undefined } as never);
+    const none = res();
+    await voiceHandler(unset)(cronReq("Bearer undefined"), none as never);
+    expect(none.statusCode).toBe(401);
+
+    // A failure says nothing about why.
+    const broken = handlerDeps({ prospectsCron: vi.fn(async () => { throw new Error("relation crm_lead_searches is on fire"); }), cronSecret: () => "cron-secret-for-tests" } as never);
+    const failed = res();
+    await voiceHandler(broken)(cronReq("Bearer cron-secret-for-tests", "POST"), failed as never);
+    expect(failed.statusCode).toBe(500);
+    expect(JSON.stringify(failed.body)).not.toContain("crm_lead_searches");
+  });
+
   it("answers the provider only when its signature matches the address and the fields", async () => {
     const url = "/api/voice?path=twiml";
     const good = getExpectedTwilioSignature(ENV.TWILIO_AUTH_TOKEN, SITE + url, fields);

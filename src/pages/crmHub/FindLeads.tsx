@@ -1,5 +1,5 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Loader2, Search, UserPlus, Users } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Loader2, UserPlus, Users, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
@@ -7,16 +7,20 @@ import { useCrmContacts, useWorkspaceForCreate } from '@/hooks/useCrmHub';
 import { CATEGORY_MAX } from '@/lib/crmCategories';
 import { companyKey } from '@/lib/crmImport';
 import {
-  APOLLO_SOURCE, SENIORITY_OPTIONS, SIZE_OPTIONS, addedSentence, hiddenName, knownApolloIds, leadFromPerson, mergePendingPhones,
-  phonePatch, phonesSentence, readPendingPhones, readPhonesChoice, savePendingPhones, savePhonesChoice, splitList, splitNewLeads,
+  APOLLO_SOURCE, addedSentence, hiddenName, knownApolloIds, leadFromPerson, mergePendingPhones,
+  phonePatch, phonesSentence, readPendingPhones, readPhonesChoice, savePendingPhones, savePhonesChoice, splitNewLeads,
   type PendingPhones,
 } from '@/lib/crmProspects';
+import { EMPTY_FORM, activeFilters, filtersToForm, formToFilters, isEmptySearch, withoutFilter, type FilterForm } from '@/lib/findLeadsForm';
 import { publicMessage, publicText } from '@/lib/publicError';
 import { cn } from '@/lib/utils';
 import { errorSentence, prospectPhones, prospectSetup, revealProspects, searchProspects } from '@/services/prospects/client';
 import { ensureCompaniesByName } from '@/services/supabase/crmHub/companies';
 import { createContact, listLeadEmails, updateContact } from '@/services/supabase/crmHub/contacts';
 import { PageHeader } from '@/components/common/PageHeader';
+import { AiAssist } from '@/components/crmHub/findLeads/AiAssist';
+import { FilterPanel } from '@/components/crmHub/findLeads/FilterPanel';
+import { SavedSearches } from '@/components/crmHub/findLeads/SavedSearches';
 import { StatusPill } from '@/components/common/StatusPill';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -37,6 +41,11 @@ import type { ProspectFilters, ProspectSearch, ProspectSetup } from '../../../ap
  * Apollo finds it a little later, and it is saved on the lead when it arrives.
  * A person who is a lead already cannot be bought again.
  * For the organisation's owner and admins.
+ *
+ * The page is laid out the way people-search tools are: the filters in a
+ * column on the left, in parts that open and close; the people on the right;
+ * above both, a box where the search can be said in plain words and the AI
+ * fills the filters in. A search can be saved under a name and brought back.
  */
 
 /** How many phone-number requests are asked about at once (the server's limit). */
@@ -51,42 +60,13 @@ const NO_FILTER = 'Add at least one thing to search by: a job title, a place, a 
 
 const plural = (n: number, one: string, many: string): string => `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`;
 
-/** A row of choices where any number can be on. */
-const Chips: React.FC<{
-  label: string;
-  options: Array<{ value: string; label: string }>;
-  chosen: string[];
-  onChange: (next: string[]) => void;
-}> = ({ label, options, chosen, onChange }) => (
-  <div className="flex flex-col gap-1.5">
-    <span className="text-sm font-medium text-foreground">{label}</span>
-    <div className="flex flex-wrap gap-1.5" role="group" aria-label={label}>
-      {options.map((option) => {
-        const on = chosen.includes(option.value);
-        return (
-          <button
-            key={option.value}
-            type="button"
-            aria-pressed={on}
-            onClick={() => onChange(on ? chosen.filter((v) => v !== option.value) : [...chosen, option.value])}
-            className={cn(
-              'inline-flex h-7 items-center rounded-full border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              on ? 'border-foreground bg-foreground text-background' : 'border-border text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground',
-            )}
-          >
-            {option.label}
-          </button>
-        );
-      })}
-    </div>
-  </div>
-);
+/** How many people a page of results can show. */
+const PER_PAGE_CHOICES = [25, 50, 100];
 
 export const CrmFindLeadsPage: React.FC<{
   /** Seconds to wait → milliseconds. Tests pass their own so they do not wait. */
   pollDelay?: (seconds: number) => number;
 }> = ({ pollDelay = (seconds) => seconds * 1000 }) => {
-  const id = useId();
   const { user } = useAuth();
   const { isAdmin, organization } = useOrganization();
   const organizationId = organization?.organizationId ?? null;
@@ -96,13 +76,9 @@ export const CrmFindLeadsPage: React.FC<{
   const [setup, setSetup] = useState<ProspectSetup | null>(null);
   const [setupError, setSetupError] = useState<string | null>(null);
 
-  const [titles, setTitles] = useState('');
-  const [locations, setLocations] = useState('');
-  const [keywords, setKeywords] = useState('');
-  const [domains, setDomains] = useState('');
-  const [seniorities, setSeniorities] = useState<string[]>([]);
-  const [sizes, setSizes] = useState<string[]>([]);
-  const [verifiedOnly, setVerifiedOnly] = useState(true);
+  /** Every filter as it is typed. */
+  const [form, setForm] = useState<FilterForm>(EMPTY_FORM);
+  const [perPage, setPerPage] = useState(25);
   const [withPhones, setWithPhones] = useState(readPhonesChoice);
   /** Phone numbers Apollo is still looking up, and the leads they belong to. */
   const [pendingPhones, setPendingPhones] = useState<PendingPhones | null>(null);
@@ -184,12 +160,13 @@ export const CrmFindLeadsPage: React.FC<{
   const choosable = people.filter((p) => !isLead(p.id) && !added.has(p.id));
   const allChosen = choosable.length > 0 && choosable.every((p) => chosen.includes(p.id));
 
-  const run = async (filters: ProspectFilters, page: number) => {
+  const run = async (filters: ProspectFilters, page: number, size: number = perPage) => {
     if (!workspaceId) return;
     setSearching(true);
     setChosen([]);
     try {
-      setFound(await searchProspects(workspaceId, filters, page));
+      // 25 is what the server gives unless told: it is only said when it is another number.
+      setFound(size === 25 ? await searchProspects(workspaceId, filters, page) : await searchProspects(workspaceId, filters, page, size));
       setAsked(filters);
     } catch (err) {
       toast.error(errorSentence(err));
@@ -198,16 +175,20 @@ export const CrmFindLeadsPage: React.FC<{
     }
   };
 
+  const filtersNow = useMemo(() => formToFilters(form), [form]);
+  const nothingToSearch = isEmptySearch(filtersNow);
+  const on = useMemo(() => activeFilters(form), [form]);
+
   const search = () => {
-    const filters: ProspectFilters = {
-      titles: splitList(titles), locations: splitList(locations), keywords: keywords.trim(), domains: splitList(domains),
-      sizes, seniorities, verifiedOnly,
-    };
-    const empty = !filters.titles.length && !filters.locations.length && !filters.domains.length && !filters.sizes.length
-      && !filters.seniorities.length && !filters.keywords;
-    if (empty) { setProblem(NO_FILTER); return; }
+    if (nothingToSearch) { setProblem(NO_FILTER); return; }
     setProblem(null);
-    void run(filters, 1);
+    void run(filtersNow, 1);
+  };
+
+  /** Filters that came from a saved search or from the AI: they take the place of what was typed. Nothing is searched yet. */
+  const takeFilters = (filters: ProspectFilters) => {
+    setForm(filtersToForm(filters));
+    setProblem(null);
   };
 
   /** The categories the workspace's leads already carry, A to Z. */
@@ -268,7 +249,7 @@ export const CrmFindLeadsPage: React.FC<{
       <div className="flex w-full flex-col gap-6 px-4 py-6 lg:px-6">
         <PageHeader
           title="Find leads"
-          description="Search Apollo for the people you want to reach, then add them as leads. Searching is free. Adding a person uses 1 Apollo credit."
+          description="Search Apollo for the people you want to reach, then add them as leads. Use the filters, or say who you want in plain words and let the AI fill them in. Searching is free. Adding a person uses 1 Apollo credit."
         />
         {children}
       </div>
@@ -295,63 +276,7 @@ export const CrmFindLeadsPage: React.FC<{
 
   return shell(
     <>
-      <form
-        className={cn(BOX, 'flex flex-col gap-4 p-4')}
-        onSubmit={(event) => { event.preventDefault(); search(); }}
-      >
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${id}-titles`}>Job titles</Label>
-            <Input id={`${id}-titles`} value={titles} onChange={(e) => setTitles(e.target.value)} placeholder="Head of Operations, COO" />
-            <p className="text-xs text-muted-foreground">Any of these. Put a comma between them.</p>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${id}-locations`}>Where they live</Label>
-            <Input id={`${id}-locations`} value={locations} onChange={(e) => setLocations(e.target.value)} placeholder="London, United Kingdom" />
-            <p className="text-xs text-muted-foreground">A city, a region or a country.</p>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${id}-keywords`}>Keywords</Label>
-            <Input id={`${id}-keywords`} value={keywords} onChange={(e) => setKeywords(e.target.value)} placeholder="dental, clinic" />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${id}-domains`}>Company websites</Label>
-            <Input id={`${id}-domains`} value={domains} onChange={(e) => setDomains(e.target.value)} placeholder="northwind.example" />
-            <p className="text-xs text-muted-foreground">Only people who work at these companies.</p>
-          </div>
-        </div>
-        <Chips label="Seniority" options={SENIORITY_OPTIONS} chosen={seniorities} onChange={setSeniorities} />
-        <Chips label="Company size (people)" options={SIZE_OPTIONS} chosen={sizes} onChange={setSizes} />
-        <label className="flex items-start gap-2 text-sm text-foreground">
-          <input
-            type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-primary"
-            checked={verifiedOnly} onChange={(e) => setVerifiedOnly(e.target.checked)}
-          />
-          <span>Only people with a verified email</span>
-        </label>
-        <label className="flex items-start gap-2 text-sm text-foreground">
-          <input
-            type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-primary"
-            checked={withPhones}
-            onChange={(e) => { setWithPhones(e.target.checked); savePhonesChoice(e.target.checked); }}
-          />
-          <span className="min-w-0">
-            Also get phone numbers
-            <span className="block text-xs text-muted-foreground">
-              8 more credits for each person a number is found for. Only numbers Apollo marks as valid are kept.
-              Untick this to pay only for the email.
-            </span>
-          </span>
-        </label>
-        {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
-        <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" disabled={searching}>
-            {searching ? <Loader2 className="animate-spin" aria-hidden /> : <Search aria-hidden />}
-            Search
-          </Button>
-          <span className="text-xs text-muted-foreground">No credit is used until you add somebody.</span>
-        </div>
-      </form>
+      <AiAssist workspaceId={workspaceId} onFilled={takeFilters} />
 
       {pendingPhones && (
         <p role="status" className={cn(BOX, 'flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground')}>
@@ -360,6 +285,38 @@ export const CrmFindLeadsPage: React.FC<{
           They are saved on the leads when Apollo has found them. You can keep working.
         </p>
       )}
+
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[20rem_minmax(0,1fr)]">
+        {/* Its own scroll on a wide screen: with a long list of people beside it, the Search button is still in reach. */}
+        <div className="flex flex-col gap-4 lg:sticky lg:top-0 lg:max-h-[calc(100vh-1.5rem)] lg:overflow-y-auto lg:pr-1">
+          {organizationId && (
+            <SavedSearches organizationId={organizationId} workspaceId={workspaceId} current={nothingToSearch ? null : filtersNow} onLoad={takeFilters} />
+          )}
+          <FilterPanel
+            form={form} onChange={(patch) => setForm((old) => ({ ...old, ...patch }))}
+            withPhones={withPhones} onWithPhones={(next) => { setWithPhones(next); savePhonesChoice(next); }}
+            onSearch={search} onClear={() => { setForm(EMPTY_FORM); setProblem(null); }} searching={searching} problem={problem}
+          />
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-4">
+          {/* What is on, each with a way to take it off without looking for it in the column. */}
+          {on.length > 0 && (
+            <ul aria-label="Filters that are on" className="flex flex-wrap gap-1.5">
+              {on.map((filter) => (
+                <li key={`${filter.field}:${filter.value ?? ''}`}>
+                  <button
+                    type="button" onClick={() => setForm((old) => withoutFilter(old, filter))} aria-label={`Remove ${filter.text}`}
+                    className="inline-flex h-7 items-center gap-1 rounded-full border border-border bg-card pl-2.5 pr-1.5 text-xs text-foreground transition-colors hover:bg-foreground/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {filter.text}<X className="h-3 w-3 text-muted-foreground" aria-hidden />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {!found && notice('Fill in the filters on the left, or describe who you are looking for above, then press Search.')}
 
       {found && (
         found.people.length === 0 ? notice('Nobody matches. Try fewer or wider filters.') : (
@@ -370,6 +327,16 @@ export const CrmFindLeadsPage: React.FC<{
                 {found.total > found.perPage && <> · page {found.page} of {pages.toLocaleString('en-GB')}</>}
               </p>
               <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  Show
+                  <select
+                    aria-label="People on a page" value={perPage} disabled={searching}
+                    onChange={(e) => { const size = Number(e.target.value); setPerPage(size); if (asked) void run(asked, 1, size); }}
+                    className="h-9 rounded-md border border-input bg-background px-1.5 text-sm text-foreground md:h-8"
+                  >
+                    {PER_PAGE_CHOICES.map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </label>
                 <Button variant="outline" size="sm" disabled={searching || found.page <= 1} onClick={() => asked && void run(asked, found.page - 1)}>
                   Previous page
                 </Button>
@@ -384,7 +351,7 @@ export const CrmFindLeadsPage: React.FC<{
             </div>
 
             <div className="overflow-x-auto rounded-lg border border-border">
-              <table className="w-full min-w-[44rem] text-sm">
+              <table className="w-full min-w-[52rem] text-sm">
                 <thead>
                   <tr className="border-b border-border bg-muted/40 text-left text-xs text-muted-foreground">
                     <th scope="col" className="w-10 px-3 py-2">
@@ -398,6 +365,8 @@ export const CrmFindLeadsPage: React.FC<{
                     <th scope="col" className="px-3 py-2 font-medium">Job title</th>
                     <th scope="col" className="px-3 py-2 font-medium">Company</th>
                     <th scope="col" className="px-3 py-2 font-medium">Email</th>
+                    <th scope="col" className="px-3 py-2 font-medium">Phone</th>
+                    <th scope="col" className="px-3 py-2 font-medium" title="The day Apollo last checked this person">Checked</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -425,6 +394,10 @@ export const CrmFindLeadsPage: React.FC<{
                               : person.hasEmail ? <span className="text-muted-foreground">{asked?.verifiedOnly ? 'Verified' : 'Has an email'}</span>
                                 : <span className="text-muted-foreground">No email</span>}
                         </td>
+                        <td className="px-3 py-2 text-muted-foreground">
+                          {person.hasPhone === 'yes' ? 'Has a number' : person.hasPhone === 'maybe' ? 'May have one' : '—'}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 tabular-nums text-muted-foreground">{person.refreshedAt ?? '—'}</td>
                       </tr>
                     );
                   })}
@@ -437,6 +410,8 @@ export const CrmFindLeadsPage: React.FC<{
           </section>
         )
       )}
+        </div>
+      </div>
 
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
         <AlertDialogContent>

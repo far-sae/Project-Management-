@@ -8,7 +8,7 @@
  */
 import { publicMessage } from '@/lib/publicError';
 import { supabase } from '@/services/supabase/config';
-import type { ProspectFilters, ProspectPhones, ProspectReveal, ProspectSearch, ProspectSetup } from '../../../api/_prospect/shared/types';
+import type { ProspectAssist, ProspectFilters, ProspectPhones, ProspectReveal, ProspectSearch, ProspectSetup } from '../../../api/_prospect/shared/types';
 
 const BASE = '/api/voice/prospects/';
 
@@ -66,9 +66,17 @@ export const NO_PROSPECTING: ProspectSetup = { configured: false, ready: false, 
 export const prospectSetup = (workspaceId: string): Promise<ProspectSetup> =>
   json<ProspectSetup>(`setup?workspaceId=${encodeURIComponent(workspaceId)}`);
 
-/** People who match. Free: no Apollo credit is used. */
-export const searchProspects = (workspaceId: string, filters: ProspectFilters, page: number): Promise<ProspectSearch> =>
-  json<ProspectSearch>('search', { workspaceId, filters, page });
+/** People who match. Free: no Apollo credit is used. `perPage` is 25 unless said (25, 50 or 100). */
+export const searchProspects = (workspaceId: string, filters: ProspectFilters, page: number, perPage?: number): Promise<ProspectSearch> =>
+  json<ProspectSearch>('search', perPage ? { workspaceId, filters, page, perPage } : { workspaceId, filters, page });
+
+/**
+ * The filters for a description in plain words ("marketing managers at
+ * software companies in Germany"), filled in by the AI. It searches nothing
+ * and uses no Apollo credit: the person looks at the filters and searches.
+ */
+export const assistProspects = (workspaceId: string, text: string): Promise<ProspectAssist> =>
+  json<ProspectAssist>('assist', { workspaceId, text });
 
 /**
  * The email and details of the chosen people. Uses 1 Apollo credit for each

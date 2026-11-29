@@ -19,7 +19,34 @@ export type ProspectFilters = {
   seniorities: string[];
   /** Only people whose email Apollo has verified. */
   verifiedOnly: boolean;
+
+  // The rest was added later, so a search that was saved before still reads: each is "not asked for" when left out.
+  /** A part of the person's own name. */
+  name?: string;
+  /** Only these job titles, not ones Apollo finds similar. */
+  exactTitles?: boolean;
+  /** Job titles to leave out. */
+  notTitles?: string[];
+  /** Places to leave out (where the person lives). */
+  notLocations?: string[];
+  /** Company websites to leave out, as bare domains: companies already worked with. */
+  notDomains?: string[];
+  /** Where the company has its head office. */
+  companyLocations?: string[];
+  notCompanyLocations?: string[];
+  /** Industries of the company, by Apollo's exact names (shared/options.ts). */
+  industries?: string[];
+  /** What the company turns over in a year, as whole amounts without a currency sign. */
+  revenueMin?: number | null;
+  revenueMax?: number | null;
+  /** The company is hiring for these jobs now. */
+  hiringTitles?: string[];
+  /** The company is hiring in these places now. */
+  hiringLocations?: string[];
 };
+
+/** The filters with every one of them said: what the server works with. */
+export type FullProspectFilters = Required<ProspectFilters>;
 
 /** A person in the search results. The search is free, so it carries no email and only part of the last name. */
 export type FoundPerson = {
@@ -29,9 +56,18 @@ export type FoundPerson = {
   title: string;
   company: string;
   hasEmail: boolean;
+  /** Whether Apollo has a phone number of the person's own. "maybe": it can try to find one when the person is added. */
+  hasPhone?: "yes" | "maybe" | "no";
+  /** The day Apollo last checked the person ("2026-11-04"), when it says. */
+  refreshedAt?: string | null;
+  /** Apollo knows where the person lives. */
+  hasLocation?: boolean;
 };
 
 export type ProspectSearch = { total: number; page: number; perPage: number; people: FoundPerson[] };
+
+/** Filters filled in from a description in plain words, and one sentence saying what was understood. */
+export type ProspectAssist = { filters: FullProspectFilters; note: string };
 
 export type RevealedCompany = {
   name: string;

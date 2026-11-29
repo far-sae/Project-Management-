@@ -1,4 +1,7 @@
-import type { FoundPerson, PhoneType, ProspectFilters, RevealedCompany, RevealedPerson } from "./shared/types.js";
+import { COMPANY_SIZES, INDUSTRIES, PER_PAGE_OPTIONS, SENIORITIES } from "./shared/options.js";
+import type { FoundPerson, FullProspectFilters, PhoneType, RevealedCompany, RevealedPerson } from "./shared/types.js";
+
+export { PER_PAGE_OPTIONS, SENIORITIES };
 
 /**
  * Apollo's own API (docs.apollo.io), and nothing else: no page of Apollo's is
@@ -22,9 +25,6 @@ export const MAX_PAGE = 200;
 export const LIST_MAX = 25;
 /** Bulk enrichment takes ten people a request. */
 export const BATCH = 10;
-
-/** Apollo's words for how senior a person is. */
-export const SENIORITIES = ["owner", "founder", "c_suite", "partner", "vp", "head", "director", "manager", "senior", "entry", "intern"] as const;
 
 /** A failed request to Apollo: the HTTP status only (0 when it could not be reached). Never Apollo's own text. */
 export class ApolloError extends Error {
@@ -58,35 +58,88 @@ export function bareDomain(raw: string): string {
   return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) ? host : "";
 }
 
-/** What the page sent, made safe: only what Apollo's search understands. */
-export function readFilters(raw: unknown): ProspectFilters {
+/** A whole amount of money above nothing and below the absurd, or null. */
+function amount(raw: unknown): number | null {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
+  const whole = Math.round(raw);
+  return whole > 0 && whole <= 1_000_000_000_000 ? whole : null;
+}
+
+/** How many people a page shows: one of the sizes offered, else the usual one. */
+export function readPerPage(raw: unknown): number {
+  const asked = Number(raw);
+  return (PER_PAGE_OPTIONS as readonly number[]).includes(asked) ? asked : PER_PAGE;
+}
+
+/**
+ * What the page sent, made safe: only what Apollo's search understands. The
+ * same for what a person typed, what a saved search holds and what the AI
+ * filled in.
+ */
+export function readFilters(raw: unknown): FullProspectFilters {
   const f = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
+  const low = amount(f.revenueMin);
+  const high = amount(f.revenueMax);
+  const swapped = low !== null && high !== null && low > high;
   return {
     titles: list(f.titles),
     locations: list(f.locations),
     keywords: str(f.keywords, 200),
     domains: list(f.domains, bareDomain),
-    sizes: list(f.sizes).filter((s) => /^\d{1,7},\d{1,7}$/.test(s)),
+    sizes: list(f.sizes).filter((s) => (COMPANY_SIZES as readonly string[]).includes(s) || /^\d{1,7},\d{1,7}$/.test(s)),
     seniorities: list(f.seniorities).filter((s) => (SENIORITIES as readonly string[]).includes(s)),
     verifiedOnly: f.verifiedOnly !== false,
+    name: str(f.name, 120),
+    exactTitles: f.exactTitles === true,
+    notTitles: list(f.notTitles),
+    notLocations: list(f.notLocations),
+    notDomains: list(f.notDomains, bareDomain),
+    companyLocations: list(f.companyLocations),
+    notCompanyLocations: list(f.notCompanyLocations),
+    // Apollo matches the whole name only, so a name that is not on its list is dropped here and not sent to find nobody.
+    industries: list(f.industries, (t) => t.toLowerCase()).filter((s) => (INDUSTRIES as readonly string[]).includes(s)),
+    revenueMin: swapped ? high : low,
+    revenueMax: swapped ? low : high,
+    hiringTitles: list(f.hiringTitles),
+    hiringLocations: list(f.hiringLocations),
   };
 }
 
-/** True when there is something to search by other than "verified only". */
-export const hasFilters = (f: ProspectFilters): boolean =>
-  f.titles.length + f.locations.length + f.domains.length + f.sizes.length + f.seniorities.length > 0 || f.keywords !== "";
+/**
+ * True when there is something to search by. "Verified only", and the filters
+ * that only leave people out, are not that: everybody but a few is still
+ * Apollo's whole database.
+ */
+export const hasFilters = (f: FullProspectFilters): boolean =>
+  f.titles.length + f.locations.length + f.domains.length + f.sizes.length + f.seniorities.length
+    + f.companyLocations.length + f.industries.length + f.hiringTitles.length + f.hiringLocations.length > 0
+  || f.keywords !== "" || f.name !== "" || f.revenueMin !== null || f.revenueMax !== null;
 
-export function searchUrl(f: ProspectFilters, page: number): string {
+/** The request to Apollo's people search. Every name here is Apollo's own (docs.apollo.io, "People API Search"). */
+export function searchUrl(f: FullProspectFilters, page: number, perPage: number = PER_PAGE): string {
   const q = new URLSearchParams();
   for (const v of f.titles) q.append("person_titles[]", v);
+  // Similar titles are Apollo's default. Only strict matching is said, and only when there are titles to be strict about.
+  if (f.exactTitles && f.titles.length > 0) q.set("include_similar_titles", "false");
+  for (const v of f.notTitles) q.append("person_not_titles[]", v);
+  if (f.name) q.set("q_person_name", f.name);
   for (const v of f.locations) q.append("person_locations[]", v);
+  for (const v of f.notLocations) q.append("person_not_locations[]", v);
   for (const v of f.seniorities) q.append("person_seniorities[]", v);
   for (const v of f.domains) q.append("q_organization_domains_list[]", v);
+  for (const v of f.notDomains) q.append("not_organization_websites_list[]", v);
+  for (const v of f.companyLocations) q.append("organization_locations[]", v);
+  for (const v of f.notCompanyLocations) q.append("organization_not_locations[]", v);
+  for (const v of f.industries) q.append("organization_industries[]", v);
   for (const v of f.sizes) q.append("organization_num_employees_ranges[]", v);
+  if (f.revenueMin !== null) q.set("revenue_range[min]", String(f.revenueMin));
+  if (f.revenueMax !== null) q.set("revenue_range[max]", String(f.revenueMax));
+  for (const v of f.hiringTitles) q.append("q_organization_job_titles[]", v);
+  for (const v of f.hiringLocations) q.append("organization_job_locations[]", v);
   if (f.keywords) q.set("q_keywords", f.keywords);
   if (f.verifiedOnly) q.append("contact_email_status[]", "verified");
   q.set("page", String(page));
-  q.set("per_page", String(PER_PAGE));
+  q.set("per_page", String(perPage));
   return `${APOLLO_BASE}/mixed_people/api_search?${q.toString()}`;
 }
 
@@ -112,8 +165,16 @@ async function post(fetchFn: typeof fetch, key: string, url: string, body: unkno
 
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 
-export async function searchPeople(fetchFn: typeof fetch, key: string, f: ProspectFilters, page: number): Promise<{ total: number; people: FoundPerson[] }> {
-  const json = await post(fetchFn, key, searchUrl(f, page), {});
+/** Apollo writes "Yes", or "Maybe: …" when it can try to find a number once the person is asked for. */
+const phoneKnown = (raw: unknown): "yes" | "maybe" | "no" => {
+  const text = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return text.startsWith("yes") ? "yes" : text.startsWith("maybe") ? "maybe" : "no";
+};
+/** The day of a time Apollo wrote, or null. */
+const dayOf = (raw: unknown): string | null => (typeof raw === "string" && /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : null);
+
+export async function searchPeople(fetchFn: typeof fetch, key: string, f: FullProspectFilters, page: number, perPage: number = PER_PAGE): Promise<{ total: number; people: FoundPerson[] }> {
+  const json = await post(fetchFn, key, searchUrl(f, page, perPage), {});
   const people: FoundPerson[] = [];
   for (const raw of Array.isArray(json.people) ? json.people : []) {
     const p = obj(raw);
@@ -126,6 +187,9 @@ export async function searchPeople(fetchFn: typeof fetch, key: string, f: Prospe
       title: str(p.title, 200),
       company: str(obj(p.organization)?.name, 200),
       hasEmail: p.has_email === true,
+      hasPhone: phoneKnown(p.has_direct_phone),
+      refreshedAt: dayOf(p.last_refreshed_at),
+      hasLocation: p.has_city === true || p.has_state === true || p.has_country === true,
     });
   }
   const total = typeof json.total_entries === "number" && json.total_entries >= 0 ? Math.floor(json.total_entries) : people.length;

@@ -3,7 +3,8 @@
     { "path": "/api/social/publish", "schedule": "*/5 * * * *" },
     { "path": "/api/social/publish?autopilot=tick", "schedule": "*/5 * * * *" },
     { "path": "/api/signroom?path=ops/run", "schedule": "*/5 * * * *" },
-    { "path": "/api/automation?path=ops/run", "schedule": "*/5 * * * *" }
+    { "path": "/api/automation?path=ops/run", "schedule": "*/5 * * * *" },
+    { "path": "/api/voice?path=prospects/ops/run", "schedule": "*/10 * * * *" }
   ],
   "functions": {
     "api/signroom.ts": { "maxDuration": 300, "includeFiles": "api/_signroom/fonts/**" },
