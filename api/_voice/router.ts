@@ -3,7 +3,7 @@ import { isUuid } from "../_signroom/validate.js";
 import { orgMayCall, type ConfigState, type VoiceConfig } from "./config.js";
 import { dialable, formatNumber, COUNTRY_NAME, type CallCountry } from "./shared/numbers.js";
 import { NO_REASON_DETAIL, OUTCOME_LABEL, OUTCOMES, STATUS_SENTENCE, type CallActivityMeta, type CallList, type CallResult, type CallListItem, type CallOutcome, type CallStatus, type StartedCall, type VoiceSetup } from "./shared/types.js";
-import type { Call, CallPatch, VoiceStore } from "./store.js";
+import type { Call, CallPatch, CallWho, VoiceStore } from "./store.js";
 import { isIdentity } from "./token.js";
 import { dialTwiml, emptyTwiml, hangupTwiml, noticeTwiml, RING_SECONDS } from "./twiml.js";
 import { DEFAULT_FORWARDING, INBOUND_WEBHOOKS, inboundWebhook, incomingAddress, linkNumbers, readForwarding, type InboundWebhook } from "./inbound.js";
@@ -174,6 +174,26 @@ async function setup(d: VoiceDeps): Promise<RouteResult> {
   return { status: 200, json: out };
 }
 
+/**
+ * "Called by" and "Received by" of the Calls page as a narrowing of the list.
+ * `caller`: a team member's id (calls they placed) or "lead" (call-backs).
+ * `receiver`: the name of whoever took a call-back, or "lead" (calls we placed).
+ * Anything else is ignored. `none`: no call can fit both (a placed call is never a call-back).
+ */
+export function whoOf(caller: unknown, receiver: unknown): { who: CallWho; none: boolean } {
+  const who: CallWho = {};
+  let none = false;
+  const side = (direction: "in" | "out") => {
+    if (who.direction && who.direction !== direction) none = true;
+    who.direction = direction;
+  };
+  if (caller === "lead") side("in");
+  else if (isUuid(caller)) { side("out"); who.callerId = caller as string; }
+  if (receiver === "lead") side("out");
+  else if (typeof receiver === "string" && receiver.trim() && receiver.length <= 200) { side("in"); who.answeredBy = receiver; }
+  return { who, none };
+}
+
 /** The calls of a workspace: all of them for the owner, admins and a person given all calls; a person's own otherwise. */
 async function list(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
   const workspaceId = r.query?.workspaceId;
@@ -195,16 +215,18 @@ async function list(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
   const before = cursor && to ? (cursor < to ? cursor : to) : cursor ?? to;
   const ranged = Boolean(from || to);
   const since = ranged ? from ?? new Date(0).toISOString() : new Date(nowOf(d).getTime() - SUMMARY_DAYS * 24 * 3600_000).toISOString();
-  const [rows, results] = await Promise.all([
-    d.store.listCalls(workspaceId as string, { before, after: from, limit: PAGE_SIZE + 1, userId: only }),
-    d.store.callResults(workspaceId as string, since, only, ranged ? to : undefined),
+  const { who, none } = whoOf(r.query?.caller, r.query?.receiver);
+  const [rows, results, people] = await Promise.all([
+    none ? [] : d.store.listCalls(workspaceId as string, { ...who, before, after: from, limit: PAGE_SIZE + 1, userId: only }),
+    none ? [] : d.store.callResults(workspaceId as string, since, only, ranged ? to : undefined, who),
+    d.store.callPeople(workspaceId as string, only),
   ]);
   const page = rows.slice(0, PAGE_SIZE);
   const unique = (ids: Array<string | null>) => [...new Set(ids.filter((id): id is string => Boolean(id)))];
   const names = await d.store.names({
     contacts: unique(page.map((c) => c.contactId)),
     companies: unique(page.map((c) => c.companyId)),
-    users: unique(page.map((c) => c.userId)),
+    users: unique([...page.map((c) => c.userId), ...people.callers]),
   });
   const calls: CallListItem[] = page.map((c) => ({
     id: c.id,
@@ -234,6 +256,13 @@ async function list(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
       answered: answered.length,
       seconds: answered.reduce((sum, x) => sum + x.seconds, 0),
       ...(ranged ? { ranged: true as const } : {}),
+    },
+    people: {
+      // Named people by name, then any whose name is not known.
+      callers: people.callers
+        .map((id) => ({ id, name: names.users[id] ?? "" }))
+        .sort((a, b) => (!a.name ? 1 : !b.name ? -1 : a.name.localeCompare(b.name))),
+      receivers: [...people.answerers].sort((a, b) => a.localeCompare(b)),
     },
   };
   return { status: 200, json: out };

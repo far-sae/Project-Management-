@@ -46,7 +46,10 @@ export type Call = {
 };
 
 export type NewCall = Pick<Call, "organizationId" | "workspaceId" | "userId" | "contactId" | "companyId" | "toNumber" | "fromNumber" | "country">;
-export type CallPatch = Partial<Pick<Call, "status" | "callSid" | "seconds" | "recordingSid" | "recordingSeconds" | "outcome" | "note" | "endedAt" | "answeredBy">>;
+/** Calls of one direction, placed by one person (`callerId`), or a call-back taken by one person (`answeredBy`). */
+export type CallWho = { direction?: "in" | "out"; callerId?: string; answeredBy?: string };
+
+export type CallPatch =Partial<Pick<Call, "status" | "callSid" | "seconds" | "recordingSid" | "recordingSeconds" | "outcome" | "note" | "endedAt" | "answeredBy">>;
 
 /** The names behind the ids on a list of calls. An id that is missing was deleted since. */
 export type Names = { contacts: Record<string, string>; companies: Record<string, string>; users: Record<string, string> };
@@ -64,9 +67,11 @@ export interface VoiceStore extends InboundStore {
    * from `after` on, when given. `userId`: only the calls of that person (their own, and
    * call-backs filed under them).
    */
-  listCalls(workspaceId: string, opts: { before?: string; after?: string; limit: number; userId?: string }): Promise<Call[]>;
+  listCalls(workspaceId: string, opts: CallWho & { before?: string; after?: string; limit: number; userId?: string }): Promise<Call[]>;
   /** How the calls of a workspace from `since` (and before `until`, when given) went: status and length of each. */
-  callResults(workspaceId: string, since: string, userId?: string, until?: string): Promise<Array<Pick<Call, "status" | "seconds">>>;
+  callResults(workspaceId: string, since: string, userId?: string, until?: string, who?: CallWho): Promise<Array<Pick<Call, "status" | "seconds">>>;
+  /** Who placed calls (user ids) and who took call-backs (names) in a workspace; `userId`: only that person's calls. */
+  callPeople(workspaceId: string, userId?: string): Promise<{ callers: string[]; answerers: string[] }>;
   names(ids: { contacts: string[]; companies: string[]; users: string[] }): Promise<Names>;
   /** The person's role in an organisation, or null when they are not an active member. */
   orgRole(organizationId: string, userId: string): Promise<OrgRole | null>;
@@ -143,6 +148,16 @@ export function supabaseStore(sb: SupabaseClient): VoiceStore {
     return reply.data;
   };
 
+  /** Narrows a calls query to a direction, the person who placed the call, or who took a call-back. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  function whoOf<Q extends { eq: (column: string, value: string) => any }>(q: Q, who: CallWho): Q {
+    let out = q;
+    if (who.direction) out = out.eq("direction", who.direction);
+    if (who.callerId) out = out.eq("user_id", who.callerId);
+    if (who.answeredBy) out = out.eq("answered_by", who.answeredBy);
+    return out;
+  }
+
   async function target(table: "crm_contacts" | "crm_companies", kind: Target["kind"], id: string): Promise<Target | null> {
     const r = must(await sb.from(table).select("id, organization_id, workspace_id").eq("id", id).maybeSingle()) as Row | null;
     return r ? { kind, id: r.id, organizationId: r.organization_id, workspaceId: r.workspace_id ?? null } : null;
@@ -165,15 +180,34 @@ export function supabaseStore(sb: SupabaseClient): VoiceStore {
       if (opts.before) q = q.lt("created_at", opts.before);
       if (opts.after) q = q.gte("created_at", opts.after);
       if (opts.userId) q = q.eq("user_id", opts.userId);
-      return ((must(await q) as Row[] | null) ?? []).map(callFrom);
+      return ((must(await whoOf(q, opts)) as Row[] | null) ?? []).map(callFrom);
     },
 
-    async callResults(workspaceId, since, userId, until) {
+    async callResults(workspaceId, since, userId, until, who = {}) {
       let q = sb.from("crm_calls").select("status, duration_seconds").eq("workspace_id", workspaceId).neq("status", "starting").gte("created_at", since).limit(5000);
       if (until) q = q.lt("created_at", until);
       if (userId) q = q.eq("user_id", userId);
-      const data = must(await q) as Row[] | null;
+      const data = must(await whoOf(q, who)) as Row[] | null;
       return (data ?? []).map((r) => ({ status: r.status, seconds: Number(r.duration_seconds) || 0 }));
+    },
+
+    async callPeople(workspaceId, userId) {
+      const ask = (columns: string) => {
+        let q = sb.from("crm_calls").select(columns).eq("workspace_id", workspaceId).neq("status", "starting").order("created_at", { ascending: false }).limit(5000);
+        if (userId) q = q.eq("user_id", userId);
+        return q;
+      };
+      let reply = await ask("user_id, direction, answered_by");
+      // Before migration 211 there are no call-backs: every call is one we placed.
+      if (reply.error) reply = await ask("user_id");
+      const rows = (must(reply) as unknown as Row[] | null) ?? [];
+      const callers = new Set<string>();
+      const answerers = new Set<string>();
+      for (const r of rows) {
+        if (r.direction === "in") { if (r.answered_by) answerers.add(String(r.answered_by)); }
+        else if (r.user_id) callers.add(String(r.user_id));
+      }
+      return { callers: [...callers], answerers: [...answerers] };
     },
 
     async names(ids) {

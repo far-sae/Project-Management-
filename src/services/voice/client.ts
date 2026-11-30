@@ -94,11 +94,15 @@ export const endCall = (id: string, input: EndCallInput): Promise<void> => json<
 
 /**
  * The calls of a workspace, newest first. `before` (the time of the last one shown) asks for the
- * older ones; `from` and `to` keep to chosen dates and times (`from` is in, `to` is not).
+ * older ones; `from` and `to` keep to chosen dates and times (`from` is in, `to` is not);
+ * `caller` (a team member's id, or "lead") and `receiver` (a name, or "lead") keep to who called and who took it.
  */
-export const listCalls = (workspaceId: string, opts: { before?: string; from?: string; to?: string } = {}): Promise<CallList> => {
+export const listCalls = (
+  workspaceId: string,
+  opts: { before?: string; from?: string; to?: string; caller?: string; receiver?: string } = {},
+): Promise<CallList> => {
   const q = new URLSearchParams({ workspaceId });
-  for (const key of ['before', 'from', 'to'] as const) if (opts[key]) q.set(key, opts[key] as string);
+  for (const key of ['before', 'from', 'to', 'caller', 'receiver'] as const) if (opts[key]) q.set(key, opts[key] as string);
   return json<CallList>(`calls?${q.toString()}`);
 };
 

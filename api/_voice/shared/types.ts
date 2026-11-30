@@ -149,7 +149,14 @@ export type CallBackSettings = {
 /** The totals above the list: of the last `days` days, or of the chosen dates and times when `ranged`. */
 export type CallSummary = { days: number; total: number; answered: number; seconds: number; ranged?: true };
 
-export type CallList = { calls: CallListItem[]; more: boolean; summary: CallSummary };
+/**
+ * The people to choose from in "Called by" (team members who placed calls) and
+ * "Received by" (names of team members who took call-backs). `caller=<id>|lead`
+ * and `receiver=<name>|lead` keep the list to them.
+ */
+export type CallPeople = { callers: Array<{ id: string; name: string }>; receivers: string[] };
+
+export type CallList = { calls: CallListItem[]; more: boolean; summary: CallSummary; people?: CallPeople };
 
 /** GET /api/voice/contacts/<id>/calls: the calls made to one lead, for a copy of that person's data. */
 export type PersonCall = {

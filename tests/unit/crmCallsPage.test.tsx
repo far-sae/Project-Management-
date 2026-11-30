@@ -75,6 +75,7 @@ const LIST: CallList = {
   ],
   more: false,
   summary: { days: 30, total: 3, answered: 2, seconds: 3840 },
+  people: { callers: [{ id: 'u1', name: 'Sam' }, { id: 'u2', name: '' }], receivers: ['Dana'] },
 };
 
 const renderPage = async () => {
@@ -133,6 +134,29 @@ describe('CRM calls page', () => {
     expect(summary.textContent).toContain('Calls · last 30 days3');
     expect(summary.textContent).toContain('Answered · last 30 days2');
     expect(summary.textContent).toContain('Talk time · last 30 days1 h 4 min');
+  });
+
+  it('shows the calls one person made, or one person took', async () => {
+    await renderPage();
+    await screen.findByText('Send the quote on Friday');
+    fireEvent.click(screen.getByRole('combobox', { name: 'Called by' }));
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Anyone', 'A lead calling back', 'Sam', 'A team member without a name']);
+    fireEvent.click(screen.getByRole('option', { name: 'Sam' }));
+    await waitFor(() => expect(state.listCalls).toHaveBeenLastCalledWith('ws-1', { caller: 'u1' }));
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Received by' }));
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Anyone', 'A lead or company', 'Dana']);
+    fireEvent.click(screen.getByRole('option', { name: 'A lead or company' }));
+    await waitFor(() => expect(state.listCalls).toHaveBeenLastCalledWith('ws-1', { caller: 'u1', receiver: 'lead' }));
+
+    // The people stay to choose from while the list is narrowed to one of them.
+    state.listCalls.mockResolvedValue({ ...LIST, calls: [], people: undefined });
+    fireEvent.click(screen.getByRole('combobox', { name: 'Called by' }));
+    fireEvent.click(screen.getByRole('option', { name: 'A lead calling back' }));
+    await waitFor(() => expect(state.listCalls).toHaveBeenLastCalledWith('ws-1', { caller: 'lead', receiver: 'lead' }));
+    expect(await screen.findByText('No call matches.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all calls' }));
+    await waitFor(() => expect(state.listCalls).toHaveBeenLastCalledWith('ws-1', {}));
   });
 
   it('shows the calls of chosen dates and times, the totals too', async () => {

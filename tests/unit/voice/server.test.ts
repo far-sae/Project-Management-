@@ -81,17 +81,27 @@ function fakeStore() {
   let n = 0;
   let tick = 0;
   const state = { ready: true, now: new Date("2026-11-20T10:00:00Z") };
+  const whoFits = (c: Call, who: { direction?: "in" | "out"; callerId?: string; answeredBy?: string }) =>
+    // Like the table, a call with no direction is one we placed.
+    (!who.direction || (c.direction ?? "out") === who.direction) && (!who.callerId || c.userId === who.callerId) && (!who.answeredBy || c.answeredBy === who.answeredBy);
   const newestFirst = (a: Call, b: Call) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : b.id.localeCompare(a.id));
   const store: VoiceStore = {
     tablesReady: async () => state.ready,
     workspaceOrg: async (id) => (id === WS || id === WS2 ? ORG : null),
     listCalls: async (workspaceId, opts) =>
       [...calls.values()]
-        .filter((c) => c.workspaceId === workspaceId && c.status !== "starting" && (!opts.before || c.createdAt < opts.before) && (!opts.after || c.createdAt >= opts.after) && (!opts.userId || c.userId === opts.userId))
+        .filter((c) => c.workspaceId === workspaceId && c.status !== "starting" && (!opts.before || c.createdAt < opts.before) && (!opts.after || c.createdAt >= opts.after) && (!opts.userId || c.userId === opts.userId) && whoFits(c, opts))
         .sort(newestFirst)
         .slice(0, opts.limit),
-    callResults: async (workspaceId, since, userId, until) =>
-      [...calls.values()].filter((c) => c.workspaceId === workspaceId && c.status !== "starting" && c.createdAt >= since && (!until || c.createdAt < until) && (!userId || c.userId === userId)).map((c) => ({ status: c.status, seconds: c.seconds })),
+    callResults: async (workspaceId, since, userId, until, who = {}) =>
+      [...calls.values()].filter((c) => c.workspaceId === workspaceId && c.status !== "starting" && c.createdAt >= since && (!until || c.createdAt < until) && (!userId || c.userId === userId) && whoFits(c, who)).map((c) => ({ status: c.status, seconds: c.seconds })),
+    callPeople: async (workspaceId, userId) => {
+      const mine = [...calls.values()].filter((c) => c.workspaceId === workspaceId && c.status !== "starting" && (!userId || c.userId === userId));
+      return {
+        callers: [...new Set(mine.filter((c) => c.direction !== "in").map((c) => c.userId))],
+        answerers: [...new Set(mine.filter((c) => c.direction === "in" && c.answeredBy).map((c) => c.answeredBy as string))],
+      };
+    },
     names: async (ids) => ({
       contacts: Object.fromEntries(ids.contacts.filter((id) => id === LEAD).map((id) => [id, "Elena Rossi"])),
       companies: Object.fromEntries(ids.companies.filter((id) => id === COMPANY).map((id) => [id, "Harbour Dental"])),
@@ -601,6 +611,37 @@ describe("calling: the list of calls", () => {
     expect(((await w.as(OWNER).get("calls", { workspaceId: WS, from: "2026-11-21T08:00:00.000Z", before: "2026-11-21T10:15:00.000Z" })).json as CallList).calls.map((c) => c.id)).toEqual([at.early]);
     // A time that is not a time is ignored rather than trusted.
     expect(((await w.as(OWNER).get("calls", { workspaceId: WS, from: "'; drop", to: "soon" })).json as CallList).calls).toHaveLength(3);
+  });
+
+  it("keeps to who called and who took the call, and names the people to choose from", async () => {
+    const w = world();
+    const make = async (user: string, seconds: string) => {
+      w.state.now = new Date(w.state.now.getTime() + 61_000);
+      const id = await w.startCall(user);
+      await w.hook("done", { DialCallStatus: "completed", DialCallDuration: seconds }, { call: id });
+      return id;
+    };
+    const bySam = await make(OWNER, "30");
+    const byAdmin = await make(ADMIN, "40");
+    // A lead who rang back, taken by Dana.
+    const back = await make(OWNER, "50");
+    w.calls.set(back, { ...w.calls.get(back)!, direction: "in", answeredBy: "Dana", fromNumber: "+447700900123" });
+    const ids = async (q: Record<string, string>) => ((await w.as(OWNER).get("calls", { workspaceId: WS, ...q })).json as CallList).calls.map((c) => c.id);
+
+    const all = (await w.as(OWNER).get("calls", { workspaceId: WS })).json as CallList;
+    expect(all.people).toEqual({ callers: [{ id: OWNER, name: "Sam" }, { id: ADMIN, name: "" }], receivers: ["Dana"] });
+    expect(await ids({ caller: OWNER })).toEqual([bySam]);
+    expect(await ids({ caller: ADMIN })).toEqual([byAdmin]);
+    expect(await ids({ caller: "lead" })).toEqual([back]);
+    expect(await ids({ receiver: "Dana" })).toEqual([back]);
+    expect(await ids({ receiver: "lead" })).toEqual([byAdmin, bySam]);
+    expect(await ids({ caller: "lead", receiver: "Dana" })).toEqual([back]);
+    // A person who placed a call cannot also have taken it: nothing fits both.
+    expect(await ids({ caller: OWNER, receiver: "Dana" })).toEqual([]);
+    // The totals keep to the same people.
+    expect(((await w.as(OWNER).get("calls", { workspaceId: WS, caller: ADMIN })).json as CallList).summary).toMatchObject({ total: 1, seconds: 40 });
+    // Something that is not a person is ignored rather than trusted.
+    expect(await ids({ caller: "'; drop" })).toHaveLength(3);
   });
 });
 

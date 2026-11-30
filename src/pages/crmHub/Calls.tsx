@@ -29,7 +29,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import {
-  OUTCOME_LABEL, type CallList, type CallListItem, type CallOutcome, type CallStatus,
+  OUTCOME_LABEL, type CallList, type CallListItem, type CallOutcome, type CallPeople, type CallStatus,
 } from '../../../api/_voice/shared/types';
 
 /**
@@ -96,6 +96,12 @@ const PRESETS: Array<[WhenPreset, string]> = [
   ['month', 'This month'],
 ];
 
+/** "Called by" and "Received by": anyone, a lead, or one team member (by id, or by name for call-backs). */
+const ANYONE = 'any';
+const LEAD = 'lead';
+const whoParam = (value: string, prefix: string): string | undefined =>
+  value === LEAD ? LEAD : value.startsWith(prefix) ? value.slice(prefix.length) : undefined;
+
 const sameWhen = (a: WhenForm, b: WhenForm) =>
   a.fromDate === b.fromDate && a.fromTime === b.fromTime && a.toDate === b.toDate && a.toTime === b.toTime;
 
@@ -123,6 +129,19 @@ export const CrmCallsPage: React.FC = () => {
   const chosen = useMemo(() => rangeOf(when), [when]);
   const range: CallRange | null = 'problem' in chosen ? null : chosen;
   const rangeKey = range ? `${range.from ?? ''}|${range.to ?? ''}` : null;
+  /** Who called ("id:<user>" or "lead") and who took the call ("name:<name>" or "lead"); "any" is everyone. */
+  const [caller, setCaller] = useState(ANYONE);
+  const [receiver, setReceiver] = useState(ANYONE);
+  /** The people to choose from; kept while the list is narrowed to one of them. */
+  const [people, setPeople] = useState<CallPeople | null>(null);
+  const who = useMemo(() => {
+    const out: { caller?: string; receiver?: string } = {};
+    const c = whoParam(caller, 'id:');
+    const r = whoParam(receiver, 'name:');
+    if (c) out.caller = c;
+    if (r) out.receiver = r;
+    return out;
+  }, [caller, receiver]);
   /** Only the answer to the newest request is shown: an older one may come back last. */
   const asked = useRef(0);
   const [picking, setPicking] = useState(false);
@@ -145,17 +164,18 @@ export const CrmCallsPage: React.FC = () => {
     if (!quiet) setLoading(true);
     setProblem(null);
     try {
-      const out = await listCalls(workspaceId, { ...(from ? { from } : {}), ...(to ? { to } : {}) });
+      const out = await listCalls(workspaceId, { ...(from ? { from } : {}), ...(to ? { to } : {}), ...who });
       if (ticket !== asked.current) return;
       setCalls(out.calls);
       setSummary(out.summary);
+      if (out.people) setPeople(out.people);
       setMore(out.more);
     } catch (err) {
       if (ticket === asked.current) setProblem(errorSentence(err));
     } finally {
       if (ticket === asked.current) setLoading(false);
     }
-  }, [mayCall, workspaceId, rangeKey]);
+  }, [mayCall, workspaceId, rangeKey, who]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -164,7 +184,7 @@ export const CrmCallsPage: React.FC = () => {
     if (!workspaceId || !last) return;
     setLoadingMore(true);
     try {
-      const out = await listCalls(workspaceId, { ...(range ?? {}), before: last.at });
+      const out = await listCalls(workspaceId, { ...(range ?? {}), ...who, before: last.at });
       setCalls((shown) => [...shown, ...out.calls.filter((c) => !shown.some((s) => s.id === c.id))]);
       setMore(out.more);
     } catch (err) {
@@ -340,7 +360,8 @@ export const CrmCallsPage: React.FC = () => {
           </div>
         )}
 
-        <div role="group" aria-label="When" className="flex flex-wrap items-end gap-x-4 gap-y-3 rounded-lg border border-border bg-card px-4 py-3">
+        <div className="flex flex-wrap items-end gap-x-6 gap-y-3 rounded-lg border border-border bg-card px-4 py-3">
+        <div role="group" aria-label="When" className="flex flex-wrap items-end gap-x-4 gap-y-3">
           <div className="flex flex-wrap items-center gap-1.5">
             <CalendarDays className="mr-1 h-4 w-4 text-muted-foreground" aria-hidden />
             <Button
@@ -385,6 +406,35 @@ export const CrmCallsPage: React.FC = () => {
           </div>
           {'problem' in chosen && <p role="alert" className="pb-2 text-sm text-destructive">{chosen.problem}</p>}
         </div>
+        <div role="group" aria-label="Who" className="flex flex-wrap items-end gap-3">
+          <div className="flex flex-col gap-1">
+            <span className="text-xs font-medium text-muted-foreground">Called by</span>
+            <Select value={caller} onValueChange={setCaller}>
+              <SelectTrigger className="h-9 w-48" aria-label="Called by"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ANYONE}>Anyone</SelectItem>
+                <SelectItem value={LEAD}>A lead calling back</SelectItem>
+                {(people?.callers ?? []).map((p) => (
+                  <SelectItem key={p.id} value={`id:${p.id}`}>{p.name || 'A team member without a name'}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex flex-col gap-1">
+            <span className="text-xs font-medium text-muted-foreground">Received by</span>
+            <Select value={receiver} onValueChange={setReceiver}>
+              <SelectTrigger className="h-9 w-48" aria-label="Received by"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ANYONE}>Anyone</SelectItem>
+                <SelectItem value={LEAD}>A lead or company</SelectItem>
+                {(people?.receivers ?? []).map((name) => (
+                  <SelectItem key={name} value={`name:${name}`}>{name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+        </div>
 
         {summary && (
           <dl aria-label={summary.ranged ? 'Chosen dates' : `Last ${summary.days} days`} className="grid grid-cols-3 gap-3">
@@ -424,7 +474,7 @@ export const CrmCallsPage: React.FC = () => {
                   <p className="text-sm font-medium">No calls in these dates.</p>
                   <Button variant="outline" className="mt-3" onClick={() => setWhen(EMPTY_WHEN)}>Show any time</Button>
                 </>
-              ) : calls.length === 0 ? (
+              ) : calls.length === 0 && !who.caller && !who.receiver ? (
                 <>
                   <p className="text-sm font-medium">No calls yet.</p>
                   <p className="text-xs text-muted-foreground">Ring a lead from here or from the lead’s own page, and the call appears in this list.</p>
@@ -437,7 +487,7 @@ export const CrmCallsPage: React.FC = () => {
               ) : (
                 <>
                   <p className="text-sm font-medium">No call matches.</p>
-                  <Button variant="outline" className="mt-3" onClick={() => { setFilter('all'); setQuery(''); setWhen(EMPTY_WHEN); }}>Show all calls</Button>
+                  <Button variant="outline" className="mt-3" onClick={() => { setFilter('all'); setQuery(''); setWhen(EMPTY_WHEN); setCaller(ANYONE); setReceiver(ANYONE); }}>Show all calls</Button>
                 </>
               )}
             </div>
