@@ -59,11 +59,14 @@ export interface VoiceStore extends InboundStore {
   saveForwarding(organizationId: string, value: Forwarding, userId: string): Promise<void>;
   /** The organisation a workspace belongs to, or null when there is no such workspace. */
   workspaceOrg(workspaceId: string): Promise<string | null>;
-  /** The calls of a workspace that reached the provider, newest first, older than `before` when given. */
-  /** `userId`: only the calls of that person (their own, and call-backs filed under them). */
-  listCalls(workspaceId: string, opts: { before?: string; limit: number; userId?: string }): Promise<Call[]>;
-  /** How the calls of a workspace since `since` went: status and length of each. */
-  callResults(workspaceId: string, since: string, userId?: string): Promise<Array<Pick<Call, "status" | "seconds">>>;
+  /**
+   * The calls of a workspace that reached the provider, newest first: older than `before` and
+   * from `after` on, when given. `userId`: only the calls of that person (their own, and
+   * call-backs filed under them).
+   */
+  listCalls(workspaceId: string, opts: { before?: string; after?: string; limit: number; userId?: string }): Promise<Call[]>;
+  /** How the calls of a workspace from `since` (and before `until`, when given) went: status and length of each. */
+  callResults(workspaceId: string, since: string, userId?: string, until?: string): Promise<Array<Pick<Call, "status" | "seconds">>>;
   names(ids: { contacts: string[]; companies: string[]; users: string[] }): Promise<Names>;
   /** The person's role in an organisation, or null when they are not an active member. */
   orgRole(organizationId: string, userId: string): Promise<OrgRole | null>;
@@ -160,12 +163,14 @@ export function supabaseStore(sb: SupabaseClient): VoiceStore {
       // A call still "starting" never reached the provider (the line failed first): it is not a call anyone made.
       let q = sb.from("crm_calls").select("*").eq("workspace_id", workspaceId).neq("status", "starting").order("created_at", { ascending: false }).limit(opts.limit);
       if (opts.before) q = q.lt("created_at", opts.before);
+      if (opts.after) q = q.gte("created_at", opts.after);
       if (opts.userId) q = q.eq("user_id", opts.userId);
       return ((must(await q) as Row[] | null) ?? []).map(callFrom);
     },
 
-    async callResults(workspaceId, since, userId) {
+    async callResults(workspaceId, since, userId, until) {
       let q = sb.from("crm_calls").select("status, duration_seconds").eq("workspace_id", workspaceId).neq("status", "starting").gte("created_at", since).limit(5000);
+      if (until) q = q.lt("created_at", until);
       if (userId) q = q.eq("user_id", userId);
       const data = must(await q) as Row[] | null;
       return (data ?? []).map((r) => ({ status: r.status, seconds: Number(r.duration_seconds) || 0 }));

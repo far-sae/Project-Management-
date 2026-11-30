@@ -1,11 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Grip, Loader2, Phone, PhoneCall, Search, Trash2, PhoneIncoming } from 'lucide-react';
+import { CalendarDays, Grip, Loader2, Phone, PhoneCall, Search, Trash2, PhoneIncoming } from 'lucide-react';
 import { toast } from 'sonner';
 import { useOrganization } from '@/context/OrganizationContext';
 import { useCrmContacts, useWorkspaceForCreate } from '@/hooks/useCrmHub';
 import { useCalling } from '@/hooks/useCalling';
 import { leadName } from '@/lib/crmFlow';
+import {
+  EMPTY_WHEN, isEmptyWhen, presetWhen, rangeOf, type CallRange, type WhenForm, type WhenPreset,
+} from '@/lib/callRange';
 import { publicText } from '@/lib/publicError';
 import { deleteCall, errorSentence, listCalls } from '@/services/voice/client';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -85,6 +88,17 @@ type Dialing = { name: string; phone: string; target: { contactId: string } | { 
 
 const BOX = 'overflow-hidden rounded-lg border border-border bg-card';
 
+/** The quick choices above the list; each fills the date boxes. */
+const PRESETS: Array<[WhenPreset, string]> = [
+  ['today', 'Today'],
+  ['yesterday', 'Yesterday'],
+  ['week', 'Last 7 days'],
+  ['month', 'This month'],
+];
+
+const sameWhen = (a: WhenForm, b: WhenForm) =>
+  a.fromDate === b.fromDate && a.fromTime === b.fromTime && a.toDate === b.toDate && a.toTime === b.toTime;
+
 export const CrmCallsPage: React.FC = () => {
   // Deleting a call (with its recording) is for the organisation's owner alone.
   const { isAdmin, isOwner } = useOrganization();
@@ -104,6 +118,13 @@ export const CrmCallsPage: React.FC = () => {
   const [problem, setProblem] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
+  /** The dates and times the list keeps to, as typed; empty is any time. */
+  const [when, setWhen] = useState<WhenForm>(EMPTY_WHEN);
+  const chosen = useMemo(() => rangeOf(when), [when]);
+  const range: CallRange | null = 'problem' in chosen ? null : chosen;
+  const rangeKey = range ? `${range.from ?? ''}|${range.to ?? ''}` : null;
+  /** Only the answer to the newest request is shown: an older one may come back last. */
+  const asked = useRef(0);
   const [picking, setPicking] = useState(false);
   const [pickQuery, setPickQuery] = useState('');
   const [dialing, setDialing] = useState<Dialing | null>(null);
@@ -116,21 +137,25 @@ export const CrmCallsPage: React.FC = () => {
   const [manyDone, setManyDone] = useState<number | null>(null);
 
   const load = useCallback(async (quiet = false) => {
-    if (!mayCall || !workspaceId) return;
+    // While the end is before the start nothing is asked for: the list stays as it was.
+    if (!mayCall || !workspaceId || rangeKey === null) return;
+    const [from, to] = rangeKey.split('|');
+    const ticket = ++asked.current;
     // After a delete the list is read again for its totals: what is on screen stays until the answer is there.
     if (!quiet) setLoading(true);
     setProblem(null);
     try {
-      const out = await listCalls(workspaceId);
+      const out = await listCalls(workspaceId, { ...(from ? { from } : {}), ...(to ? { to } : {}) });
+      if (ticket !== asked.current) return;
       setCalls(out.calls);
       setSummary(out.summary);
       setMore(out.more);
     } catch (err) {
-      setProblem(errorSentence(err));
+      if (ticket === asked.current) setProblem(errorSentence(err));
     } finally {
-      setLoading(false);
+      if (ticket === asked.current) setLoading(false);
     }
-  }, [mayCall, workspaceId]);
+  }, [mayCall, workspaceId, rangeKey]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -139,7 +164,7 @@ export const CrmCallsPage: React.FC = () => {
     if (!workspaceId || !last) return;
     setLoadingMore(true);
     try {
-      const out = await listCalls(workspaceId, last.at);
+      const out = await listCalls(workspaceId, { ...(range ?? {}), before: last.at });
       setCalls((shown) => [...shown, ...out.calls.filter((c) => !shown.some((s) => s.id === c.id))]);
       setMore(out.more);
     } catch (err) {
@@ -315,15 +340,61 @@ export const CrmCallsPage: React.FC = () => {
           </div>
         )}
 
+        <div role="group" aria-label="When" className="flex flex-wrap items-end gap-x-4 gap-y-3 rounded-lg border border-border bg-card px-4 py-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <CalendarDays className="mr-1 h-4 w-4 text-muted-foreground" aria-hidden />
+            <Button
+              size="sm"
+              variant={isEmptyWhen(when) ? 'secondary' : 'ghost'}
+              aria-pressed={isEmptyWhen(when)}
+              onClick={() => setWhen(EMPTY_WHEN)}
+            >
+              Any time
+            </Button>
+            {PRESETS.map(([key, label]) => {
+              const on = sameWhen(when, presetWhen(key));
+              return (
+                <Button key={key} size="sm" variant={on ? 'secondary' : 'ghost'} aria-pressed={on} onClick={() => setWhen(presetWhen(key))}>
+                  {label}
+                </Button>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap items-end gap-3">
+            {([['from', 'From'], ['to', 'To']] as const).map(([side, word]) => (
+              <div key={side} className="flex flex-col gap-1">
+                <span className="text-xs font-medium text-muted-foreground">{word}</span>
+                <div className="flex gap-1.5">
+                  <Input
+                    type="date"
+                    className="h-9 w-[9.5rem]"
+                    aria-label={`${word} date`}
+                    value={when[`${side}Date`]}
+                    onChange={(e) => setWhen((w) => ({ ...w, [`${side}Date`]: e.target.value }))}
+                  />
+                  <Input
+                    type="time"
+                    className="h-9 w-[7.5rem]"
+                    aria-label={`${word} time`}
+                    value={when[`${side}Time`]}
+                    onChange={(e) => setWhen((w) => ({ ...w, [`${side}Time`]: e.target.value }))}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+          {'problem' in chosen && <p role="alert" className="pb-2 text-sm text-destructive">{chosen.problem}</p>}
+        </div>
+
         {summary && (
-          <dl aria-label={`Last ${summary.days} days`} className="grid grid-cols-3 gap-3">
+          <dl aria-label={summary.ranged ? 'Chosen dates' : `Last ${summary.days} days`} className="grid grid-cols-3 gap-3">
             {[
               ['Calls', String(summary.total)],
               ['Answered', String(summary.answered)],
               ['Talk time', lengthOf(summary.seconds)],
             ].map(([label, value]) => (
               <div key={label} className="rounded-lg border border-border bg-card px-4 py-3">
-                <dt className="text-xs text-muted-foreground">{label} · last {summary.days} days</dt>
+                <dt className="text-xs text-muted-foreground">{label} · {summary.ranged ? 'chosen dates' : `last ${summary.days} days`}</dt>
                 <dd className="mt-1 text-lg font-semibold tabular-nums text-foreground">{value}</dd>
               </div>
             ))}
@@ -348,7 +419,12 @@ export const CrmCallsPage: React.FC = () => {
           ) : shown.length === 0 ? (
             <div className="flex flex-col items-center gap-1 px-4 py-12 text-center">
               <Phone className="mb-1 h-5 w-5 text-muted-foreground" aria-hidden />
-              {calls.length === 0 ? (
+              {calls.length === 0 && !isEmptyWhen(when) ? (
+                <>
+                  <p className="text-sm font-medium">No calls in these dates.</p>
+                  <Button variant="outline" className="mt-3" onClick={() => setWhen(EMPTY_WHEN)}>Show any time</Button>
+                </>
+              ) : calls.length === 0 ? (
                 <>
                   <p className="text-sm font-medium">No calls yet.</p>
                   <p className="text-xs text-muted-foreground">Ring a lead from here or from the lead’s own page, and the call appears in this list.</p>
@@ -361,7 +437,7 @@ export const CrmCallsPage: React.FC = () => {
               ) : (
                 <>
                   <p className="text-sm font-medium">No call matches.</p>
-                  <Button variant="outline" className="mt-3" onClick={() => { setFilter('all'); setQuery(''); }}>Show all calls</Button>
+                  <Button variant="outline" className="mt-3" onClick={() => { setFilter('all'); setQuery(''); setWhen(EMPTY_WHEN); }}>Show all calls</Button>
                 </>
               )}
             </div>

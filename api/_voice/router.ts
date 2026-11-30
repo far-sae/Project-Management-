@@ -186,11 +186,18 @@ async function list(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
   if (!(await d.store.tablesReady())) throw new AppError(TABLES_MISSING_MESSAGE, 503);
   const only = reach === "own" ? r.user.id : undefined;
 
-  const before = typeof r.query?.before === "string" && !Number.isNaN(Date.parse(r.query.before)) ? new Date(r.query.before).toISOString() : undefined;
-  const since = new Date(nowOf(d).getTime() - SUMMARY_DAYS * 24 * 3600_000).toISOString();
+  // A time that is not a time is ignored rather than trusted.
+  const timeOf = (v: unknown) => (typeof v === "string" && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : undefined);
+  const cursor = timeOf(r.query?.before);
+  // The chosen dates and times: `from` is in, `to` is not.
+  const from = timeOf(r.query?.from);
+  const to = timeOf(r.query?.to);
+  const before = cursor && to ? (cursor < to ? cursor : to) : cursor ?? to;
+  const ranged = Boolean(from || to);
+  const since = ranged ? from ?? new Date(0).toISOString() : new Date(nowOf(d).getTime() - SUMMARY_DAYS * 24 * 3600_000).toISOString();
   const [rows, results] = await Promise.all([
-    d.store.listCalls(workspaceId as string, { before, limit: PAGE_SIZE + 1, userId: only }),
-    d.store.callResults(workspaceId as string, since, only),
+    d.store.listCalls(workspaceId as string, { before, after: from, limit: PAGE_SIZE + 1, userId: only }),
+    d.store.callResults(workspaceId as string, since, only, ranged ? to : undefined),
   ]);
   const page = rows.slice(0, PAGE_SIZE);
   const unique = (ids: Array<string | null>) => [...new Set(ids.filter((id): id is string => Boolean(id)))];
@@ -221,7 +228,13 @@ async function list(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
   const out: CallList = {
     calls,
     more: rows.length > PAGE_SIZE,
-    summary: { days: SUMMARY_DAYS, total: results.length, answered: answered.length, seconds: answered.reduce((sum, x) => sum + x.seconds, 0) },
+    summary: {
+      days: SUMMARY_DAYS,
+      total: results.length,
+      answered: answered.length,
+      seconds: answered.reduce((sum, x) => sum + x.seconds, 0),
+      ...(ranged ? { ranged: true as const } : {}),
+    },
   };
   return { status: 200, json: out };
 }

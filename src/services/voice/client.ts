@@ -92,9 +92,15 @@ export const callResult = (id: string): Promise<CallResult> => json<CallResult>(
 
 export const endCall = (id: string, input: EndCallInput): Promise<void> => json<{ ok: true }>(`calls/${id}/end`, input).then(() => undefined);
 
-/** The calls of a workspace, newest first; `before` (the time of the last one shown) asks for the older ones. */
-export const listCalls = (workspaceId: string, before?: string): Promise<CallList> =>
-  json<CallList>(`calls?workspaceId=${encodeURIComponent(workspaceId)}${before ? `&before=${encodeURIComponent(before)}` : ''}`);
+/**
+ * The calls of a workspace, newest first. `before` (the time of the last one shown) asks for the
+ * older ones; `from` and `to` keep to chosen dates and times (`from` is in, `to` is not).
+ */
+export const listCalls = (workspaceId: string, opts: { before?: string; from?: string; to?: string } = {}): Promise<CallList> => {
+  const q = new URLSearchParams({ workspaceId });
+  for (const key of ['before', 'from', 'to'] as const) if (opts[key]) q.set(key, opts[key] as string);
+  return json<CallList>(`calls?${q.toString()}`);
+};
 
 /** Who takes the calls that come in when a lead calls back. Owner and admins. */
 export const callBacks = (workspaceId: string): Promise<CallBackSettings> =>

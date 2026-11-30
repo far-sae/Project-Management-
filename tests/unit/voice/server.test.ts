@@ -87,11 +87,11 @@ function fakeStore() {
     workspaceOrg: async (id) => (id === WS || id === WS2 ? ORG : null),
     listCalls: async (workspaceId, opts) =>
       [...calls.values()]
-        .filter((c) => c.workspaceId === workspaceId && c.status !== "starting" && (!opts.before || c.createdAt < opts.before) && (!opts.userId || c.userId === opts.userId))
+        .filter((c) => c.workspaceId === workspaceId && c.status !== "starting" && (!opts.before || c.createdAt < opts.before) && (!opts.after || c.createdAt >= opts.after) && (!opts.userId || c.userId === opts.userId))
         .sort(newestFirst)
         .slice(0, opts.limit),
-    callResults: async (workspaceId, since, userId) =>
-      [...calls.values()].filter((c) => c.workspaceId === workspaceId && c.status !== "starting" && c.createdAt >= since && (!userId || c.userId === userId)).map((c) => ({ status: c.status, seconds: c.seconds })),
+    callResults: async (workspaceId, since, userId, until) =>
+      [...calls.values()].filter((c) => c.workspaceId === workspaceId && c.status !== "starting" && c.createdAt >= since && (!until || c.createdAt < until) && (!userId || c.userId === userId)).map((c) => ({ status: c.status, seconds: c.seconds })),
     names: async (ids) => ({
       contacts: Object.fromEntries(ids.contacts.filter((id) => id === LEAD).map((id) => [id, "Elena Rossi"])),
       companies: Object.fromEntries(ids.companies.filter((id) => id === COMPANY).map((id) => [id, "Harbour Dental"])),
@@ -579,6 +579,28 @@ describe("calling: the list of calls", () => {
     expect(new Set([...page.calls, ...older.calls].map((c) => c.id)).size).toBe(PAGE_SIZE + 3);
     // A `before` that is not a time is ignored rather than trusted.
     expect(((await w.as(OWNER).get("calls", { workspaceId: WS, before: "'; drop" })).json as CallList).calls).toHaveLength(PAGE_SIZE);
+  });
+
+  it("keeps to the chosen dates and times, the totals too", async () => {
+    const w = world();
+    const at: Record<string, string> = {};
+    for (const [name, time, seconds] of [["early", "2026-11-21T08:30:00Z", "30"], ["inside", "2026-11-21T10:15:00Z", "90"], ["late", "2026-11-21T17:45:00Z", "40"]] as const) {
+      w.state.now = new Date(time);
+      const id = await w.startCall(OWNER);
+      await w.hook("done", { DialCallStatus: "completed", DialCallDuration: seconds }, { call: id });
+      at[name] = id;
+    }
+    const range = { from: "2026-11-21T09:00:00.000Z", to: "2026-11-21T17:00:00.000Z" };
+    const out = (await w.as(OWNER).get("calls", { workspaceId: WS, ...range })).json as CallList;
+    expect(out.calls.map((c) => c.id)).toEqual([at.inside]);
+    expect(out.summary).toEqual({ days: 30, total: 1, answered: 1, seconds: 90, ranged: true });
+    // Only a start, or only an end.
+    expect(((await w.as(OWNER).get("calls", { workspaceId: WS, from: range.from })).json as CallList).calls.map((c) => c.id)).toEqual([at.late, at.inside]);
+    expect(((await w.as(OWNER).get("calls", { workspaceId: WS, to: range.to })).json as CallList).calls.map((c) => c.id)).toEqual([at.inside, at.early]);
+    // An older page inside the range keeps to it as well.
+    expect(((await w.as(OWNER).get("calls", { workspaceId: WS, from: "2026-11-21T08:00:00.000Z", before: "2026-11-21T10:15:00.000Z" })).json as CallList).calls.map((c) => c.id)).toEqual([at.early]);
+    // A time that is not a time is ignored rather than trusted.
+    expect(((await w.as(OWNER).get("calls", { workspaceId: WS, from: "'; drop", to: "soon" })).json as CallList).calls).toHaveLength(3);
   });
 });
 

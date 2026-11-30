@@ -146,7 +146,8 @@ export type CallBackSettings = {
   address?: string;
 };
 
-export type CallSummary = { days: number; total: number; answered: number; seconds: number };
+/** The totals above the list: of the last `days` days, or of the chosen dates and times when `ranged`. */
+export type CallSummary = { days: number; total: number; answered: number; seconds: number; ranged?: true };
 
 export type CallList = { calls: CallListItem[]; more: boolean; summary: CallSummary };
 

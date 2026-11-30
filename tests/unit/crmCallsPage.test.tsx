@@ -99,7 +99,7 @@ describe('CRM calls page', () => {
   it('lists the calls of the workspace with who was rung, how it went and the note', async () => {
     await renderPage();
     await screen.findByText('Send the quote on Friday');
-    expect(state.listCalls).toHaveBeenCalledWith('ws-1');
+    expect(state.listCalls).toHaveBeenCalledWith('ws-1', {});
     const [first, second, third] = rows();
     expect(within(first).getByRole('link', { name: 'Elena Rossi' }).getAttribute('href')).toBe('/crm/contacts/lead-1');
     expect(within(first).getByText('Spoke to them')).toBeTruthy();
@@ -133,6 +133,41 @@ describe('CRM calls page', () => {
     expect(summary.textContent).toContain('Calls · last 30 days3');
     expect(summary.textContent).toContain('Answered · last 30 days2');
     expect(summary.textContent).toContain('Talk time · last 30 days1 h 4 min');
+  });
+
+  it('shows the calls of chosen dates and times, the totals too', async () => {
+    const local = (text: string) => new Date(text).toISOString();
+    await renderPage();
+    await screen.findByText('Send the quote on Friday');
+    state.listCalls.mockResolvedValue({ ...LIST, summary: { ...LIST.summary, ranged: true }, more: true });
+    fireEvent.change(screen.getByLabelText('From date'), { target: { value: '2026-11-20' } });
+    fireEvent.change(screen.getByLabelText('From time'), { target: { value: '09:00' } });
+    fireEvent.change(screen.getByLabelText('To date'), { target: { value: '2026-11-20' } });
+    fireEvent.change(screen.getByLabelText('To time'), { target: { value: '17:00' } });
+    const range = { from: local('2026-11-20T09:00'), to: local('2026-11-20T17:01') };
+    await waitFor(() => expect(state.listCalls).toHaveBeenLastCalledWith('ws-1', range));
+    const summary = await screen.findByLabelText('Chosen dates');
+    expect(summary.textContent).toContain('Calls · chosen dates3');
+    // Older calls keep to the same dates.
+    fireEvent.click(await screen.findByRole('button', { name: 'Show older calls' }));
+    await waitFor(() => expect(state.listCalls).toHaveBeenLastCalledWith('ws-1', { ...range, before: '2026-11-19T10:00:00.000Z' }));
+
+    // The end before the start: said, and nothing is asked for.
+    const asked = state.listCalls.mock.calls.length;
+    fireEvent.change(screen.getByLabelText('To time'), { target: { value: '08:00' } });
+    expect(screen.getByRole('alert').textContent).toBe('The end is before the start.');
+    expect(state.listCalls).toHaveBeenCalledTimes(asked);
+
+    // A quick choice fills the boxes; "Any time" empties them.
+    fireEvent.click(screen.getByRole('button', { name: 'Yesterday' }));
+    const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
+    const day = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
+    expect((screen.getByLabelText('From date') as HTMLInputElement).value).toBe(day);
+    expect((screen.getByLabelText('To date') as HTMLInputElement).value).toBe(day);
+    expect((screen.getByLabelText('From time') as HTMLInputElement).value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Any time' }));
+    await waitFor(() => expect(state.listCalls).toHaveBeenLastCalledWith('ws-1', {}));
+    expect((screen.getByLabelText('From date') as HTMLInputElement).value).toBe('');
   });
 
   it('plays a recording only when asked', async () => {
@@ -191,7 +226,7 @@ describe('CRM calls page', () => {
     await renderPage();
     fireEvent.click(await screen.findByRole('button', { name: 'Show older calls' }));
     expect(await screen.findByText('An older call')).toBeTruthy();
-    expect(state.listCalls).toHaveBeenLastCalledWith('ws-1', '2026-11-19T10:00:00.000Z');
+    expect(state.listCalls).toHaveBeenLastCalledWith('ws-1', { before: '2026-11-19T10:00:00.000Z' });
     expect(rows()).toHaveLength(4);
     expect(screen.queryByRole('button', { name: 'Show older calls' })).toBeNull();
   });
@@ -290,7 +325,7 @@ describe('CRM calls page', () => {
     state.calling = { ...state.on, seesAll: false };
     await renderPage();
     await screen.findByText('Send the quote on Friday');
-    expect(state.listCalls).toHaveBeenCalledWith('ws-1');
+    expect(state.listCalls).toHaveBeenCalledWith('ws-1', {});
     expect(screen.getByText('Your own calls in this workspace, with your notes and the recordings.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Dialer' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Call a lead' })).toBeTruthy();
