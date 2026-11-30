@@ -90,11 +90,12 @@ describe("who takes call-backs, as it is saved", () => {
 });
 
 describe("a call comes in", () => {
-  it("rings the first person for twelve seconds, shows our own number, and writes the call down", async () => {
+  it("rings the first person, shows our own number, and writes the call down", async () => {
     const s = setUp();
     const twiml = await s.ring();
     expect(numbersRung(twiml)).toEqual([PRIYA.number]);
-    expect(attr(twiml, "timeout")).toBe("12");
+    // Twelve seconds of ringing, and ten more for a phone in another country to start ringing at all.
+    expect(attr(twiml, "timeout")).toBe("22");
     expect(attr(twiml, "callerId")).toBe(US);
     expect(attr(twiml, "answerOnBridge")).toBe("true");
     expect(twiml).toContain("This call may be recorded.");
@@ -111,7 +112,7 @@ describe("a call comes in", () => {
     const id = s.only().id;
     const twiml = await s.ask("next", { call: id, i: "0" }, { DialCallStatus: "no-answer" });
     expect(numbersRung(twiml)).toEqual([SAM.number]);
-    expect(attr(twiml, "timeout")).toBe("12");
+    expect(attr(twiml, "timeout")).toBe("22");
     expect(attr(twiml, "action")).toBe(`${BASE}/api/voice?path=next&call=${id}&i=1`);
     // The notice is spoken once, not before every person.
     expect(twiml).not.toContain("This call may be recorded.");
@@ -125,7 +126,19 @@ describe("a call comes in", () => {
 
   it("uses the ring time that was set", async () => {
     const s = setUp({ forwarding: { ringSeconds: 20 } });
-    expect(attr(await s.ring(), "timeout")).toBe("20");
+    expect(attr(await s.ring(), "timeout")).toBe("30");
+  });
+
+  it("gives a phone in another country time to start ringing, and one in the same country none", async () => {
+    // A call from our US number to India takes several seconds before the phone even rings.
+    // Without the extra time, the phone rang for about three seconds and stopped.
+    const abroad = setUp({ forwarding: { people: [PRIYA] } });
+    expect(attr(await abroad.ring(), "timeout")).toBe("22");
+    const home = setUp({ forwarding: { people: [{ name: "Dana", number: "+14155550177" }] } });
+    expect(attr(await home.ring(), "timeout")).toBe("12");
+    // Also when the call could not be written down and only the first person is rung.
+    const unsaved = setUp({ forwarding: { people: [PRIYA] }, insertFails: true });
+    expect(attr(await unsaved.ring(), "timeout")).toBe("22");
   });
 });
 
@@ -137,6 +150,11 @@ describe("taking the call", () => {
     const whisper = await s.ask("screen", { call: id, i: "0" });
     expect(whisper).toContain("Call back from Elena Rossi. Press any key to answer.");
     expect(whisper).toContain("<Hangup/>");
+    // A phone line abroad can take a moment to carry sound after it is picked up, and the
+    // person may not catch the words the first time: a short pause, the words three times,
+    // and time to press a key. Before, it was said once and the phone went down ten seconds later.
+    expect(whisper).toMatch(/<Gather[^>]*><Pause length="1"\/><Say loop="3">/);
+    expect(attr(whisper, "timeout")).toBe("10");
     expect(attr(whisper, "action")).toBe(`${BASE}/api/voice?path=accept&call=${id}&i=0`);
     expect(s.only().answeredBy).toBeNull();
     expect(await s.ask("accept", { call: id, i: "0" })).toContain("<Response/>");

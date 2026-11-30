@@ -146,7 +146,7 @@ export const CallBacksDialog: React.FC<Props> = ({ open, workspaceId, onOpenChan
               <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-primary" checked={screen} onChange={(e) => setScreen(e.target.checked)} />
               <span>
                 <span className="font-medium text-foreground">Press a key to take the call</span><br />
-                <span className="text-muted-foreground">The person who picks up hears who is calling and presses any key. Without this, a phone&apos;s voicemail would take the call and the next person would never be rung.</span>
+                <span className="text-muted-foreground">The person who picks up hears who is calling and presses any key. Without this, a phone&apos;s voicemail would take the call and the next person would never be rung. Tell the people on the list: after answering, press any key, for example 1. With no key, their phone is put down and the next person is rung.</span>
               </span>
             </label>
 

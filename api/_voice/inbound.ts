@@ -30,6 +30,21 @@ export const DEFAULT_FORWARDING: Forwarding = { enabled: false, people: [], ring
 export const PEOPLE_MAX = 5;
 export const RING_MIN = 5;
 export const RING_MAX = 60;
+/**
+ * Extra seconds for a phone in another country than the number we call from.
+ * Such a call takes several seconds to reach the phone before it rings at all,
+ * and the provider counts those seconds as ringing: with twelve seconds, a
+ * phone in India rang for about three and then stopped.
+ */
+export const ABROAD_SECONDS = 10;
+
+/** The country code of a number in international form, as far as it tells our numbers (+1, +44) from others. */
+const zoneOf = (number: string): string => (number.startsWith("+1") ? "+1" : number.startsWith("+44") ? "+44" : number.slice(0, 3));
+
+/** How long the provider waits for one person to answer: the ring time, and the time to reach a phone abroad. */
+export const dialSeconds = (ringSeconds: number, to: string, from: string): number =>
+  ringSeconds + (zoneOf(to) === zoneOf(from) ? 0 : ABROAD_SECONDS);
+
 /** A phone number in international form: +, country code, number. */
 export const E164 = /^\+[1-9]\d{7,14}$/;
 
@@ -91,7 +106,7 @@ export function ringTwiml(a: { base: string; callId: string; index: number; pers
     HEAD +
     "<Response>" +
     (a.notice ? `<Say>${xml(RECORDED_NOTICE)}</Say>` : "") +
-    `<Dial callerId="${xml(a.callerId)}" answerOnBridge="true" timeout="${a.seconds}" timeLimit="${MAX_CALL_SECONDS}"` +
+    `<Dial callerId="${xml(a.callerId)}" answerOnBridge="true" timeout="${dialSeconds(a.seconds, a.person.number, a.callerId)}" timeLimit="${MAX_CALL_SECONDS}"` +
     ` record="record-from-answer-dual" recordingStatusCallback="${xml(callbackUrl(a.base, "recording", a.callId))}" recordingStatusCallbackEvent="completed"` +
     ` action="${xml(callbackUrl(a.base, "next", a.callId, at))}" method="POST">` +
     (a.screen
@@ -102,13 +117,20 @@ export function ringTwiml(a: { base: string; callId: string; index: number; pers
   );
 }
 
-/** What the person who picked up hears: who is calling, and to press a key. No key within ten seconds: the phone is put down again. */
+/**
+ * What the person who picked up hears: who is calling, and to press a key.
+ * First a second of quiet, because a line abroad can take a moment to carry
+ * sound after it is picked up. The words come three times; a key can be pressed
+ * while they are said. No key ten seconds after the last time: the phone is put
+ * down again (and the next person is rung).
+ */
 export function screenTwiml(a: { base: string; callId: string; index: number; who: string }): string {
   return (
     HEAD +
     "<Response>" +
     `<Gather numDigits="1" timeout="10" action="${xml(callbackUrl(a.base, "accept", a.callId, `&i=${a.index}`))}" method="POST">` +
-    `<Say>Call back from ${xml(a.who)}. Press any key to answer.</Say>` +
+    '<Pause length="1"/>' +
+    `<Say loop="3">Call back from ${xml(a.who)}. Press any key to answer.</Say>` +
     "</Gather>" +
     "<Hangup/>" +
     "</Response>"
@@ -216,7 +238,7 @@ export async function inboundWebhook(d: InboundDeps, r: InboundRequest): Promise
     if (!forwarding.enabled || forwarding.people.length === 0) return call ? missed(d, call) : hangupTwiml(NOBODY_FREE);
     // Without a row there is nothing for the later steps to hold on to: the first person is rung, with no second try.
     if (!call) {
-      return `${HEAD}<Response><Dial callerId="${xml(ours.number)}" answerOnBridge="true" timeout="${forwarding.ringSeconds}" timeLimit="${MAX_CALL_SECONDS}"><Number>${xml(forwarding.people[0].number)}</Number></Dial></Response>`;
+      return `${HEAD}<Response><Dial callerId="${xml(ours.number)}" answerOnBridge="true" timeout="${dialSeconds(forwarding.ringSeconds, forwarding.people[0].number, ours.number)}" timeLimit="${MAX_CALL_SECONDS}"><Number>${xml(forwarding.people[0].number)}</Number></Dial></Response>`;
     }
     return ringTwiml({ base: r.base, callId: call.id, index: 0, person: forwarding.people[0], callerId: ours.number, seconds: forwarding.ringSeconds, screen: forwarding.screen, notice: true });
   }
