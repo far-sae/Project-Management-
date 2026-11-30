@@ -102,6 +102,9 @@ const LEAD = 'lead';
 const whoParam = (value: string, prefix: string): string | undefined =>
   value === LEAD ? LEAD : value.startsWith(prefix) ? value.slice(prefix.length) : undefined;
 
+/** "Show all" loads at most this many calls onto the page. */
+const ALL_LIMIT = 2000;
+
 const sameWhen = (a: WhenForm, b: WhenForm) =>
   a.fromDate === b.fromDate && a.fromTime === b.fromTime && a.toDate === b.toDate && a.toTime === b.toTime;
 
@@ -119,6 +122,8 @@ export const CrmCallsPage: React.FC = () => {
   const [calls, setCalls] = useState<CallListItem[]>([]);
   const [summary, setSummary] = useState<CallList['summary'] | null>(null);
   const [more, setMore] = useState(false);
+  /** Every call that fits the dates and people chosen, loaded or not (null until the server says). */
+  const [count, setCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -168,6 +173,7 @@ export const CrmCallsPage: React.FC = () => {
       if (ticket !== asked.current) return;
       setCalls(out.calls);
       setSummary(out.summary);
+      setCount(out.count ?? null);
       if (out.people) setPeople(out.people);
       setMore(out.more);
     } catch (err) {
@@ -179,20 +185,36 @@ export const CrmCallsPage: React.FC = () => {
 
   useEffect(() => { void load(); }, [load]);
 
-  const loadOlder = async () => {
-    const last = calls[calls.length - 1];
-    if (!workspaceId || !last) return;
+  /** The next page of older calls; with `all`, every page left (up to ALL_LIMIT calls on screen). */
+  const loadOlder = async (all = false) => {
+    if (!workspaceId || calls.length === 0) return;
+    const ticket = asked.current;
     setLoadingMore(true);
+    let list = calls;
     try {
-      const out = await listCalls(workspaceId, { ...(range ?? {}), ...who, before: last.at });
-      setCalls((shown) => [...shown, ...out.calls.filter((c) => !shown.some((s) => s.id === c.id))]);
-      setMore(out.more);
+      for (;;) {
+        const out = await listCalls(workspaceId, { ...(range ?? {}), ...who, before: list[list.length - 1].at });
+        // The filters changed meanwhile: this answer belongs to the old list.
+        if (ticket !== asked.current) return;
+        list = [...list, ...out.calls.filter((c) => !list.some((s) => s.id === c.id))];
+        setCalls(list);
+        setMore(out.more);
+        if (!all || !out.more || out.calls.length === 0 || list.length >= ALL_LIMIT) break;
+      }
     } catch (err) {
       setProblem(errorSentence(err));
     } finally {
       setLoadingMore(false);
     }
   };
+
+  // A search looks through every call: the older ones are loaded as soon as something is typed.
+  const searching = query.trim() !== '';
+  useEffect(() => {
+    if (searching && more && !loading && !loadingMore && !problem) void loadOlder(true);
+    // loadOlder is a new function each render; what decides is the state listed here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searching, more, loading, loadingMore, problem]);
 
   const confirmDelete = async () => {
     if (!deleting) return;
@@ -452,10 +474,21 @@ export const CrmCallsPage: React.FC = () => {
         )}
 
         <section className={BOX} aria-label="Calls">
-          <div className="flex min-h-11 items-center border-b border-border px-4">
-            <h2 className="text-sm font-semibold text-foreground">
-              <span className="tabular-nums">{shown.length}</span> call{shown.length === 1 ? '' : 's'}
+          <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-4 py-1.5">
+            <h2 className="text-sm font-semibold tabular-nums text-foreground">
+              {/* Searching and "Answered" look through the calls loaded; the total counts every call that fits. */}
+              {more && (query.trim() || filter !== 'all')
+                ? `${shown.length} of ${calls.length} loaded calls`
+                : (() => { const total = query.trim() || filter !== 'all' ? shown.length : count ?? shown.length; return `${total} call${total === 1 ? '' : 's'}`; })()}
             </h2>
+            {more && !loading && count !== null && count > calls.length && (
+              <>
+                <span className="text-xs tabular-nums text-muted-foreground">Showing the newest {calls.length}.</span>
+                <Button variant="outline" size="sm" className="ml-auto h-7" onClick={() => void loadOlder(true)} disabled={loadingMore}>
+                  {loadingMore && <Loader2 className="animate-spin" aria-hidden />}Show all {count}
+                </Button>
+              </>
+            )}
           </div>
           {loading ? (
             <div className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">

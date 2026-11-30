@@ -95,6 +95,8 @@ function fakeStore() {
         .slice(0, opts.limit),
     callResults: async (workspaceId, since, userId, until, who = {}) =>
       [...calls.values()].filter((c) => c.workspaceId === workspaceId && c.status !== "starting" && c.createdAt >= since && (!until || c.createdAt < until) && (!userId || c.userId === userId) && whoFits(c, who)).map((c) => ({ status: c.status, seconds: c.seconds })),
+    countCalls: async (workspaceId, opts) =>
+      [...calls.values()].filter((c) => c.workspaceId === workspaceId && c.status !== "starting" && (!opts.before || c.createdAt < opts.before) && (!opts.after || c.createdAt >= opts.after) && (!opts.userId || c.userId === opts.userId) && whoFits(c, opts)).length,
     callPeople: async (workspaceId, userId) => {
       const mine = [...calls.values()].filter((c) => c.workspaceId === workspaceId && c.status !== "starting" && (!userId || c.userId === userId));
       return {
@@ -583,6 +585,8 @@ describe("calling: the list of calls", () => {
     const page = (await w.as(OWNER).get("calls", { workspaceId: WS })).json as CallList;
     expect(page.calls).toHaveLength(PAGE_SIZE);
     expect(page.more).toBe(true);
+    // Every call that fits is counted, not only this page.
+    expect(page.count).toBe(PAGE_SIZE + 3);
     const older = (await w.as(OWNER).get("calls", { workspaceId: WS, before: page.calls[PAGE_SIZE - 1].at })).json as CallList;
     expect(older.calls).toHaveLength(3);
     expect(older.more).toBe(false);
@@ -630,6 +634,8 @@ describe("calling: the list of calls", () => {
 
     const all = (await w.as(OWNER).get("calls", { workspaceId: WS })).json as CallList;
     expect(all.people).toEqual({ callers: [{ id: OWNER, name: "Sam" }, { id: ADMIN, name: "" }], receivers: ["Dana"] });
+    expect(all.count).toBe(3);
+    expect(((await w.as(OWNER).get("calls", { workspaceId: WS, receiver: "lead" })).json as CallList).count).toBe(2);
     expect(await ids({ caller: OWNER })).toEqual([bySam]);
     expect(await ids({ caller: ADMIN })).toEqual([byAdmin]);
     expect(await ids({ caller: "lead" })).toEqual([back]);

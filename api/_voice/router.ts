@@ -216,10 +216,12 @@ async function list(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
   const ranged = Boolean(from || to);
   const since = ranged ? from ?? new Date(0).toISOString() : new Date(nowOf(d).getTime() - SUMMARY_DAYS * 24 * 3600_000).toISOString();
   const { who, none } = whoOf(r.query?.caller, r.query?.receiver);
-  const [rows, results, people] = await Promise.all([
+  const [rows, results, people, count] = await Promise.all([
     none ? [] : d.store.listCalls(workspaceId as string, { ...who, before, after: from, limit: PAGE_SIZE + 1, userId: only }),
     none ? [] : d.store.callResults(workspaceId as string, since, only, ranged ? to : undefined, who),
     d.store.callPeople(workspaceId as string, only),
+    // Every call that fits, of every page: counted once, with the first page.
+    none ? 0 : cursor ? undefined : d.store.countCalls(workspaceId as string, { ...who, before: to, after: from, userId: only }),
   ]);
   const page = rows.slice(0, PAGE_SIZE);
   const unique = (ids: Array<string | null>) => [...new Set(ids.filter((id): id is string => Boolean(id)))];
@@ -250,6 +252,7 @@ async function list(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
   const out: CallList = {
     calls,
     more: rows.length > PAGE_SIZE,
+    ...(count === undefined ? {} : { count }),
     summary: {
       days: SUMMARY_DAYS,
       total: results.length,

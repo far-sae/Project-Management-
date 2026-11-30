@@ -70,6 +70,8 @@ export interface VoiceStore extends InboundStore {
   listCalls(workspaceId: string, opts: CallWho & { before?: string; after?: string; limit: number; userId?: string }): Promise<Call[]>;
   /** How the calls of a workspace from `since` (and before `until`, when given) went: status and length of each. */
   callResults(workspaceId: string, since: string, userId?: string, until?: string, who?: CallWho): Promise<Array<Pick<Call, "status" | "seconds">>>;
+  /** How many calls fit, on every page: the same filters as `listCalls`, without a page size. */
+  countCalls(workspaceId: string, opts: CallWho & { before?: string; after?: string; userId?: string }): Promise<number>;
   /** Who placed calls (user ids) and who took call-backs (names) in a workspace; `userId`: only that person's calls. */
   callPeople(workspaceId: string, userId?: string): Promise<{ callers: string[]; answerers: string[] }>;
   names(ids: { contacts: string[]; companies: string[]; users: string[] }): Promise<Names>;
@@ -189,6 +191,16 @@ export function supabaseStore(sb: SupabaseClient): VoiceStore {
       if (userId) q = q.eq("user_id", userId);
       const data = must(await whoOf(q, who)) as Row[] | null;
       return (data ?? []).map((r) => ({ status: r.status, seconds: Number(r.duration_seconds) || 0 }));
+    },
+
+    async countCalls(workspaceId, opts) {
+      let q = sb.from("crm_calls").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId).neq("status", "starting");
+      if (opts.before) q = q.lt("created_at", opts.before);
+      if (opts.after) q = q.gte("created_at", opts.after);
+      if (opts.userId) q = q.eq("user_id", opts.userId);
+      const reply = await whoOf(q, opts);
+      if (reply.error) throw new StoreError(`${reply.error.code ?? ""} ${reply.error.message ?? "database error"}`.trim());
+      return reply.count ?? 0;
     },
 
     async callPeople(workspaceId, userId) {

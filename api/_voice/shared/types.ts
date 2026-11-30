@@ -156,7 +156,8 @@ export type CallSummary = { days: number; total: number; answered: number; secon
  */
 export type CallPeople = { callers: Array<{ id: string; name: string }>; receivers: string[] };
 
-export type CallList = { calls: CallListItem[]; more: boolean; summary: CallSummary; people?: CallPeople };
+/** `count`: every call that fits the filters, on all pages; sent with the first page only. */
+export type CallList = { calls: CallListItem[]; more: boolean; summary: CallSummary; people?: CallPeople; count?: number };
 
 /** GET /api/voice/contacts/<id>/calls: the calls made to one lead, for a copy of that person's data. */
 export type PersonCall = {

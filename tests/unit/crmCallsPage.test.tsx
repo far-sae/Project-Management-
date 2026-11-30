@@ -255,6 +255,37 @@ describe('CRM calls page', () => {
     expect(screen.queryByRole('button', { name: 'Show older calls' })).toBeNull();
   });
 
+  it('counts every call that fits, not only the ones loaded, and loads them all on request', async () => {
+    const older = (id: string, at: string) => call({ id, at, note: `Call ${id}` });
+    state.listCalls
+      .mockResolvedValueOnce({ ...LIST, more: true, count: 6 })
+      .mockResolvedValueOnce({ calls: [older('c4', '2026-11-18T10:00:00.000Z'), older('c5', '2026-11-17T10:00:00.000Z')], more: true, summary: LIST.summary })
+      .mockResolvedValueOnce({ calls: [older('c6', '2026-11-16T10:00:00.000Z')], more: false, summary: LIST.summary });
+    await renderPage();
+    const region = await screen.findByRole('region', { name: 'Calls' });
+    await waitFor(() => expect(within(region).getByRole('heading', { level: 2 }).textContent).toBe('6 calls'));
+    expect(region.textContent).toContain('Showing the newest 3.');
+
+    fireEvent.click(within(region).getByRole('button', { name: 'Show all 6' }));
+    await waitFor(() => expect(rows()).toHaveLength(6));
+    expect(state.listCalls).toHaveBeenNthCalledWith(2, 'ws-1', { before: '2026-11-19T10:00:00.000Z' });
+    expect(state.listCalls).toHaveBeenNthCalledWith(3, 'ws-1', { before: '2026-11-17T10:00:00.000Z' });
+    expect(region.textContent).not.toContain('Showing the newest');
+    expect(within(region).queryByRole('button', { name: /Show all/ })).toBeNull();
+  });
+
+  it('searches every call, loading the older ones by itself', async () => {
+    state.listCalls
+      .mockResolvedValueOnce({ ...LIST, more: true, count: 4 })
+      .mockResolvedValueOnce({ calls: [call({ id: 'c4', at: '2026-11-18T10:00:00.000Z', note: 'Older quote for Harbour' })], more: false, summary: LIST.summary });
+    await renderPage();
+    await screen.findByText('Send the quote on Friday');
+    fireEvent.change(screen.getByLabelText('Search calls'), { target: { value: 'quote' } });
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(state.listCalls).toHaveBeenLastCalledWith('ws-1', { before: '2026-11-19T10:00:00.000Z' });
+    expect(within(screen.getByRole('region', { name: 'Calls' })).getByRole('heading', { level: 2 }).textContent).toBe('2 calls');
+  });
+
   it('says so when there are no calls, and when the list cannot be loaded', async () => {
     state.listCalls.mockResolvedValue({ calls: [], more: false, summary: { days: 30, total: 0, answered: 0, seconds: 0 } });
     await renderPage();
