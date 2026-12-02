@@ -50,6 +50,7 @@ import { requestVideoPipFor } from '@/services/calling/pip';
 import {
   anyoneRecording,
   pickMiniMainTile,
+  pickScreenSharer,
   visiblePeers,
   waitingGuests,
 } from '@/services/livekit/callHelpers';
@@ -810,8 +811,9 @@ export const CallOverlay: React.FC = () => {
   const remoteSnaps = shownPeers.filter((p) => !p.isLocal);
 
   // Anyone screen-sharing? If so, give them the main stage and put the
-  // others in a side strip — Meet/Teams convention.
-  const screenSharer = shownPeers.find((p) => p.isScreenSharing) ?? null;
+  // others in a side strip — Meet/Teams convention. Somebody else's screen
+  // comes before your own, which you never see back (see ScreenShareStage).
+  const screenSharer = pickScreenSharer(shownPeers);
 
   const headlineLabel =
     state.context?.label ??
@@ -910,11 +912,7 @@ export const CallOverlay: React.FC = () => {
             onToggleMute={actions.toggleMute}
             onToggleCamera={actions.toggleCamera}
             onToggleScreenShare={handleToggleScreenShare}
-            onToggleBackgroundEffect={() =>
-              void actions.setVideoEffect(
-                state.videoEffect === 'blur' ? 'none' : 'blur',
-              )
-            }
+            onChooseBackground={(effect) => void actions.setVideoEffect(effect)}
             onHangUp={actions.hangUp}
             compact
           />
@@ -1041,7 +1039,7 @@ export const CallOverlay: React.FC = () => {
         ) : screenSharer ? (
           // The shared screen in the middle; everybody's camera, the sharer's
           // too, on the right (a row underneath on a phone).
-          <ScreenShareStage sharer={screenSharer} peers={allTiles} />
+          <ScreenShareStage sharer={screenSharer} peers={allTiles} onStopSharing={handleToggleScreenShare} />
         ) : allTiles.length === 1 ? (
           // Single-tile state — pre-connect or solo (everyone else left).
           <ParticipantTile
@@ -1104,11 +1102,7 @@ export const CallOverlay: React.FC = () => {
           onToggleMute={actions.toggleMute}
           onToggleCamera={actions.toggleCamera}
           onToggleScreenShare={handleToggleScreenShare}
-          onToggleBackgroundEffect={() =>
-            void actions.setVideoEffect(
-              state.videoEffect === 'blur' ? 'none' : 'blur',
-            )
-          }
+          onChooseBackground={(effect) => void actions.setVideoEffect(effect)}
           onHangUp={actions.hangUp}
           isRecording={recorder.isRecording}
           onToggleRecording={handleToggleRecording}

@@ -2,9 +2,9 @@
 // goes to the side, and the person sharing keeps their own camera picture.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { ParticipantTile, ScreenShareStage } from '@/components/calling/CallTiles';
-import { mayShareScreen, pickMiniMainTile } from '@/services/livekit/callHelpers';
+import { mayShareScreen, pickMiniMainTile, pickScreenSharer } from '@/services/livekit/callHelpers';
 import type { CallPeerSnapshot } from '@/services/livekit/LiveKitCallService';
 import { guestAdmittedPermission } from '../../supabase/functions/_shared/livekitRoles';
 
@@ -97,11 +97,28 @@ describe('the call while a screen is shared', () => {
     expect(side.className).toContain('sm:flex-col');
   });
 
-  it('works when the person sharing is you', () => {
+  it('does not show you your own screen while you share it, so it never repeats itself endlessly', () => {
     const mine = sharer({ userId: 'me', displayName: 'Sam', isLocal: true });
-    render(<ScreenShareStage sharer={mine} peers={[mine, priya]} />);
-    expect(within(screen.getByTestId('shared-screen')).getByText('Your screen')).toBeTruthy();
-    expect(within(screen.getByRole('list', { name: 'People in the call' })).getAllByRole('listitem')).toHaveLength(2);
+    const onStopSharing = vi.fn();
+    render(<ScreenShareStage sharer={mine} peers={[mine, priya]} onStopSharing={onStopSharing} />);
+    const stage = screen.getByTestId('shared-screen');
+    // No picture of the screen in the middle: a notice, as in other meeting apps.
+    expect(stage.querySelector('video')).toBeNull();
+    expect(within(stage).getByText('You are sharing your screen')).toBeTruthy();
+    fireEvent.click(within(stage).getByRole('button', { name: 'Stop sharing' }));
+    expect(onStopSharing).toHaveBeenCalledTimes(1);
+    // Everybody is still at the side, you with your camera.
+    const side = screen.getByRole('list', { name: 'People in the call' });
+    expect(within(side).getAllByRole('listitem')).toHaveLength(2);
+    expect(streamOf(within(side).getAllByRole('listitem')[0]!.querySelector('video'))).toBe(camera);
+  });
+
+  it("shows somebody else's shared screen before your own", () => {
+    const mine = sharer({ userId: 'me', displayName: 'Sam', isLocal: true });
+    const elena = sharer();
+    expect(pickScreenSharer([mine, elena])).toBe(elena);
+    expect(pickScreenSharer([mine, priya])).toBe(mine);
+    expect(pickScreenSharer([me, priya])).toBeNull();
   });
 });
 

@@ -21,7 +21,9 @@ import {
   LiveKitCallService,
   type CallPeerSnapshot,
 } from '@/services/livekit/LiveKitCallService';
-import { anyoneRecording, visiblePeers } from '@/services/livekit/callHelpers';
+import { anyoneRecording, pickScreenSharer, visiblePeers } from '@/services/livekit/callHelpers';
+import { BACKGROUND_GONE_MESSAGE, backgroundChoice } from '@/services/livekit/callBackgrounds';
+import type { CallVideoEffect } from '@/services/webrtc/types';
 import {
   CALL_BAR_BUTTON,
   CALL_HAIRLINE,
@@ -88,7 +90,7 @@ export const GuestJoin: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [peers, setPeers] = useState<CallPeerSnapshot[]>([]);
-  const [videoEffect, setVideoEffect] = useState<'none' | 'blur'>('none');
+  const [videoEffect, setVideoEffect] = useState<CallVideoEffect>('none');
   const [isApplyingEffect, setIsApplyingEffect] = useState(false);
 
   const mountedRef = useRef(true);
@@ -198,17 +200,21 @@ export const GuestJoin: React.FC = () => {
     previewStreamRef.current?.getVideoTracks().forEach((t) => (t.enabled = next));
   };
 
-  const toggleBlur = async () => {
+  const chooseBackground = async (next: CallVideoEffect) => {
     const svc = svcRef.current;
     if (!svc || isApplyingEffect) return;
-    const next = videoEffect === 'blur' ? 'none' : 'blur';
+    const choice = backgroundChoice(next);
+    if (!choice) {
+      toast.error(BACKGROUND_GONE_MESSAGE);
+      return;
+    }
     setIsApplyingEffect(true);
     try {
       // First enable downloads the segmentation model (~1–2s).
-      await svc.setBackgroundBlur(next === 'blur');
+      await svc.setBackground(choice);
       if (mountedRef.current) setVideoEffect(next);
     } catch (err) {
-      toast.error(publicMessage(err, 'Could not change background blur'));
+      toast.error(publicMessage(err, 'Could not change the background'));
     } finally {
       if (mountedRef.current) setIsApplyingEffect(false);
     }
@@ -350,7 +356,8 @@ export const GuestJoin: React.FC = () => {
     const shown = visiblePeers(peers);
     const recording = anyoneRecording(peers);
     const local = peers.find((p) => p.isLocal);
-    const sharer = shown.find((p) => p.isScreenSharing) ?? null;
+    // Somebody else's screen before your own, which you never see back (see ScreenShareStage).
+    const sharer = pickScreenSharer(shown);
     return (
       // While a screen is shared the page is exactly one screen tall, so the shared screen fills what is left.
       <div className={cn('relative flex flex-col', sharer ? 'h-[100dvh]' : 'min-h-screen', CALL_STAGE)}>
@@ -366,7 +373,7 @@ export const GuestJoin: React.FC = () => {
         )}
         {sharer ? (
           <div className="flex min-h-0 flex-1 p-3">
-            <ScreenShareStage sharer={sharer} peers={shown} />
+            <ScreenShareStage sharer={sharer} peers={shown} onStopSharing={() => void svcRef.current?.toggleScreenShare()} />
           </div>
         ) : (
           <div className="grid flex-1 auto-rows-fr grid-cols-1 gap-3 p-3 sm:grid-cols-2">
@@ -421,7 +428,7 @@ export const GuestJoin: React.FC = () => {
           onToggleMute={() => void svcRef.current?.setMicMuted(!(local?.isMicMuted ?? false))}
           onToggleCamera={() => void svcRef.current?.setCameraOff(!(local?.isCameraOff ?? false))}
           onToggleScreenShare={() => void svcRef.current?.toggleScreenShare()}
-          onToggleBackgroundEffect={() => void toggleBlur()}
+          onChooseBackground={(effect) => void chooseBackground(effect)}
           onHangUp={() => finish('ended')}
           isHandRaised={!!local && extras.hands.includes(local.userId)}
           onToggleHand={() => void extras.setHandRaised(!(local && extras.hands.includes(local.userId)))}

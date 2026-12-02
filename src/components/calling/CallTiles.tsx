@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { MicOff, VideoOff } from 'lucide-react';
+import { MicOff, MonitorUp, VideoOff } from 'lucide-react';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { cn } from '@/lib/utils';
 import type { CallPeerSnapshot } from '@/services/livekit/LiveKitCallService';
@@ -200,18 +200,49 @@ export const ParticipantTile: React.FC<ParticipantTileProps> = ({
  * The call while somebody shares a screen: the screen takes the middle, and
  * everybody's camera (the sharer's too, first) lines up on the right. On a
  * phone, where there is no room at the side, they are a row under the screen.
+ *
+ * Your own shared screen is not shown to you. A screen that shows the call
+ * shows itself inside itself, again and again; so, as in other meeting apps,
+ * you see a notice with a Stop sharing button instead. The others see it.
  */
 export const ScreenShareStage: React.FC<{
   sharer: CallPeerSnapshot;
   /** Everybody in the call, the sharer included. */
   peers: CallPeerSnapshot[];
+  /** Stops your own sharing (the button on the notice). */
+  onStopSharing?: () => void;
   className?: string;
-}> = ({ sharer, peers, className }) => {
+}> = ({ sharer, peers, onStopSharing, className }) => {
   const ordered = [sharer, ...peers.filter((p) => p.userId !== sharer.userId)];
   return (
     <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col gap-3 sm:flex-row', className)}>
       <div data-testid="shared-screen" className="flex min-h-0 min-w-0 flex-1">
-        <ParticipantTile snap={sharer} screen showSpeakingRing={false} className="min-h-0 min-w-0 flex-1" />
+        {sharer.isLocal ? (
+          <div
+            role="status"
+            className={cn(
+              'flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-3 rounded-[10px] p-6 text-center text-white',
+              CALL_SURFACE,
+            )}
+          >
+            <MonitorUp className="h-10 w-10 text-[#a3a3a3]" aria-hidden />
+            <p className="text-lg font-semibold">You are sharing your screen</p>
+            <p className="max-w-sm text-sm text-[#a3a3a3] text-pretty">
+              Everyone in the call can see it. It is not shown here, so it does not repeat itself on your screen.
+            </p>
+            {onStopSharing && (
+              <button
+                type="button"
+                onClick={onStopSharing}
+                className="mt-1 inline-flex h-9 items-center rounded-full bg-white px-4 text-sm font-semibold text-[#111] transition-colors hover:bg-[#e5e5e5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-black"
+              >
+                Stop sharing
+              </button>
+            )}
+          </div>
+        ) : (
+          <ParticipantTile snap={sharer} screen showSpeakingRing={false} className="min-h-0 min-w-0 flex-1" />
+        )}
       </div>
       <ul
         aria-label="People in the call"

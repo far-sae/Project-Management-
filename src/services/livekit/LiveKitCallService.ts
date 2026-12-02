@@ -19,6 +19,7 @@ import { fetchLiveKitToken, projectRoomName } from './fetchLiveKitToken';
 import { MediaStreamCache, mayShareScreen, parseParticipantMeta } from './callHelpers';
 import { CALL_DATA_TOPIC, decodeCallData, encodeCallData, type CallData, type CallIncoming } from './callData';
 import type { CallParticipant } from '@/services/webrtc/types';
+import type { BackgroundChoice } from './callBackgrounds';
 
 /**
  * Snapshot of one peer in the room. Whatever the LiveKit Room currently
@@ -141,8 +142,8 @@ export class LiveKitCallService {
   private lastConnectionState: ConnectionState = ConnectionState.Disconnected;
   /** Stable MediaStreams per participant so <audio>/<video> don't restart. */
   private readonly streams = new MediaStreamCache();
-  /** True while a background-blur processor is attached to the camera. */
-  private blurApplied = false;
+  /** The background effect attached to the camera (blur or a picture), or null. */
+  private background: { switchTo?: (opts: never) => Promise<void> } | null = null;
 
   constructor(events: LiveKitCallEvents) {
     this.events = events;
@@ -345,24 +346,30 @@ export class LiveKitCallService {
     }
   }
 
-  /**
-   * Turn background blur on/off for the local camera. Uses LiveKit's official
-   * track processor (MediaPipe segmentation on the GPU, insertable streams
-   * where available so it keeps running when the tab is in the background).
-   * The processor survives camera off/on because LiveKit keeps the same
-   * LocalVideoTrack across mute/unmute.
-   *
-   * Throws with a user-facing message when blur can't be applied.
-   */
+  /** Turn background blur on/off for the local camera (see setBackground). */
   async setBackgroundBlur(enabled: boolean): Promise<void> {
+    await this.setBackground(enabled ? { mode: 'blur' } : { mode: 'none' });
+  }
+
+  /**
+   * What is behind the person on camera: nothing, a blur, or a picture. Uses
+   * LiveKit's official track processor (MediaPipe segmentation on the GPU,
+   * insertable streams where available so it keeps running when the tab is in
+   * the background). Going from one effect to another switches the effect that
+   * is running, so the picture does not flash. The processor survives camera
+   * off/on because LiveKit keeps the same LocalVideoTrack across mute/unmute.
+   *
+   * Throws with a user-facing message when the effect can't be applied.
+   */
+  async setBackground(choice: BackgroundChoice): Promise<void> {
     const room = this.room;
     if (!room) return;
     const track = room.localParticipant.getTrackPublication(Track.Source.Camera)
       ?.track as LocalVideoTrack | undefined;
 
-    if (!enabled) {
-      if (track && this.blurApplied) await track.stopProcessor();
-      this.blurApplied = false;
+    if (choice.mode === 'none') {
+      if (track && this.background) await track.stopProcessor();
+      this.background = null;
       this.emitParticipants();
       return;
     }
@@ -371,15 +378,24 @@ export class LiveKitCallService {
       '@livekit/track-processors'
     );
     if (!supportsBackgroundProcessors()) {
-      throw new Error('Background blur is not supported in this browser.');
+      throw new Error('Background effects are not supported in this browser.');
     }
     if (!track) {
-      throw new Error('Turn your camera on to use background blur.');
+      throw new Error('Turn your camera on to use a background.');
     }
-    await track.setProcessor(
-      BackgroundProcessor({ mode: 'background-blur', blurRadius: 12 }),
-    );
-    this.blurApplied = true;
+    const options =
+      choice.mode === 'blur'
+        ? ({ mode: 'background-blur', blurRadius: 12 } as const)
+        : ({ mode: 'virtual-background', imagePath: choice.src } as const);
+    const running = this.background;
+    const attached = typeof track.getProcessor === 'function' ? track.getProcessor() === (running as unknown) : false;
+    if (running && attached && typeof running.switchTo === 'function') {
+      await (running.switchTo as (opts: typeof options) => Promise<void>)(options);
+    } else {
+      const processor = BackgroundProcessor(options);
+      await track.setProcessor(processor);
+      this.background = processor as unknown as { switchTo?: (opts: never) => Promise<void> };
+    }
     this.emitParticipants();
   }
 
@@ -396,7 +412,14 @@ export class LiveKitCallService {
         // System audio capture is best-effort: Chrome on Windows supports it,
         // most other browsers don't. LiveKit silently omits it when the
         // platform refuses, so requesting it is safe.
-        await local.setScreenShareEnabled(true, { audio: true });
+        // This tab itself is not offered: sharing it would show the call
+        // inside the call, again and again. Switching to another tab while
+        // sharing stays possible.
+        await local.setScreenShareEnabled(true, {
+          audio: true,
+          selfBrowserSurface: 'exclude',
+          surfaceSwitching: 'include',
+        });
       }
       this.emitParticipants();
     } catch (err) {

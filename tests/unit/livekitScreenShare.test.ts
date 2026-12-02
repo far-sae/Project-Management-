@@ -133,7 +133,8 @@ describe('you share your screen', () => {
   it('starts the share without touching the camera', async () => {
     const { svc } = await snapshots();
     await svc.toggleScreenShare();
-    expect(room.setScreenShareEnabled).toHaveBeenCalledWith(true, { audio: true });
+    // The browser does not offer this tab itself: sharing it would show the call inside the call, endlessly.
+    expect(room.setScreenShareEnabled).toHaveBeenCalledWith(true, { audio: true, selfBrowserSurface: 'exclude', surfaceSwitching: 'include' });
   });
 });
 

@@ -19,6 +19,7 @@ import { isScreenShareSupported } from '@/services/webrtc/mediaUtils';
 import { isBackgroundEffectSupported } from '@/services/webrtc/BackgroundProcessor';
 import type { CallVideoEffect } from '@/services/webrtc/types';
 import { CALL_REACTIONS } from '@/services/livekit/callData';
+import { CallBackgroundPicker } from './CallBackgroundPicker';
 import {
   CALL_ROUND,
   CALL_ROUND_DANGER,
@@ -36,7 +37,8 @@ interface CallControlsProps {
   onToggleMute: () => void;
   onToggleCamera: () => void;
   onToggleScreenShare: () => void;
-  onToggleBackgroundEffect: () => void;
+  /** A background was chosen: none, blur or a picture. */
+  onChooseBackground: (effect: CallVideoEffect) => void;
   onHangUp: () => void;
   /** Compact layout for the small floating call — drops blur, screen share
    *  and record, and uses 36px buttons with a round end-call button. */
@@ -72,7 +74,7 @@ export const CallControls: React.FC<CallControlsProps> = ({
   onToggleMute,
   onToggleCamera,
   onToggleScreenShare,
-  onToggleBackgroundEffect,
+  onChooseBackground,
   onHangUp,
   compact = false,
   isRecording = false,
@@ -83,10 +85,11 @@ export const CallControls: React.FC<CallControlsProps> = ({
   onReaction,
 }) => {
   const [pickingReaction, setPickingReaction] = useState(false);
+  const [pickingBackground, setPickingBackground] = useState(false);
   // 48px round buttons on the call screen, 36px in the small floating call.
   const round = cn(CALL_ROUND, compact ? 'h-9 w-9' : 'h-12 w-12');
   const iconSize = compact ? 'h-4 w-4' : 'h-5 w-5';
-  const blurOn = videoEffect === 'blur';
+  const effectOn = videoEffect !== 'none';
 
   return (
     <div
@@ -119,26 +122,39 @@ export const CallControls: React.FC<CallControlsProps> = ({
         </button>
       )}
 
-      {/* Background blur — not in the small floating call */}
+      {/* Background (none, blur or a picture) — not in the small floating call. The choice opens above the button. */}
       {!compact && mediaType === 'video' && backgroundEffectAvailable && (
-        <button
-          type="button"
-          onClick={onToggleBackgroundEffect}
-          disabled={isApplyingEffect}
-          aria-label={blurOn ? 'Turn off background blur' : 'Blur background'}
-          aria-pressed={blurOn}
-          className={cn(
-            round,
-            blurOn ? CALL_ROUND_TOGGLED : CALL_ROUND_IDLE,
-            isApplyingEffect && 'cursor-progress',
+        <div className="relative">
+          {pickingBackground && (
+            <CallBackgroundPicker
+              current={videoEffect}
+              onChoose={(effect) => {
+                setPickingBackground(false);
+                onChooseBackground(effect);
+              }}
+              onClose={() => setPickingBackground(false)}
+            />
           )}
-        >
-          {isApplyingEffect ? (
-            <Loader2 className="h-5 w-5 animate-spin" />
-          ) : (
-            <Sparkles className="h-5 w-5" />
-          )}
-        </button>
+          <button
+            type="button"
+            onClick={() => setPickingBackground((open) => !open)}
+            disabled={isApplyingEffect}
+            aria-label="Background effects"
+            aria-expanded={pickingBackground}
+            title="Blur your background or put a picture behind you"
+            className={cn(
+              round,
+              effectOn || pickingBackground ? CALL_ROUND_TOGGLED : CALL_ROUND_IDLE,
+              isApplyingEffect && 'cursor-progress',
+            )}
+          >
+            {isApplyingEffect ? (
+              <Loader2 className="h-5 w-5 animate-spin" />
+            ) : (
+              <Sparkles className="h-5 w-5" />
+            )}
+          </button>
+        </div>
       )}
 
       {/* Screen share — not in the small floating call */}

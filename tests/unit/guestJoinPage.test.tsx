@@ -35,7 +35,7 @@ const svc = {
   setMicMuted: vi.fn(async () => {}),
   setCameraOff: vi.fn(async () => {}),
   disconnect: vi.fn(async () => {}),
-  setBackgroundBlur: vi.fn(async () => {}),
+  setBackground: vi.fn(async (..._a: unknown[]) => {}),
   toggleScreenShare: vi.fn(async () => {}),
   sendData: vi.fn(async (..._a: unknown[]) => true),
 };
@@ -51,7 +51,7 @@ vi.mock('@/services/livekit/LiveKitCallService', () => ({
     setMicMuted = svc.setMicMuted;
     setCameraOff = svc.setCameraOff;
     disconnect = svc.disconnect;
-    setBackgroundBlur = svc.setBackgroundBlur;
+    setBackground = (...a: unknown[]) => svc.setBackground(...a);
     toggleScreenShare = svc.toggleScreenShare;
     sendData = (...a: unknown[]) => svc.sendData(...a);
   },
@@ -97,7 +97,7 @@ beforeEach(() => {
   svc.connect.mockClear();
   svc.publishLocalMedia.mockClear();
   svc.disconnect.mockClear();
-  svc.setBackgroundBlur.mockReset().mockResolvedValue(undefined);
+  svc.setBackground.mockReset().mockResolvedValue(undefined);
   toastError.mockClear();
   trackStop.mockClear();
   const stream = {
@@ -250,7 +250,11 @@ describe('GuestJoin', () => {
   it('shows the guest the stop button while they share', async () => {
     await admitMe({ canShareScreen: true, isScreenSharing: true, screenStream: {} });
     expect(await screen.findByRole('button', { name: 'Stop screen sharing' })).toBeTruthy();
-    expect(screen.getByText('Your screen')).toBeTruthy();
+    // Their own screen is not shown back to them (it would repeat itself endlessly): a notice instead.
+    expect(screen.getByText('You are sharing your screen')).toBeTruthy();
+    expect(screen.queryByText('Your screen')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop sharing' }));
+    expect(svc.toggleScreenShare).toHaveBeenCalled();
   });
 
   it('offers no share button on a call that does not allow guests to share', async () => {
@@ -267,20 +271,28 @@ describe('GuestJoin', () => {
     expect(side.textContent).toContain('Pat');
   });
 
-  it('blur button toggles background blur on the service', async () => {
+  it('lets a guest choose blur, a picture, or no effect', async () => {
     await admit();
-    fireEvent.click(await screen.findByRole('button', { name: 'Blur background' }));
-    await waitFor(() => expect(svc.setBackgroundBlur).toHaveBeenCalledWith(true));
-    fireEvent.click(await screen.findByRole('button', { name: 'Turn off background blur' }));
-    await waitFor(() => expect(svc.setBackgroundBlur).toHaveBeenLastCalledWith(false));
+    const choose = async (name: string) => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Background effects' }));
+      fireEvent.click(await screen.findByRole('button', { name }));
+    };
+    await choose('Blur');
+    await waitFor(() => expect(svc.setBackground).toHaveBeenCalledWith({ mode: 'blur' }));
+    await choose('Sunset');
+    await waitFor(() => expect(svc.setBackground).toHaveBeenLastCalledWith({ mode: 'image', src: '/call-backgrounds/sunset.jpg' }));
+    await choose('No effect');
+    await waitFor(() => expect(svc.setBackground).toHaveBeenLastCalledWith({ mode: 'none' }));
   });
 
-  it('blur failure shows an error toast and leaves blur off', async () => {
-    svc.setBackgroundBlur.mockRejectedValue(new Error('model failed'));
+  it('says so when the background could not be changed, and keeps the old one', async () => {
+    svc.setBackground.mockRejectedValue(new Error('model failed'));
     await admit();
-    fireEvent.click(await screen.findByRole('button', { name: 'Blur background' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Background effects' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Blur' }));
     await waitFor(() => expect(toastError).toHaveBeenCalledWith('model failed'));
-    expect(screen.getByRole('button', { name: 'Blur background' })).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Background effects' }));
+    expect(screen.getByRole('button', { name: 'No effect' }).getAttribute('aria-pressed')).toBe('true');
   });
 
   it('says it is waiting for the host until a member is present', async () => {

@@ -2,7 +2,7 @@
 // end-call button is labelled on the call screen, and toggled states and the
 // active speaker are marked.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 vi.mock('@/services/webrtc/mediaUtils', () => ({ isScreenShareSupported: () => true }));
 vi.mock('@/services/webrtc/BackgroundProcessor', () => ({
@@ -11,6 +11,7 @@ vi.mock('@/services/webrtc/BackgroundProcessor', () => ({
 
 import { CallControls } from '@/components/calling/CallControls';
 import { ParticipantTile } from '@/components/calling/CallTiles';
+import { ownBackground, rememberOwnBackground } from '@/services/livekit/callBackgrounds';
 import type { CallPeerSnapshot } from '@/services/livekit/LiveKitCallService';
 
 afterEach(cleanup);
@@ -30,7 +31,7 @@ function renderControls(overrides: Partial<React.ComponentProps<typeof CallContr
     onToggleMute: vi.fn(),
     onToggleCamera: vi.fn(),
     onToggleScreenShare: vi.fn(),
-    onToggleBackgroundEffect: vi.fn(),
+    onChooseBackground: vi.fn(),
     onHangUp: vi.fn(),
     isRecording: false,
     onToggleRecording: vi.fn(),
@@ -41,12 +42,12 @@ function renderControls(overrides: Partial<React.ComponentProps<typeof CallContr
 }
 
 describe('Call controls', () => {
-  it('offers mute, camera, blur, share screen, record and a labelled End call', () => {
+  it('offers mute, camera, backgrounds, share screen, record and a labelled End call', () => {
     const props = renderControls();
     expect(screen.getByRole('toolbar', { name: 'Call controls' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Mute microphone' }));
     fireEvent.click(screen.getByRole('button', { name: 'Turn camera off' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Blur background' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Background effects' }));
     fireEvent.click(screen.getByRole('button', { name: 'Share screen' }));
     fireEvent.click(screen.getByRole('button', { name: 'Record meeting' }));
     const end = screen.getByRole('button', { name: 'End call' });
@@ -54,7 +55,7 @@ describe('Call controls', () => {
     fireEvent.click(end);
     expect(props.onToggleMute).toHaveBeenCalledTimes(1);
     expect(props.onToggleCamera).toHaveBeenCalledTimes(1);
-    expect(props.onToggleBackgroundEffect).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('dialog', { name: 'Background' })).toBeTruthy();
     expect(props.onToggleScreenShare).toHaveBeenCalledTimes(1);
     expect(props.onToggleRecording).toHaveBeenCalledTimes(1);
     expect(props.onHangUp).toHaveBeenCalledTimes(1);
@@ -72,11 +73,20 @@ describe('Call controls', () => {
     expect(screen.getByRole('button', { name: 'Turn camera on' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Stop screen sharing' })).toBeTruthy();
     expect(
-      screen.getByRole('button', { name: 'Turn off background blur' }).getAttribute('aria-pressed'),
-    ).toBe('true');
-    expect(
       screen.getByRole('button', { name: 'Stop recording' }).getAttribute('aria-pressed'),
     ).toBe('true');
+  });
+
+  it('marks the background button while a blur or a picture is on', () => {
+    renderControls();
+    const plain = screen.getByRole('button', { name: 'Background effects' }).className;
+    cleanup();
+    renderControls({ videoEffect: 'blur' });
+    const blurred = screen.getByRole('button', { name: 'Background effects' }).className;
+    cleanup();
+    renderControls({ videoEffect: 'image:sunset' });
+    expect(blurred).not.toBe(plain);
+    expect(screen.getByRole('button', { name: 'Background effects' }).className).toBe(blurred);
   });
 
   it('looks different when muted than when not', () => {
@@ -93,7 +103,7 @@ describe('Call controls', () => {
     expect(screen.getByRole('button', { name: 'Mute microphone' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Turn camera off' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Share screen' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Blur background' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Background effects' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Record meeting' })).toBeNull();
     expect(screen.getByRole('button', { name: 'End call' }).textContent).toBe('');
   });
@@ -101,7 +111,7 @@ describe('Call controls', () => {
   it('has no camera or blur button on a voice call', () => {
     renderControls({ mediaType: 'audio' });
     expect(screen.queryByRole('button', { name: /camera/i })).toBeNull();
-    expect(screen.queryByRole('button', { name: /blur/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /background/i })).toBeNull();
   });
 
   it('hides Share screen when it is not allowed (guests)', () => {
@@ -126,6 +136,54 @@ function peer(p: Partial<CallPeerSnapshot> & { userId: string }): CallPeerSnapsh
     ...p,
   };
 }
+
+describe('Call controls — background', () => {
+  it('shows no effect, blur and the ready-made pictures, and marks the one in use', () => {
+    renderControls({ videoEffect: 'image:sunset' });
+    fireEvent.click(screen.getByRole('button', { name: 'Background effects' }));
+    const panel = screen.getByRole('dialog', { name: 'Background' });
+    for (const name of ['No effect', 'Blur', 'Soft blue', 'Sunset', 'Green hills', 'Grey studio', 'Night lights', 'Warm sand']) {
+      expect(within(panel).getByRole('button', { name })).toBeTruthy();
+    }
+    expect(within(panel).getByLabelText('Your own picture')).toBeTruthy();
+    expect(within(panel).getByRole('button', { name: 'Sunset' }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(panel).getByRole('button', { name: 'Blur' }).getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('gives the choice and closes', () => {
+    const onChooseBackground = vi.fn();
+    renderControls({ onChooseBackground });
+    fireEvent.click(screen.getByRole('button', { name: 'Background effects' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Night lights' }));
+    expect(onChooseBackground).toHaveBeenCalledWith('image:night');
+    expect(screen.queryByRole('dialog', { name: 'Background' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Background effects' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Blur' }));
+    expect(onChooseBackground).toHaveBeenLastCalledWith('blur');
+  });
+
+  it('takes a picture of your own, kept in the browser', async () => {
+    rememberOwnBackground(null);
+    const onChooseBackground = vi.fn();
+    renderControls({ onChooseBackground });
+    fireEvent.click(screen.getByRole('button', { name: 'Background effects' }));
+    const file = new File([new Uint8Array([137, 80, 78, 71])], 'garden.png', { type: 'image/png' });
+    fireEvent.change(screen.getByLabelText('Your own picture'), { target: { files: [file] } });
+    await waitFor(() => expect(onChooseBackground).toHaveBeenCalledWith('image:own'));
+    expect(ownBackground()).toMatch(/^data:image\/png;base64,/);
+    rememberOwnBackground(null);
+  });
+
+  it('refuses a file that is not a picture', () => {
+    const onChooseBackground = vi.fn();
+    renderControls({ onChooseBackground });
+    fireEvent.click(screen.getByRole('button', { name: 'Background effects' }));
+    const file = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+    fireEvent.change(screen.getByLabelText('Your own picture'), { target: { files: [file] } });
+    expect(screen.getByRole('alert').textContent).toBe('Choose a picture (JPG, PNG or WebP) smaller than 8 MB.');
+    expect(onChooseBackground).not.toHaveBeenCalled();
+  });
+});
 
 describe('Call controls — raise hand and reactions', () => {
   it('raises the hand, and says "Lower hand" once it is up', () => {

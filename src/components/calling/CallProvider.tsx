@@ -15,7 +15,8 @@ import { isMediaSupported } from '@/services/webrtc/mediaUtils';
 import { explainConnectError } from '@/lib/callTroubleshoot';
 import { callBackContext, showMissedCallNotification } from '@/services/calling/missedCall';
 import { listenForCallNotificationClicks } from '@/services/calling/callWorker';
-import type { VideoEffect } from '@/services/webrtc/BackgroundProcessor';
+import type { CallVideoEffect } from '@/services/webrtc/types';
+import { BACKGROUND_GONE_MESSAGE, backgroundChoice } from '@/services/livekit/callBackgrounds';
 import type {
   LiveKitCallService,
   CallPeerSnapshot,
@@ -70,12 +71,8 @@ interface CallActions {
   toggleMute: () => void;
   toggleCamera: () => void;
   toggleScreenShare: () => Promise<void>;
-  /**
-   * Background camera effect (Teams-style blur). Currently a no-op while we
-   * wire LiveKit track processors — kept on the action surface so UI
-   * doesn't have to branch.
-   */
-  setVideoEffect: (effect: VideoEffect) => Promise<void>;
+  /** What is behind you on camera: nothing, a blur, or a picture. */
+  setVideoEffect: (effect: CallVideoEffect) => Promise<void>;
   /**
    * Open a project room without ringing anyone ("Start meeting"). The
    * member waits in the room and can invite guests by link. Project rooms
@@ -993,18 +990,23 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({
     await lk.toggleScreenShare();
   }, []);
 
-  const setVideoEffect = useCallback(async (effect: VideoEffect) => {
+  const setVideoEffect = useCallback(async (effect: CallVideoEffect) => {
     const lk = liveKitRef.current;
     if (!lk) return;
+    const choice = backgroundChoice(effect);
+    if (!choice) {
+      toast.error(BACKGROUND_GONE_MESSAGE);
+      return;
+    }
     setState((prev) => ({ ...prev, isApplyingEffect: true }));
     try {
       // First enable downloads the segmentation model (~1–2s).
-      await lk.setBackgroundBlur(effect === 'blur');
+      await lk.setBackground(choice);
       setState((prev) => ({ ...prev, videoEffect: effect, isApplyingEffect: false }));
     } catch (err) {
       setState((prev) => ({ ...prev, isApplyingEffect: false }));
       toast.error(
-        publicMessage(err, 'Could not change background blur'),
+        publicMessage(err, 'Could not change the background'),
       );
     }
   }, []);

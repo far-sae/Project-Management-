@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const supported = { value: true };
 vi.mock('@livekit/track-processors', () => ({
   supportsBackgroundProcessors: () => supported.value,
-  BackgroundProcessor: vi.fn((opts: unknown) => ({ kind: 'blur-processor', opts })),
+  BackgroundProcessor: vi.fn((opts: unknown) => ({ kind: 'blur-processor', opts, switchTo: vi.fn(async () => {}) })),
 }));
 
 import { LiveKitCallService } from '@/services/livekit/LiveKitCallService';
@@ -65,5 +65,44 @@ describe('LiveKitCallService.setBackgroundBlur', () => {
     const track = { setProcessor: vi.fn(async () => {}), stopProcessor: vi.fn(async () => {}) };
     await expect(makeService(track).setBackgroundBlur(true)).rejects.toThrow(/browser/i);
     expect(track.setProcessor).not.toHaveBeenCalled();
+  });
+});
+
+describe('LiveKitCallService.setBackground', () => {
+  beforeEach(() => {
+    supported.value = true;
+  });
+  const cameraTrack = () => {
+    let current: unknown;
+    return {
+      setProcessor: vi.fn(async (p: unknown) => { current = p; }),
+      stopProcessor: vi.fn(async () => { current = undefined; }),
+      getProcessor: () => current,
+    };
+  };
+
+  it('puts a picture behind the person', async () => {
+    const track = cameraTrack();
+    await makeService(track).setBackground({ mode: 'image', src: '/call-backgrounds/sunset.jpg' });
+    const processor = (track.setProcessor.mock.calls[0] as unknown[])[0] as { opts: { mode: string; imagePath: string } };
+    expect(processor.opts).toMatchObject({ mode: 'virtual-background', imagePath: '/call-backgrounds/sunset.jpg' });
+  });
+
+  it('changes from blur to a picture without starting the camera effect again', async () => {
+    const track = cameraTrack();
+    const svc = makeService(track);
+    await svc.setBackground({ mode: 'blur' });
+    await svc.setBackground({ mode: 'image', src: '/call-backgrounds/forest.jpg' });
+    expect(track.setProcessor).toHaveBeenCalledTimes(1);
+    const processor = (track.setProcessor.mock.calls[0] as unknown[])[0] as { switchTo: ReturnType<typeof vi.fn> };
+    expect(processor.switchTo).toHaveBeenCalledWith({ mode: 'virtual-background', imagePath: '/call-backgrounds/forest.jpg' });
+  });
+
+  it('takes the effect off for no background', async () => {
+    const track = cameraTrack();
+    const svc = makeService(track);
+    await svc.setBackground({ mode: 'image', src: '/call-backgrounds/forest.jpg' });
+    await svc.setBackground({ mode: 'none' });
+    expect(track.stopProcessor).toHaveBeenCalledTimes(1);
   });
 });

@@ -107,6 +107,15 @@ export function pickMiniMainTile(peers: CallPeerSnapshot[]): CallPeerSnapshot | 
   return local;
 }
 
+/**
+ * Whose shared screen fills the middle of the call: somebody else's first.
+ * Your own is never shown to you (it would show itself inside itself, again
+ * and again); when only you share, you see a notice instead.
+ */
+export function pickScreenSharer(peers: CallPeerSnapshot[]): CallPeerSnapshot | null {
+  return peers.find((p) => p.isScreenSharing && !p.isLocal) ?? peers.find((p) => p.isScreenSharing) ?? null;
+}
+
 /** Role/status the server stamps into participant metadata. */
 export function parseParticipantMeta(metadata?: string): {
   role: 'member' | 'guest';

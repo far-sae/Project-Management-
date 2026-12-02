@@ -9,8 +9,11 @@ export type CallStatus =
   | 'connected'
   | 'reconnecting'
   | 'ended';
-/** Re-exported from BackgroundProcessor so consumers don't need a deeper import. */
-export type CallVideoEffect = 'none' | 'blur';
+/**
+ * What is behind the person on camera: nothing, a blur, or a picture
+ * (`image:<id>`, one of CALL_BACKGROUNDS or `image:own`).
+ */
+export type CallVideoEffect = 'none' | 'blur' | `image:${string}`;
 
 export interface CallParticipant {
   userId: string;
