@@ -1961,6 +1961,21 @@ describe('worker/lib/engine — a team that is out of credits', () => {
     }]);
   });
 
+  it('asks the wallet about a team at most once a minute, however often the queue is looked at', async () => {
+    let clock = new Date('2026-12-04T10:00:00Z').getTime();
+    const stub = withWallet(oneMailbox([claimedRow(1)]), async () => ({ data: { ok: false, enforced: true }, error: null }));
+    const deps = { ...makeDeps(stub.db, makeMailer(okSend).createTransport), now: () => new Date(clock) };
+    for (let i = 0; i < 4; i++) {
+      expect((await runCycle(deps)).blocked).toBe('The team is out of credits: its emails wait until it has credits again.');
+      clock += 15_000;
+    }
+    expect(checks(stub)).toHaveLength(1);
+    // A minute on, it is asked again: a team that topped up waits no longer than that.
+    clock += 60_000;
+    await runCycle(deps);
+    expect(checks(stub)).toHaveLength(2);
+  });
+
   it('sends as always when the team can pay', async () => {
     const stub = withWallet(oneMailbox([claimedRow(1)]), async () => ({ data: { ok: true, enforced: true }, error: null }));
     const result = await runCycle(makeDeps(stub.db, makeMailer(okSend).createTransport));

@@ -530,7 +530,7 @@ async function runOrganisation(
 
   // A team that cannot pay for one email sends none: its queue waits, untouched, until it has
   // credits again. Asked here, before a row is claimed, and once for the organisation.
-  if (!(await teamCanSend(deps.db, organizationId))) {
+  if (!(await teamCanSend(deps.db, organizationId, deps.now()))) {
     noteBlocked(OUT_OF_CREDITS_NOTE);
     return;
   }

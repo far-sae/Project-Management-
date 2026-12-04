@@ -198,6 +198,7 @@ export const Email: React.FC = () => {
             <CampaignsTab
               orgId={orgId}
               workspaceId={workspaceId}
+              canManageCredits={isAdmin}
               onNewCampaign={() => setComposing(true)}
             />
           )}

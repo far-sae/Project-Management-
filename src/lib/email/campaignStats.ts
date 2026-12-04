@@ -64,6 +64,10 @@ export interface CampaignTotals extends Omit<CampaignFigures, 'progress'> {
   active: number;
   /** Campaigns somebody paused: nothing more goes out until they are resumed. */
   paused: number;
+  /** Emails that go out by themselves when their turn comes: those of the active campaigns. */
+  waiting: number;
+  /** Emails that go nowhere until a person acts: those of paused campaigns and of drafts. */
+  onHold: number;
 }
 
 /** All campaigns together. The rates are worked out on the sums, not averaged. */
@@ -71,14 +75,18 @@ export function campaignTotals(campaigns: EmailCampaign[]): CampaignTotals {
   const sum = { people: 0, sent: 0, delivered: 0, stillToSend: 0, replied: 0, opened: 0, openedAuto: 0, bounced: 0, failed: 0, leftOut: 0 };
   let sending = 0;
   let paused = 0;
+  let waiting = 0;
   for (const c of campaigns) {
     const f = campaignFigures(c);
     for (const key of Object.keys(sum) as Array<keyof typeof sum>) sum[key] += f[key];
-    if (c.status === 'sending' || c.status === 'scheduled') sending += 1;
+    if (c.status === 'sending' || c.status === 'scheduled') {
+      sending += 1;
+      waiting += f.stillToSend;
+    }
     if (c.status === 'paused') paused += 1;
   }
   return {
-    ...sum, campaigns: campaigns.length, sending, active: sending, paused,
+    ...sum, campaigns: campaigns.length, sending, active: sending, paused, waiting, onHold: sum.stillToSend - waiting,
     replyRate: rate(sum.replied, sum.sent), openRate: rate(sum.opened, sum.sent), bounceRate: rate(sum.bounced, sum.sent),
   };
 }

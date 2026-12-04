@@ -61,6 +61,16 @@ describe('the figures of all campaigns together', () => {
     expect(totals).toMatchObject({ campaigns: 6, active: 2, paused: 1 });
   });
 
+  it('count as waiting only what will go out by itself: the emails of campaigns that are active', () => {
+    const totals = campaignTotals([
+      campaign({ id: 'a', status: 'sending' }),                                  // 15 still to send
+      campaign({ id: 'b', status: 'scheduled', queuedCount: 10, sentCount: 0, failedCount: 0 }), // 10
+      campaign({ id: 'c', status: 'paused' }),                                   // 15, held by a person
+      campaign({ id: 'd', status: 'draft', queuedCount: 40, sentCount: 0, failedCount: 0 }),     // 40, never started
+    ]);
+    expect(totals).toMatchObject({ waiting: 25, onHold: 55, stillToSend: 80 });
+  });
+
   it('never count fewer than none delivered, whatever the counters say', () => {
     expect(campaignFigures(campaign({ sentCount: 1, bouncedCount: 3 })).delivered).toBe(0);
   });

@@ -31,6 +31,8 @@ import { CampaignResults } from './CampaignResults';
 interface CampaignsTabProps {
   orgId: string;
   workspaceId: string | null;
+  /** The owner and admins: they can buy credits, so they are shown the way to. Everybody else is told to ask the owner. */
+  canManageCredits?: boolean;
   /**
    * Opens the campaign composer.
    *
@@ -118,7 +120,7 @@ const CONTROL_HINT: Record<CampaignStatus, string> = {
 };
 
 export const CampaignsTab: React.FC<CampaignsTabProps> = ({
-  orgId, workspaceId, onNewCampaign,
+  orgId, workspaceId, onNewCampaign, canManageCredits = false,
 }) => {
   const [campaigns, setCampaigns] = useState<EmailCampaign[]>([]);
   const [loading, setLoading] = useState(true);
@@ -299,12 +301,15 @@ export const CampaignsTab: React.FC<CampaignsTabProps> = ({
           <SummaryTile label="Bounced" value={totals.bounced} note={`${share(totals.bounceRate)} of sent · not charged`} tone={totals.bounced > 0 ? 'text-amber-600 dark:text-amber-400' : undefined} />
           <SummaryTile label="Failed" value={totals.failed} note="could not be sent · not charged" tone={totals.failed > 0 ? 'text-red-600 dark:text-red-400' : undefined} />
           <SummaryTile
-            label="Not sent" value={totals.stillToSend}
-            note={totals.stillToSend === 0 ? 'nothing is waiting' : outOfCredits ? 'your team is out of credits' : 'waiting for their turn'}
-            tone={outOfCredits && totals.stillToSend > 0 ? 'text-red-600 dark:text-red-400' : undefined}
+            label="Not sent" value={totals.waiting}
+            note={[
+              totals.waiting === 0 ? 'nothing is waiting' : outOfCredits ? 'your team is out of credits' : 'waiting for their turn',
+              ...(totals.onHold > 0 ? [`${totals.onHold} more in paused campaigns and drafts`] : []),
+            ].join(' · ')}
+            tone={outOfCredits && totals.waiting > 0 ? 'text-red-600 dark:text-red-400' : undefined}
           />
           <SummaryTile
-            label="Spam" value={spam ? spam.spam : '–'}
+            label="Spam (warm-up)" value={spam ? spam.spam : '–'}
             note={spam
               ? `${spam.percent}% of ${spam.sent} warm-up emails, last ${spam.days} days`
               : warmup && !warmup.linked ? 'not measured: warm-up is not connected' : 'not measured'}
@@ -312,10 +317,17 @@ export const CampaignsTab: React.FC<CampaignsTabProps> = ({
           />
         </dl>
       )}
-      {!loading && outOfCredits && totals.stillToSend > 0 && (
+      {/* Shown whatever these campaigns are doing: the follow-ups of sequences wait for credits too. */}
+      {!loading && outOfCredits && (
         <p role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-foreground">
-          <span>Your team is out of credits. {totals.stillToSend} {totals.stillToSend === 1 ? 'email is' : 'emails are'} waiting. They go out when your team has credits again.</span>
-          <Button asChild size="sm" variant="outline"><Link to="/settings?tab=subscription">Top up</Link></Button>
+          <span>
+            Your team is out of credits.{' '}
+            {totals.waiting > 0
+              ? `${totals.waiting} ${totals.waiting === 1 ? 'email is' : 'emails are'} waiting. They go out when your team has credits again.`
+              : 'Emails are not sent until your team has credits again.'}
+            {!canManageCredits && ' Ask the owner of your team to top up.'}
+          </span>
+          {canManageCredits && <Button asChild size="sm" variant="outline"><Link to="/settings?tab=subscription">Top up</Link></Button>}
         </p>
       )}
 

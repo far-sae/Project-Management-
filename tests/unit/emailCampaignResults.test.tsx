@@ -105,7 +105,8 @@ describe('all campaigns together', () => {
     expect(figure(summary, 'Campaigns')).toBe('Campaigns21 active · 1 paused');
     expect(screen.getByText('Winter sale')).toBeTruthy();
     expect(figure(summary, 'Delivered')).toBe('Delivered95of 100 sent');
-    expect(figure(summary, 'Not sent')).toBe('Not sent45waiting for their turn');
+    // 30 of the campaign that is going out; the 15 of the paused one wait for a person.
+    expect(figure(summary, 'Not sent')).toBe('Not sent30waiting for their turn · 15 more in paused campaigns and drafts');
     expect(figure(summary, 'Replies')).toBe('Replies1010% of sent');
     expect(figure(summary, 'Bounced')).toBe('Bounced55% of sent · not charged');
   });
