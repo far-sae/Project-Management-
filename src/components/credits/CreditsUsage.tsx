@@ -17,14 +17,13 @@ const LINES_SHOWN = 10;
 
 /** A number of credits as it is read: whole when it is whole, else one decimal. */
 const credits = (n: number): string => (Math.round(n * 10) / 10).toLocaleString('en-GB', { maximumFractionDigits: 1 });
-const whole = (n: number): string => Math.floor(n).toLocaleString('en-GB');
 const labelOf = (action: string | null): string => (action && action in CREDIT_LABEL ? CREDIT_LABEL[action as CreditAction] : 'Other use');
 const share = (part: number, of: number): string => (of > 0 ? `${Math.round((part / of) * 100)}%` : '–');
 
 const lineWords = (line: UsageLine): string =>
-  line.kind === 'grant' ? 'Top-up' : line.kind === 'refund' ? `Given back: ${labelOf(line.action)}` : labelOf(line.action);
-/** Plus for what came in, a true minus for what went out. */
-const lineAmount = (line: UsageLine): string => `${line.credits >= 0 ? '+' : '\u2212'}${credits(Math.abs(line.credits))}`;
+  line.kind === 'grant' ? 'Top-up' : `${labelOf(line.action)}${line.times > 1 ? ` × ${line.times.toLocaleString('en-GB')}` : ''}`;
+/** Plus for what was bought, a true minus for what was used: told by what the line is, never by its number. */
+const lineAmount = (line: UsageLine): string => `${line.kind === 'grant' ? '+' : '\u2212'}${credits(line.credits)}`;
 
 export const CreditsUsage: React.FC<{
   /** The people of the team, to put a name to each person's use. */
@@ -36,7 +35,8 @@ export const CreditsUsage: React.FC<{
 
   useEffect(() => {
     let alive = true;
-    void fetchCreditUsage(days).then((next) => { if (alive) setUsage(next); });
+    // When another time cannot be read, what is on screen stays (it says its own number of days).
+    void fetchCreditUsage(days).then((next) => { if (alive && next) setUsage(next); });
     return () => { alive = false; };
   }, [days]);
 
@@ -45,7 +45,7 @@ export const CreditsUsage: React.FC<{
   const nameOf = (userId: string | null): string => {
     if (!userId) return 'Automatic (no person)';
     const person = people.find((p) => p.userId === userId);
-    return person ? (person.displayName?.trim() || person.email?.trim() || 'A person of the team') : 'Somebody no longer in the team';
+    return person ? (person.displayName?.trim() || person.email?.trim() || 'A person of the team') : 'Somebody not in this team';
   };
 
   // Nothing while it is not known, for somebody who may not see it, and before credits exist.
@@ -58,7 +58,7 @@ export const CreditsUsage: React.FC<{
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0">
         <div className="min-w-0 flex-1 basis-64">
           <CardTitle role="heading" aria-level={3}>Where your credits went</CardTitle>
-          <CardDescription>What your team used, by area and by person. An action that failed, or an email that bounced, is not counted.</CardDescription>
+          <CardDescription>What your team used, by area and by person. What was given back (an action that failed, an email that bounced) is not counted.</CardDescription>
         </div>
         <div className="shrink-0">
           <Label htmlFor="usage-days" className="sr-only">Time</Label>
@@ -74,11 +74,11 @@ export const CreditsUsage: React.FC<{
       </CardHeader>
       <CardContent className="space-y-6">
         <div>
-          <p className="text-lg font-semibold tabular-nums text-foreground">{whole(usage.used)} credits used in the last {usage.days} days</p>
-          {usage.bought > 0 && <p className="text-sm text-muted-foreground tabular-nums">{whole(usage.bought)} credits bought</p>}
+          <p className="text-lg font-semibold tabular-nums text-foreground">{credits(usage.used)} credits used in the last {usage.days} days</p>
           {usage.owed > 0 && (
-            <p className="mt-1 text-sm text-destructive tabular-nums">{credits(usage.owed)} credits were used and not paid for: the team was out of credits.</p>
+            <p className="mt-1 text-sm text-destructive tabular-nums">{credits(usage.owed)} of them were not paid for: the team was out of credits.</p>
           )}
+          {usage.bought > 0 && <p className="text-sm text-muted-foreground tabular-nums">{credits(usage.bought)} credits bought</p>}
         </div>
 
         {empty ? (
@@ -144,11 +144,14 @@ export const CreditsUsage: React.FC<{
                         <span className="min-w-0">
                           <span className="text-foreground">{words}</span>
                           {note && note !== words && <span className="text-muted-foreground"> · {note}</span>}
+                          {line.kind === 'spend' && line.owed > 0 && (
+                            <span className="text-destructive"> · {line.owed >= line.credits ? 'not paid for' : `${credits(line.owed)} not paid for`}</span>
+                          )}
                           <span className="block text-xs text-muted-foreground">
                             {format(new Date(line.at), 'd MMM yyyy, HH:mm')}{line.userId ? ` · ${nameOf(line.userId)}` : ''}
                           </span>
                         </span>
-                        <span className={`shrink-0 font-medium tabular-nums ${line.credits >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-foreground'}`}>{lineAmount(line)}</span>
+                        <span className={`shrink-0 font-medium tabular-nums ${line.kind === 'grant' ? 'text-emerald-600 dark:text-emerald-400' : 'text-foreground'}`}>{lineAmount(line)}</span>
                       </li>
                     );
                   })}

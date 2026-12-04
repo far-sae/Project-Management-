@@ -19,8 +19,7 @@ type Usage = {
   used: number; owed: number; bought: number;
   byAction: Array<{ action: string; credits: number; units: number; times: number }>;
   byPerson: Array<{ userId: string | null; credits: number }>;
-  byDay: Array<{ day: string; credits: number }>;
-  recent: Array<{ at: string; kind: string; action: string | null; credits: number; userId: string | null; note: string | null }>;
+  recent: Array<{ at: string; kind: string; action: string | null; credits: number; owed: number; times: number; userId: string | null; note: string | null }>;
 };
 
 async function team(): Promise<PGlite> {
@@ -54,26 +53,33 @@ describe('where the credits went', () => {
       { action: 'email_sent', credits: 5, units: 50, times: 1 },
     ]);
     expect(u.byPerson).toEqual([{ userId: MEMBER, credits: 19 }, { userId: OWNER, credits: 8 }, { userId: null, credits: 5 }]);
-    expect(u.byDay).toHaveLength(1);
-    expect(u.byDay[0].credits).toBe(32);
-    expect(u.byDay[0].day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(u).not.toHaveProperty('byDay');
   });
 
-  it('lists the last lines, newest first: what was used, given back and bought, never the monthly filling', async () => {
+  it('lists the last lines, newest first: what was used and what was bought, without what was given back or the monthly filling', async () => {
     const db = await team();
     await spend(db, 'ai_short', 1, OWNER, 'a1');
     await spend(db, 'lead_found', 1, ADMIN, 'l1');
     await asService(db, () => db.query(`select credits_refund('l1')`));
     await asService(db, () => db.query(`select credits_grant_topup($1, 1000, 'topup:cs_1')`, [OWNER]));
-    await db.exec(`update credit_ledger set created_at = created_at + (case when ref = 'a1' and kind = 'spend' then interval '1 second' when ref = 'l1' and kind = 'spend' then interval '2 seconds' when kind = 'refund' then interval '3 seconds' when ref = 'topup:cs_1' then interval '4 seconds' else interval '0' end)`);
+    await db.exec(`update credit_ledger set created_at = created_at + (case when ref = 'a1' then interval '1 second' when ref = 'topup:cs_1' then interval '4 seconds' else interval '0' end)`);
     const u = (await usage(db, OWNER))!;
     expect(u.recent.map((r) => [r.kind, r.action, r.credits, r.userId])).toEqual([
       ['grant', null, 1000, null],
-      ['refund', 'lead_found', 40, ADMIN],
-      ['spend', 'lead_found', -40, ADMIN],
-      ['spend', 'ai_short', -4, OWNER],
+      ['spend', 'ai_short', 4, OWNER],
     ]);
     expect(u.recent[0].note).toBe('Top-up');
+  });
+
+  it('folds the emails of a day into one line, so one campaign does not push everything else out', async () => {
+    const db = await team();
+    await spend(db, 'ai_short', 1, OWNER, 'a1');
+    for (let i = 0; i < 60; i++) await spend(db, 'email_sent', 1, null, `email:${i}`);
+    const u = (await usage(db, OWNER))!;
+    expect(u.recent).toHaveLength(2);
+    expect(u.recent.find((r) => r.action === 'email_sent')).toMatchObject({ kind: 'spend', credits: 6, times: 60, userId: null });
+    expect(u.recent.find((r) => r.action === 'ai_short')).toMatchObject({ credits: 4, times: 1 });
+    expect(u.byAction.find((a) => a.action === 'email_sent')).toMatchObject({ credits: 6, units: 60, times: 60 });
   });
 
   it('covers the days asked for, between one and a year, thirty when nothing is said', async () => {
@@ -88,12 +94,35 @@ describe('where the credits went', () => {
     expect((await usage(db, OWNER, 99999))!.days).toBe(366);
   });
 
-  it('says what was used and not paid for', async () => {
+  it('counts use that was not paid for as use, in every sum, and says how much of it was not paid', async () => {
     const db = await team();
     await db.query(`select credits_refresh($1)`, [OWNER]);
     await db.query(`update credit_wallets set plan_credits = 10, topup_credits = 0 where owner_id = $1`, [OWNER]);
-    await spend(db, 'call_minute_home', 3, OWNER, 'c1'); // 15: 10 taken, 5 written down as owed
-    expect((await usage(db, OWNER))!).toMatchObject({ used: 10, owed: 5 });
+    await spend(db, 'call_minute_home', 3, MEMBER, 'c1'); // 15: 10 taken, 5 could not be
+    await spend(db, 'ai_short', 1, OWNER, 'a1');          // 4: nothing left to take
+    const u = (await usage(db, OWNER))!;
+    expect(u).toMatchObject({ used: 19, owed: 9 });
+    expect(u.byAction).toEqual([{ action: 'call_minute_home', credits: 15, units: 3, times: 1 }, { action: 'ai_short', credits: 4, units: 1, times: 1 }]);
+    expect(u.byPerson).toEqual([{ userId: MEMBER, credits: 15 }, { userId: OWNER, credits: 4 }]);
+    expect(u.recent.map((r) => [r.action, r.credits, r.owed])).toEqual(expect.arrayContaining([['call_minute_home', 15, 5], ['ai_short', 4, 4]]));
+  });
+
+  it('never counts what was given back: on an account that never runs out, and when the giving back comes in a later time than the use', async () => {
+    const lifetime = await team();
+    await lifetime.exec(`update subscriptions set stripe_subscription_id = null, current_period_end = '2099-12-31T00:00:00Z'`);
+    await spend(lifetime, 'lead_found', 1, OWNER, 'l1');
+    await spend(lifetime, 'ai_short', 1, OWNER, 'a1');
+    await asService(lifetime, () => lifetime.query(`select credits_refund('l1')`));
+    expect((await usage(lifetime, OWNER))!).toMatchObject({ used: 4, byAction: [{ action: 'ai_short', credits: 4, units: 1, times: 1 }] });
+
+    const db = await team();
+    await spend(db, 'phone_number_month_us', 1, OWNER, 'n1'); // 300
+    await spend(db, 'ai_short', 1, MEMBER, 'a1');
+    await db.exec(`update credit_ledger set created_at = now() - interval '8 days' where ref = 'n1'`);
+    await asService(db, () => db.query(`select credits_refund('n1')`));
+    const week = (await usage(db, OWNER, 7))!;
+    expect(week).toMatchObject({ used: 4, byPerson: [{ userId: MEMBER, credits: 4 }] });
+    expect((await usage(db, OWNER, 30))!.used).toBe(4);
   });
 
   it('is for the owner and the admins of the team; a member is told no and learns nothing', async () => {
@@ -101,6 +130,21 @@ describe('where the credits went', () => {
     await spend(db, 'ai_short', 1, MEMBER, 'a1');
     expect((await usage(db, ADMIN))!).toMatchObject({ allowed: true, used: 4 });
     expect(await usage(db, MEMBER)).toEqual({ allowed: false });
+  });
+
+  it('gives an admin of one team nothing of another team they are only a member of', async () => {
+    const db = await team();
+    const THEIRS = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const BOSS = '88888888-8888-4888-8888-888888888888';
+    // The admin of Northwind is a plain member of somebody else's team, and their profile points there.
+    await db.query(`insert into organizations (organization_id, owner_id, name, members) values ($1, $2, 'Harbour Dental', $3::jsonb)`, [THEIRS, BOSS, JSON.stringify([{ userId: BOSS, role: 'owner' }, { userId: ADMIN, role: 'member' }])]);
+    await asService(db, () => db.query(`select credits_spend($1, null, $2, 'ai_big', 1, 'theirs', null, 'settle')`, [THEIRS, BOSS]));
+    await db.query(`update user_profiles set organization_id = $2 where id = $1`, [ADMIN, THEIRS]);
+    expect(await usage(db, ADMIN)).toEqual({ allowed: false });
+    // And a removed admin of Northwind is nobody there any more.
+    await db.query(`update user_profiles set organization_id = $2 where id = $1`, [ADMIN, ORG]);
+    await db.query(`update organizations set members = $2::jsonb where organization_id = $1`, [ORG, JSON.stringify([{ userId: OWNER, role: 'owner' }, { userId: ADMIN, role: 'admin', status: 'removed' }])]);
+    expect((await usage(db, ADMIN))!).not.toMatchObject({ used: 4 });
   });
 
   it('never shows one team the credits of another, and nothing to somebody who is not signed in', async () => {

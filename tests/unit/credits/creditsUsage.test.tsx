@@ -28,12 +28,11 @@ const usage = (over: Partial<CreditUsage> = {}): CreditUsage => ({
     { action: 'email_sent', credits: 12.4, units: 124, times: 124 },
   ],
   byPerson: [{ userId: SAM, credits: 900 }, { userId: DANA, credits: 60 }, { userId: null, credits: 312.4 }, { userId: GONE, credits: 0.5 }],
-  byDay: [{ day: '2026-12-03', credits: 900 }, { day: '2026-12-04', credits: 372.4 }],
   recent: [
-    { at: '2026-12-04T09:30:00Z', kind: 'grant', action: null, credits: 1000, userId: null, note: 'Top-up' },
-    { at: '2026-12-04T09:10:00Z', kind: 'refund', action: 'lead_found', credits: 40, userId: SAM, note: null },
-    { at: '2026-12-04T09:00:00Z', kind: 'spend', action: 'lead_found', credits: -40, userId: SAM, note: null },
-    { at: '2026-12-03T16:00:00Z', kind: 'spend', action: 'phone_number_month_us', credits: -300, userId: null, note: 'Phone number +14155550132' },
+    { at: '2026-12-04T09:30:00Z', kind: 'grant', action: null, credits: 1000, owed: 0, times: 1, userId: null, note: 'Top-up' },
+    { at: '2026-12-04T09:10:00Z', kind: 'spend', action: 'email_sent', credits: 12.4, owed: 0, times: 124, userId: null, note: null },
+    { at: '2026-12-04T09:00:00Z', kind: 'spend', action: 'lead_found', credits: 40, owed: 0, times: 1, userId: SAM, note: null },
+    { at: '2026-12-03T16:00:00Z', kind: 'spend', action: 'phone_number_month_us', credits: 300, owed: 0, times: 1, userId: null, note: 'Phone number +14155550132' },
   ],
   ...over,
 });
@@ -77,7 +76,7 @@ describe('where the credits went', () => {
     answers(usage());
     show();
     expect(await screen.findByRole('heading', { name: 'Where your credits went' })).toBeTruthy();
-    expect(screen.getByText('1,272 credits used in the last 30 days')).toBeTruthy();
+    expect(screen.getByText('1,272.4 credits used in the last 30 days')).toBeTruthy();
     expect(screen.getByText('1,000 credits bought')).toBeTruthy();
     expect(screen.queryByText(/not paid for/)).toBeNull();
   });
@@ -105,23 +104,50 @@ describe('where the credits went', () => {
       expect.stringContaining('Sam900'),
       expect.stringContaining('Automatic (no person)312'),
       expect.stringContaining('dana@northwind.example60'),
-      expect.stringContaining('Somebody no longer in the team'),
+      expect.stringContaining('Somebody not in this team'),
     ]);
   });
 
-  it('lists the last lines in words: what was used, given back and bought', async () => {
+  it('lists the last lines in words: what was bought and what was used, the emails of a day as one line', async () => {
     answers(usage());
     show();
     const lines = within(await screen.findByRole('list', { name: 'Last lines' })).getAllByRole('listitem').map((li) => li.textContent);
     expect(lines[0]).toContain('Top-up');
     expect(lines[0]).toContain('+1,000');
-    expect(lines[1]).toContain('Given back: One lead found');
-    expect(lines[1]).toContain('+40');
-    expect(lines[1]).toContain('Sam');
+    expect(lines[1]).toContain('Email sent × 124');
+    expect(lines[1]).toContain('−12.4');
     expect(lines[2]).toContain('One lead found');
     expect(lines[2]).toContain('−40');
+    expect(lines[2]).toContain('Sam');
     expect(lines[3]).toContain('US phone number, per month');
+    expect(lines[3]).toContain('Phone number +14155550132');
     expect(lines[3]).toContain('−300');
+  });
+
+  it('marks a line that was used and not paid for, and never shows it as credits that came in', async () => {
+    answers(usage({ used: 19, owed: 9, recent: [
+      { at: '2026-12-04T09:00:00Z', kind: 'spend', action: 'ai_short', credits: 4, owed: 4, times: 1, userId: SAM, note: null },
+      { at: '2026-12-04T08:00:00Z', kind: 'spend', action: 'call_minute_home', credits: 15, owed: 5, times: 1, userId: SAM, note: null },
+    ] }));
+    show();
+    const lines = within(await screen.findByRole('list', { name: 'Last lines' })).getAllByRole('listitem').map((li) => li.textContent);
+    expect(lines[0]).toContain('−4');
+    expect(lines[0]).toContain('not paid for');
+    expect(lines[1]).toContain('−15');
+    expect(lines[1]).toContain('5 not paid for');
+    expect(lines.join(' ')).not.toContain('+');
+    expect(screen.getByText('19 credits used in the last 30 days')).toBeTruthy();
+    expect(screen.getByText('9 of them were not paid for: the team was out of credits.')).toBeTruthy();
+  });
+
+  it('keeps what it showed when another time could not be read', async () => {
+    answers(usage());
+    show();
+    await screen.findByRole('heading', { name: 'Where your credits went' });
+    answers(null, { code: '57014' });
+    fireEvent.change(screen.getByLabelText('Time'), { target: { value: '90' } });
+    await waitFor(() => expect(state.rpc).toHaveBeenLastCalledWith('my_credit_usage', { p_days: 90 }));
+    expect(screen.getByText('1,272.4 credits used in the last 30 days')).toBeTruthy();
   });
 
   it('asks again for the time that is chosen', async () => {
@@ -134,14 +160,8 @@ describe('where the credits went', () => {
     expect(await screen.findByText('40 credits used in the last 7 days')).toBeTruthy();
   });
 
-  it('says what was used and not paid for, when there is any', async () => {
-    answers(usage({ owed: 25 }));
-    show();
-    expect(await screen.findByText('25 credits were used and not paid for: the team was out of credits.')).toBeTruthy();
-  });
-
   it('says so when nothing was used', async () => {
-    answers(usage({ used: 0, bought: 0, byAction: [], byPerson: [], byDay: [], recent: [] }));
+    answers(usage({ used: 0, bought: 0, byAction: [], byPerson: [], recent: [] }));
     show();
     expect(await screen.findByText('Nothing was used in this time.')).toBeTruthy();
     expect(screen.queryByRole('table')).toBeNull();
@@ -160,7 +180,7 @@ describe('where the credits went', () => {
   });
 
   it('never shows a raw line the server wrote about the inside of the product', async () => {
-    answers(usage({ recent: [{ at: '2026-12-04T09:00:00Z', kind: 'spend', action: 'mystery_action', credits: -3, userId: null, note: 'relation "x" does not exist' }] }));
+    answers(usage({ recent: [{ at: '2026-12-04T09:00:00Z', kind: 'spend', action: 'mystery_action', credits: 3, owed: 0, times: 1, userId: null, note: 'relation "x" does not exist' }] }));
     show();
     const line = within(await screen.findByRole('list', { name: 'Last lines' })).getByRole('listitem');
     expect(line.textContent).toContain('Other use');

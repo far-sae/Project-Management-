@@ -48,21 +48,25 @@ export const wholeCredits = (credits: number): string => Math.max(0, Math.floor(
 // ── Where the credits went (my_credit_usage, 234) ──────────────────────────
 
 export type UsageByAction = { action: string; credits: number; units: number; times: number };
-export type UsageLine = { at: string; kind: 'spend' | 'refund' | 'grant'; action: string | null; credits: number; userId: string | null; note: string | null };
+/**
+ * One of the last lines. `credits` is how many: used ('spend', at the full price, also when part
+ * of it could not be paid: `owed`) or bought ('grant'). `times`: how many charges the line stands
+ * for (the emails of a day are one line).
+ */
+export type UsageLine = { at: string; kind: 'spend' | 'grant'; action: string | null; credits: number; owed: number; times: number; userId: string | null; note: string | null };
 export type CreditUsage = {
   allowed: true;
   /** The days the figures cover. */
   days: number;
-  /** What left the wallet, without what was given back. */
+  /** Everything that was charged and not given back, at its full price. */
   used: number;
-  /** What was used while the team was out of credits, and so not paid for. */
+  /** The part of `used` that could not be paid: the team was out of credits. */
   owed: number;
   /** Credits bought as top-ups. */
   bought: number;
   byAction: UsageByAction[];
   byPerson: Array<{ userId: string | null; credits: number }>;
-  byDay: Array<{ day: string; credits: number }>;
-  /** The last lines, newest first: what was used, given back and bought. */
+  /** The last lines, newest first: what was used and what was bought. */
   recent: UsageLine[];
 };
 
@@ -88,11 +92,10 @@ export async function fetchCreditUsage(days: number): Promise<CreditUsage | null
       bought: num(d.bought),
       byAction: list(d.byAction).map((a) => ({ action: text(a.action) ?? '', credits: num(a.credits), units: num(a.units), times: num(a.times) })).filter((a) => a.action),
       byPerson: list(d.byPerson).map((p) => ({ userId: text(p.userId), credits: num(p.credits) })),
-      byDay: list(d.byDay).map((x) => ({ day: text(x.day) ?? '', credits: num(x.credits) })).filter((x) => x.day),
       recent: list(d.recent).map((r) => ({
         at: text(r.at) ?? '',
-        kind: (r.kind === 'refund' || r.kind === 'grant' ? r.kind : 'spend') as UsageLine['kind'],
-        action: text(r.action), credits: num(r.credits), userId: text(r.userId), note: text(r.note),
+        kind: (r.kind === 'grant' ? 'grant' : 'spend') as UsageLine['kind'],
+        action: text(r.action), credits: Math.abs(num(r.credits)), owed: num(r.owed), times: Math.max(1, num(r.times)), userId: text(r.userId), note: text(r.note),
       })).filter((r) => r.at),
     };
   } catch {
