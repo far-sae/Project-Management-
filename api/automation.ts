@@ -1,3 +1,4 @@
+import { creditsOf } from "./_credits/credits.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { adminClient, siteOrigin } from "./_signroom/host/admin.js";
@@ -155,7 +156,7 @@ function buildDeps(keepAlive?: (work: Promise<unknown>) => void): AutoDeps | nul
   const secret = (process.env.EMAIL_UNSUBSCRIBE_SECRET ?? "").trim();
   const site = siteOrigin();
   const unsubscribeUrl = async (contactId: string): Promise<string | null> => (secret && site ? contactUnsubscribeUrl(site, contactId, secret) : null);
-  return { store: supabaseStore(sb), mail, claude: claudeClient(process.env.ANTHROPIC_API_KEY || undefined), unsubscribeUrl, ...(keepAlive ? { keepAlive } : {}) };
+  return { store: supabaseStore(sb), mail, claude: claudeClient(process.env.ANTHROPIC_API_KEY || undefined), unsubscribeUrl, credits: creditsOf(sb), ...(keepAlive ? { keepAlive } : {}) };
 }
 
 /** refuseSignedOut already read the account with its token: its id and email go straight to the router. */

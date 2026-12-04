@@ -1,3 +1,6 @@
+import { AppError } from "../_signroom/errors.js";
+import { FREE } from "../_credits/credits.js";
+import { OUT_OF_CREDITS_MESSAGE } from "../_credits/shared/actions.js";
 import { AiError } from "./ai.js";
 import { centsOf, monthKey, monthStart } from "./cost.js";
 import { nowOf, type AutoDeps } from "./deps.js";
@@ -90,6 +93,24 @@ async function overBudget(env: Env): Promise<boolean> {
   return true;
 }
 
+/** How long a run waits before it looks again whether the team has credits. */
+export const CREDITS_RETRY_MS = 60 * 60_000;
+
+/** True when the team cannot pay for one more agent step (and refusing is switched on). */
+async function outOfCredits(env: Env): Promise<boolean> {
+  try {
+    await (env.deps.credits ?? FREE).check({ organizationId: env.workspace.organizationId, workspaceId: env.workspace.workspaceId, action: "ai_agent_step" });
+    return false;
+  } catch (e) {
+    if (e instanceof AppError && e.status === 402) return true;
+    throw e;
+  }
+}
+
+/** A run that waits for credits: not a failure. It looks again in an hour, by which time the team may have topped up. */
+const waitForCredits = (env: Env, run: StoredRun): Promise<StoredRun> =>
+  env.deps.store.updateRun(run.workspaceId, run.id, { status: "waiting", waitingOn: "budget", wakeAt: new Date(env.now.getTime() + CREDITS_RETRY_MS).toISOString(), waitingFor: OUT_OF_CREDITS_MESSAGE });
+
 const nextMonth = (now: Date): string => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
 
 /**
@@ -132,6 +153,7 @@ export async function advance(env: Env, start: StoredRun, deadline: number): Pro
         }
         if (agent.paused) return await store.updateRun(run.workspaceId, run.id, { status: "waiting", waitingOn: "agent", wakeAt: null, waitingFor: `${agent.name} is paused. Step ${n} starts when it is resumed.` });
         if (await overBudget(env)) return await store.updateRun(run.workspaceId, run.id, { status: "waiting", waitingOn: "budget", wakeAt: nextMonth(env.now), waitingFor: BUDGET_WAIT });
+        if (await outOfCredits(env)) return await waitForCredits(env, run);
         if (Date.now() > deadline) return await store.updateRun(run.workspaceId, run.id, { status: "running", wakeAt: env.now.toISOString(), waitingOn: null, waitingFor: null });
         if (g.seenReply) run = await store.updateRun(run.workspaceId, run.id, { replySeenAt: run.repliedAt });
         received = g.go;
@@ -144,6 +166,8 @@ export async function advance(env: Env, start: StoredRun, deadline: number): Pro
     }
   } catch (e) {
     if (e instanceof LeadGone) return await endRun(env, run, "stopped", "Stopped: the lead no longer exists.");
+    // The credits ran out between the look and the charge: the run waits, it has not failed.
+    if (e instanceof AppError && e.status === 402) return await waitForCredits(env, run);
     // The name only: an error's text can carry what the AI or a person wrote.
     console.error("[automation] step failed", e instanceof AiError ? e.kind : e instanceof Error ? e.name : "unknown");
     const attempts = run.attempts + 1;

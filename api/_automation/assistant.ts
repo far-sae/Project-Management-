@@ -1,3 +1,4 @@
+import { FREE, newRef } from "../_credits/credits.js";
 import { AppError } from "../_signroom/errors.js";
 import { AiError, aiAppError, askStructured } from "./ai.js";
 import { currentWorkspace, rulesOf, type SignedInUser } from "./context.js";
@@ -66,6 +67,10 @@ export async function ask(deps: AutoDeps, user: SignedInUser, body: Record<strin
   if ((await store.countUsage(ctx.workspaceId, { feature: "assistant", userId: ctx.userId, since })) >= ASSISTANT_PER_HOUR) throw new AppError(ASSISTANT_LIMIT_MESSAGE, 429);
 
   const agents = await store.listAgents(ctx.workspaceId);
+  // One big document, charged to the person's team before the AI is asked; given back when the AI gave nothing.
+  const credits = deps.credits ?? FREE;
+  const ref = newRef("assistant");
+  await credits.charge({ organizationId: ctx.organizationId, workspaceId: ctx.workspaceId, userId: ctx.userId, action: "ai_big", ref });
   let output: AssistantOutput;
   try {
     output = await askStructured(
@@ -81,6 +86,7 @@ export async function ask(deps: AutoDeps, user: SignedInUser, body: Record<strin
       },
     );
   } catch (e) {
+    await credits.refund(ref);
     if (e instanceof AiError) throw aiAppError(e);
     throw e;
   }

@@ -1,3 +1,4 @@
+import { FREE, newRef } from "../_credits/credits.js";
 import { judge, read, whatOf } from "./actions.js";
 import { AiError, askStructured, lookUpWeb, type AiTag } from "./ai.js";
 import { deliverEmail, performItem, settle } from "./engine.js";
@@ -45,9 +46,25 @@ const today = (now: Date, zone: string): string => {
  * findings are handed to the agent as one more block of information. A
  * look-up that fails does not fail the step: the agent works without it.
  */
-export async function think(env: Env, ctx: LeadContext, agent: AgentBrief, input: { received: string; handoff: string }, tag: AiTag): Promise<Thought> {
+export async function think(env: Env, ctx: LeadContext, agent: AgentBrief, input: { received: string; handoff: string }, tag: AiTag, ref: string = newRef("agent")): Promise<Thought> {
   const ai = { store: env.deps.store, claude: env.deps.claude };
   if (!ai.claude) throw new AiError("off");
+
+  // One agent step, charged to the workspace's team before the AI is asked.
+  // `ref` names this try of this step, so the same try is never charged twice.
+  // A team that cannot pay is refused here (402); a try that gives nothing gets its credits back.
+  const credits = env.deps.credits ?? FREE;
+  await credits.charge({ organizationId: env.workspace.organizationId, workspaceId: env.workspace.workspaceId, userId: tag.userId ?? null, action: "ai_agent_step", ref });
+  try {
+    return await thinkPaid(env, ctx, agent, input, tag);
+  } catch (e) {
+    await credits.refund(ref);
+    throw e;
+  }
+}
+
+async function thinkPaid(env: Env, ctx: LeadContext, agent: AgentBrief, input: { received: string; handoff: string }, tag: AiTag): Promise<Thought> {
+  const ai = { store: env.deps.store, claude: env.deps.claude };
 
   let webFindings: string | null = null;
   const question = env.rules.webResearch && agent.rights.includes("look_up_web") ? lookupQuestion(ctx.lead, ctx.company) : null;
@@ -130,7 +147,7 @@ export async function workStep(env: Env, run: StoredRun, n: number, agent: Store
   if (!step) {
     const ctx = await loadLeadContext(store, env.workspace, run.contactId, run.dealId);
     if (!ctx) throw new LeadGone();
-    const thought = await think(env, ctx, agent, { received, handoff: run.handoff }, { workspaceId: ws, feature: "step", runId: run.id, agentId: agent.id });
+    const thought = await think(env, ctx, agent, { received, handoff: run.handoff }, { workspaceId: ws, feature: "step", runId: run.id, agentId: agent.id }, `agent:${run.id}:${n}:${run.attempts}`);
     step = await store.insertStep({ workspaceId: ws, runId: run.id, n, agentId: agent.id, agentName: agent.name, status: "working", received, approvedBy: null, ...thought });
   }
   let current = run;
