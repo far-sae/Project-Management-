@@ -10,6 +10,8 @@ import {
 import { CALL_BACKS_NOT_SET_UP_MESSAGE, CALL_BACKS_OWNER_ONLY_MESSAGE, describeCall, route, type VoiceDeps } from "../../../api/_voice/router";
 import type { VoiceStore } from "../../../api/_voice/store";
 import type { Call } from "../../../api/_voice/store";
+import type { Credits } from "../../../api/_credits/credits";
+import { fakeCredits } from "../credits/fakeCredits";
 
 const BASE = "https://app.example.com";
 const US = "+14155550100";
@@ -19,7 +21,7 @@ const PRIYA = { name: "Priya", number: "+919812345678" };
 const SAM = { name: "Sam", number: "+447700900123" };
 const NOW = new Date("2026-11-25T15:00:00Z");
 
-function setUp(over: { forwarding?: Partial<Forwarding>; called?: boolean; orgs?: string[]; insertFails?: boolean } = {}) {
+function setUp(over: { forwarding?: Partial<Forwarding>; called?: boolean; orgs?: string[]; insertFails?: boolean; credits?: Credits } = {}) {
   const forwarding: Forwarding = { enabled: true, people: [PRIYA, SAM], ringSeconds: 12, screen: true, ...over.forwarding };
   const calls = new Map<string, Call>();
   const entries: Call[] = [];
@@ -52,7 +54,7 @@ function setUp(over: { forwarding?: Partial<Forwarding>; called?: boolean; orgs?
     nameOf: async (call) => (call.contactId === "lead-1" ? "Elena Rossi" : ""),
     notify: async (users, title, message, link) => { notices.push({ users, title, message, link }); },
   };
-  const deps: InboundDeps = { store, numbers: { US, GB: "+442079460958" }, now: () => NOW, writeEntry: async (call) => { entries.push({ ...call }); } };
+  const deps: InboundDeps = { store, numbers: { US, GB: "+442079460958" }, now: () => NOW, writeEntry: async (call) => { entries.push({ ...call }); }, ...(over.credits ? { credits: over.credits } : {}) };
   const ask = (what: InboundWebhook, query: Record<string, string> = {}, params: Record<string, string> = {}) => inboundWebhook(deps, { what, base: BASE, query, params });
   const ring = () => ask("incoming", {}, { From: CALLER, To: US, CallSid: `CA${"a".repeat(32)}` });
   const only = () => [...calls.values()][0];
@@ -365,5 +367,52 @@ describe("the settings, for the owner and admins", () => {
     expect(await settings({ role: null }).save({ enabled: false, people: [] })).toMatchObject({ status: 403 });
     expect(await settings({ ready: false }).save({ enabled: false, people: [] })).toEqual({ status: 503, json: { error: CALL_BACKS_NOT_SET_UP_MESSAGE } });
     expect((await settings({ ready: false }).get()).json).toMatchObject({ ready: false, enabled: false });
+  });
+});
+
+describe("what a call-back costs the team", () => {
+  it("charges the started minutes at the price of where the phone that took it is", async () => {
+    const wallet = fakeCredits();
+    const s = setUp({ credits: wallet.credits });
+    await s.ring();
+    const id = s.only().id;
+    // Priya's phone is in India.
+    await s.ask("accept", { call: id, i: "0" });
+    await s.ask("next", { call: id, i: "0" }, { DialCallStatus: "completed", DialCallDuration: "61" });
+    expect(wallet.entries).toEqual([
+      expect.objectContaining({ verb: "settle", action: "call_minute_abroad", units: 2, ref: `call:${id}`, organizationId: ORG, workspaceId: "ws-1", userId: "u-caller" }),
+    ]);
+  });
+
+  it("is the home price when a phone in the UK or US took it", async () => {
+    const wallet = fakeCredits();
+    const s = setUp({ credits: wallet.credits });
+    await s.ring();
+    const id = s.only().id;
+    await s.ask("next", { call: id, i: "0" }, { DialCallStatus: "no-answer" });
+    // Sam's phone is in the UK.
+    await s.ask("accept", { call: id, i: "1" });
+    await s.ask("next", { call: id, i: "1" }, { DialCallStatus: "completed", DialCallDuration: "184" });
+    expect(wallet.of("settle")).toEqual([expect.objectContaining({ action: "call_minute_home", units: 4, ref: `call:${id}` })]);
+  });
+
+  it("with the key switched off, charges whoever picked up", async () => {
+    const wallet = fakeCredits();
+    const s = setUp({ credits: wallet.credits, forwarding: { screen: false } });
+    await s.ring();
+    await s.ask("next", { call: s.only().id, i: "0" }, { DialCallStatus: "completed", DialCallDuration: "60" });
+    expect(wallet.of("settle")).toEqual([expect.objectContaining({ action: "call_minute_abroad", units: 1 })]);
+  });
+
+  it("rings a call that comes in also for a team out of credits, and charges nothing for a missed one", async () => {
+    const wallet = fakeCredits({ empty: true });
+    const s = setUp({ credits: wallet.credits });
+    const twiml = await s.ring();
+    expect(numbersRung(twiml)).toEqual([PRIYA.number]);
+    const id = s.only().id;
+    await s.ask("next", { call: id, i: "0" }, { DialCallStatus: "no-answer" });
+    await s.ask("next", { call: id, i: "1" }, { DialCallStatus: "busy" });
+    // A voicemail that picked up (no key pressed) is not a conversation either.
+    expect(wallet.entries).toEqual([]);
   });
 });

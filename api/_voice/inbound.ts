@@ -19,6 +19,8 @@
  * is calling and presses any key. Only then are the two connected, and only
  * then does the call count as answered.
  */
+import { FREE, type Credits } from "../_credits/credits.js";
+import { callAction, startedMinutes } from "../_credits/shared/actions.js";
 import type { Call } from "./store.js";
 import type { CallCountry } from "./shared/numbers.js";
 import { MAX_CALL_SECONDS, callbackUrl, emptyTwiml, hangupTwiml, xml } from "./twiml.js";
@@ -170,6 +172,8 @@ export type InboundDeps = {
   now: () => Date;
   /** Writes (or rewrites) the call's timeline entry. */
   writeEntry: (call: Call) => Promise<void>;
+  /** The team's credits: the minutes of an answered call-back are charged to them. Nothing is charged when left out. */
+  credits?: Credits;
 };
 
 export type InboundRequest = { what: InboundWebhook; base: string; query: Record<string, string>; params: Record<string, string> };
@@ -268,6 +272,15 @@ export async function inboundWebhook(d: InboundDeps, r: InboundRequest): Promise
       status: "completed", seconds, endedAt: d.now().toISOString(), ...(again.answeredBy ? {} : { answeredBy: person?.name ?? "Team" }),
     })) ?? again;
     await d.writeEntry(saved).catch(() => undefined);
+    // The minutes, at the price of where the phone that took the call is (the leg we pay the most for).
+    // A call that comes in is never refused for credits: a lead is not turned away. It is settled afterwards.
+    const minutes = startedMinutes(seconds);
+    if (minutes > 0) {
+      await (d.credits ?? FREE).settle({
+        organizationId: saved.organizationId, workspaceId: saved.workspaceId, userId: saved.userId,
+        action: callAction(person?.number ?? ""), units: minutes, ref: `call:${saved.id}`,
+      });
+    }
     return hangupTwiml();
   }
   // The caller put the phone down while it rang: there is nobody left to connect.

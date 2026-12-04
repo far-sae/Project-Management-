@@ -39,6 +39,9 @@ import { signedOrigin, voiceHandler, type VoiceHandlerDeps } from "../../../api/
  * touches the network.
  */
 
+import { OUT_OF_CREDITS_MESSAGE } from "../../../api/_credits/shared/actions";
+import { fakeCredits } from "../credits/fakeCredits";
+
 const ORG = "0b000000-0000-4000-8000-000000000001";
 const WS = "0a000000-0000-4000-8000-000000000001";
 const WS2 = "0a000000-0000-4000-8000-000000000002";
@@ -1207,5 +1210,64 @@ describe("migration 188", () => {
       expect(store, col).toContain(col);
     }
     expect(TABLES_MISSING_MESSAGE).toContain("188_crm_calls.sql");
+  });
+});
+
+describe("calling: what a call costs the team", () => {
+  const paid = () => {
+    const w = world();
+    const wallet = fakeCredits();
+    w.deps.credits = wallet.credits;
+    return { w, wallet };
+  };
+
+  it("looks whether the team can pay for a minute before the call is written down", async () => {
+    const { w, wallet } = paid();
+    const id = await w.startCall();
+    expect(wallet.entries).toEqual([expect.objectContaining({ verb: "check", action: "call_minute_home", units: 1, organizationId: ORG, workspaceId: WS, userId: OWNER })]);
+    expect(w.calls.has(id)).toBe(true);
+
+    wallet.setEmpty(true);
+    const refused = await w.as(OWNER).post("calls", { contactId: LEAD, to: "+44 7700 900123" });
+    expect(refused).toEqual({ status: 402, json: { error: OUT_OF_CREDITS_MESSAGE } });
+    expect(w.calls.size).toBe(1);
+  });
+
+  it("charges the started minutes of an answered call when the provider reports it, once for that call", async () => {
+    const { w, wallet } = paid();
+    const id = await w.startCall();
+    await w.hook("done", { DialCallStatus: "completed", DialCallDuration: "184" }, { call: id });
+    expect(wallet.of("settle")).toEqual([
+      expect.objectContaining({ action: "call_minute_home", units: 4, ref: `call:${id}`, organizationId: ORG, workspaceId: WS, userId: OWNER }),
+    ]);
+    // The provider sending its report again asks for the same call again: the wallet takes it once.
+    await w.hook("done", { DialCallStatus: "completed", DialCallDuration: "184" }, { call: id });
+    expect(new Set(wallet.of("settle").map((e) => ("ref" in e ? e.ref : "")))).toEqual(new Set([`call:${id}`]));
+  });
+
+  it("charges from the browser's count when the provider's report has not come, under the same name", async () => {
+    const { w, wallet } = paid();
+    const id = await w.startCall();
+    await w.as(OWNER).post(`calls/${id}/end`, { seconds: 75, answered: true, outcome: "connected" });
+    expect(wallet.of("settle")).toEqual([expect.objectContaining({ action: "call_minute_home", units: 2, ref: `call:${id}` })]);
+    await w.hook("done", { DialCallStatus: "completed", DialCallDuration: "80" }, { call: id });
+    expect(wallet.of("settle").map((e) => ("ref" in e ? e.ref : ""))).toEqual([`call:${id}`, `call:${id}`]);
+  });
+
+  it("charges nothing for a call nobody answered, or that the caller only wrote a note on", async () => {
+    const { w, wallet } = paid();
+    const id = await w.startCall();
+    await w.hook("done", { DialCallStatus: "no-answer" }, { call: id });
+    await w.as(OWNER).post(`calls/${id}/end`, { outcome: "no_answer", note: "Try again tomorrow." });
+    const hungUp = await w.startCall();
+    await w.as(OWNER).post(`calls/${hungUp}/end`, { seconds: 9, answered: false });
+    expect(wallet.of("settle")).toEqual([]);
+  });
+
+  it("charges nothing where no wallet was handed in", async () => {
+    const w = world();
+    const id = await w.startCall();
+    await w.hook("done", { DialCallStatus: "completed", DialCallDuration: "60" }, { call: id });
+    expect(w.calls.get(id)).toMatchObject({ status: "completed", seconds: 60 });
   });
 });

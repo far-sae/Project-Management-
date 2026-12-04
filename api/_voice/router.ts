@@ -1,4 +1,5 @@
-import type { Credits } from "../_credits/credits.js";
+import { FREE, type Credits } from "../_credits/credits.js";
+import { callAction, startedMinutes } from "../_credits/shared/actions.js";
 import { AppError } from "../_signroom/errors.js";
 import { isUuid } from "../_signroom/validate.js";
 import { orgMayCall, type ConfigState, type VoiceConfig } from "./config.js";
@@ -302,6 +303,8 @@ async function start(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
   if (!(await d.store.tablesReady())) throw new AppError(TABLES_MISSING_MESSAGE, 503);
   const since = new Date(nowOf(d).getTime() - 60_000).toISOString();
   if ((await d.store.callsSince(r.user.id, since)) >= CALLS_PER_MINUTE) throw new AppError(TOO_MANY_MESSAGE, 429);
+  // A call is paid for by the minute once it is over. A team that could not pay for one minute does not start one.
+  await (d.credits ?? FREE).check({ organizationId: target.organizationId, workspaceId: target.workspaceId, userId: r.user.id, action: callAction(number.e164), units: 1 });
 
   // A dialled number that is a lead's becomes that lead's call, so it lands on their timeline.
   const matched = dialled ? await leadWithNumber(d, target.workspaceId, number.e164, number.country) : null;
@@ -359,6 +362,21 @@ async function ownCall(d: VoiceDeps, id: string, userId: string): Promise<Call> 
   return call;
 }
 
+/**
+ * The minutes of a call we placed, charged to the team once the call is over.
+ * Named by the call, so the provider's report and the browser's own count (and
+ * a report that arrives twice) are one charge. Nothing for a call nobody answered.
+ */
+async function chargeCall(d: VoiceDeps, call: Call): Promise<void> {
+  if (call.status !== "completed") return;
+  const minutes = startedMinutes(call.seconds);
+  if (minutes <= 0) return;
+  await (d.credits ?? FREE).settle({
+    organizationId: call.organizationId, workspaceId: call.workspaceId, userId: call.userId,
+    action: callAction(call.toNumber), units: minutes, ref: `call:${call.id}`,
+  });
+}
+
 async function end(d: VoiceDeps, r: RouteRequest, id: string): Promise<RouteResult> {
   const call = await ownCall(d, id, r.user.id);
   if (call.userId !== r.user.id) throw new AppError(CALL_NOT_FOUND_MESSAGE, 404);
@@ -376,6 +394,8 @@ async function end(d: VoiceDeps, r: RouteRequest, id: string): Promise<RouteResu
   }
   const saved = (await d.store.patchCall(call.id, patch)) ?? call;
   await writeEntry(d, saved);
+  // Only when the browser's count stood in for the provider's report; that report charges by itself.
+  if (patch.endedAt) await chargeCall(d, saved);
   return { status: 200, json: { ok: true } };
 }
 
@@ -643,7 +663,7 @@ export async function webhook(d: VoiceDeps, r: WebhookRequest): Promise<string> 
   // Somebody called one of our numbers: who is rung, and what happens when they do not answer.
   if ((INBOUND_WEBHOOKS as readonly string[]).includes(r.what)) {
     return inboundWebhook(
-      { store: d.store, numbers: config.numbers, now: () => nowOf(d), writeEntry: (call) => writeEntry(d, call) },
+      { store: d.store, numbers: config.numbers, now: () => nowOf(d), writeEntry: (call) => writeEntry(d, call), credits: d.credits },
       { what: r.what as InboundWebhook, base: r.base, query: r.query, params: r.params },
     );
   }
@@ -669,6 +689,7 @@ export async function webhook(d: VoiceDeps, r: WebhookRequest): Promise<string> 
     const seconds = status === "completed" ? Math.max(0, Math.round(Number(r.params.DialCallDuration) || 0)) : 0;
     const saved = (await d.store.patchCall(call.id, { status, seconds, endedAt: nowOf(d).toISOString() })) ?? call;
     await writeEntry(d, saved);
+    await chargeCall(d, saved);
     return hangupTwiml();
   }
 
