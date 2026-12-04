@@ -167,7 +167,8 @@ describe('checking emails and adding leads', () => {
     await waitFor(() => expect(h.toast.success).toHaveBeenCalled());
     expect(h.createContact).toHaveBeenCalledTimes(1);
     expect(h.createContact).toHaveBeenCalledWith(expect.objectContaining({
-      email: 'priya@harbour.example', phone: '+447700900123', source: 'People Data Labs',
+      // The lead says it came from the lead search; only the "Found" line keeps the real source (privacy law).
+      email: 'priya@harbour.example', phone: '+447700900123', source: 'Lead search',
       customFields: expect.objectContaining({ 'PDL ID': 'p1', 'Email check': 'valid', Found: expect.stringMatching(/^People Data Labs, \d{4}-\d{2}-\d{2}$/) }),
     }), 'u1');
     expect(h.toast.success).toHaveBeenCalledWith('Added 1 lead. 2 were left out: their email is not safe to write to.');

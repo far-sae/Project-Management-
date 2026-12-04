@@ -75,8 +75,17 @@ export function leadOf(person: RevealedPerson): ProspectLead {
 
 // ── People Data Labs ────────────────────────────────────────────────────────
 
-/** What a lead's "Source" says when it came from People Data Labs. */
-export const PDL_SOURCE = "People Data Labs";
+/**
+ * What a lead's "Source" says when it came from the lead search. Not whose
+ * service found it: that is not for a customer to be told on every lead.
+ */
+export const PDL_SOURCE = "Lead search";
+/**
+ * The one place the real source is kept: the lead's "Found" line. The first
+ * email to a person found this way has to be able to say where their details
+ * came from (GDPR Article 14), so it stays exact.
+ */
+export const FOUND_SOURCE = "People Data Labs";
 /** The custom field that remembers which People Data Labs person a lead is, so nobody is paid for twice. */
 export const PDL_ID_FIELD = "PDL ID";
 /** What the email check found (valid, catch_all, unknown, invalid, disposable, or "not checked"), and the day. */
@@ -98,7 +107,7 @@ export function pdlLeadOf(person: RevealedPerson, check: string, today: string):
   if (where) customFields[LOCATION_FIELD] = where;
   customFields[EMAIL_CHECK_FIELD] = check;
   if (check !== "not checked") customFields[EMAIL_CHECKED_FIELD] = today;
-  customFields[FOUND_FIELD] = `${PDL_SOURCE}, ${today}`;
+  customFields[FOUND_FIELD] = `${FOUND_SOURCE}, ${today}`;
   const phone = person.phone || null;
   if (phone) customFields[PHONE_TYPE_FIELD] = MOBILE;
   const company = base.company

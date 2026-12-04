@@ -10,7 +10,7 @@ import {
   ADMINS_ONLY_MESSAGE, NOT_SET_UP_MESSAGE, PDL_CREDITS_MESSAGE, PDL_KEY_REFUSED_MESSAGE, VERIFY_CREDITS_MESSAGE, VERIFY_KEY_REFUSED_MESSAGE,
   orgNotAllowedMessage, route, type ProspectDeps,
 } from "../../../api/_prospect/router";
-import { EMAIL_CHECK_FIELD, EMAIL_CHECKED_FIELD, PDL_ID_FIELD, PDL_SOURCE } from "../../../api/_prospect/shared/lead";
+import { EMAIL_CHECK_FIELD, EMAIL_CHECKED_FIELD, FOUND_FIELD, PDL_ID_FIELD, PDL_SOURCE } from "../../../api/_prospect/shared/lead";
 import type { ProspectSearch, ProspectVerify } from "../../../api/_prospect/shared/types";
 
 const ORG = "0b000000-0000-4000-8000-000000000001";
@@ -207,6 +207,11 @@ describe("the daily search", () => {
       customFields: { [PDL_ID_FIELD]: "p1", [EMAIL_CHECK_FIELD]: "valid", [EMAIL_CHECKED_FIELD]: "2026-11-29" },
     });
     expect(r.finished[0]!.note).toBe("Added 1 new lead. 2 people were found. 1 email failed the check and was left out.");
+    // What a lead says of where it came from: "Lead search". The real source is kept on the
+    // "Found" line only, so that the first email to that person can say where their details came from.
+    expect(PDL_SOURCE).toBe("Lead search");
+    expect(r.leads[0]!.source).toBe("Lead search");
+    expect(r.leads[0]!.customFields[FOUND_FIELD]).toBe("People Data Labs, 2026-11-29");
   });
 
   it("checks with our own check alone when MillionVerifier is not set up", async () => {
