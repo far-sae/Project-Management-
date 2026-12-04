@@ -1,3 +1,5 @@
+import { CHECKOUT_FAILED, startPlanCheckout } from '@/services/billing';
+import { priceText } from '@/types/subscription';
 import { publicMessage } from '@/lib/publicError';
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '@/context/AuthContext';
@@ -101,62 +103,24 @@ export const CheckoutForm: React.FC<CheckoutFormProps> = ({
       ? `You're currently on ${tierNames[currentTier!]}. To downgrade, cancel your plan first in Settings.`
       : null;
 
-  const getPriceId = (): string | null => {
-    if (billingCycle === 'yearly') return tierPricing.stripePriceIdYearly ?? null;
-    if (showPromo && tierPricing.stripePriceIdMonthlyPromo) return tierPricing.stripePriceIdMonthlyPromo;
-    return tierPricing.stripePriceIdMonthly || null;
-  };
-
   const handleCheckout = async () => {
     if (!user) { setError('Please sign in to continue'); return; }
     if (isBlocked) { toast.error(blockReason!); return; }
 
-    const priceId = getPriceId();
-    if (!priceId) {
-      setError('This plan is not available for online checkout. Please contact support.');
-      return;
-    }
+    if (tier === 'starter') return;
 
     setLoading(true);
     setError(null);
-    const toastId = toast.loading('Redirecting to Stripe...');
+    const toastId = toast.loading('Opening the payment page...');
 
     try {
-      const origin = window.location.origin;
-
-      // Refresh session so the Edge Function gets a valid JWT (avoids 401)
-      await supabase.auth.refreshSession();
-      const { data: { session } } = await supabase.auth.getSession();
-      const authToken = session?.access_token ?? import.meta.env.VITE_SUPABASE_ANON_KEY;
-
-      const { data, error: fnError } = await supabase.functions.invoke(
-        'create-checkout-session',
-        {
-          body: {
-            priceId,
-            tier,
-            billingCycle,
-            userId: user.userId,
-            userEmail: user.email,
-            // Add success URL with session_id parameter
-            successUrl: `${origin}/pricing?subscription=success&session_id={CHECKOUT_SESSION_ID}`,
-            cancelUrl: `${origin}/pricing`,
-          },
-          headers: {
-            Authorization: `Bearer ${authToken}`,
-          },
-        }
-      );
-
-      if (fnError) throw new Error(fnError.message);
-      if (data?.error && !data?.url) throw new Error(data.error);
-      if (!data?.url) throw new Error('No checkout URL returned');
-
+      // The server decides the price from the plan, the period and the currency: no amount is sent.
+      const url = await startPlanCheckout(tier, billingCycle, pricing.currency);
       toast.dismiss(toastId);
-      window.location.href = data.url;
+      window.location.href = url;
 
     } catch (err) {
-      const message = publicMessage(err, 'Checkout failed');
+      const message = publicMessage(err, CHECKOUT_FAILED);
       setError(message);
       toast.error(message, { id: toastId });
     } finally {
@@ -253,11 +217,11 @@ export const CheckoutForm: React.FC<CheckoutFormProps> = ({
             <div className="flex items-center gap-2">
               {originalPrice && (
                 <span className="text-sm text-muted-foreground line-through">
-                  {pricing.currencySymbol}{originalPrice}
+                  {priceText(pricing.currencySymbol, originalPrice)}
                 </span>
               )}
               <span className="text-lg font-semibold text-foreground tabular-nums">
-                {pricing.currencySymbol}{displayPrice}
+                {priceText(pricing.currencySymbol, displayPrice ?? 0)}
               </span>
             </div>
           </div>

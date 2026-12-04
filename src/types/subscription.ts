@@ -1,3 +1,5 @@
+import { PLAN_CREDITS, PLAN_PRICES, PLAN_SEATS, SEAT_PRICES, TOPUP_PACKS, type Currency, type PackId } from '../../supabase/functions/_shared/plans';
+
 export type SubscriptionTier = "starter" | "basic" | "advanced" | "premium";
 export type BillingCycle = "monthly" | "yearly";
 
@@ -6,12 +8,12 @@ export interface TierPricing {
   monthlyPromo: number | null;
   promoMonths: number;
   yearly: number | null;
-  stripePriceIdMonthly: string;
-  stripePriceIdMonthlyPromo: string | null;
-  stripePriceIdYearly: string | null;
+  /** How many people the plan has seats for. */
   maxUsers: number | null;
-  extraUserPriceId: string | null;
+  /** What one more person costs a month, on the plans that sell extra seats. */
   extraUserPrice: number | null;
+  /** The credits the plan gives each month. */
+  credits: number;
   features: string[];
   // ✅ Enforce limits
   limits: {
@@ -28,6 +30,8 @@ export interface CountryPricing {
   countryName: string;
   currencyCode: string;
   currencySymbol: string;
+  /** The currency as the payment page is asked for it. */
+  currency: Currency;
   tiers: Record<SubscriptionTier, TierPricing>;
 }
 
@@ -51,349 +55,97 @@ export interface TrialInfo {
   trialEndDate: Date;
 }
 
-// ── Shared limits (same for both IN and GB) ───────────────────────────
+// ── Limits the page knows of. Seats, projects and mailboxes are held by the
+// database (plan_limits, 230); these are what the page says and checks first.
 const TIER_LIMITS = {
-  starter: {
-    projects: 3,
-    workspaces: 1,
-    teamMembers: 1,
-    tasksPerProject: 20,
-    storageGB: 0,
-  },
-  basic: {
-    projects: 15,
-    workspaces: 3,
-    teamMembers: 3,
-    tasksPerProject: null, // unlimited
-    storageGB: 5,
-  },
-  advanced: {
-    projects: null, // unlimited
-    workspaces: 10,
-    teamMembers: 10,
-    tasksPerProject: null,
-    storageGB: 20,
-  },
-  premium: {
-    projects: null,
-    workspaces: null,
-    teamMembers: null,
-    tasksPerProject: null,
-    storageGB: null,
-  },
+  starter: { projects: 3, workspaces: 1, teamMembers: PLAN_SEATS.starter, tasksPerProject: 20, storageGB: 0 },
+  basic: { projects: null, workspaces: 3, teamMembers: PLAN_SEATS.basic, tasksPerProject: null, storageGB: 5 },
+  advanced: { projects: null, workspaces: 10, teamMembers: PLAN_SEATS.advanced, tasksPerProject: null, storageGB: 20 },
+  premium: { projects: null, workspaces: null, teamMembers: PLAN_SEATS.premium, tasksPerProject: null, storageGB: null },
 } as const;
 
-// ── Shared features text ──────────────────────────────────────────────
-// Reflects what's actually wired today: CRM (Accounts, Leads, Contacts,
-// Pipeline, Activities), AI Agent, Automations + Sequences land on
-// Advanced and up. Starter + Basic are pure project management.
-const TIER_FEATURES = {
+const credits = (tier: SubscriptionTier): string => `${PLAN_CREDITS[tier].toLocaleString('en-GB')} credits every month`;
+
+// ── What each plan card says. The first three lines of every plan are its
+// people, its credits and its projects, in that order.
+const TIER_FEATURES: Record<SubscriptionTier, string[]> = {
   starter: [
-    "3 Projects",
-    "20 Tasks per project",
-    "1 Workspace",
-    "1 Team member (solo)",
-    "Basic task management",
-    "Community support",
+    `${PLAN_SEATS.starter} people`,
+    credits('starter'),
+    '3 projects',
+    'Tasks, boards and calendar',
   ],
   basic: [
-    "15 Projects",
-    "Unlimited tasks",
-    "3 Workspaces",
-    "Up to 3 team members",
-    "5GB File storage",
-    "AI assistant (project tasks)",
-    "Time tracking & tags",
-    "Task dependencies & subtasks",
-    "Email support",
+    `${PLAN_SEATS.basic} people`,
+    credits('basic'),
+    'Unlimited projects',
+    'Email campaigns with 1 mailbox',
+    'AI assistant',
+    'Files, time tracking and reports',
   ],
   advanced: [
-    "Unlimited projects",
-    "Unlimited tasks",
-    "10 Workspaces",
-    "Up to 10 team members",
-    "20GB File storage",
-    "Everything in Basic",
-    "Team collaboration",
-    "Advanced analytics",
-    "Timeline & Contracts",
-    "CRM: Contacts, Companies, Deals, Reports",
-    "Deal-Won → workspace/project handoff",
-    "Priority support",
+    `${PLAN_SEATS.advanced} people`,
+    credits('advanced'),
+    'Unlimited projects',
+    'CRM, calls and social media',
+    'Email campaigns with 5 mailboxes',
+    'Timeline, contracts and analytics',
   ],
   premium: [
-    "Unlimited everything",
-    "Unlimited workspaces",
-    "Unlimited team members",
-    "Unlimited storage",
-    "Everything in Advanced",
-    "API access",
-    "Custom integrations",
+    `${PLAN_SEATS.premium} people`,
+    credits('premium'),
+    'Everything in Advanced',
+    'Email campaigns with 20 mailboxes',
+    'Priority support',
   ],
 };
 
-// ── GBP Pricing (UK / International) ─────────────────────────────────
-export const DEFAULT_PRICING: CountryPricing = {
-  countryCode: "GB",
-  countryName: "United Kingdom",
-  currencyCode: "GBP",
-  currencySymbol: "£",
-  tiers: {
-    starter: {
-      monthly: 0,
-      monthlyPromo: null,
-      promoMonths: 0,
-      yearly: null,
-      stripePriceIdMonthly: "",
-      stripePriceIdMonthlyPromo: null,
-      stripePriceIdYearly: null,
-      maxUsers: 1,
-      extraUserPriceId: null,
-      extraUserPrice: null,
-      features: TIER_FEATURES.starter,
-      limits: TIER_LIMITS.starter,
-    },
-    basic: {
-      monthly: 7.99,
-      monthlyPromo: 5.0,
-      promoMonths: 3,
-      yearly: 63.9,
-      stripePriceIdMonthly: "price_1T980dKS5fPCVcu6gnKtN2QU",
-      stripePriceIdMonthlyPromo: "price_1T981YKS5fPCVcu6eZWIoKCF",
-      stripePriceIdYearly: "price_1T989RKS5fPCVcu6US3ehl6K",
-      maxUsers: 3,
-      extraUserPriceId: null,
-      extraUserPrice: null,
-      features: TIER_FEATURES.basic,
-      limits: TIER_LIMITS.basic,
-    },
-    advanced: {
-      monthly: 50.0,
-      monthlyPromo: 45.0,
-      promoMonths: 1,
-      yearly: 480.0,
-      stripePriceIdMonthly: "price_1T98DGKS5fPCVcu6xm5mPv5U",
-      stripePriceIdMonthlyPromo: "price_1T98UBKS5fPCVcu6pCwZ1N2f",
-      stripePriceIdYearly: "price_1T98UAKS5fPCVcu6vldLX95w",
-      maxUsers: 10,
-      extraUserPriceId: "price_1T98UBKS5fPCVcu6eoS9rp8Y",
-      extraUserPrice: 2.99,
-      features: TIER_FEATURES.advanced,
-      limits: TIER_LIMITS.advanced,
-    },
-    premium: {
-      monthly: 0,
-      monthlyPromo: null,
-      promoMonths: 0,
-      yearly: null,
-      stripePriceIdMonthly: "",
-      stripePriceIdMonthlyPromo: null,
-      stripePriceIdYearly: null,
-      maxUsers: null,
-      extraUserPriceId: null,
-      extraUserPrice: null,
-      features: TIER_FEATURES.premium,
-      limits: TIER_LIMITS.premium,
-    },
-  },
-};
+/** An amount of the price list (pence, cents, paise) as the page shows it: 900 is 9, 499 is 4.99. */
+const shown = (minor: number): number => minor / 100;
 
-// ── USD Pricing (USA) ─────────────────────────────────────────────────
-// Create Products & Prices in Stripe (USD), then replace the price_xxx IDs below.
-export const USA_PRICING: CountryPricing = {
-  countryCode: "US",
-  countryName: "United States",
-  currencyCode: "USD",
-  currencySymbol: "$",
-  tiers: {
-    starter: {
-      monthly: 0,
-      monthlyPromo: null,
-      promoMonths: 0,
-      yearly: null,
-      stripePriceIdMonthly: "",
-      stripePriceIdMonthlyPromo: null,
-      stripePriceIdYearly: null,
-      maxUsers: 1,
-      extraUserPriceId: null,
-      extraUserPrice: null,
-      features: TIER_FEATURES.starter,
-      limits: TIER_LIMITS.starter,
+/** The plans in one currency, from the one price list (supabase/functions/_shared/plans.ts). */
+function pricingIn(countryCode: string, countryName: string, currency: Currency, currencySymbol: string): CountryPricing {
+  const paid = (tier: 'basic' | 'advanced' | 'premium'): TierPricing => ({
+    monthly: shown(PLAN_PRICES[tier][currency].monthly),
+    monthlyPromo: null,
+    promoMonths: 0,
+    yearly: shown(PLAN_PRICES[tier][currency].yearly),
+    maxUsers: PLAN_SEATS[tier],
+    extraUserPrice: tier === 'basic' ? null : shown(SEAT_PRICES[tier][currency]),
+    credits: PLAN_CREDITS[tier],
+    features: TIER_FEATURES[tier],
+    limits: TIER_LIMITS[tier],
+  });
+  return {
+    countryCode,
+    countryName,
+    currencyCode: currency.toUpperCase(),
+    currencySymbol,
+    currency,
+    tiers: {
+      starter: {
+        monthly: 0, monthlyPromo: null, promoMonths: 0, yearly: null,
+        maxUsers: PLAN_SEATS.starter, extraUserPrice: null, credits: PLAN_CREDITS.starter,
+        features: TIER_FEATURES.starter, limits: TIER_LIMITS.starter,
+      },
+      basic: paid('basic'),
+      advanced: paid('advanced'),
+      premium: paid('premium'),
     },
-    basic: {
-      monthly: 9.99,
-      monthlyPromo: 5.99,
-      promoMonths: 3,
-      yearly: 95.88,
-      stripePriceIdMonthly: "price_1T989QKS5fPCVcu6n5392XK6", // Replace with your Stripe Price ID (USD)
-      stripePriceIdMonthlyPromo: "price_1T989QKS5fPCVcu6UUUUkJod", // Replace with your Stripe Price ID (USD)
-      stripePriceIdYearly: "price_1T989QKS5fPCVcu6hC7aNdGl", // Replace with your Stripe Price ID (USD)
-      maxUsers: 3,
-      extraUserPriceId: null,
-      extraUserPrice: null,
-      features: TIER_FEATURES.basic,
-      limits: TIER_LIMITS.basic,
-    },
-    advanced: {
-      monthly: 59.99,
-      monthlyPromo: 49.99,
-      promoMonths: 1,
-      yearly: 575.88,
-      stripePriceIdMonthly: "price_1T98UBKS5fPCVcu675r4mKDK", // Replace with your Stripe Price ID (USD)
-      stripePriceIdMonthlyPromo: "price_1T98UAKS5fPCVcu6Fll0tg7s",
-      stripePriceIdYearly: "price_1T98UBKS5fPCVcu6nKQaN3VF",
-      maxUsers: 10,
-      extraUserPriceId: "price_1T98UBKS5fPCVcu65t3it0vZ", // Replace if you sell extra seats
-      extraUserPrice: 5.99,
-      features: TIER_FEATURES.advanced,
-      limits: TIER_LIMITS.advanced,
-    },
-    premium: {
-      monthly: 0,
-      monthlyPromo: null,
-      promoMonths: 0,
-      yearly: null,
-      stripePriceIdMonthly: "",
-      stripePriceIdMonthlyPromo: null,
-      stripePriceIdYearly: null,
-      maxUsers: null,
-      extraUserPriceId: null,
-      extraUserPrice: null,
-      features: TIER_FEATURES.premium,
-      limits: TIER_LIMITS.premium,
-    },
-  },
-};
+  };
+}
 
-// ── INR Pricing (India) ───────────────────────────────────────────────
-export const INDIA_PRICING: CountryPricing = {
-  countryCode: "IN",
-  countryName: "India",
-  currencyCode: "INR",
-  currencySymbol: "₹",
-  tiers: {
-    starter: {
-      monthly: 0,
-      monthlyPromo: null,
-      promoMonths: 0,
-      yearly: null,
-      stripePriceIdMonthly: "",
-      stripePriceIdMonthlyPromo: null,
-      stripePriceIdYearly: null,
-      maxUsers: 1,
-      extraUserPriceId: null,
-      extraUserPrice: null,
-      features: TIER_FEATURES.starter,
-      limits: TIER_LIMITS.starter,
-    },
-    basic: {
-      monthly: 299,
-      monthlyPromo: 99,
-      promoMonths: 3,
-      yearly: 11499,
-      stripePriceIdMonthly: "price_1T989QKS5fPCVcu6VjNe6x38",
-      stripePriceIdMonthlyPromo: "price_1T989QKS5fPCVcu6mZPy0kCr",
-      stripePriceIdYearly: "price_1T989QKS5fPCVcu6sPGwdIBy",
-      maxUsers: 3,
-      extraUserPriceId: null,
-      extraUserPrice: null,
-      features: TIER_FEATURES.basic,
-      limits: TIER_LIMITS.basic,
-    },
-    advanced: {
-      monthly: 999,
-      monthlyPromo: 499,
-      promoMonths: 1,
-      yearly: 5990,
-      stripePriceIdMonthly: "price_1T98UBKS5fPCVcu67pes6Abg",
-      stripePriceIdMonthlyPromo: "price_1T98UBKS5fPCVcu6KTQh6mTD",
-      stripePriceIdYearly: "price_1T98UAKS5fPCVcu67Tct8ueD",
-      maxUsers: 10,
-      extraUserPriceId: "price_1T98UBKS5fPCVcu6msFw9JuN",
-      extraUserPrice: 59,
-      features: TIER_FEATURES.advanced,
-      limits: TIER_LIMITS.advanced,
-    },
-    premium: {
-      monthly: 0,
-      monthlyPromo: null,
-      promoMonths: 0,
-      yearly: null,
-      stripePriceIdMonthly: "",
-      stripePriceIdMonthlyPromo: null,
-      stripePriceIdYearly: null,
-      maxUsers: null,
-      extraUserPriceId: null,
-      extraUserPrice: null,
-      features: TIER_FEATURES.premium,
-      limits: TIER_LIMITS.premium,
-    },
-  },
-};
+export const DEFAULT_PRICING: CountryPricing = pricingIn('GB', 'United Kingdom', 'gbp', '£');
+export const USA_PRICING: CountryPricing = pricingIn('US', 'United States', 'usd', '$');
+export const INDIA_PRICING: CountryPricing = pricingIn('IN', 'India', 'inr', '₹');
+export const EUR_PRICING: CountryPricing = pricingIn('EU', 'Europe', 'eur', '€');
 
-// ── EUR Pricing (Eurozone / European countries) ───────────────────────────
-// Create Products & Prices in Stripe (EUR), then replace the price_xxx IDs below.
-export const EUR_PRICING: CountryPricing = {
-  countryCode: "EU",
-  countryName: "Europe",
-  currencyCode: "EUR",
-  currencySymbol: "€",
-  tiers: {
-    starter: {
-      monthly: 0,
-      monthlyPromo: null,
-      promoMonths: 0,
-      yearly: null,
-      stripePriceIdMonthly: "",
-      stripePriceIdMonthlyPromo: null,
-      stripePriceIdYearly: null,
-      maxUsers: 1,
-      extraUserPriceId: null,
-      extraUserPrice: null,
-      features: TIER_FEATURES.starter,
-      limits: TIER_LIMITS.starter,
-    },
-    basic: {
-      monthly: 7.99,
-      monthlyPromo: 4.99,
-      promoMonths: 3,
-      yearly: 79.9,
-      stripePriceIdMonthly: "price_1T989QKS5fPCVcu6BDZDPyOj", // Replace with your Stripe Price ID (EUR)
-      stripePriceIdMonthlyPromo: "price_1T989RKS5fPCVcu69jC2biQA",
-      stripePriceIdYearly: "price_1T989RKS5fPCVcu6US3ehl6K",
-      maxUsers: 3,
-      extraUserPriceId: null,
-      extraUserPrice: null,
-      features: TIER_FEATURES.basic,
-      limits: TIER_LIMITS.basic,
-    },
-    advanced: {
-      monthly: 49.99,
-      monthlyPromo: 44.99,
-      promoMonths: 1,
-      yearly: 479.9,
-      stripePriceIdMonthly: "price_1T98UBKS5fPCVcu64wYNXd0w", // Replace with your Stripe Price ID (EUR)
-      stripePriceIdMonthlyPromo: "price_1T98UBKS5fPCVcu6hZbvvc09",
-      stripePriceIdYearly: "price_1T98UBKS5fPCVcu6teAv8Gtr",
-      maxUsers: 10,
-      extraUserPriceId: "price_1T98UBKS5fPCVcu6Iww0OODA",
-      extraUserPrice: 2.99,
-      features: TIER_FEATURES.advanced,
-      limits: TIER_LIMITS.advanced,
-    },
-    premium: {
-      monthly: 0,
-      monthlyPromo: null,
-      promoMonths: 0,
-      yearly: null,
-      stripePriceIdMonthly: "",
-      stripePriceIdMonthlyPromo: null,
-      stripePriceIdYearly: null,
-      maxUsers: null,
-      extraUserPriceId: null,
-      extraUserPrice: null,
-      features: TIER_FEATURES.premium,
-      limits: TIER_LIMITS.premium,
-    },
-  },
-};
+/** The packs of credits, with their price as the page shows it in one currency. */
+export function topupPacksIn(currency: Currency): Array<{ id: PackId; credits: number; price: number }> {
+  return TOPUP_PACKS.map((pack) => ({ id: pack.id, credits: pack.credits, price: shown(pack.price[currency]) }));
+}
+
+/** A price as it is written: 9 is "£9", 4.99 is "£4.99", 1290 is "£1,290". */
+export function priceText(symbol: string, amount: number): string {
+  return `${symbol}${amount.toLocaleString('en-GB', { minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2 })}`;
+}

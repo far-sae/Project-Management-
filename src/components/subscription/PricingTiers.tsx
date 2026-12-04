@@ -1,18 +1,17 @@
 import React, { useState, useEffect } from 'react';
 import { useSubscription } from '@/context/SubscriptionContext';
 import { useAuth } from '@/context/AuthContext';
-import { SubscriptionTier, BillingCycle } from '@/types/subscription';
+import { SubscriptionTier, BillingCycle, priceText } from '@/types/subscription';
 import { chooseStarterPlan } from '@/services/supabase/auth';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import { Check, Loader2, Star, Zap, Mail, Users, Gift } from 'lucide-react';
+import { Check, Loader2, Star, Zap, Users, Gift } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
-import { SUPPORT_EMAIL } from '@/lib/support-email';
 
 interface PricingTiersProps {
   onSelectPlan?: (tier: SubscriptionTier, billingCycle: BillingCycle) => void;
@@ -21,9 +20,9 @@ interface PricingTiersProps {
 
 const TIER_CONFIG = {
   starter: { name: 'Starter', description: 'Free forever, limited features', isPopular: false, icon: Gift },
-  basic: { name: 'Basic', description: 'For students & individuals', isPopular: false, icon: Zap },
-  advanced: { name: 'Advanced', description: 'For growing teams up to 10', isPopular: true, icon: Users },
-  premium: { name: 'Premium', description: 'For large teams & enterprises', isPopular: false, icon: Star },
+  basic: { name: 'Basic', description: 'For small teams, with email campaigns', isPopular: false, icon: Zap },
+  advanced: { name: 'Advanced', description: 'For teams that sell: CRM, calls and social', isPopular: true, icon: Users },
+  premium: { name: 'Premium', description: 'For bigger teams', isPopular: false, icon: Star },
 };
 
 export const PricingTiers: React.FC<PricingTiersProps> = ({ onSelectPlan, loading }) => {
@@ -62,10 +61,6 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({ onSelectPlan, loadin
   };
 
   const handleSelectPlan = (tier: SubscriptionTier) => {
-    if (tier === 'premium') {
-      window.location.href = `mailto:${SUPPORT_EMAIL}?subject=Premium Plan Enquiry&body=Hi, I would like to discuss the Premium plan for my team.`;
-      return;
-    }
     if (tier === 'starter') {
       handleStarterSelect();
       return;
@@ -93,7 +88,7 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({ onSelectPlan, loadin
         <Label className={cn('cursor-pointer', billingCycle === 'yearly' && 'font-semibold text-foreground')}>
           Yearly
           <span className="ml-2 text-xs bg-success/15 text-success-soft-foreground px-2 py-0.5 rounded-full">
-            Save ~2 months
+            2 months free
           </span>
         </Label>
       </div>
@@ -105,11 +100,10 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({ onSelectPlan, loadin
           const isCurrentPlan = subscription?.tier === tier && subscription?.status === 'active'
             || (tier === 'starter' && subscription?.status === 'starter');
           const isSelected = selectedTier === tier && loading;
-          const isPremium = tier === 'premium';
           const isStarter = tier === 'starter';
 
-          const showPromo = !isStarter && !isPremium && billingCycle === 'monthly' && tierPricing.monthlyPromo !== null;
-          const displayPrice = isPremium || isStarter
+          const showPromo = !isStarter && billingCycle === 'monthly' && tierPricing.monthlyPromo !== null;
+          const displayPrice = isStarter
             ? null
             : billingCycle === 'yearly'
               ? tierPricing.yearly
@@ -123,6 +117,7 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({ onSelectPlan, loadin
           return (
             <Card
               key={tier}
+              data-plan={tier}
               className={cn(
                 'relative flex flex-col bg-card text-card-foreground',
                 config.isPopular && 'border-primary',
@@ -174,21 +169,16 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({ onSelectPlan, loadin
                       Free
                       <p className="text-sm font-normal text-muted-foreground mt-1">forever</p>
                     </div>
-                  ) : isPremium ? (
-                    <div className="text-3xl font-semibold text-foreground">
-                      Custom
-                      <p className="text-sm font-normal text-muted-foreground mt-1">contact us</p>
-                    </div>
                   ) : (
                     <>
                       <div className="flex items-center justify-center gap-2">
                         {originalPrice && (
                           <span className="text-lg text-muted-foreground line-through">
-                            {pricing.currencySymbol}{originalPrice}
+                            {priceText(pricing.currencySymbol, originalPrice)}
                           </span>
                         )}
                         <span className="text-4xl font-semibold text-foreground" aria-live="polite">
-                          {pricing.currencySymbol}{displayPrice}
+                          {priceText(pricing.currencySymbol, displayPrice ?? 0)}
                         </span>
                       </div>
                       <p className="text-sm text-muted-foreground mt-1">
@@ -205,10 +195,9 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({ onSelectPlan, loadin
                   </Badge>
                 )}
 
-                {tier === 'advanced' && tierPricing.extraUserPrice && (
+                {tierPricing.extraUserPrice !== null && (
                   <p className="text-xs text-primary font-medium mb-2">
-                    +{pricing.currencySymbol}{tierPricing.extraUserPrice}/member per month beyond 10
-                    {billingCycle === 'yearly' && ' (seats add-on)'}
+                    {priceText(pricing.currencySymbol, tierPricing.extraUserPrice)} for each extra person a month
                   </p>
                 )}
 
@@ -239,13 +228,11 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({ onSelectPlan, loadin
                       ? 'bg-secondary text-secondary-foreground hover:bg-secondary/80'
                       : config.isPopular
                         ? 'text-primary-foreground'
-                        : isPremium
-                          ? 'bg-foreground text-background hover:bg-foreground/90'
-                          : ''
+                        : ''
                   )}
-                  variant={config.isPopular || isPremium || isStarter ? 'default' : 'outline'}
+                  variant={config.isPopular || isStarter ? 'default' : 'outline'}
                   onClick={() => handleSelectPlan(tier)}
-                  disabled={isCurrentPlan || (loading && !isPremium && !isStarter) || starterLoading}
+                  disabled={isCurrentPlan || (loading && !isStarter) || starterLoading}
                 >
                   {isStarter && starterLoading ? (
                     <><Loader2 className="w-4 h-4 animate-spin" />Activating...</>
@@ -255,35 +242,11 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({ onSelectPlan, loadin
                     '✓ Current Plan'
                   ) : isStarter ? (
                     'Use Free Plan'
-                  ) : isPremium ? (
-                    <><Mail className="w-4 h-4" />Talk to Us</>
                   ) : (
                     'Get Started'
                   )}
                 </Button>
 
-                {/* Premium contact hint */}
-                {isPremium && (
-                  <p className="text-xs text-center text-muted-foreground">
-                    Email us at{' '}
-                    <a href={`mailto:${SUPPORT_EMAIL}`} className="text-primary underline">
-                      {SUPPORT_EMAIL}
-                    </a>
-                  </p>
-                )}
-
-                {tier === 'advanced' && (
-                  <p className="text-xs text-center text-muted-foreground">
-                    Need more than 10 members?{' '}
-                    <button
-                      type="button"
-                      className="text-primary underline"
-                      onClick={() => { window.location.href = `mailto:${SUPPORT_EMAIL}?subject=Premium Plan Enquiry`; }}
-                    >
-                      Upgrade to Premium
-                    </button>
-                  </p>
-                )}
               </CardFooter>
             </Card>
           );
@@ -293,7 +256,7 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({ onSelectPlan, loadin
       <p className="text-center text-sm text-muted-foreground mt-8 max-w-2xl mx-auto">
         🎁 <strong className="text-foreground">14-day free trial</strong> for all new users. No credit card required.
         After 14 days, you&apos;ll automatically move to the free Starter plan if you don&apos;t subscribe. Subscribe in monthly or
-        yearly billing using the toggle above; upgrade to Basic or Advanced anytime.
+        yearly billing using the toggle above; move to a bigger plan anytime.
       </p>
     </div>
   );

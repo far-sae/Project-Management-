@@ -1,0 +1,156 @@
+// The plans as a visitor sees them: the price in their own currency, the people
+// and the credits each plan gives, and a payment page that is asked for a plan,
+// a period and a currency, never for a price.
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+
+const state = vi.hoisted(() => ({
+  country: 'GB',
+  subscription: null as Record<string, unknown> | null,
+  invoke: vi.fn(),
+  toastError: vi.fn(),
+}));
+
+vi.mock('sonner', () => ({ toast: { error: (...a: unknown[]) => state.toastError(...a), success: vi.fn(), loading: vi.fn(() => 't1'), dismiss: vi.fn() } }));
+vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: { userId: 'u-owner', email: 'sam@northwind.example' } }) }));
+vi.mock('@/services/supabase/config', () => ({
+  supabase: {
+    auth: { refreshSession: async () => ({}), getSession: async () => ({ data: { session: { access_token: 'token' } } }) },
+    functions: { invoke: (...a: unknown[]) => state.invoke(...a) },
+    rpc: vi.fn(async () => ({ data: null, error: null })),
+  },
+}));
+vi.mock('@/context/SubscriptionContext', async () => {
+  const { getPricingForCountry } = await import('@/services/geolocation/pricing-data');
+  return {
+    useSubscription: () => ({ pricing: getPricingForCountry(state.country), subscription: state.subscription, refreshSubscription: vi.fn() }),
+  };
+});
+
+import { PricingTiers } from '@/components/subscription/PricingTiers';
+import { CheckoutForm } from '@/components/subscription/CheckoutForm';
+import { getPricingForCountry } from '@/services/geolocation/pricing-data';
+import { hasPlanFeature } from '@/lib/planFeatures';
+
+const card = (name: string) => screen.getByRole('heading', { name }).closest('[data-plan]') as HTMLElement;
+const tiers = (onSelectPlan = vi.fn()) => { render(<MemoryRouter><PricingTiers onSelectPlan={onSelectPlan} /></MemoryRouter>); return onSelectPlan; };
+
+beforeEach(() => {
+  state.country = 'GB';
+  state.subscription = null;
+  state.invoke.mockReset();
+  state.toastError.mockReset();
+});
+afterEach(cleanup);
+
+describe('the plans', () => {
+  it('show each plan’s price, people and monthly credits', () => {
+    tiers();
+    const starter = card('Starter');
+    expect(starter.textContent).toContain('Free');
+    expect(within(starter).getByText('2 people')).toBeTruthy();
+    expect(within(starter).getByText('50 credits every month')).toBeTruthy();
+    expect(within(starter).getByText('3 projects')).toBeTruthy();
+
+    expect(card('Basic').textContent).toContain('£9');
+    expect(within(card('Basic')).getByText('3 people')).toBeTruthy();
+    expect(within(card('Basic')).getByText('1,000 credits every month')).toBeTruthy();
+
+    const advanced = card('Advanced');
+    expect(advanced.textContent).toContain('£49');
+    expect(within(advanced).getByText('10 people')).toBeTruthy();
+    expect(within(advanced).getByText('5,000 credits every month')).toBeTruthy();
+    expect(advanced.textContent).toContain('£4.99 for each extra person a month');
+
+    const premium = card('Premium');
+    expect(premium.textContent).toContain('£129');
+    expect(within(premium).getByText('25 people')).toBeTruthy();
+    expect(within(premium).getByText('15,000 credits every month')).toBeTruthy();
+    expect(premium.textContent).toContain('£3.99 for each extra person a month');
+  });
+
+  it('charge ten months for a year', () => {
+    tiers();
+    fireEvent.click(screen.getByRole('switch', { name: 'Toggle between monthly and yearly billing' }));
+    expect(card('Basic').textContent).toContain('£90');
+    expect(card('Advanced').textContent).toContain('£490');
+    expect(card('Premium').textContent).toContain('£1,290');
+    expect(screen.getByText('2 months free')).toBeTruthy();
+  });
+
+  it('are in the visitor’s own currency', () => {
+    for (const [country, basic, premium] of [['US', '$12', '$169'], ['DE', '€11', '€155'], ['IN', '₹999', '₹14,499']] as const) {
+      state.country = country;
+      tiers();
+      expect(card('Basic').textContent, country).toContain(basic);
+      expect(card('Premium').textContent, country).toContain(premium);
+      cleanup();
+    }
+  });
+
+  it('can all be bought: Premium is a plan like the others, not a letter to write', () => {
+    const onSelectPlan = tiers();
+    fireEvent.click(within(card('Premium')).getByRole('button', { name: 'Get Started' }));
+    expect(onSelectPlan).toHaveBeenCalledWith('premium', 'monthly');
+    expect(screen.queryByText(/contact us|Talk to Us/i)).toBeNull();
+  });
+
+  it('say nothing of how payment is set up', () => {
+    tiers();
+    expect(document.body.textContent).not.toMatch(/price_|priceId|webhook/i);
+  });
+});
+
+describe('paying for a plan', () => {
+  const pay = async (tier: 'basic' | 'advanced' | 'premium' = 'advanced', cycle: 'monthly' | 'yearly' = 'yearly') => {
+    render(<MemoryRouter><CheckoutForm tier={tier} billingCycle={cycle} onCancel={vi.fn()} /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start Subscription' }));
+  };
+
+  it('asks the payment page for the plan, the period and the currency, and names no price', async () => {
+    state.country = 'IN';
+    state.invoke.mockResolvedValue({ data: { url: 'https://pay.example/session' }, error: null });
+    await pay('advanced', 'yearly');
+    await waitFor(() => expect(state.invoke).toHaveBeenCalled());
+    const [fn, options] = state.invoke.mock.calls[0] as [string, { body: Record<string, unknown> }];
+    expect(fn).toBe('create-checkout-session');
+    expect(options.body).toMatchObject({ kind: 'plan', plan: 'advanced', billingCycle: 'yearly', currency: 'inr' });
+    expect(JSON.stringify(options.body)).not.toMatch(/price|amount|userId|userEmail/i);
+    expect(String(options.body.successUrl)).toContain('/pricing?subscription=success');
+  });
+
+  it('says so plainly when the payment page could not be opened, whatever the reason', async () => {
+    state.invoke.mockResolvedValue({ data: null, error: { message: 'Edge Function returned a non-2xx status code' } });
+    await pay();
+    expect(await screen.findByText('The payment page could not be opened. Please try again.')).toBeTruthy();
+    cleanup();
+    state.invoke.mockRejectedValue(new TypeError('Failed to fetch'));
+    await pay();
+    expect(await screen.findByText('The payment page could not be opened. Please try again.')).toBeTruthy();
+  });
+
+  it('passes on the server’s own sentence for a person', async () => {
+    state.invoke.mockResolvedValue({ data: { error: 'Only the owner of your team can change the plan.' }, error: null });
+    await pay();
+    expect(await screen.findByText('Only the owner of your team can change the plan.')).toBeTruthy();
+  });
+});
+
+describe('what each plan opens', () => {
+  it('gives Basic email campaigns, and keeps the CRM for Advanced and up', () => {
+    expect(hasPlanFeature('email_campaigns', 'basic')).toBe(true);
+    expect(hasPlanFeature('email_campaigns', 'starter')).toBe(false);
+    expect(hasPlanFeature('crm', 'basic')).toBe(false);
+    expect(hasPlanFeature('crm', 'advanced')).toBe(true);
+    expect(hasPlanFeature('crm', 'trial')).toBe(true);
+  });
+
+  it('counts people the same way the server does', () => {
+    const gbp = getPricingForCountry('GB');
+    expect([gbp.tiers.starter.maxUsers, gbp.tiers.basic.maxUsers, gbp.tiers.advanced.maxUsers, gbp.tiers.premium.maxUsers]).toEqual([2, 3, 10, 25]);
+    expect(gbp.tiers.starter.limits.projects).toBe(3);
+    expect(gbp.tiers.basic.limits.projects).toBeNull();
+  });
+});

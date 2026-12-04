@@ -20,44 +20,8 @@ import { detectUserCountry, GeoLocation } from "@/services/geolocation";
 import { getPricingForCountry } from "@/services/geolocation/pricing-data";
 import { isAppOwner } from "@/lib/app-owner";
 
-export type AppFeature =
-  | "unlimited_projects"
-  | "unlimited_tasks"
-  | "file_attachments"
-  | "team_collaboration"
-  | "advanced_analytics"
-  | "timeline_overview"
-  | "contracts"
-  | "ai_assistant"
-  | "reports"
-  | "crm"
-  | "email_campaigns"
-  | "api_access"
-  | "custom_integrations";
-
-// ── Subscription flow ────────────────────────────────────────────────
-// 1. First login: no subscription row → the server makes one with a 14-day trial (Advanced access).
-// 2. After 14 days: if not subscribed, the server moves the row to Starter.
-// 3. Starter: only Starter limits/features (see FEATURE_TIERS — starter not in paid features).
-// 4. When user subscribes (Stripe): webhook/checkout sets status=active, plan=basic|advanced|premium; we read that and grant that plan's features.
-// ── Trial = full Advanced access for 14 days ──────────────────────────
-// ── Starter = free forever, limited features only ────────────────────
-// ── Lock: Basic = projects/tasks/workspaces/members/storage/AI/reports only; Advanced+ = + Team, Timeline, Contracts, Analytics; Premium = + API & custom integrations ──
-const FEATURE_TIERS: Record<AppFeature, Array<SubscriptionTier | "trial" | "starter">> = {
-  unlimited_projects: ["trial", "basic", "advanced", "premium"],
-  unlimited_tasks: ["trial", "basic", "advanced", "premium"],
-  file_attachments: ["trial", "basic", "advanced", "premium"],
-  ai_assistant: ["trial", "basic", "advanced", "premium"],
-  reports: ["trial", "basic", "advanced", "premium"],
-  team_collaboration: ["trial", "basic", "advanced", "premium"],
-  advanced_analytics: ["trial", "advanced", "premium"],
-  timeline_overview: ["trial", "advanced", "premium"],
-  contracts: ["trial", "advanced", "premium"],
-  crm: ["trial", "advanced", "premium"],
-  email_campaigns: ["trial", "advanced", "premium"],
-  api_access: ["premium"],
-  custom_integrations: ["premium"],
-};
+import { hasPlanFeature, type AppFeature } from '@/lib/planFeatures';
+export type { AppFeature } from '@/lib/planFeatures';
 
 interface SubscriptionContextType {
   subscription: UserSubscription | null;
@@ -283,7 +247,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode; }> = ({
   // Gate by plan only: app owner gets all features; org owner on Starter gets only Starter features.
   const hasFeature = useCallback(
     (feature: AppFeature) =>
-      isAppOwnerUser || (!!currentTier && FEATURE_TIERS[feature].includes(currentTier as any)),
+      isAppOwnerUser || hasPlanFeature(feature, currentTier),
     [currentTier, isAppOwnerUser],
   );
 

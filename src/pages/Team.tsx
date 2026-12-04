@@ -1,3 +1,5 @@
+import { CHECKOUT_FAILED, startSeatCheckout } from '@/services/billing';
+import { priceText } from '@/types/subscription';
 import { publicMessage } from '@/lib/publicError';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -45,7 +47,6 @@ import { checkTeamMemberLimit, supabase } from '@/services/supabase';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
-import { SUPPORT_EMAIL } from '@/lib/support-email';
 import {
   Select as RoleSelect, SelectContent as RoleSelectContent, SelectItem as RoleSelectItem,
   SelectTrigger as RoleSelectTrigger, SelectValue as RoleSelectValue,
@@ -197,6 +198,8 @@ export const Team: React.FC = () => {
     max: null,
   });
   const [addSeatLoading, setAddSeatLoading] = useState(false);
+  /** What one more seat costs a month on the plan the team is on (Advanced and Premium sell them). */
+  const seatPrice = pricing.tiers[currentTier === 'premium' ? 'premium' : 'advanced'].extraUserPrice ?? 0;
 
   // CRM access (Deals/Leads) is governed by the member's assigned role — see
   // the "Roles & access" section above (RolesAndAccessSection + the per-member
@@ -1258,9 +1261,9 @@ export const Team: React.FC = () => {
               {currentTier === 'basic' && limitModal.max === 3 && (
                 <span className="block mt-2 text-sm">Upgrade to Advanced for up to 10 team members.</span>
               )}
-              {currentTier === 'advanced' && limitModal.max === 10 && (
+              {(currentTier === 'advanced' || currentTier === 'premium') && (
                 <span className="block mt-2 text-sm">
-                  Add more seats for {pricing.currencySymbol}{pricing.tiers.advanced.extraUserPrice}/member per month.
+                  Add more seats for {priceText(pricing.currencySymbol, seatPrice)} for each person a month.
                 </span>
               )}
             </AlertDialogDescription>
@@ -1274,44 +1277,26 @@ export const Team: React.FC = () => {
                 Upgrade to Advanced
               </AlertDialogAction>
             )}
-            {currentTier === 'advanced' && limitModal.max === 10 && (
+            {(currentTier === 'advanced' || currentTier === 'premium') && (
               <AlertDialogAction
                 disabled={addSeatLoading}
                 onClick={async () => {
                   setLimitModal({ open: false, message: '', max: null });
-                  const priceId = pricing.tiers.advanced.extraUserPriceId;
-                  if (!priceId || !user?.userId) {
-                    window.location.href = `mailto:${SUPPORT_EMAIL}?subject=Add extra team seat (Advanced)&body=Hi, I'd like to add an extra team seat to my Advanced plan.`;
-                    return;
-                  }
                   setAddSeatLoading(true);
-                  const toastId = toast.loading('Redirecting to checkout...');
+                  const toastId = toast.loading('Opening the payment page...');
                   try {
-                    await supabase.auth.refreshSession();
-                    const { data: { session } } = await supabase.auth.getSession();
-                    const token = session?.access_token;
-                    const origin = window.location.origin;
-                    const { data, error } = await supabase.functions.invoke('create-checkout-extra-seat', {
-                      body: {
-                        extraUserPriceId: priceId,
-                        userId: user.userId,
-                        successUrl: `${origin}/team?extra_seat=success`,
-                        cancelUrl: `${origin}/team`,
-                      },
-                      headers: token ? { Authorization: `Bearer ${token}` } : {},
-                    });
-                    if (error || !data?.url) throw new Error(publicMessage(error, 'Checkout failed'));
+                    // One more seat, at the price of the plan the team is on: the server decides it.
+                    const url = await startSeatCheckout(1, pricing.currency);
                     toast.dismiss(toastId);
-                    window.location.href = data.url;
+                    window.location.href = url;
                   } catch (e) {
-                    toast.error(publicMessage(e, 'Failed to start checkout'), { id: toastId });
-                    window.location.href = `mailto:${SUPPORT_EMAIL}?subject=Add extra team seat (Advanced)&body=Hi, I'd like to add an extra team seat to my Advanced plan.`;
+                    toast.error(publicMessage(e, CHECKOUT_FAILED), { id: toastId });
                   } finally {
                     setAddSeatLoading(false);
                   }
                 }}
               >
-                {addSeatLoading ? <><Loader2 className="animate-spin" aria-hidden />Processing...</> : `Add seat — ${pricing.currencySymbol}${pricing.tiers.advanced.extraUserPrice}/mo`}
+                {addSeatLoading ? <><Loader2 className="animate-spin" aria-hidden />Processing...</> : `Add a seat: ${priceText(pricing.currencySymbol, seatPrice)} a month`}
               </AlertDialogAction>
             )}
           </AlertDialogFooter>
