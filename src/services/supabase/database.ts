@@ -1,5 +1,5 @@
 import { PROJECTS_FULL_MESSAGE, SEATS_FULL_MESSAGE } from "@/lib/publicError";
-import { fetchPlan, seatsFor } from "@/services/plan";
+import { fetchPlan, newPeopleAmong, seatsFor } from "@/services/plan";
 import { supabase } from "./config";
 import {
   Project,
@@ -343,12 +343,14 @@ export const checkTaskLimit = async (
 // ── Seats: does the plan have room for this many more people? ────────
 export const checkTeamMemberLimit = async (
   _userId: string,
-  adding: number,
+  /** How many people, or the addresses that are being asked in (those who hold a seat already are not counted). */
+  adding: number | string[],
   _organizationId?: string,
 ): Promise<{ allowed: boolean; max: number | null; message: string }> => {
   // As for projects: the database holds the seats; this is to say so before the invitations are written.
   const plan = await fetchPlan();
-  const allowed = seatsFor(plan, adding);
+  const people = typeof adding === "number" ? adding : await newPeopleAmong(adding);
+  const allowed = seatsFor(plan, people);
   return { allowed, max: plan?.seats.limit ?? null, message: allowed ? "" : SEATS_FULL_MESSAGE };
 };
 

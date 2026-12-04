@@ -10,7 +10,7 @@ const h = vi.hoisted(() => ({ error: vi.fn(), warning: vi.fn(), success: vi.fn()
 vi.mock('sonner', () => ({ toast: { error: h.error, warning: h.warning, success: h.success, info: h.info, message: h.message } }));
 
 import { toast } from 'sonner';
-import { GENERIC_MESSAGE, NOT_ON_YET_MESSAGE, publicMessage, publicText, setInternalsVisible } from '@/lib/publicError';
+import { GENERIC_MESSAGE, NOT_ON_YET_MESSAGE, publicMessage, publicNote, publicText, setInternalsVisible } from '@/lib/publicError';
 import { installPublicToasts } from '@/lib/publicToasts';
 import { messageOf } from '@/components/signroom/agreements/files';
 import { explainConnectError, explainMediaError } from '@/lib/callTroubleshoot';
@@ -101,6 +101,87 @@ describe('pop-ups, whichever kind', () => {
   });
 });
 
+describe('what people wrote themselves is left alone', () => {
+  // Names of leads, companies, tasks, files and views are the customer's own words. A company
+  // can be called Twilio, a task "Data migration", a photo IMG_2041.jpg.
+  const THEIRS = [
+    'Done: Data migration',
+    'Email sent to jo@openai.com.',
+    'Twilio deleted',
+    'IMG_2041.jpg was removed',
+    'Invoice INV_2026_001 was sent.',
+    'View "Railway leads" saved',
+    'Moved Sam from Design to Runway',
+    'Task "Fix TypeError in checkout" completed',
+    'Done: Fix JWT expired bug',
+    'Anthropic moved to Won',
+  ];
+
+  it('in a success, a notice or a message pop-up', () => {
+    installPublicToasts();
+    for (const text of THEIRS) {
+      toast.success(text);
+      expect(h.success, text).toHaveBeenLastCalledWith(text);
+      toast.info(text);
+      expect(h.info, text).toHaveBeenLastCalledWith(text);
+      toast.message('Saved', { description: text });
+      expect(h.message, text).toHaveBeenLastCalledWith('Saved', { description: text });
+    }
+  });
+
+  it('in an error too, when it is an address, a file or a number of theirs', () => {
+    installPublicToasts();
+    for (const text of [
+      'Could not send the email to jo@openai.com.',
+      'Upload failed: report.pdf',
+      'Could not attach IMG_2041.jpg',
+      'Invoice INV_2026_001 could not be sent.',
+    ]) {
+      toast.error(text);
+      expect(h.error, text).toHaveBeenLastCalledWith(text);
+    }
+    // A real network failure is still said in our words.
+    toast.error('Load failed');
+    expect(h.error).toHaveBeenLastCalledWith('Could not reach the server. Check your connection and try again.');
+  });
+
+  it('in what the server stored about their own work: the lines of an agent run, why an email came back', () => {
+    const fallback = 'This step could not be completed.';
+    for (const line of [
+      'Wrote the first email to Sam at Twilio.',
+      'Researched openai.com and found 3 people.',
+      '550 5.1.1 The email account jo@anthropic.com does not exist.',
+      'Moved the deal "Railway migration" to Won.',
+    ]) {
+      expect(publicNote(line, fallback), line).toBe(line);
+    }
+    // What is truly about the inside of the product becomes the caller's own sentence, never "not switched on".
+    for (const raw of [
+      'relation "crm_runs" does not exist',
+      'ANTHROPIC_API_KEY is missing in Vercel\'s environment variables.',
+      'Run supabase/migrations/187_crm_automation.sql in the SQL editor.',
+      'Edge Function returned a non-2xx status code',
+    ]) {
+      expect(publicNote(raw, fallback), raw).toBe(fallback);
+    }
+    setInternalsVisible(true);
+    expect(publicNote('ANTHROPIC_API_KEY is missing in Vercel\'s environment variables.', fallback)).toBe('ANTHROPIC_API_KEY is missing in Vercel\'s environment variables.');
+    setInternalsVisible(false);
+    for (const file of ['src/pages/automation/RunDetail.tsx', 'src/components/email/CampaignResults.tsx', 'src/components/email/MailboxCard.tsx']) {
+      expect(read(file), file).toMatch(/publicNote\(/);
+    }
+  });
+
+  it('a setting is told by what it is called, not by capitals and an underscore', () => {
+    for (const name of ['RESEND_API_KEY', 'TWILIO_AUTH_TOKEN', 'LIVEKIT_URL', 'ALLOWED_ORIGINS', 'SIGNROOM_EVIDENCE_KEY_V1', 'VITE_APP_OWNER_USER_IDS', 'STRIPE_WEBHOOK_SECRET', 'TWILIO_ACCOUNT_SID']) {
+      expect(publicText(`${name} is missing.`), name).toBe(NOT_ON_YET_MESSAGE);
+    }
+    for (const theirs of ['IMG_2041.jpg', 'INV_2026_001', 'DSC_0042', 'REPORT_FINAL_V2.pdf', 'Q3_PLAN']) {
+      expect(publicText(`${theirs} could not be opened.`), theirs).toBe(`${theirs} could not be opened.`);
+    }
+  });
+});
+
 describe('screens that went around the filter', () => {
   it('Documents (and the public signing page): the server’s set-up sentences are not passed on', () => {
     expect(messageOf(new Error('Run supabase/migrations/184_signroom.sql in the Supabase SQL editor.'))).toBe(NOT_ON_YET_MESSAGE);
@@ -145,7 +226,7 @@ describe('screens that went around the filter', () => {
     ] as const) {
       const src = read(file);
       expect(src, file).not.toContain(raw);
-      expect(src, file).toMatch(/publicText\(/);
+      expect(src, file).toMatch(/publicText\(|publicNote\(/);
     }
   });
 

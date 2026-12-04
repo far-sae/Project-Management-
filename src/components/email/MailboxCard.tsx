@@ -1,4 +1,4 @@
-import { publicText } from '@/lib/publicError';
+import { publicNote } from '@/lib/publicError';
 import React from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -266,7 +266,7 @@ export const MailboxCard: React.FC<MailboxCardProps> = ({
 
         {mailbox.pausedReason && (
           <div className="mt-3 flex items-center justify-between gap-3 p-2.5 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-md">
-            <p className="text-sm text-red-700 dark:text-red-300">{publicText(mailbox.pausedReason, 'This mailbox was paused because sending from it failed. Check its settings, then resume it.')}</p>
+            <p className="text-sm text-red-700 dark:text-red-300">{publicNote(mailbox.pausedReason, 'This mailbox was paused because sending from it failed. Check its settings, then resume it.')}</p>
             {isAdmin && (
               <Button size="sm" variant="outline" disabled={resuming} onClick={onResume}>
                 {resuming

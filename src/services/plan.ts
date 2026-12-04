@@ -56,6 +56,22 @@ export function seatsFor(plan: PlanUsage | null, adding: number): boolean {
   return plan.seats.left >= adding;
 }
 
+/**
+ * How many of these addresses would be a new person on the plan: not somebody
+ * of the team, not somebody who is waiting already. A person holds one seat
+ * however many projects they are asked into. When it cannot be told, every
+ * address is taken to be a new person, and the database decides.
+ */
+export async function newPeopleAmong(emails: string[]): Promise<number> {
+  try {
+    const { data, error } = await supabase.rpc('my_plan_new_people', { p_emails: emails });
+    if (error || typeof data !== 'number' || !Number.isFinite(data)) return emails.length;
+    return Math.max(0, Math.min(data, emails.length));
+  } catch {
+    return emails.length;
+  }
+}
+
 /** Whether a team's plan is full, for somebody who was invited to it. False when it cannot be told. */
 export async function teamIsFull(organizationId: string): Promise<boolean> {
   try {

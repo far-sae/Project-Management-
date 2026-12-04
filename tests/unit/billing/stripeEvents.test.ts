@@ -16,7 +16,14 @@ const sub = (over: Record<string, unknown> = {}) => ({
 describe('a payment that was completed', () => {
   it('a plan: who, which plan, by the month or the year', () => {
     const meta = { kind: 'plan', userId: USER, plan: 'advanced', cycle: 'yearly' };
-    expect(checkoutAction(session({ metadata: meta }))).toEqual({ kind: 'plan_started', userId: USER, plan: 'advanced', cycle: 'yearly', subscriptionId: 'sub_new', customerId: 'cus_1' });
+    expect(checkoutAction(session({ metadata: meta }))).toEqual({
+      kind: 'plan_started', userId: USER, plan: 'advanced', cycle: 'yearly', subscriptionId: 'sub_new', customerId: 'cus_1',
+      periodStart: null, periodEnd: null, cancelAtPeriodEnd: false,
+    });
+    // With the subscription it made: the dates it is paid for.
+    expect(checkoutAction(session({ metadata: meta }), sub({ cancel_at_period_end: true }))).toMatchObject({
+      periodStart: new Date(1_796_000_000_000).toISOString(), periodEnd: new Date(1_798_592_000_000).toISOString(), cancelAtPeriodEnd: true,
+    });
   });
 
   it('a top-up: the credits of the pack itself, once it is paid, named by the payment', () => {
@@ -39,7 +46,7 @@ describe('a payment that was completed', () => {
 
   it('a payment opened by the old page: the plan is read from its subscription, never taken to be Basic', () => {
     expect(checkoutAction(session(), sub({ metadata: { userId: USER, tier: 'advanced', billingCycle: 'yearly' } })))
-      .toEqual({ kind: 'plan_started', userId: USER, plan: 'advanced', cycle: 'yearly', subscriptionId: 'sub_new', customerId: 'cus_1' });
+      .toMatchObject({ kind: 'plan_started', userId: USER, plan: 'advanced', cycle: 'yearly', subscriptionId: 'sub_new', customerId: 'cus_1' });
     expect(checkoutAction(session(), sub({ metadata: { userId: USER, tier: 'premium' } }))).toMatchObject({ plan: 'premium', cycle: 'monthly' });
     // Nothing that says which plan: nothing is done, rather than a plan being made up.
     expect(checkoutAction(session(), sub())).toEqual({ kind: 'none' });
@@ -68,13 +75,19 @@ describe('a subscription that changed or ended', () => {
     expect(subscriptionAction('updated', sub({ status: 'trialing' }))).toMatchObject({ status: 'active' });
   });
 
+  it('a plan bought on the old page keeps the plan its row has: the name written on it was the browser’s to choose', () => {
+    expect(subscriptionAction('updated', sub({ metadata: { userId: USER, tier: 'premium', billingCycle: 'yearly' } }))).toMatchObject({ kind: 'plan_updated', plan: null, cycle: null });
+    expect(subscriptionAction('updated', sub({ metadata: { kind: 'plan', userId: USER, tier: 'premium', plan: 'basic' } }))).toMatchObject({ plan: 'basic' });
+  });
+
   it('a plan that is not being paid for is over: cancelled, or expired', () => {
     expect(subscriptionAction('updated', sub({ status: 'canceled' }))).toMatchObject({ status: 'cancelled' });
     for (const status of ['past_due', 'unpaid', 'incomplete_expired', 'paused']) expect(subscriptionAction('updated', sub({ status })), status).toMatchObject({ status: 'expired' });
   });
 
   it('a plan that ended', () => {
-    expect(subscriptionAction('deleted', sub({ id: 'sub_old' }))).toEqual({ kind: 'plan_ended', subscriptionId: 'sub_old' });
+    expect(subscriptionAction('deleted', sub({ id: 'sub_old', customer: 'cus_1' }))).toEqual({ kind: 'plan_ended', subscriptionId: 'sub_old', customerId: 'cus_1' });
+    expect(subscriptionAction('deleted', sub({ id: 'sub_old' }))).toMatchObject({ customerId: null });
   });
 
   it("a seat subscription's own changes never reach the plan; when it ends, its seats go", () => {

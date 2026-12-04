@@ -35,49 +35,90 @@ const PLAN_LIMITS: Array<[RegExp, string]> = [
   [/\bmailbox_limit\b/, MAILBOXES_FULL_MESSAGE],
 ];
 
-const NETWORK = /failed to fetch|networkerror|load failed|fetch failed|econnrefused|etimedout|getaddrinfo|network request failed/i;
+const NETWORK = /failed to fetch|networkerror|\bload failed|fetch failed|econnrefused|etimedout|getaddrinfo|network request failed/i;
 const PERMISSION = /row-level security|permission denied for/i;
 const SIGN_IN = /\bjwt\b.*(expired|invalid|malformed)|invalid jwt|refresh token/i;
 
-/** The marks of an error written by a database, a network stack or a JavaScript engine. */
-const TECHNICAL = new RegExp(
+/**
+ * The marks of an error written by a database or by the plumbing between the
+ * page and the server. Nobody writes these in the name of a task or a company.
+ */
+const DATA_MARKS = [
+  'row-level security', 'violates \\w[\\w -]* constraint', 'duplicate key value', 'relation "[^"]+"',
+  'column "?[\\w.]+"? (of relation|does not exist)', 'schema cache', 'PGRST\\d{3}', 'permission denied for',
+  'invalid input syntax', 'null value in column', 'foreign key constraint', 'syntax error at',
+  'SQLSTATE', 'record "\\w+" has no field', 'canceling statement', 'statement timeout', 'deadlock detected', 'could not serialize access', 'function [\\w.]+\\(.*\\) does not exist', "could not find the (table|function|'\\w+' column)",
+  'status code \\d{3}', '^\\s*[{\\[]\\s*"', 'at [\\w.<>]+ \\(.*:\\d+:\\d+\\)',
+  // The functions client's own errors: they say nothing but that a call inside the product failed.
+  'edge function returned', 'request to the edge function', 'relay error invoking', 'non-2xx',
+];
+/**
+ * The marks of an error written by a JavaScript engine. In an error these are
+ * raw; in a line that carries a person's own words they can be the title of
+ * their task ("Fix TypeError in checkout"), so they are looked for in errors only.
+ */
+const CODE_MARKS = [
+  '\\bJWT\\b', 'is not a function', 'cannot read propert', 'cannot access', 'is not defined', 'is not iterable',
+  'unexpected token', 'unexpected end of', '\\b(Type|Reference|Syntax|Range)Error\\b',
+  // An error by the name of its class ("ConnectionError: …", "NotReadableError"): written by code, for code.
+  '\\b[a-z]{3,}Error\\b:?',
+];
+const DATA_ERROR = new RegExp(DATA_MARKS.join('|'), 'i');
+const TECHNICAL = new RegExp([...DATA_MARKS, ...CODE_MARKS].join('|'), 'i');
+
+/**
+ * The marks of a message about how the site is set up: where it is hosted,
+ * its database files, how it is deployed. Unmistakable wherever they stand.
+ */
+const SETUP_WORDS = new RegExp(
   [
-    'row-level security', 'violates \\w[\\w -]* constraint', 'duplicate key value', 'relation "[^"]+"',
-    'column "?[\\w.]+"? (of relation|does not exist)', 'schema cache', 'PGRST\\d{3}', 'permission denied for',
-    '\\bJWT\\b', 'invalid input syntax', 'null value in column', 'foreign key constraint', 'syntax error at',
-    'SQLSTATE', 'record "\\w+" has no field', 'canceling statement', 'statement timeout', 'deadlock detected', 'could not serialize access', 'function [\\w.]+\\(.*\\) does not exist', "could not find the (table|function|'\\w+' column)",
-    'is not a function', 'cannot read propert', 'cannot access', 'is not defined', 'is not iterable',
-    'unexpected token', 'unexpected end of', 'status code \\d{3}', '\\b(Type|Reference|Syntax|Range)Error\\b',
-    '^\\s*[{\\[]\\s*"', 'at [\\w.<>]+ \\(.*:\\d+:\\d+\\)',
-    // The functions client's own errors: they say nothing but that a call inside the product failed.
-    'edge function returned', 'request to the edge function', 'relay error invoking', 'non-2xx',
-    // An error by the name of its class ("ConnectionError: …", "NotReadableError"): written by code, for code.
-    '\\b[a-z]{3,}Error\\b:?',
+    'supabase', 'migrations\\/', '\\.sql\\b', 'sql editor', 'vercel', 'environment variable',
+    '\\bmigration \\d', 'edge functions?', 'functions deploy', '\\bRLS\\b', 'database policy', 'twiml',
   ].join('|'),
   'i',
 );
-
 /**
- * The marks of a message about how the site is set up or what it is built on:
- * where it is hosted, its database files, how it is deployed, and the names of
- * the outside services behind it. A customer buys calling, AI and finding
- * leads from us; whose machinery does the work is not theirs to be told.
+ * The names of the outside services behind the product, and words about its
+ * making that are everyday words too. A customer buys calling, AI and finding
+ * leads from us; whose machinery does the work is not theirs to be told. But a
+ * lead can work at one of these companies and a task can be called "Data
+ * migration": so these are looked for in errors only, never in a line that
+ * carries a person's own words.
  */
-const INTERNAL_WORDS = new RegExp(
+const PROVIDER_WORDS = new RegExp(
   [
-    'supabase', 'migrations\\/', '\\.sql\\b', 'sql editor', 'vercel', 'railway', 'environment variable',
-    '\\bmigrations?\\b', 'edge functions?', '\\bredeploy', 'functions deploy', '\\bRLS\\b', 'database policy', 'postgres',
-    'twilio', 'twiml', 'livekit', 'openai', 'anthropic', 'people data labs', 'millionverifier', 'post for me', 'cloudmersive',
+    'railway', '\\bmigrations?\\b', '\\bredeploy', 'postgres',
+    'twilio', 'livekit', 'openai', 'anthropic', 'people data labs', 'millionverifier', 'post for me', 'cloudmersive',
   ].join('|'),
   'i',
 );
 /** A service whose name is also an everyday word: only with its capital letter. */
-const INTERNAL_NAMES = /\bRunway\b(?! of\b)/;
-/** A setting's name, written the way settings are: TWILIO_AUTH_TOKEN. Capitals matter here. */
-const SETTING_NAME = /\b[A-Z][A-Z0-9]{2,}(_[A-Z0-9]+)+\b/;
+const PROVIDER_NAMES = /\bRunway\b(?! of\b)/;
+/**
+ * A setting's name, or a code written for code, the way those are written:
+ * TWILIO_AUTH_TOKEN, RATE_LIMIT. Capitals matter here. Not what a camera or
+ * a person names a file or an invoice: IMG_2041.jpg, INV_2026_001,
+ * REPORT_FINAL_V2.pdf (a part that is only a number, or a file's ending).
+ */
+const SNAKE_NAME = /\b[A-Z][A-Z0-9]{2,}(?:_[A-Z0-9]+)+\b(?!\.[A-Za-z0-9]{2,5}\b)/g;
+const hasSettingName = (text: string): boolean => {
+  for (const found of text.matchAll(SNAKE_NAME)) if (!/_\d+(?:_|$)/.test(found[0])) return true;
+  return false;
+};
+/** An email address is a person's, whatever company it ends in. */
+const ADDRESS = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+const withoutAddresses = (text: string): string => text.replace(ADDRESS, ' ');
+
+const isSetup = (text: string): boolean => {
+  const rest = withoutAddresses(text);
+  return SETUP_WORDS.test(rest) || hasSettingName(rest);
+};
 
 export const isTechnical = (text: string): boolean => NETWORK.test(text) || TECHNICAL.test(text);
-export const isInternal = (text: string): boolean => INTERNAL_WORDS.test(text) || INTERNAL_NAMES.test(text) || SETTING_NAME.test(text);
+export const isInternal = (text: string): boolean => {
+  const rest = withoutAddresses(text);
+  return isSetup(text) || PROVIDER_WORDS.test(rest) || PROVIDER_NAMES.test(rest);
+};
 
 // Hidden until the app learns who is looking. A public page (a web form, a
 // document to sign) never learns it, and so never shows a set-up message.
@@ -111,6 +152,37 @@ export function publicText(text: string, fallback: string = GENERIC_MESSAGE): st
   if (TECHNICAL.test(message)) return fallback;
   if (isInternal(message)) return internalsVisible ? message : NOT_ON_YET_MESSAGE;
   return message;
+}
+
+/**
+ * The same for a line that carries a person's own words: the name of a lead,
+ * a company, a task, a file. Only what is unmistakably a raw error or a
+ * set-up message is taken out; a company called Twilio or a task called "Data
+ * migration" is left as it was written. `setup` is what is said in place of a
+ * set-up message (the caller's own sentence when it is left out).
+ */
+function lenient(text: string, fallback: string, setup: string): string {
+  const message = text.trim();
+  if (!message) return fallback;
+  for (const [word, sentence] of PLAN_LIMITS) if (word.test(message)) return sentence;
+  if (NETWORK.test(message)) return NETWORK_MESSAGE;
+  if (DATA_ERROR.test(message)) return fallback;
+  if (isSetup(message)) return internalsVisible ? message : setup;
+  return message;
+}
+
+/**
+ * For what the server stored about a person's own work and a page shows as
+ * it is: the lines of an agent's run, why an email came back. A raw error or a
+ * set-up message becomes the caller's own sentence.
+ */
+export function publicNote(text: string, fallback: string = GENERIC_MESSAGE): string {
+  return lenient(text, fallback, fallback);
+}
+
+/** For a pop-up that is not an error (a success, a notice): it mostly names what the person just did. */
+export function publicNotice(text: string): string {
+  return lenient(text, GENERIC_MESSAGE, NOT_ON_YET_MESSAGE);
 }
 
 /**

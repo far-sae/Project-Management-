@@ -14,15 +14,18 @@ export type BillingAction =
   | { kind: "topup"; userId: string; credits: number; ref: string }
   | { kind: "seats_added"; userId: string; count: number; ref: string }
   | { kind: "seats_removed"; userId: string; count: number; ref: string }
-  | { kind: "plan_started"; userId: string; plan: PaidPlan; cycle: Cycle; subscriptionId: string; customerId: string | null }
+  | {
+      kind: "plan_started"; userId: string; plan: PaidPlan; cycle: Cycle; subscriptionId: string; customerId: string | null;
+      periodStart: string | null; periodEnd: string | null; cancelAtPeriodEnd: boolean;
+    }
   | {
       kind: "plan_updated"; subscriptionId: string; userId: string | null; plan: PaidPlan | null; cycle: Cycle | null;
-      periodStart: string; periodEnd: string; cancelAtPeriodEnd: boolean; status: "active" | "cancelled" | "expired";
+      periodStart: string | null; periodEnd: string | null; cancelAtPeriodEnd: boolean; status: "active" | "cancelled" | "expired";
     }
-  | { kind: "plan_ended"; subscriptionId: string }
+  | { kind: "plan_ended"; subscriptionId: string; customerId: string | null }
   | { kind: "none" };
 
-type Meta = Record<string, string | undefined> | null | undefined;
+export type Meta = Record<string, string | undefined> | null | undefined;
 /** The parts of a Checkout Session that are read. */
 export type SessionLike = {
   id: string; mode?: string | null; payment_status?: string | null; client_reference_id?: string | null;
@@ -30,7 +33,7 @@ export type SessionLike = {
 };
 /** The parts of a Subscription that are read. */
 export type SubscriptionLike = {
-  id: string; status?: string | null; cancel_at_period_end?: boolean | null;
+  id: string; status?: string | null; cancel_at_period_end?: boolean | null; customer?: unknown;
   current_period_start?: number | null; current_period_end?: number | null; metadata?: Meta;
 };
 
@@ -43,8 +46,16 @@ function seatsOf(meta: Meta): number {
   const n = Number(text(meta?.seats));
   return Number.isInteger(n) && n >= 1 ? Math.min(n, SEATS_MAX) : 1;
 }
-const isSeat = (meta: Meta): boolean => text(meta?.kind) === "seat" || text(meta?.extraSeat) === "true";
-const day = (seconds: number | null | undefined): string => new Date((typeof seconds === "number" && Number.isFinite(seconds) ? seconds : 0) * 1000).toISOString();
+/** A subscription for extra seats (of today's page, or of the one before it). */
+export const isSeat = (meta: Meta): boolean => text(meta?.kind) === "seat" || text(meta?.extraSeat) === "true";
+/** A subscription for a plan (of today's page, or of the one before it, which said only the plan's name). */
+export const isPlan = (meta: Meta): boolean => {
+  const kind = text(meta?.kind);
+  return kind === "plan" || (!kind && !isSeat(meta) && planOf(meta?.plan ?? meta?.tier) !== null);
+};
+/** A date the payment provider gave, or null when it gave none: a date is never made up. */
+const day = (seconds: number | null | undefined): string | null =>
+  typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? new Date(seconds * 1000).toISOString() : null;
 
 /**
  * A payment that was completed. `subscription` is the subscription it made,
@@ -73,7 +84,12 @@ export function checkoutAction(session: SessionLike, subscription?: Subscription
   const plan = planOf(kind === "plan" ? meta.plan : subMeta.plan ?? subMeta.tier);
   if (!subscriptionId || !plan || (kind && kind !== "plan")) return NONE;
   const cycle = cycleOf(kind === "plan" ? meta.cycle : subMeta.cycle ?? subMeta.billingCycle) ?? "monthly";
-  return { kind: "plan_started", userId, plan, cycle, subscriptionId, customerId: idOf(session.customer) };
+  return {
+    kind: "plan_started", userId, plan, cycle, subscriptionId, customerId: idOf(session.customer),
+    periodStart: subscription ? day(subscription.current_period_start) : null,
+    periodEnd: subscription ? day(subscription.current_period_end) : null,
+    cancelAtPeriodEnd: subscription?.cancel_at_period_end === true,
+  };
 }
 
 /** A subscription that changed, or ended. */
@@ -87,15 +103,17 @@ export function subscriptionAction(type: "updated" | "deleted", subscription: Su
     return { kind: "seats_removed", userId, count: seatsOf(meta), ref: `seat-end:${subscription.id}` };
   }
 
-  if (type === "deleted") return { kind: "plan_ended", subscriptionId: subscription.id };
+  if (type === "deleted") return { kind: "plan_ended", subscriptionId: subscription.id, customerId: idOf(subscription.customer) };
 
   const status = subscription.status === "active" || subscription.status === "trialing" ? "active" : subscription.status === "canceled" ? "cancelled" : "expired";
   return {
     kind: "plan_updated",
     subscriptionId: subscription.id,
     userId: text(meta.userId) || null,
-    plan: planOf(meta.plan ?? meta.tier),
-    cycle: cycleOf(meta.cycle ?? meta.billingCycle),
+    // Only what today's server wrote is believed. A subscription of the page before this one carries
+    // a plan's name that the browser chose: its row keeps the plan it has.
+    plan: text(meta.kind) === "plan" ? planOf(meta.plan) : null,
+    cycle: text(meta.kind) === "plan" ? cycleOf(meta.cycle) : null,
     periodStart: day(subscription.current_period_start),
     periodEnd: day(subscription.current_period_end),
     cancelAtPeriodEnd: subscription.cancel_at_period_end === true,

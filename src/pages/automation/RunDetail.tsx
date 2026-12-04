@@ -1,5 +1,5 @@
 // One run at /crm/automation/runs/:id: what each agent received, decided and did, in order.
-import { publicText } from '@/lib/publicError';
+import { publicNote } from '@/lib/publicError';
 import React, { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Loader2 } from 'lucide-react';
@@ -20,7 +20,7 @@ import { useConfirm } from '@/components/signroom/agreements/useConfirm';
 import { Card, PickWorkspace } from '@/components/signroom/billing/shared';
 
 /** A line of what an agent did, as this person may read it: a line that says why an email could not go out can name how the site is set up. */
-const shown = (line: string): string => publicText(line, 'This step could not be completed.');
+const shown = (line: string): string => publicNote(line, 'This step could not be completed.');
 
 const LAYOUT = 'grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]';
 const STEP = 'flex gap-3 rounded-lg border border-border bg-card p-4';

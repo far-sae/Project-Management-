@@ -15,7 +15,7 @@ const SELLS_SEATS = new Set(['advanced', 'premium']);
  */
 export const SeatsCard: React.FC<{
   plan: PlanUsage | null;
-  /** The owner and admins: they are offered a seat to buy, or the plans. Everybody else is told to ask the owner. */
+  /** The owner: the plan and its seats are theirs to buy. Everybody else is told to ask the owner. */
   canManage: boolean;
   /** What one more seat costs a month, as it is written ("£4.99"). */
   seatPrice: string;

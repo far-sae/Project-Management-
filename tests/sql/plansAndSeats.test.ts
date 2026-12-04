@@ -31,14 +31,14 @@ type Usage = {
 const member = (userId: string, status = 'active', role = 'member') => ({ userId, status, role });
 const FILES = ['228_credits.sql', '229_subscriptions_server_owned.sql', '230_plans_and_seats.sql'];
 
-/** Northwind Studio: the owner, Sam and Dana in it, one person removed, one only invited. On the plan given. */
+/** Northwind Studio: the owner, Sam and Dana in it. On the plan given. */
 async function team(plan: 'starter' | 'basic' | 'advanced' | 'premium' | 'lifetime' = 'advanced'): Promise<PGlite> {
   const db = await openDb(...FILES);
   // The team is made while its plan has room, and the plan is set afterwards: that is how a team
   // comes to be over its limit (it was there before plans had limits, or the plan was made smaller).
   await db.query(`insert into subscriptions (user_id, status, plan, stripe_subscription_id, current_period_end) values ($1, 'active', 'premium', 'sub_1', now() + interval '20 days')`, [OWNER]);
   await db.query(`insert into organizations (organization_id, owner_id, name, members) values ($1, $2, 'Northwind Studio', $3::jsonb)`, [
-    ORG, OWNER, JSON.stringify([member(OWNER, 'active', 'owner'), member(SAM), member(DANA), member(GONE, 'removed'), member(ASKED, 'invited')]),
+    ORG, OWNER, JSON.stringify([member(OWNER, 'active', 'owner'), member(SAM), member(DANA)]),
   ]);
   await db.query(`insert into user_profiles (id, organization_id) values ($1, $4), ($2, $4), ($3, $4)`, [OWNER, SAM, DANA, ORG]);
   if (plan === 'lifetime') await db.exec(`update subscriptions set stripe_subscription_id = null, current_period_end = '2099-12-31T00:00:00Z'`);
@@ -53,7 +53,7 @@ const invite = (db: PGlite, email: string, over: { status?: string; expires?: st
   db.query(`insert into invitations (organization_id, email, status, expires_at) values ($1, $2, $3, ${over.expires ?? `now() + interval '7 days'`})`, [ORG, email, over.status ?? 'pending']);
 
 describe('what a plan lets a team have', () => {
-  it('counts the people in a team: the owner and the members, not the removed, not the only-invited', async () => {
+  it('counts the people in a team: the owner and the members, each once', async () => {
     const db = await team('advanced');
     await invite(db, 'elena@northwind.example');
     await invite(db, 'ELENA@northwind.example'); // the same person, asked twice
@@ -76,8 +76,35 @@ describe('what a plan lets a team have', () => {
     const before = await members(db);
     await expect(setMembers(db, [...before, member(NEW)])).rejects.toThrow(/seat_limit/);
     expect(await members(db)).toEqual(before);
-    // Somebody who was only invited becoming a member is one more person too.
-    await expect(setMembers(db, before.map((m) => (m.userId === ASKED ? member(ASKED) : m)))).rejects.toThrow(/seat_limit/);
+  });
+
+  it('takes an entry in the member list as a seat whatever its status says: the entry is what lets a person in', async () => {
+    const db = await team('basic'); // three seats, three people
+    const before = await members(db);
+    const six = Array.from({ length: 6 }, (_, i) => member(`88888888-8888-4888-8888-${String(i).padStart(12, '0')}`, 'invited'));
+    await expect(setMembers(db, [...before, ...six])).rejects.toThrow(/seat_limit/);
+    await expect(setMembers(db, [...before, member(GONE, 'removed')])).rejects.toThrow(/seat_limit/);
+    await expect(setMembers(db, [...before, member(ASKED, 'anything')])).rejects.toThrow(/seat_limit/);
+    expect((await usage(db)).seats.used).toBe(3);
+  });
+
+  it('holds one seat for a person however often they are asked, and none for somebody already in the team', async () => {
+    const db = await team('basic'); // three seats, three people: full
+    await setMembers(db, (await members(db)).map((m) => (m.userId === SAM ? { ...m, email: 'Sam@northwind.example' } : m)));
+    // Sam is in the team already: asking him into another project is no new person.
+    await invite(db, 'sam@northwind.example');
+    expect((await usage(db)).seats).toMatchObject({ used: 3, pending: 0, left: 0 });
+    await expect(invite(db, 'new@northwind.example')).rejects.toThrow(/seat_limit/);
+    // One bought seat: Elena is asked, and asked again for a second project.
+    await asService(db, () => db.query(`select subscription_add_seats($1, 1)`, [OWNER]));
+    await invite(db, 'elena@northwind.example');
+    await invite(db, ' Elena@Northwind.example ');
+    expect((await usage(db)).seats).toMatchObject({ used: 3, pending: 1, left: 0 });
+    await expect(invite(db, 'new@northwind.example')).rejects.toThrow(/seat_limit/);
+    // For the page, before it asks: how many of these people would be new.
+    const fresh = (who: string, emails: string[]) => asUser(db, who, () => one<number>(db, `select my_plan_new_people($1::text[])`, [emails]));
+    expect(await fresh(OWNER, ['SAM@northwind.example', 'elena@northwind.example', 'new@northwind.example', 'New@northwind.example ', 'other@northwind.example'])).toBe(2);
+    expect(await fresh(SAM, ['sam@northwind.example'])).toBe(0);
   });
 
   it('never removes anybody: a team over its limit can still lose a member and change a role, only not grow', async () => {
@@ -121,6 +148,20 @@ describe('what a plan lets a team have', () => {
     // The person who came in on a bought seat stays.
     expect((await usage(db)).seats).toMatchObject({ limit: 3, used: 4, left: 0 });
     for (const bad of [0, -3]) await expect(asService(db, () => db.query(`select subscription_add_seats($1, $2)`, [OWNER, bad]))).rejects.toThrow();
+  });
+
+  it('adds the seats of one payment once, and takes those of one ended subscription away once, however often it is told', async () => {
+    const db = await team('advanced');
+    const add = (ref: string) => asService(db, () => one<number>(db, `select subscription_add_seats($1, 2, $2)`, [OWNER, ref]));
+    expect(await add('seat:cs_1')).toBe(2);
+    expect(await add('seat:cs_1')).toBe(2);
+    expect(await add('seat:cs_2')).toBe(4);
+    const end = (ref: string) => asService(db, () => one<number>(db, `select subscription_remove_seats($1, 2, $2)`, [OWNER, ref]));
+    expect(await end('seat-end:sub_9')).toBe(2);
+    expect(await end('seat-end:sub_9')).toBe(2);
+    // Seats for somebody who has no plan to add them to are not written off as given.
+    await expect(asService(db, () => db.query(`select subscription_add_seats($1, 1, 'seat:cs_3')`, [OUTSIDER]))).rejects.toThrow();
+    expect(await asService(db, () => one<number>(db, `select count(*)::int from seat_grants where ref = 'seat:cs_3'`))).toBe(0);
   });
 
   it('has no limits for an account with lifetime access', async () => {
@@ -184,7 +225,8 @@ describe('what the page may ask about the plan', () => {
     for (const sql of [
       `select plan_usage('${OWNER}')`, `select subscription_add_seats('${SAM}', 50)`, `select subscription_remove_seats('${OWNER}', 1)`,
       `select billing_event_once('evt_1', 'x')`, `select credits_topup_for_user('${SAM}', 99999, 'gift')`,
-      `select * from plan_limits`, `update plan_limits set seats = 999`, `select * from billing_events`,
+      `select * from plan_limits`, `update plan_limits set seats = 999`, `select * from billing_events`, `select * from seat_grants`,
+      `select plan_has_email('${OWNER}', 'sam@northwind.example')`,
     ]) {
       await expect(asUser(db, SAM, () => db.query(sql)), sql).rejects.toThrow(/permission denied/);
     }

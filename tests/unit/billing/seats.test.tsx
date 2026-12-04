@@ -2,6 +2,8 @@
 // when the plan is full. And the sentences a person reads when the database
 // refuses one more person, project or mailbox.
 import React from 'react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -155,6 +157,29 @@ describe('the checks a page makes before it asks the database', () => {
     state.rpc.mockResolvedValue({ data: plan(), error: null }); // two seats left
     expect(await checkTeamMemberLimit('u-owner', 2, 'org-1')).toMatchObject({ allowed: true });
     expect(await checkTeamMemberLimit('u-owner', 3, 'org-1')).toEqual({ allowed: false, max: 10, message: SEATS_FULL_MESSAGE });
+  });
+
+  it('people who hold a seat already are not counted again: somebody of the team, somebody who waits', async () => {
+    const { checkTeamMemberLimit } = await import('@/services/supabase/database');
+    const emails = ['sam@northwind.example', 'elena@northwind.example', 'new@northwind.example'];
+    state.rpc.mockImplementation(async (name: string) => (name === 'my_plan_new_people' ? { data: 1, error: null } : { data: plan({ left: 1 }), error: null }));
+    expect(await checkTeamMemberLimit('u-owner', emails, 'org-1')).toMatchObject({ allowed: true });
+    expect(state.rpc).toHaveBeenCalledWith('my_plan_new_people', { p_emails: emails });
+    // Nobody new among them: they fit in a plan that is full.
+    state.rpc.mockImplementation(async (name: string) => (name === 'my_plan_new_people' ? { data: 0, error: null } : { data: plan({ left: 0 }), error: null }));
+    expect(await checkTeamMemberLimit('u-owner', emails, 'org-1')).toMatchObject({ allowed: true });
+    // When it cannot be told, each address is taken to be a new person.
+    state.rpc.mockImplementation(async (name: string) => (name === 'my_plan_new_people' ? { data: null, error: { code: 'PGRST202' } } : { data: plan({ left: 1 }), error: null }));
+    expect(await checkTeamMemberLimit('u-owner', emails, 'org-1')).toMatchObject({ allowed: false });
+  });
+
+  it('the Team page counts people, not addresses, and offers a seat to buy to the owner only', () => {
+    const src = readFileSync(resolve(process.cwd(), 'src/pages/Team.tsx'), 'utf8');
+    expect(src).toMatch(/checkTeamMemberLimit\(\s*user\.userId,\s*filtered,/);
+    expect(src).toContain('canManage={isOwner}');
+    expect(src).not.toContain('canManage={isAdmin}');
+    // The same in the notice that the plan is full.
+    expect(src).toMatch(/isOwner && \(currentTier === 'advanced' \|\| currentTier === 'premium'\)/);
   });
 
   it('refuse nothing while the plan cannot be read: the database decides', async () => {

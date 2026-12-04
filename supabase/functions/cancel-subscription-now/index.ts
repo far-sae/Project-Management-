@@ -12,10 +12,13 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import Stripe from "https://esm.sh/stripe@14.10.0?target=deno";
-import { caller } from "../_shared/payHttp.ts";
+import { caller, teamOwner } from "../_shared/payHttp.ts";
+import { providerOf } from "../_shared/billingCarryOut.ts";
+import { isSeat } from "../_shared/stripeEvents.ts";
 
 const NO_PLAN = "There is no paid plan to change.";
 const FAILED = "The plan could not be changed. Please try again.";
+const OWNER_ONLY = "Only the owner of your team can change the plan.";
 
 serve(async (req) => {
   const who = await caller(req);
@@ -24,6 +27,11 @@ serve(async (req) => {
 
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
   const mode = body.mode === "at_period_end" || body.mode === "resume" ? body.mode : "now";
+
+  // The plan is the owner's. Somebody of the team who has a plan row of their own (an admin who
+  // also runs another team) must not end that one by pressing the button on this team's page.
+  const owner = await teamOwner(supabase, user.id);
+  if (owner && owner !== user.id) return refuse(OWNER_ONLY);
 
   const { data: row, error } = await supabase
     .from("subscriptions")
@@ -41,14 +49,13 @@ serve(async (req) => {
       return json({ ok: true });
     }
 
-    await stripe.subscriptions.cancel(row.stripe_subscription_id);
+    // Ended already at the payment provider is fine: what is left is to write it down here.
+    const provider = providerOf(stripe);
+    await provider.end(row.stripe_subscription_id);
     // The extra seats were bought for this plan: they end with it, or they would go on being paid for.
     if (row.stripe_customer_id) {
-      const others = await stripe.subscriptions.list({ customer: row.stripe_customer_id, status: "active", limit: 100 });
-      for (const sub of others.data) {
-        if (sub.metadata?.extraSeat === "true" || sub.metadata?.kind === "seat") {
-          await stripe.subscriptions.cancel(sub.id).catch(() => undefined);
-        }
+      for (const sub of await provider.running(row.stripe_customer_id)) {
+        if (isSeat(sub.metadata)) await provider.end(sub.id);
       }
     }
   } catch (err) {

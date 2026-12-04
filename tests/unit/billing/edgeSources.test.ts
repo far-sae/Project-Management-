@@ -26,21 +26,20 @@ describe('the payment functions', () => {
     }
   });
 
-  it('the webhook acts on each event once, by what the shared rules say, and makes up no plan', () => {
+  it('the webhook reads events by the shared rules and carries them out by the shared code (carryOut.test.ts), and makes up no plan', () => {
     const src = code(read('stripe-webhook'));
     expect(src).toContain('from "../_shared/stripeEvents.ts"');
-    expect(src).toContain('checkoutAction(');
-    expect(src).toContain('subscriptionAction(');
-    expect(src).toContain('"billing_event_once"');
-    expect(src).toContain('"billing_event_forget"');
-    expect(src).toContain('"credits_topup_for_user"');
-    expect(src).toContain('"subscription_add_seats"');
-    expect(src).toContain('"subscription_remove_seats"');
+    expect(src).toContain('from "../_shared/billingCarryOut.ts"');
+    for (const used of ['checkoutAction(', 'subscriptionAction(', 'actOnce(', 'carryOut(', 'providerOf(']) expect(src, used).toContain(used);
     expect(src).not.toMatch(/\|\|\s*"basic"/);
-    // A plan's change is written to the row of that subscription, never to "the row of this user".
-    const updated = src.slice(src.indexOf('case "plan_updated"'), src.indexOf('case "plan_ended"'));
-    expect(updated).toContain('.eq("stripe_subscription_id"');
-    expect(updated).not.toContain('.eq("user_id"');
+    // Nothing is written to a plan here by hand: the shared code does it.
+    expect(src).not.toMatch(/from\("subscriptions"\)\s*\.update\([^)]*\)\s*\.eq\("user_id"/);
+    expect(src).not.toContain('billing_event_forget');
+    // A change is read again from the payment provider, so the last word is the true one.
+    const updated = src.slice(src.indexOf('case "customer.subscription.updated"'), src.indexOf('case "customer.subscription.deleted"'));
+    expect(updated).toContain('subscriptions.retrieve(');
+    // A payment that arrives days later is still a payment.
+    expect(src).toContain('case "checkout.session.async_payment_succeeded"');
   });
 
   it('ending a plan also ends its extra seats, and auto-renew is switched at the payment provider', () => {
@@ -49,8 +48,25 @@ describe('the payment functions', () => {
     expect(src).toMatch(/"resume"/);
     expect(src).toContain('cancel_at_period_end');
     expect(src).toContain('subscriptions.update(');
-    expect(src).toContain('extraSeat');
+    expect(src).toContain('providerOf(');
+    expect(src).toContain('isSeat(');
     expect(src).toContain('extra_seats: 0');
+    // A seat that could not be ended is not passed over in silence.
+    expect(src).not.toMatch(/\.catch\(\(\)\s*=>\s*undefined\)/);
+  });
+
+  it('a plan and its seats are the owner’s: nobody else of the team buys seats or ends the plan, on a row of their own', () => {
+    for (const name of ['create-checkout-extra-seat', 'cancel-subscription-now']) {
+      const src = code(read(name));
+      const asked = src.indexOf('teamOwner(supabase, user.id)');
+      const refused = src.indexOf('if (owner && owner !== user.id) return refuse(OWNER_ONLY)');
+      const row = src.indexOf('.from("subscriptions")');
+      expect(asked, name).toBeGreaterThan(-1);
+      expect(refused, name).toBeGreaterThan(asked);
+      // Before the caller's own row is read or anything is asked of the payment provider.
+      expect(row, name).toBeGreaterThan(refused);
+      expect(src.indexOf('new Stripe('), name).toBeGreaterThan(refused);
+    }
   });
 
   it('say nothing of how they are set up to the person who is paying', () => {

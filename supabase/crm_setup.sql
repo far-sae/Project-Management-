@@ -5455,10 +5455,18 @@ begin
       created_at timestamptz not null default now()
     )
   $q$;
+  -- Each payment for seats, and each ended seat subscription, by its name: counted once.
+  execute $q$
+    create table if not exists public.seat_grants (
+      ref text primary key,
+      created_at timestamptz not null default now()
+    )
+  $q$;
   execute 'alter table public.plan_limits enable row level security';
   execute 'alter table public.billing_events enable row level security';
-  execute 'revoke all on public.plan_limits, public.billing_events from public, anon, authenticated';
-  execute 'grant all on public.plan_limits, public.billing_events to service_role';
+  execute 'alter table public.seat_grants enable row level security';
+  execute 'revoke all on public.plan_limits, public.billing_events, public.seat_grants from public, anon, authenticated';
+  execute 'grant all on public.plan_limits, public.billing_events, public.seat_grants to service_role';
 
   execute $q$
     insert into public.plan_limits (tier, seats, projects, mailboxes) values
@@ -5476,9 +5484,10 @@ end
 $do$;
 
 -- The people on an owner's plan: the owner, and everybody in the member lists
--- of the organisations they own, each once. Not the removed, not the only
--- invited. With p_org, that organisation's list is taken as p_members instead
--- (the list as it is about to be), also when the organisation is new.
+-- of the organisations they own, each once. An entry in a member list is what
+-- lets a person in, whatever its status says, so every entry is a seat. With
+-- p_org, that organisation's list is taken as p_members instead (the list as
+-- it is about to be), also when the organisation is new.
 create or replace function public.plan_people(p_owner uuid, p_org text default null, p_members jsonb default null)
 returns integer
 language plpgsql
@@ -5500,9 +5509,30 @@ begin
         and not exists (select 1 from public.organizations o where o.organization_id::text = p_org)
   ) lists,
   jsonb_array_elements(case when jsonb_typeof(lists.members) = 'array' then lists.members else '[]'::jsonb end) m
-  where coalesce(m->>'status', 'active') not in ('removed', 'invited')
-    and coalesce(m->>'userId', '') not in ('', p_owner::text);
+  where coalesce(m->>'userId', '') not in ('', p_owner::text);
   return coalesce(v_count, 0) + 1;
+end
+$$;
+
+-- Whether an email address belongs to somebody who is in one of the owner's teams already.
+create or replace function public.plan_has_email(p_owner uuid, p_email text)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_email text := lower(btrim(coalesce(p_email, '')));
+begin
+  if p_owner is null or v_email = '' then return false; end if;
+  return exists (
+    select 1
+      from public.organizations o,
+           jsonb_array_elements(case when jsonb_typeof(o.members) = 'array' then o.members else '[]'::jsonb end) m
+      where o.owner_id::text = p_owner::text
+        and lower(btrim(coalesce(m->>'email', ''))) = v_email
+  );
 end
 $$;
 
@@ -5551,7 +5581,9 @@ begin
       join public.organizations o on o.organization_id::text = i.organization_id::text
       where o.owner_id::text = p_owner::text
         and i.status = 'pending'
-        and (i.expires_at is null or i.expires_at > now());
+        and (i.expires_at is null or i.expires_at > now())
+        -- Somebody of the team who is asked into one more project has their seat already.
+        and not public.plan_has_email(p_owner, i.email);
   end if;
   if to_regclass('public.projects') is not null then
     select count(*)::integer into v_projects_used
@@ -5613,6 +5645,38 @@ begin
 end
 $$;
 
+-- For the page, before it asks people in: how many of these addresses would be
+-- a new person on the plan (not in the team, not waiting already), each once.
+create or replace function public.my_plan_new_people(p_emails text[])
+returns integer
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_owner uuid;
+  v_count integer;
+begin
+  if v_uid is null or p_emails is null then return 0; end if;
+  v_owner := public.credit_owner(null, null, v_uid);
+  select count(distinct lower(btrim(e)))::integer into v_count
+    from unnest(p_emails) e
+    where btrim(coalesce(e, '')) <> ''
+      and not public.plan_has_email(v_owner, e)
+      and not exists (
+        select 1 from public.invitations i
+          join public.organizations o on o.organization_id::text = i.organization_id::text
+          where o.owner_id::text = v_owner::text
+            and i.status = 'pending'
+            and (i.expires_at is null or i.expires_at > now())
+            and lower(btrim(i.email)) = lower(btrim(e))
+      );
+  return coalesce(v_count, 0);
+end
+$$;
+
 -- For somebody who was invited: is that team's plan full? Says yes or no, and nothing else about the team.
 create or replace function public.team_is_full(p_organization uuid)
 returns boolean
@@ -5667,6 +5731,8 @@ end
 $$;
 
 -- An invitation holds a seat while it waits, so it is refused when none is left.
+-- A person holds one seat: asking somebody who waits already, or who is in
+-- the team, into one more project is never refused.
 create or replace function public.plan_guard_invitation()
 returns trigger
 language plpgsql
@@ -5676,10 +5742,24 @@ as $$
 declare
   v_owner uuid;
   v_use jsonb;
+  v_email text := lower(btrim(coalesce(new.email, '')));
 begin
   if coalesce(new.status, 'pending') <> 'pending' then return new; end if;
   v_owner := public.plan_owner_of(new.organization_id::text);
   if v_owner is null then return new; end if;
+  if v_email <> '' and (
+    public.plan_has_email(v_owner, v_email)
+    or exists (
+      select 1 from public.invitations i
+        join public.organizations o on o.organization_id::text = i.organization_id::text
+        where o.owner_id::text = v_owner::text
+          and i.status = 'pending'
+          and (i.expires_at is null or i.expires_at > now())
+          and lower(btrim(i.email)) = v_email
+    )
+  ) then
+    return new;
+  end if;
   v_use := public.plan_usage(v_owner);
   if (v_use->'seats'->>'limit') is null then return new; end if;
   if (v_use->'seats'->>'used')::integer + (v_use->'seats'->>'pending')::integer + 1 > (v_use->'seats'->>'limit')::integer then
@@ -5736,7 +5816,12 @@ $do$;
 
 -- ── Bought seats ─────────────────────────────────────────────────────────
 
-create or replace function public.subscription_add_seats(p_user uuid, p_count integer)
+-- p_ref names the payment (or the ended seat subscription). With it, the same
+-- one is counted once however often the payment provider tells us about it.
+drop function if exists public.subscription_add_seats(uuid, integer);
+drop function if exists public.subscription_remove_seats(uuid, integer);
+
+create or replace function public.subscription_add_seats(p_user uuid, p_count integer, p_ref text default null)
 returns integer
 language plpgsql
 security definer
@@ -5744,19 +5829,32 @@ set search_path = public, pg_temp
 as $$
 declare
   v_now integer;
+  v_new integer;
 begin
   if p_user is null or p_count is null or p_count < 1 then
     raise exception 'seats need a person and a number above zero';
+  end if;
+  if coalesce(p_ref, '') <> '' then
+    insert into public.seat_grants (ref) values (p_ref) on conflict (ref) do nothing;
+    get diagnostics v_new = row_count;
+    if v_new = 0 then
+      select coalesce(s.extra_seats, 0) into v_now from public.subscriptions s where s.user_id::text = p_user::text limit 1;
+      return coalesce(v_now, 0);
+    end if;
   end if;
   update public.subscriptions
     set extra_seats = greatest(coalesce(extra_seats, 0), 0) + p_count, updated_at = now()
     where user_id::text = p_user::text
     returning extra_seats into v_now;
+  -- Nothing to add them to: said out loud, so the payment is not written off as given.
+  if not found and coalesce(p_ref, '') <> '' then
+    raise exception 'no plan to add seats to';
+  end if;
   return coalesce(v_now, 0);
 end
 $$;
 
-create or replace function public.subscription_remove_seats(p_user uuid, p_count integer)
+create or replace function public.subscription_remove_seats(p_user uuid, p_count integer, p_ref text default null)
 returns integer
 language plpgsql
 security definer
@@ -5764,9 +5862,18 @@ set search_path = public, pg_temp
 as $$
 declare
   v_now integer;
+  v_new integer;
 begin
   if p_user is null or p_count is null or p_count < 1 then
     raise exception 'seats need a person and a number above zero';
+  end if;
+  if coalesce(p_ref, '') <> '' then
+    insert into public.seat_grants (ref) values (p_ref) on conflict (ref) do nothing;
+    get diagnostics v_new = row_count;
+    if v_new = 0 then
+      select coalesce(s.extra_seats, 0) into v_now from public.subscriptions s where s.user_id::text = p_user::text limit 1;
+      return coalesce(v_now, 0);
+    end if;
   end if;
   update public.subscriptions
     set extra_seats = greatest(coalesce(extra_seats, 0) - p_count, 0), updated_at = now()
@@ -5778,7 +5885,7 @@ $$;
 
 -- ── What the payment provider tells us, acted on once ────────────────────
 
--- True the first time an event is seen, false ever after.
+-- Writes an event down as done. True the first time, false ever after.
 create or replace function public.billing_event_once(p_id text, p_kind text)
 returns boolean
 language plpgsql
@@ -5795,17 +5902,9 @@ begin
 end
 $$;
 
--- Forgets an event that could not be acted on, so that it is taken again when it is sent again.
-create or replace function public.billing_event_forget(p_id text)
-returns void
-language plpgsql
-security definer
-set search_path = public, pg_temp
-as $$
-begin
-  delete from public.billing_events where event_id = p_id;
-end
-$$;
+-- (An earlier draft un-wrote an event that failed. Events are now written down only once they
+-- are done, so there is nothing to forget.)
+drop function if exists public.billing_event_forget(text);
 
 -- Bought credits, for the team of the person who bought them. Once for each purchase.
 create or replace function public.credits_topup_for_user(p_user uuid, p_credits numeric, p_ref text)
@@ -5885,10 +5984,11 @@ revoke all on function public.plan_owner_of(text) from public, anon, authenticat
 revoke all on function public.plan_guard_members() from public, anon, authenticated;
 revoke all on function public.plan_guard_invitation() from public, anon, authenticated;
 revoke all on function public.plan_guard_count() from public, anon, authenticated;
-revoke all on function public.subscription_add_seats(uuid, integer) from public, anon, authenticated;
-revoke all on function public.subscription_remove_seats(uuid, integer) from public, anon, authenticated;
+revoke all on function public.subscription_add_seats(uuid, integer, text) from public, anon, authenticated;
+revoke all on function public.subscription_remove_seats(uuid, integer, text) from public, anon, authenticated;
+revoke all on function public.plan_has_email(uuid, text) from public, anon, authenticated;
+revoke all on function public.my_plan_new_people(text[]) from public, anon;
 revoke all on function public.billing_event_once(text, text) from public, anon, authenticated;
-revoke all on function public.billing_event_forget(text) from public, anon, authenticated;
 revoke all on function public.credits_topup_for_user(uuid, numeric, text) from public, anon, authenticated;
 revoke all on function public.credit_wallet_notices() from public, anon, authenticated;
 revoke all on function public.my_plan() from public, anon;
@@ -5896,10 +5996,11 @@ revoke all on function public.team_is_full(uuid) from public, anon;
 grant execute on function public.plan_people(uuid, text, jsonb) to service_role;
 grant execute on function public.plan_usage(uuid) to service_role;
 grant execute on function public.plan_owner_of(text) to service_role;
-grant execute on function public.subscription_add_seats(uuid, integer) to service_role;
-grant execute on function public.subscription_remove_seats(uuid, integer) to service_role;
+grant execute on function public.subscription_add_seats(uuid, integer, text) to service_role;
+grant execute on function public.subscription_remove_seats(uuid, integer, text) to service_role;
+grant execute on function public.plan_has_email(uuid, text) to service_role;
+grant execute on function public.my_plan_new_people(text[]) to authenticated, service_role;
 grant execute on function public.billing_event_once(text, text) to service_role;
-grant execute on function public.billing_event_forget(text) to service_role;
 grant execute on function public.credits_topup_for_user(uuid, numeric, text) to service_role;
 grant execute on function public.my_plan() to authenticated, service_role;
 grant execute on function public.team_is_full(uuid) to authenticated, service_role;

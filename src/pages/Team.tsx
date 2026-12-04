@@ -143,7 +143,7 @@ const MemberRoleSelect: React.FC<{
 
 export const Team: React.FC = () => {
   const { user } = useAuth();
-  const { organization, refreshOrganization, isAdmin } = useOrganization();
+  const { organization, refreshOrganization, isAdmin, isOwner } = useOrganization();
   const { projects, refreshProjects } = useProjects();
   // The pages chosen for each person (the "Pages" button on a member's row). Owner and admins only.
   const [orgAccess, setOrgAccess] = useState<OrgAccess | null>(null);
@@ -650,7 +650,7 @@ export const Team: React.FC = () => {
     // database counts the team (every project of it), not this one project.
     const limitCheck = await checkTeamMemberLimit(
       user.userId,
-      filtered.length,
+      filtered,
       organization?.organizationId,
     );
     if (!limitCheck.allowed) {
@@ -854,7 +854,7 @@ export const Team: React.FC = () => {
           {/* The seats of the team's plan. Nothing is shown while the plan is not known. */}
           <SeatsCard
             plan={plan}
-            canManage={isAdmin}
+            canManage={isOwner}
             seatPrice={priceText(pricing.currencySymbol, seatPrice)}
             buying={addSeatLoading}
             onBuySeat={() => void buySeat()}
@@ -1308,7 +1308,7 @@ export const Team: React.FC = () => {
                 Upgrade to Advanced
               </AlertDialogAction>
             )}
-            {(currentTier === 'advanced' || currentTier === 'premium') && (
+            {isOwner && (currentTier === 'advanced' || currentTier === 'premium') && (
               <AlertDialogAction
                 disabled={addSeatLoading}
                 onClick={() => { setLimitModal({ open: false, message: '', max: null }); void buySeat(); }}
