@@ -19,14 +19,15 @@
  * handed to the posts list as "waiting for a yes" or "scheduled", and the
  * publisher that sends every other post sends these too.
  */
+import { FREE, billOf, type Credits } from "../../_credits/credits.js";
+import { AppError } from "../../_signroom/errors.js";
 import type { AutoClaude, AiDeps } from "../../_automation/ai.js";
 import { AiError } from "../../_automation/ai.js";
 import { monthStart } from "../../_automation/cost.js";
 import { isPlatform, startingOptions, type Platform, type PlatformOptions, type PostMedia } from "../shared/platforms.js";
 import {
   CHANGE_MAX, CREDIT_CENTS, SPOKEN_MAX, jobCredits, median, score, siteOf, verdictOf,
-  type AutopilotSettings, type MediaFormat, type NoteKind, type PostIdea,
-} from "../shared/autopilot.js";
+  type AutopilotSettings, type MediaFormat, type NoteKind, type PostIdea, VIDEO_SECONDS } from "../shared/autopilot.js";
 import { FeedError, readFeed, type FeedItem } from "./feed.js";
 import { MakerError, fetchMade, imageRequest, makerOn, startMaking, taskState, videoPrompt, videoRequest } from "./runway.js";
 import { STUDY_NEEDS, STUDY_READS, findingsOf, howItDid, improve as askImprove, plan as askPlan, readSite, study as askStudy, takes, trends as askTrends, usable, type StudyPost } from "./brain.js";
@@ -151,7 +152,34 @@ export type EngineDeps = {
   uuid: () => string;
   /** Null when writing is not switched on. */
   claude: AutoClaude | null;
+  /** The team's credits: the autopilot's writing, pictures and videos are charged to them. Nothing is charged when left out. */
+  credits?: Credits;
 };
+
+export const NO_CREDITS_TITLE = "Your team is out of credits";
+export const NO_CREDITS_BODY = "The autopilot has stopped writing and making pictures and videos. Top up to carry on.";
+const outOfCredits = (e: unknown): boolean => e instanceof AppError && e.status === 402;
+
+/**
+ * One piece of AI work for Social, charged to the workspace's team before the
+ * AI is asked and given back when the AI gave nothing (threw). `social_research`:
+ * the week's plan, the study of the pages, the trends, reading a website.
+ * `social_ai`: a caption, an improvement, a summary. A team that cannot pay is
+ * refused here (AppError 402).
+ */
+export async function paidThinking<T>(
+  d: Pick<EngineDeps, "credits">, who: { organizationId: string; workspaceId: string; userId?: string | null },
+  action: "social_ai" | "social_research", work: () => Promise<T>,
+): Promise<T> {
+  const bill = billOf(d.credits, "social-ai");
+  await bill.take({ organizationId: who.organizationId, workspaceId: who.workspaceId, userId: who.userId ?? null, action });
+  try {
+    return await work();
+  } catch (e) {
+    await bill.undo();
+    throw e;
+  }
+}
 
 const due = (last: string | null, every: number, now: number): boolean => !last || now - new Date(last).getTime() >= every;
 /** The time to write down so that the step is due again `after` from now, for a step that is due every week. */
@@ -275,7 +303,9 @@ async function media(store: PilotStore, d: EngineDeps, row: PilotRow, spent: { c
         did.push(job.kind === "video" ? "finished a video" : "finished a picture");
         continue;
       }
-      // It failed. Ask once more unless the maker refuses this one for good.
+      // It failed: nothing was made, so what this try cost the team comes back.
+      await (d.credits ?? FREE).refund(`media:${job.id}:${job.attempts}`);
+      // Ask once more unless the maker refuses this one for good.
       if (!state.refused && job.attempts < MAX_ATTEMPTS) {
         await store.updateJob(job.id, { status: "waiting", taskId: null, credits: 0 });
       } else {
@@ -295,12 +325,27 @@ async function media(store: PilotStore, d: EngineDeps, row: PilotRow, spent: { c
       await problem(store, row, "This month's budget is used up", "The autopilot has stopped making pictures and videos until next month. Raise the monthly budget in the autopilot's settings to carry on now.", d.now());
       break;
     }
+    // The team's credits: a picture, or each second of a video. Named by this try of this job,
+    // so a try that failed and was given back is not confused with the next one.
+    const ref = `media:${job.id}:${job.attempts + 1}`;
+    try {
+      await (d.credits ?? FREE).charge({
+        organizationId: row.organizationId, workspaceId: row.workspaceId, ref,
+        ...(job.kind === "video" ? { action: "social_video_second" as const, units: VIDEO_SECONDS } : { action: "social_picture" as const, units: 1 }),
+      });
+    } catch (e) {
+      if (!outOfCredits(e)) throw e;
+      await problem(store, row, NO_CREDITS_TITLE, NO_CREDITS_BODY, d.now());
+      break;
+    }
     try {
       const taskId = await startMaking(d, job.kind === "video" ? videoRequest(job.prompt, job.withVoice) : imageRequest(job.prompt));
       await store.updateJob(job.id, { status: "running", taskId, attempts: job.attempts + 1, credits: cost / CREDIT_CENTS });
       spent.cents += cost;
       did.push(job.kind === "video" ? "started a video" : "started a picture");
     } catch (e) {
+      // Not started: nothing was made, the credits come back.
+      await (d.credits ?? FREE).refund(ref);
       if (!(e instanceof MakerError)) throw e;
       if (e.kind === "refused" || job.attempts + 1 >= MAX_ATTEMPTS) {
         await store.updateJob(job.id, { status: "failed", attempts: job.attempts + 1, error: e.kind });
@@ -369,7 +414,7 @@ export async function improvePost(store: PilotStore, d: EngineDeps, row: PilotRo
   const record = feed.find((p) => p.contentId !== null && group.posts.some((g) => g.id === p.contentId)) ?? null;
   const usual = record ? median(feed.filter((p) => p.accountId === record.accountId && p.id !== record.id).map(score)) : 0;
   const meter = metered(d.claude);
-  const answer = await askImprove(meter.ai, { workspaceId: row.workspaceId, feature: "step" }, { settings: s, playbook: row.playbook, title: group.title, caption: group.body, idea, did: howItDid(record, usual) });
+  const answer = await paidThinking(d, row, "social_ai", () => askImprove(meter.ai, { workspaceId: row.workspaceId, feature: "step" }, { settings: s, playbook: row.playbook, title: group.title, caption: group.body, idea, did: howItDid(record, usual) }));
   if (!answer.caption || !answer.visual) return "gone";
 
   const groupId = d.uuid();
@@ -431,7 +476,7 @@ async function learnSite(store: PilotStore, d: EngineDeps, row: PilotRow, did: s
   const site = siteOf(row.settings.website);
   if (!site) return;
   const meter = metered(d.claude);
-  const notes = await readSite(meter.ai, { workspaceId: row.workspaceId, feature: "web" }, site);
+  const notes = await paidThinking(d, row, "social_research", () => readSite(meter.ai, { workspaceId: row.workspaceId, feature: "web" }, site));
   if (!notes) {
     await problem(store, row, "Your website could not be read", `The autopilot could not read ${site.domain}. Check the address in the autopilot's settings. Until then it works from what you wrote about your business.`, d.now());
     // Said, not passed over in silence: the person pressed a button and should hear what came of it.
@@ -448,7 +493,7 @@ async function learnSite(store: PilotStore, d: EngineDeps, row: PilotRow, did: s
 async function lookUpTrends(store: PilotStore, d: EngineDeps, row: PilotRow, did: string[]): Promise<boolean> {
   const meter = metered(d.claude);
   const platforms = [...new Set(chosenAccounts(row.settings, await store.accounts(row.workspaceId)).map((a) => a.provider))];
-  const text = await askTrends(meter.ai, { workspaceId: row.workspaceId, feature: "web" }, { settings: row.settings, platforms, today: todayWords(d.now(), row.settings.timezone) });
+  const text = await paidThinking(d, row, "social_research", () => askTrends(meter.ai, { workspaceId: row.workspaceId, feature: "web" }, { settings: row.settings, platforms, today: todayWords(d.now(), row.settings.timezone) }));
   if (!text) {
     await store.stamp(row.workspaceId, "trends_at", dueAgainIn(RETRY_MS, d.now(), trendsEvery(row)));
     // The look-up was still paid for: its cost is written down with the notice.
@@ -488,7 +533,7 @@ async function studyPages(store: PilotStore, d: EngineDeps, row: PilotRow, did: 
     return;
   }
   const meter = metered(d.claude);
-  const result = await askStudy(meter.ai, { workspaceId: row.workspaceId, feature: "step" }, { settings: row.settings, playbook: row.playbook, posts });
+  const result = await paidThinking(d, row, "social_research", () => askStudy(meter.ai, { workspaceId: row.workspaceId, feature: "step" }, { settings: row.settings, playbook: row.playbook, posts }));
   await store.addNote(row, { kind: "study", title: "Study of your pages", body: result.summary.trim(), data: { ...findingsOf(result), posts: posts.length }, costMicroUsd: meter.cost() });
   if (result.playbook) {
     await store.savePlaybook(row.workspaceId, result.playbook);
@@ -513,9 +558,9 @@ async function planWeek(store: PilotStore, d: EngineDeps, row: PilotRow, did: st
   const meter = metered(d.claude);
   const trendsNote = await store.latestNote(row.workspaceId, "trends");
   const recent = await store.recentTitles(row.workspaceId, new Date(d.now() - 30 * DAY_MS).toISOString());
-  const answer = await askPlan(meter.ai, { workspaceId: row.workspaceId, feature: "step" }, {
+  const answer = await paidThinking(d, row, "social_research", () => askPlan(meter.ai, { workspaceId: row.workspaceId, feature: "step" }, {
     settings: s, playbook: row.playbook, trends: trendsNote?.body ?? "", site: row.siteNotes, platforms, recent: recent.slice(0, 40), today: todayWords(d.now(), s.timezone),
-  });
+  }));
   const posts = answer.posts.map((p) => usable(p, s, platforms)).filter((p): p is NonNullable<typeof p> => p !== null).slice(0, s.postsPerWeek);
   if (posts.length === 0) {
     await problem(store, row, "The week could not be planned", "The autopilot could not make a plan this time. It tries again in a few hours.", d.now());
@@ -587,11 +632,13 @@ export async function runWorkspace(store: PilotStore, d: EngineDeps, row: PilotR
     else if (step === "planned_at") await planWeek(store, d, row, did);
     else await reviewPosts(store, d, row, did);
   } catch (e) {
-    if (!(e instanceof AiError)) throw e;
+    if (!(e instanceof AiError) && !outOfCredits(e)) throw e;
+    // The team cannot pay: said once a day, and looked at again in a few hours, not at every run.
+    if (outOfCredits(e)) await problem(store, row, NO_CREDITS_TITLE, NO_CREDITS_BODY, now);
     // Not at the next run again: a call that fails every five minutes costs money and teaches nothing.
     // (The daily look at the posts has written its time down already.)
     if (step !== "reviewed_at" && step !== "site_at") await store.stamp(row.workspaceId, step, dueAgainIn(RETRY_MS, now, step === "trends_at" ? trendsEvery(row) : WEEK_MS));
-    if (step === "planned_at") await problem(store, row, "The week could not be planned", "The autopilot could not make a plan this time. It tries again in a few hours.", now);
+    if (step === "planned_at" && !outOfCredits(e)) await problem(store, row, "The week could not be planned", "The autopilot could not make a plan this time. It tries again in a few hours.", now);
   }
   return did;
 }

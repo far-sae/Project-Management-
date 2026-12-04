@@ -7,6 +7,8 @@ import { describe, expect, it, vi } from "vitest";
 import { BUDGET_MS, FAILED_MESSAGE, NOT_CONNECTED_MESSAGE, NO_ACCOUNT_MESSAGE, SERVICE_GIVE_UP_MS, SERVICE_LOOK_MS, SERVICE_WAIT_MS, TOO_LONG_MESSAGE, handedOver, handedOverNote, mediaOf, runWorker, type ContentRow, type WorkerDeps, type WorkerStore } from "../../../api/_social/worker";
 import { CRON_LIMIT, PERSON_LIMIT, publishHandler } from "../../../api/social/publish";
 import { startingOptions } from "../../../api/_social/shared/platforms";
+import { OUT_OF_CREDITS_MESSAGE } from "../../../api/_credits/shared/actions";
+import { fakeCredits } from "../credits/fakeCredits";
 
 const shared = { title: "Five tips", text: "What works.", tags: [] as string[] };
 
@@ -310,5 +312,48 @@ describe("the settings and the database file", () => {
     expect(sql).toContain("interval '20 minutes'");
     // Only people of the workspace may put a file there.
     expect(sql).toMatch(/social_media_write[\s\S]*can_access_workspace/);
+  });
+});
+
+describe("what posting costs the team", () => {
+  it("charges one post for each post that went out, to the organisation of the post, named by the post", async () => {
+    const { store, deps, log } = setUp({ rows: [row({ id: "a" }), row({ id: "b" })] });
+    const wallet = fakeCredits();
+    await runWorker(store, { ...deps, credits: wallet.credits }, 10);
+    expect(log.published.map(([id]) => id)).toEqual(["a", "b"]);
+    expect(wallet.of("settle")).toEqual([
+      expect.objectContaining({ action: "social_post", units: 1, ref: "post:a", organizationId: "org", workspaceId: "ws" }),
+      expect.objectContaining({ action: "social_post", units: 1, ref: "post:b", organizationId: "org", workspaceId: "ws" }),
+    ]);
+  });
+
+  it("charges nothing for a post that failed, or that the platform has not answered yet", async () => {
+    const failed = setUp({ reply: () => ({ status: 400, json: { detail: "Your post is a duplicate." } }) });
+    const wallet = fakeCredits();
+    await runWorker(failed.store, { ...failed.deps, credits: wallet.credits }, 10);
+    expect(failed.log.failed).toHaveLength(1);
+    expect(wallet.of("settle")).toEqual([]);
+  });
+
+  it("does not send the post of a team that is out of credits, and says why on the post", async () => {
+    const { store, deps, log, calls } = setUp();
+    const wallet = fakeCredits({ empty: true });
+    expect(await runWorker(store, { ...deps, credits: wallet.credits }, 10)).toMatchObject({ published: 0, failed: 1 });
+    expect(log.failed).toEqual([["post-1", OUT_OF_CREDITS_MESSAGE]]);
+    expect(calls).toHaveLength(0);
+    // The account is not at fault: it is not marked for connecting again.
+    expect(log.accounts).toEqual([]);
+  });
+
+  it("still finishes a post that is already with the posting service when the credits ran out meanwhile", async () => {
+    const waiting = row({ account_id: "acc-yt", external_post_id: handedOverNote("sp_1", 1_000_000) });
+    const { store, deps, log } = setUp({
+      rows: [waiting], refs: { "acc-yt": "postforme:spc_yt" },
+      reply: () => ({ json: { data: [{ success: true, platform_data: { id: "yt-1", url: "https://youtu.be/yt-1" } }] } }),
+    });
+    const wallet = fakeCredits({ empty: true });
+    await runWorker(store, { ...deps, credits: wallet.credits }, 10);
+    expect(log.failed).toEqual([]);
+    expect(wallet.of("check")).toEqual([]);
   });
 });

@@ -1,3 +1,4 @@
+import { creditsOf } from '../_credits/credits';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { decryptSecret, encryptSecret } from '../_lib/crypto';
@@ -103,6 +104,7 @@ const realDeps = (): WorkerDeps => ({
   wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   env: process.env,
   now: () => Date.now(),
+  credits: creditsOf(serviceClient()),
 });
 
 const isWorker = (req: VercelRequest): boolean => {
@@ -125,7 +127,7 @@ const publish = publishHandler({
 const autopilot = (req: VercelRequest, res: VercelResponse, route: string) => {
   const db = serviceClient();
   return pilotHandler({
-    engine: { fetch, env: process.env, now: () => Date.now(), uuid: () => randomUUID(), claude: claudeClient(process.env.ANTHROPIC_API_KEY) },
+    engine: { fetch, env: process.env, now: () => Date.now(), uuid: () => randomUUID(), claude: claudeClient(process.env.ANTHROPIC_API_KEY), credits: creditsOf(db) },
     store: supabasePilotStore(db),
     isWorker,
     userOf: async (request) => {

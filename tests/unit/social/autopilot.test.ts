@@ -20,6 +20,9 @@ import {
 import type { PostMedia } from "../../../api/_social/shared/platforms";
 import type { AutoClaude } from "../../../api/_automation/ai";
 
+import { OUT_OF_CREDITS_MESSAGE } from "../../../api/_credits/shared/actions";
+import { fakeCredits } from "../credits/fakeCredits";
+
 const WS = "11111111-1111-4111-8111-111111111111";
 const ORG = "22222222-2222-4222-8222-222222222222";
 const NOW = Date.parse("2026-11-24T10:00:00Z");
@@ -1327,3 +1330,131 @@ describe("the database's rows as the app reads them", () => {
 });
 
 beforeEach(() => { /* each test builds its own world */ });
+
+describe("what the autopilot costs the team", () => {
+  type Res = { code: number; body: unknown; status(n: number): Res; json(b: unknown): Res; setHeader(): void };
+  const res = (): Res => ({ code: 0, body: null, status(n) { this.code = n; return this; }, json(b) { this.body = b; return this; }, setHeader() {} });
+  const req = (body: unknown = {}) => ({ method: "POST", body, headers: { authorization: "" }, query: {} }) as never;
+  const handler = (w: World) => pilotHandler({
+    engine: w.d, store: w.store, isWorker: () => false, userOf: async () => "user-1", organizationOf: async (id) => (id === WS ? ORG : null), isAdmin: async () => true,
+  });
+  const paid = (over: Parameters<typeof world>[0] = {}, empty = false) => {
+    const w = world(over);
+    const wallet = fakeCredits({ empty });
+    w.d.credits = wallet.credits;
+    return { w, wallet };
+  };
+  const actions = (wallet: ReturnType<typeof fakeCredits>) => wallet.of("charge").map((e) => ("action" in e ? e.action : ""));
+
+  it("charges research for the trends, the study and the week's plan, to the workspace's organisation", async () => {
+    const { w, wallet } = paid();
+    await untilPlanned(w);
+    expect(actions(wallet)).toEqual(["social_research", "social_research", "social_research"]);
+    for (const c of wallet.of("charge")) expect(c).toMatchObject({ units: 1, organizationId: ORG, workspaceId: WS });
+    expect(wallet.of("refund")).toEqual([]);
+  });
+
+  it("charges research for reading the website", async () => {
+    const { w, wallet } = paid({ settings: { website: "harbourdental.co.uk" } });
+    await w.run();
+    expect(actions(wallet)[0]).toBe("social_research");
+  });
+
+  it("charges a picture, and each second of a video, when it is started; and gives it back when it could not be made", async () => {
+    const { w, wallet } = paid();
+    await untilPlanned(w);
+    wallet.clear();
+    await w.run();
+    const [video, picture] = w.k.jobs;
+    expect(wallet.of("charge")).toEqual([
+      expect.objectContaining({ action: "social_video_second", units: 8, ref: `media:${video.id}:1`, organizationId: ORG, workspaceId: WS }),
+      expect.objectContaining({ action: "social_picture", units: 1, ref: `media:${picture.id}:1` }),
+    ]);
+    await w.run();
+    expect(wallet.of("refund")).toEqual([]);
+
+    // The maker refuses the video outright: nothing was made, the credits come back.
+    const refused = paid({ maker: (url) => (url.endsWith("/v1/text_to_video") ? { status: 400, json: { error: "not allowed" } } : null) });
+    await untilPlanned(refused.w);
+    refused.wallet.clear();
+    await refused.w.run();
+    const [first] = refused.wallet.of("charge");
+    expect(refused.wallet.of("refund")).toContainEqual({ verb: "refund", ref: "ref" in first ? first.ref : "" });
+
+    // A task that failed by itself: given back, and the next try is charged as its own.
+    const flaky = paid({ maker: (url) => (url.includes("/v1/tasks/") ? { json: { status: "FAILED", failureCode: "INTERNAL" } } : null) });
+    await untilPlanned(flaky.w);
+    flaky.wallet.clear();
+    for (let i = 0; i < 8; i++) await flaky.w.run();
+    const charged = flaky.wallet.of("charge").map((e) => ("ref" in e ? e.ref : ""));
+    const refunded = flaky.wallet.of("refund").map((e) => ("ref" in e ? e.ref : ""));
+    expect(charged).toHaveLength(6);
+    expect(new Set(charged).size).toBe(6);
+    expect([...refunded].sort()).toEqual([...charged].sort());
+  });
+
+  it("a team out of credits: nothing is made or written, the owner is told once, and the autopilot does not ask at every run", async () => {
+    const { w, wallet } = paid();
+    await untilPlanned(w);
+    wallet.setEmpty(true);
+    const before = w.calls.length;
+    await w.run();
+    expect(w.calls.slice(before).filter((c) => c.url.includes("/v1/text_to_"))).toEqual([]);
+    expect(w.k.jobs.map((j) => j.status)).toEqual(["waiting", "waiting"]);
+    await w.run();
+    expect(w.k.notes.filter((n) => n.title === "Your team is out of credits")).toHaveLength(1);
+
+    // Writing: the step is not run, and not tried again at the next run five minutes later.
+    const thinking = paid({}, true);
+    for (let i = 0; i < 6; i++) await thinking.w.run();
+    // Each kind of step was looked at once, found unpaid, and put off for some hours.
+    const asked = thinking.wallet.of("charge").length;
+    expect(asked).toBeGreaterThan(0);
+    expect(asked).toBeLessThanOrEqual(4);
+    for (let i = 0; i < 6; i++) await thinking.w.run();
+    expect(thinking.wallet.of("charge").length).toBe(asked);
+    expect(thinking.w.k.notes.filter((n) => n.title === "Your team is out of credits")).toHaveLength(1);
+    expect(thinking.w.k.notes.filter((n) => n.kind === "trends" || n.kind === "plan" || n.kind === "study")).toEqual([]);
+  });
+
+  it("tells the person who pressed a button that the team is out of credits", async () => {
+    const learn = paid({}, true);
+    const out = res();
+    await handler(learn.w)(req({ workspaceId: WS, website: "harbourdental.co.uk" }), out as never, "learn");
+    expect([out.code, out.body]).toEqual([402, { error: OUT_OF_CREDITS_MESSAGE }]);
+
+    const improve = paid();
+    await untilWaiting(improve.w);
+    for (const p of improve.w.k.posts) p.status = "published";
+    improve.wallet.setEmpty(true);
+    const second = res();
+    await handler(improve.w)(req({ workspaceId: WS, contentId: improve.w.k.posts[0].id }), second as never, "improve");
+    expect([second.code, second.body]).toEqual([402, { error: OUT_OF_CREDITS_MESSAGE }]);
+  });
+
+  it("reading a website from the settings is research, and the summary of it short writing; a second try of a post is short writing", async () => {
+    const learn = paid();
+    const out = res();
+    await handler(learn.w)(req({ workspaceId: WS, website: "harbourdental.co.uk" }), out as never, "learn");
+    expect(out.code).toBe(200);
+    expect(actions(learn.wallet)).toEqual(["social_research", "social_ai"]);
+    for (const c of learn.wallet.of("charge")) expect(c).toMatchObject({ organizationId: ORG, workspaceId: WS, userId: "user-1" });
+
+    const improve = paid();
+    await untilWaiting(improve.w);
+    for (const p of improve.w.k.posts) p.status = "published";
+    improve.wallet.clear();
+    const second = res();
+    await handler(improve.w)(req({ workspaceId: WS, contentId: improve.w.k.posts[0].id }), second as never, "improve");
+    expect(second.body).toEqual({ ok: true });
+    expect(actions(improve.wallet)[0]).toBe("social_ai");
+  });
+
+  it("gives the credits back when the AI gave nothing", async () => {
+    const { w, wallet } = paid({ claude: fakeClaude({ fail: true }).claude });
+    await w.run();
+    const charged = wallet.of("charge").map((e) => ("ref" in e ? e.ref : ""));
+    expect(charged.length).toBeGreaterThan(0);
+    expect(wallet.of("refund").map((e) => ("ref" in e ? e.ref : ""))).toEqual(charged);
+  });
+});

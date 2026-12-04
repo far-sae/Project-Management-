@@ -13,13 +13,14 @@
  * The switch and the brief are saved by the screen straight to the database,
  * which lets only the owner and admins do so.
  */
+import { AppError } from "../../_signroom/errors.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { AiError } from "../../_automation/ai.js";
 import { CHANGE_MAX, SPOKEN_MAX, siteOf, type AutopilotReady, type RunReport, type SiteReading } from "../shared/autopilot.js";
 import { briefFromSite, readSite } from "./brain.js";
 import { serviceOn } from "../service.js";
 import { makerOn } from "./runway.js";
-import { improvePost, refreshTrends, remake, runMedia, runNow, tick, type EngineDeps, type PilotStore } from "./engine.js";
+import { improvePost, refreshTrends, remake, runMedia, runNow, tick, type EngineDeps, type PilotStore, paidThinking } from "./engine.js";
 
 export type PilotRouterDeps = {
   engine: EngineDeps;
@@ -50,6 +51,22 @@ export const BUDGET_USED = "This month's budget is used up. Raise it in the sett
 const ID = /^[A-Za-z0-9-]{1,64}$/;
 
 export function pilotHandler(d: PilotRouterDeps) {
+  const answer = routes(d);
+  return async function handler(req: VercelRequest, res: VercelResponse, route: string): Promise<void> {
+    try {
+      await answer(req, res, route);
+    } catch (e) {
+      // The team cannot pay for what was asked: said in the one sentence for that, not as a failure.
+      if (e instanceof AppError && e.status === 402) {
+        res.status(402).json({ error: e.message });
+        return;
+      }
+      throw e;
+    }
+  };
+}
+
+function routes(d: PilotRouterDeps) {
   return async function handler(req: VercelRequest, res: VercelResponse, route: string): Promise<void> {
     res.setHeader("Cache-Control", "private, no-store");
 
@@ -94,10 +111,11 @@ export function pilotHandler(d: PilotRouterDeps) {
       if (!site) { res.status(400).json({ error: "The website address does not look right. It should look like yourbusiness.com." }); return; }
       if (!d.engine.claude) { res.status(503).json({ error: "Writing is not switched on yet." }); return; }
       const ai = { claude: d.engine.claude, store: { insertUsage: async () => undefined } };
+      const payer = { organizationId, workspaceId, userId };
       try {
-        const notes = await readSite(ai, { workspaceId, feature: "web" }, site);
+        const notes = await paidThinking(d.engine, payer, "social_research", () => readSite(ai, { workspaceId, feature: "web" }, site));
         if (!notes) { res.status(422).json({ error: SITE_UNREADABLE }); return; }
-        const reading: SiteReading = { ...(await briefFromSite(ai, { workspaceId, feature: "step" }, notes)), notes };
+        const reading: SiteReading = { ...(await paidThinking(d.engine, payer, "social_ai", () => briefFromSite(ai, { workspaceId, feature: "step" }, notes))), notes };
         res.status(200).json(reading);
       } catch (e) {
         if (!(e instanceof AiError)) throw e;

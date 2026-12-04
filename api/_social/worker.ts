@@ -1,3 +1,6 @@
+import { FREE, type Credits } from "../_credits/credits.js";
+import { OUT_OF_CREDITS_MESSAGE } from "../_credits/shared/actions.js";
+import { AppError } from "../_signroom/errors.js";
 import { PublishError, publishPost, type PublishDeps, type SocialAccountRow, type SocialPost } from "./publishers.js";
 import { PLATFORM_NAME, isPlatform, type PostMedia } from "./shared/platforms.js";
 import { serviceIdOf, servicePost, serviceResult } from "./service.js";
@@ -43,7 +46,11 @@ export type WorkerStore = {
   markAccount(accountId: string, problem: string | null): Promise<void>;
 };
 
-export type WorkerDeps = PublishDeps & { now: () => number };
+export type WorkerDeps = PublishDeps & {
+  now: () => number;
+  /** The team's credits: each post that goes out is charged to them. Nothing is charged when left out. */
+  credits?: Credits;
+};
 
 /** A run stops starting new posts after this long, so the function always ends by itself. */
 export const BUDGET_MS = 240_000;
@@ -178,7 +185,21 @@ export async function runWorker(store: WorkerStore, d: WorkerDeps, limit: number
       out.putBack += 1;
       continue;
     }
+    const credits = d.credits ?? FREE;
+    const payer = { organizationId: row.organization_id, workspaceId: row.workspace_id };
     try {
+      // A team that cannot pay for a post does not send one. A post that is with the posting
+      // service already is finished whatever the wallet says: it has left.
+      if (!handedOver(row.external_post_id)) {
+        try {
+          await credits.check({ ...payer, action: "social_post", units: 1 });
+        } catch (e) {
+          if (!(e instanceof AppError && e.status === 402)) throw e;
+          await store.markFailed(row.id, OUT_OF_CREDITS_MESSAGE);
+          out.failed += 1;
+          continue;
+        }
+      }
       const externalId = await sendOne(store, d, row);
       if (externalId === null) {
         // With the posting service, not answered yet: back in the queue for the next run to ask again.
@@ -189,6 +210,8 @@ export async function runWorker(store: WorkerStore, d: WorkerDeps, limit: number
       await store.markPublished(row, externalId);
       if (row.account_id) await store.markAccount(row.account_id, null);
       out.published += 1;
+      // Charged once the post is out, named by the post: a post is one network, and is charged once.
+      await credits.settle({ ...payer, action: "social_post", units: 1, ref: `post:${row.id}` });
     } catch (e) {
       const known = e instanceof PublishError;
       // Only our own sentences are kept. Anything else is logged by its name and said plainly.
