@@ -1,5 +1,6 @@
 import { PLAN_CHANGE_FAILED, endPlanNow, setAutoRenew } from "@/services/billing";
 import { CreditsCard } from "@/components/credits/CreditsCard";
+import { CreditsUsage } from "@/components/credits/CreditsUsage";
 import { publicMessage } from '@/lib/publicError';
 import React, { useState, useEffect, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -74,7 +75,7 @@ export const Settings: React.FC = () => {
   } = useSubscription();
   // Organization tab is owner/admin-only — regular members don't see workspace
   // settings like country, currency, branding, or feature toggles.
-  const { canManageSettings } = useOrganization();
+  const { canManageSettings, organization } = useOrganization();
 
   const [cancelLoading, setCancelLoading] = useState(false);
   const [cancelNowLoading, setCancelNowLoading] = useState(false);
@@ -778,6 +779,8 @@ export const Settings: React.FC = () => {
               topUp={{ currency: pricing.currency, symbol: pricing.currencySymbol }}
               thanks={searchParams.get('topup') === 'done'}
             />
+            {/* Where they went: by area, by person, and the last lines. */}
+            <CreditsUsage people={organization?.members ?? []} />
             <Card>
               <CardHeader>
                 <CardTitle>Subscription</CardTitle>

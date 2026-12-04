@@ -44,3 +44,86 @@ export async function fetchCredits(): Promise<CreditsOverview | null> {
 
 /** Whole credits, the way they are shown: rounded down, with thousands apart. */
 export const wholeCredits = (credits: number): string => Math.max(0, Math.floor(credits)).toLocaleString('en-GB');
+
+// ── Where the credits went (my_credit_usage, 234) ──────────────────────────
+
+export type UsageByAction = { action: string; credits: number; units: number; times: number };
+export type UsageLine = { at: string; kind: 'spend' | 'refund' | 'grant'; action: string | null; credits: number; userId: string | null; note: string | null };
+export type CreditUsage = {
+  allowed: true;
+  /** The days the figures cover. */
+  days: number;
+  /** What left the wallet, without what was given back. */
+  used: number;
+  /** What was used while the team was out of credits, and so not paid for. */
+  owed: number;
+  /** Credits bought as top-ups. */
+  bought: number;
+  byAction: UsageByAction[];
+  byPerson: Array<{ userId: string | null; credits: number }>;
+  byDay: Array<{ day: string; credits: number }>;
+  /** The last lines, newest first: what was used, given back and bought. */
+  recent: UsageLine[];
+};
+
+const list = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ? (v.filter((x) => x && typeof x === 'object') as Array<Record<string, unknown>>) : []);
+const text = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
+
+/**
+ * Where the team's credits went over the last days. Null when it cannot be
+ * read, when credits do not exist yet, and for somebody who may not see it
+ * (it is for the owner and admins): the page then shows nothing.
+ */
+export async function fetchCreditUsage(days: number): Promise<CreditUsage | null> {
+  try {
+    const { data, error } = await supabase.rpc('my_credit_usage', { p_days: days });
+    if (error || !data || typeof data !== 'object') return null;
+    const d = data as Record<string, unknown>;
+    if (d.allowed !== true) return null;
+    return {
+      allowed: true,
+      days: num(d.days) || days,
+      used: num(d.used),
+      owed: num(d.owed),
+      bought: num(d.bought),
+      byAction: list(d.byAction).map((a) => ({ action: text(a.action) ?? '', credits: num(a.credits), units: num(a.units), times: num(a.times) })).filter((a) => a.action),
+      byPerson: list(d.byPerson).map((p) => ({ userId: text(p.userId), credits: num(p.credits) })),
+      byDay: list(d.byDay).map((x) => ({ day: text(x.day) ?? '', credits: num(x.credits) })).filter((x) => x.day),
+      recent: list(d.recent).map((r) => ({
+        at: text(r.at) ?? '',
+        kind: (r.kind === 'refund' || r.kind === 'grant' ? r.kind : 'spend') as UsageLine['kind'],
+        action: text(r.action), credits: num(r.credits), userId: text(r.userId), note: text(r.note),
+      })).filter((r) => r.at),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The areas of the product credits are used in, and the kinds of use that belong to each. */
+export const USAGE_AREAS: Array<{ key: string; label: string; actions: string[] }> = [
+  { key: 'ai', label: 'AI', actions: ['ai_short', 'ai_big', 'ai_agent_step', 'meeting_minute'] },
+  { key: 'email', label: 'Email', actions: ['email_sent', 'email_check'] },
+  { key: 'leads', label: 'Finding leads', actions: ['lead_found'] },
+  { key: 'calls', label: 'Calls', actions: ['call_minute_home', 'call_minute_abroad'] },
+  { key: 'numbers', label: 'Phone numbers', actions: ['phone_number_month_us', 'phone_number_month_uk'] },
+  { key: 'social', label: 'Social media', actions: ['social_post', 'social_ai', 'social_research', 'social_picture', 'social_video_second'] },
+];
+
+export type UsageArea = { key: string; label: string; credits: number; lines: UsageByAction[] };
+
+/** The use by area, biggest first. A kind of use no area names is counted under "Other". Areas with no use are left out. */
+export function usageByArea(byAction: UsageByAction[]): UsageArea[] {
+  const areas = new Map<string, UsageArea>();
+  for (const line of byAction) {
+    const area = USAGE_AREAS.find((a) => a.actions.includes(line.action)) ?? { key: 'other', label: 'Other' };
+    const into = areas.get(area.key) ?? { key: area.key, label: area.label, credits: 0, lines: [] };
+    into.credits = Math.round((into.credits + line.credits) * 100) / 100;
+    into.lines.push(line);
+    areas.set(area.key, into);
+  }
+  return [...areas.values()]
+    .filter((a) => a.credits > 0)
+    .map((a) => ({ ...a, lines: [...a.lines].sort((x, y) => y.credits - x.credits) }))
+    .sort((x, y) => y.credits - x.credits);
+}
