@@ -1,3 +1,4 @@
+import { CreditsCard } from "@/components/credits/CreditsCard";
 import { publicMessage } from '@/lib/publicError';
 import React, { useState, useEffect, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -792,6 +793,8 @@ export const Settings: React.FC = () => {
               instead of leaking plan + payment details. */}
           {canManageSettings && (
           <TabsContent value="subscription" className="space-y-3">
+            {/* What the team has left to spend, and what things cost. Not shown until credits exist. */}
+            <CreditsCard />
             <Card>
               <CardHeader>
                 <CardTitle>Subscription</CardTitle>

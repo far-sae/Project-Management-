@@ -1,3 +1,4 @@
+import { CreditsChip } from '@/components/credits/CreditsChip';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -526,6 +527,9 @@ export const Sidebar: React.FC = () => {
                   <span>Admin Panel</span>
                 </Link>
               )}
+
+              {/* How many credits the team has left. Nothing is shown until credits exist. */}
+              <CreditsChip />
 
               <Link
                 to="/settings"

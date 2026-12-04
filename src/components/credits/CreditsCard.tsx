@@ -1,0 +1,88 @@
+import React from 'react';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { useCredits } from '@/hooks/useCredits';
+import { wholeCredits } from '@/services/credits';
+import { CREDIT_ACTIONS, CREDIT_LABEL, OUT_OF_CREDITS_MESSAGE, type CreditAction } from '../../../api/_credits/shared/actions';
+
+/** A price as a person counts it: a tenth of a credit for an email is "1 per 10 emails". */
+function priceWords(action: CreditAction, credits: number): string {
+  if (action === 'email_sent' && credits > 0 && credits < 1) return `1 per ${Math.round(1 / credits)} emails`;
+  return Number.isInteger(credits) ? credits.toLocaleString('en-GB') : String(credits);
+}
+
+const dayWords = (iso: string | null): string | null => {
+  if (!iso) return null;
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return null;
+  return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }).format(at);
+};
+
+/**
+ * Credits, in Settings: what the team has left, when the plan credits fill up
+ * again, and what each thing costs. Not shown until credits exist.
+ */
+export const CreditsCard: React.FC = () => {
+  const { credits } = useCredits();
+  if (!credits) return null;
+
+  const refill = dayWords(credits.periodEnd);
+  const priced = CREDIT_ACTIONS.filter((action) => typeof credits.costs[action] === 'number');
+  const empty = !credits.unlimited && credits.enforced && Math.floor(credits.balance) <= 0;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle role="heading" aria-level={3}>Credits</CardTitle>
+        <CardDescription>
+          Credits pay for AI, calls, finding leads, emails and social posts. Everybody in your team uses the same credits.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-6">
+        {empty && (
+          <p role="status" className="rounded-md border border-destructive/40 px-3 py-2 text-sm font-medium text-destructive">{OUT_OF_CREDITS_MESSAGE}</p>
+        )}
+
+        {credits.unlimited ? (
+          <p className="text-sm text-foreground">This account has no limit. What it uses is still written down.</p>
+        ) : (
+          <div role="group" aria-label="Your credits" className="grid gap-3 sm:grid-cols-2">
+            <div className="rounded-lg border border-border p-4">
+              <p className="text-sm text-muted-foreground">Plan credits</p>
+              <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">
+                {wholeCredits(credits.plan)} <span className="text-base font-normal text-muted-foreground">of {wholeCredits(credits.planGrant)}</span>
+              </p>
+              {refill && <p className="mt-1 text-xs text-muted-foreground">Fills up again on {refill}</p>}
+            </div>
+            <div className="rounded-lg border border-border p-4">
+              <p className="text-sm text-muted-foreground">Top-up credits</p>
+              <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">{wholeCredits(credits.topup)}</p>
+              <p className="mt-1 text-xs text-muted-foreground">Top-up credits never run out. They are used when the plan credits are gone.</p>
+            </div>
+          </div>
+        )}
+
+        {priced.length > 0 && (
+          <div className="overflow-x-auto">
+            <table aria-label="What things cost" className="w-full text-sm">
+              <caption className="pb-2 text-left text-sm font-medium text-foreground">What things cost</caption>
+              <thead>
+                <tr className="border-b border-border text-left text-xs text-muted-foreground">
+                  <th scope="col" className="py-2 pr-4 font-medium">What</th>
+                  <th scope="col" className="py-2 text-right font-medium">Credits</th>
+                </tr>
+              </thead>
+              <tbody>
+                {priced.map((action) => (
+                  <tr key={action} className="border-b border-border/60 last:border-0">
+                    <td className="py-2 pr-4 text-foreground">{CREDIT_LABEL[action]}</td>
+                    <td className="py-2 text-right tabular-nums text-foreground">{priceWords(action, credits.costs[action] as number)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+};

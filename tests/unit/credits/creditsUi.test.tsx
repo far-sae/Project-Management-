@@ -1,0 +1,147 @@
+// Credits on screen: how many are left (side menu), and the card in Settings
+// with the plan credits, the top-ups, when they fill up again and what things cost.
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import type { CreditsOverview } from '../../../api/_credits/shared/actions';
+
+const state = vi.hoisted(() => ({ rpc: vi.fn() }));
+vi.mock('@/services/supabase/config', () => ({ supabase: { rpc: (...a: unknown[]) => state.rpc(...a) } }));
+
+import { CreditsChip } from '@/components/credits/CreditsChip';
+import { CreditsCard } from '@/components/credits/CreditsCard';
+import { fetchCredits } from '@/services/credits';
+
+const overview = (over: Partial<CreditsOverview> = {}): CreditsOverview => ({
+  plan: 4998.4, topup: 100, balance: 5098.4, planGrant: 5000, periodEnd: '2027-01-04T09:30:00Z', tier: 'advanced', unlimited: false, enforced: false,
+  costs: {
+    ai_short: 4, ai_big: 30, ai_agent_step: 6, meeting_minute: 1, email_sent: 0.1, email_check: 1, lead_found: 40, call_minute_home: 5, call_minute_abroad: 10,
+    social_post: 1, social_ai: 4, social_research: 20, social_picture: 10, social_video_second: 20, phone_number_month_us: 300, phone_number_month_uk: 500,
+  },
+  ...over,
+});
+const answers = (value: CreditsOverview | null, error: unknown = null) => state.rpc.mockResolvedValue({ data: value, error });
+const chip = () => render(<MemoryRouter><CreditsChip /></MemoryRouter>);
+const card = () => render(<MemoryRouter><CreditsCard /></MemoryRouter>);
+
+beforeEach(() => { state.rpc.mockReset(); });
+afterEach(cleanup);
+
+describe('reading the balance', () => {
+  it("asks the database for the signed-in person's team", async () => {
+    answers(overview());
+    expect(await fetchCredits()).toMatchObject({ balance: 5098.4, tier: 'advanced' });
+    expect(state.rpc).toHaveBeenCalledWith('my_credits');
+  });
+
+  it('is nothing while the database does not have credits yet, or cannot be reached', async () => {
+    answers(null, { code: 'PGRST202', message: 'Could not find the function public.my_credits' });
+    expect(await fetchCredits()).toBeNull();
+    answers(null);
+    expect(await fetchCredits()).toBeNull();
+    state.rpc.mockRejectedValue(new Error('fetch failed'));
+    expect(await fetchCredits()).toBeNull();
+  });
+});
+
+describe('the credits in the side menu', () => {
+  it('says how many credits are left, in whole credits, and leads to the plan in Settings', async () => {
+    answers(overview({ balance: 1234.6 }));
+    chip();
+    const link = await screen.findByRole('link', { name: '1,234 credits left' });
+    expect(link.textContent).toContain('1,234 credits');
+    expect(link.getAttribute('href')).toBe('/settings?tab=subscription');
+  });
+
+  it('says "No limit" for an account that never runs out', async () => {
+    answers(overview({ unlimited: true }));
+    chip();
+    expect((await screen.findByRole('link', { name: 'Credits: no limit' })).textContent).toContain('No limit');
+  });
+
+  it('says one credit as one credit', async () => {
+    answers(overview({ balance: 1.9 }));
+    chip();
+    expect(await screen.findByRole('link', { name: '1 credit left' })).toBeTruthy();
+  });
+
+  it('shows nothing at all before credits exist', async () => {
+    answers(null, { code: 'PGRST202' });
+    const { container } = chip();
+    await waitFor(() => expect(state.rpc).toHaveBeenCalled());
+    expect(container.textContent).toBe('');
+  });
+});
+
+describe('the credits card in Settings', () => {
+  it('shows the plan credits, the top-ups and when they fill up again', async () => {
+    answers(overview());
+    card();
+    expect(await screen.findByRole('heading', { name: 'Credits' })).toBeTruthy();
+    const numbers = screen.getByRole('group', { name: 'Your credits' });
+    expect(within(numbers).getByText('Plan credits').parentElement?.textContent).toContain('4,998 of 5,000');
+    expect(within(numbers).getByText('Top-up credits').parentElement?.textContent).toContain('100');
+    expect(screen.getByText('Fills up again on 4 Jan 2027')).toBeTruthy();
+    expect(screen.getByText(/Top-up credits never run out/)).toBeTruthy();
+  });
+
+  it('lists what things cost, one row for each thing, in plain words', async () => {
+    answers(overview());
+    card();
+    const table = await screen.findByRole('table', { name: 'What things cost' });
+    const rows = within(table).getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell').map((c) => c.textContent));
+    expect(rows).toHaveLength(16);
+    expect(rows).toContainEqual(['AI short writing (email, reply, summary)', '4']);
+    expect(rows).toContainEqual(['One lead found', '40']);
+    expect(rows).toContainEqual(['Call to the US or UK, per minute', '5']);
+    expect(rows).toContainEqual(['AI video, per second', '20']);
+    // A tenth of a credit is said the way a person counts it.
+    expect(rows).toContainEqual(['Email sent', '1 per 10 emails']);
+  });
+
+  it('leaves out a thing the database has no price for', async () => {
+    const o = overview();
+    delete o.costs.social_picture;
+    answers(o);
+    card();
+    const table = await screen.findByRole('table', { name: 'What things cost' });
+    expect(within(table).getAllByRole('row')).toHaveLength(16);
+    expect(within(table).queryByText('AI picture')).toBeNull();
+  });
+
+  it('says nothing about refusing while nothing is refused, and says so plainly once it is', async () => {
+    answers(overview({ plan: 0, topup: 0, balance: 0 }));
+    card();
+    await screen.findByRole('heading', { name: 'Credits' });
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByText(/out of credits/i)).toBeNull();
+    cleanup();
+
+    answers(overview({ plan: 0, topup: 0, balance: 0, enforced: true }));
+    card();
+    expect((await screen.findByRole('status')).textContent).toBe('Your team is out of credits. Top up to continue.');
+  });
+
+  it('has no numbers to show for an account that never runs out', async () => {
+    answers(overview({ unlimited: true }));
+    card();
+    await screen.findByRole('heading', { name: 'Credits' });
+    expect(screen.getByText('This account has no limit. What it uses is still written down.')).toBeTruthy();
+    expect(screen.queryByText('Plan credits')).toBeNull();
+  });
+
+  it('is not there at all before credits exist', async () => {
+    answers(null, { code: 'PGRST202' });
+    const { container } = card();
+    await waitFor(() => expect(state.rpc).toHaveBeenCalled());
+    expect(container.textContent).toBe('');
+  });
+
+  it('never names a provider, a table or an error', async () => {
+    answers(overview());
+    const { container } = card();
+    await screen.findByRole('heading', { name: 'Credits' });
+    expect(container.textContent).not.toMatch(/twilio|anthropic|claude|openai|whisper|runway|people data|millionverifier|post for me|credit_|rpc|sql|undefined|NaN/i);
+  });
+});
