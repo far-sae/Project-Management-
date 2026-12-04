@@ -172,3 +172,48 @@ export type PersonCall = {
   recorded: boolean;
 };
 export type PersonCalls = { calls: PersonCall[] };
+
+// ── A team's own phone numbers (GET /api/voice/numbers) ────────────────────
+
+/** One number the team bought. */
+export type TeamNumber = {
+  id: string;
+  /** "+14155550132" */
+  number: string;
+  /** "+1 (415) 555-0132" */
+  display: string;
+  country: CallCountry;
+  /** "unpaid": the team could not pay its month. It is not called from, and is given back on `keptUntil`. */
+  status: "active" | "unpaid";
+  /** One of the numbers the plan includes: it costs no credits. */
+  included: boolean;
+  /** Credits a month; 0 for a number of the plan. */
+  cost: number;
+  /** The end of the month that is paid for. */
+  paidUntil: string;
+  /** For an unpaid number: when it is given back if it stays unpaid. */
+  keptUntil: string | null;
+};
+
+/** The business name and address a United Kingdom number needs. */
+export type NumberAddress = { businessName: string; street: string; city: string; region: string; postalCode: string };
+
+export type NumbersOverview = {
+  numbers: TeamNumber[];
+  /** How many numbers the plan includes. */
+  included: number;
+  /** How many the plan's owner holds, in all their organisations. */
+  held: number;
+  /** The plan sells numbers (Advanced, Premium). */
+  mayBuy: boolean;
+  /** The owner: only they give a number back. */
+  canRelease: boolean;
+  /** Credits a month for a number beyond the plan's own, by country. */
+  cost: Record<CallCountry, number>;
+  /** The most numbers one owner can hold. */
+  max: number;
+  address: NumberAddress | null;
+};
+
+/** GET /api/voice/numbers/search */
+export type NumberSearch = { numbers: Array<{ number: string; display: string; place: string }> };
