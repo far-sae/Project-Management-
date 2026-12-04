@@ -42,6 +42,20 @@ const BASE = `
     created_at timestamptz default now(), updated_at timestamptz default now()
   );
 
+  -- The tables people and things are added to, as far as the plan limits look at them.
+  create table public.invitations (
+    invitation_id uuid primary key default gen_random_uuid(), organization_id uuid, project_id uuid,
+    email text, role text, status text default 'pending', token text, expires_at timestamptz, created_at timestamptz default now()
+  );
+  create table public.projects (
+    project_id uuid primary key default gen_random_uuid(), organization_id uuid, workspace_id uuid, name text, owner_id uuid
+  );
+  create table public.email_accounts (id uuid primary key default gen_random_uuid(), organization_id uuid not null, label text);
+  create table public.notifications (
+    id uuid primary key default gen_random_uuid(), user_id uuid, type text, title text, message text,
+    read boolean default false, link text, created_at timestamptz default now()
+  );
+
   -- As 002 and 040 left the subscriptions table.
   alter table public.subscriptions enable row level security;
   create policy "Users can read own subscription" on public.subscriptions for select using (auth.uid() = user_id::uuid);

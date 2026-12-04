@@ -1,9 +1,12 @@
 // @vitest-environment node
 // The credits wallet, run for real: who pays, what is taken first, what is
 // never taken twice, what a new month does, and what the browser may not touch.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { PGlite } from '@electric-sql/pglite';
 import { asService, asUser, one, openDb, runFile } from './harness';
+
+// Each test starts a database of its own; a few start several.
+vi.setConfig({ testTimeout: 60_000 });
 
 const OWNER = '11111111-1111-4111-8111-111111111111';
 const MEMBER = '22222222-2222-4222-8222-222222222222';
