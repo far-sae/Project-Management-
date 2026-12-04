@@ -28,6 +28,13 @@ describe('what things cost', () => {
     }
   });
 
+  it('the mail worker charges an action the database knows', () => {
+    const worker = readFileSync(join(process.cwd(), 'worker', 'lib', 'credits.ts'), 'utf8');
+    const [, action] = /p_action: '([a-z_]+)'/.exec(worker) ?? [];
+    expect(action).toBe('email_sent');
+    expect(CREDIT_ACTIONS).toContain(action);
+  });
+
   it('prices a call by where the other phone is', () => {
     expect(callAction('+14155550132')).toBe('call_minute_home');
     expect(callAction('+447700900123')).toBe('call_minute_home');

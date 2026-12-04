@@ -1882,3 +1882,49 @@ describe('worker/lib/engine — one campaign through many mailboxes', () => {
     expect(composer.built[0].mail.from).toEqual({ name: 'Ada Lovelace', address: 'ada@example.com' });
   });
 });
+
+describe('worker/lib/engine — credits for a sent email', () => {
+  const spends = (stub: ReturnType<typeof oneMailbox>) => stub.rpcCalls.filter((c) => c.name === 'credits_spend');
+
+  it('charges one email, to the organisation of the message, named by the message, once it is on its way', async () => {
+    const stub = oneMailbox([claimedRow(1), claimedRow(2)]);
+    const result = await runCycle(makeDeps(stub.db, makeMailer(okSend).createTransport));
+    expect(result.sent).toBe(2);
+    expect(spends(stub).map((c) => c.args)).toEqual([1, 2].map((n) => ({
+      p_org: claimedRow(n).organization_id, p_workspace: null, p_user: null, p_action: 'email_sent', p_units: 1,
+      p_ref: `email:msg-${n}`, p_note: null, p_mode: 'settle',
+    })));
+  });
+
+  it('charges nothing for an email the mail server refused', async () => {
+    const stub = oneMailbox([claimedRow(1)]);
+    const result = await runCycle(makeDeps(stub.db, makeMailer(async () => { throw smtpError(550, 'no such user'); }).createTransport));
+    expect(result.sent).toBe(0);
+    expect(spends(stub)).toEqual([]);
+  });
+
+  it('never holds an email back, or loses its record, because the credits could not be written down', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      for (const broken of [
+        async () => { throw new Error('fetch failed'); },
+        async () => ({ data: null, error: { code: 'PGRST202', message: 'Could not find the function public.credits_spend' } }),
+      ]) {
+        const stub = oneMailbox([claimedRow(1), claimedRow(2)]);
+        const db = stub.db as unknown as { rpc: (name: string, args: Record<string, unknown>) => Promise<unknown> };
+        const real = db.rpc;
+        db.rpc = async (name, args) => (name === 'credits_spend' ? broken() : real(name, args));
+        const mailer = makeMailer(okSend);
+        const result = await runCycle(makeDeps(stub.db, mailer.createTransport));
+        expect(mailer.sent).toHaveLength(2);
+        expect(result.sent).toBe(2);
+        expect(stub.settlements().map((s) => s.args.p_outcome)).toEqual(['sent', 'sent']);
+      }
+      // One line for the people who run the site: what, and a code. Never who or what was written.
+      expect(logged.mock.calls.every((c) => c[0] === '[credits]' && c[1] === 'email_sent')).toBe(true);
+      expect(logged.mock.calls.length).toBeGreaterThan(0);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+});

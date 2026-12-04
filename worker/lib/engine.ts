@@ -66,6 +66,7 @@ import type {
 } from '@/lib/email/types';
 import { signUnsubscribeToken, unsubscribeUrl } from '@/lib/email/unsubscribe';
 
+import { settleSentEmail } from './credits.js';
 import { domainOfEmail } from './dns.js';
 import { imapConfigFor, type ImapConfig } from './imap.js';
 import type { SmtpConfig } from './mailer.js';
@@ -1086,6 +1087,9 @@ async function sendBatch(
       // about is worse than no summary.
       const recorded = await settle(row.message_id, 'sent', null, delivered.providerMessageId);
       if (recorded) result.sent += 1;
+      // The email is on its way: it is charged to the team, whether or not the
+      // settlement above landed. Never in the way of the send (see credits.ts).
+      await settleSentEmail(deps.db, row);
       // Kept for the Sent folder, filed once for the whole batch below.
       // Whether the settlement landed is beside the point here: the message
       // reached the recipient, and the mailbox's own record is supposed to
