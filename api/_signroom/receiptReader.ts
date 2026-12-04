@@ -1,3 +1,4 @@
+import { billOf, type Bill } from "../_credits/credits.js";
 import Anthropic from "@anthropic-ai/sdk";
 import type { DraftClaude, DraftDeps } from "./aiDraft.js";
 import { currentWorkspace, type SignedInUser } from "./context.js";
@@ -155,6 +156,17 @@ type ReadParams = Parameters<DraftClaude["beta"]["messages"]["stream"]>[0];
  * name is not sent: only its bytes, as the kind of file they are.
  */
 export async function readReceipt(d: MailDeps, ai: DraftDeps, user: SignedInUser, file: { bytes: Uint8Array; name: string }): Promise<ReceiptReading> {
+  // Short AI work, charged once the file and the limits have passed; given back when nothing could be read.
+  const bill = billOf(ai.credits, "ai-receipt");
+  try {
+    return await readBilled(d, ai, user, file, bill);
+  } catch (e) {
+    await bill.undo();
+    throw e;
+  }
+}
+
+async function readBilled(d: MailDeps, ai: DraftDeps, user: SignedInUser, file: { bytes: Uint8Array; name: string }, bill: Bill): Promise<ReceiptReading> {
   const { bytes } = file;
   if (!bytes.length || bytes.length > RECEIPT_MAX_BYTES) throw new AppError(RECEIPT_SIZE_MESSAGE);
   const kind = fileKind(bytes);
@@ -173,6 +185,7 @@ export async function readReceipt(d: MailDeps, ai: DraftDeps, user: SignedInUser
     ? { type: "image" as const, source: { type: "base64" as const, media_type: kind.mediaType as "image/png" | "image/jpeg" | "image/webp" | "image/gif", data } }
     : { type: "document" as const, source: { type: "base64" as const, media_type: "application/pdf" as const, data } };
 
+  await bill.take({ workspaceId: workspace.id, userId: user.id, action: "ai_short" });
   let message: Awaited<ReturnType<ReturnType<DraftClaude["beta"]["messages"]["stream"]>["finalMessage"]>>;
   try {
     message = await claude.beta.messages

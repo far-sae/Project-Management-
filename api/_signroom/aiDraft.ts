@@ -1,3 +1,4 @@
+import { billOf, type Bill, type Credits } from "../_credits/credits.js";
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import * as z from "zod/v4";
@@ -88,7 +89,12 @@ export type DraftClaude = {
  * The route's Claude: null when ANTHROPIC_API_KEY is not set. `saveUsage`
  * records the reply's token counts; the store's sr_ai_usage row when omitted.
  */
-export type DraftDeps = { claude: DraftClaude | null; saveUsage?: (usage: AiUsage) => void | Promise<void> };
+export type DraftDeps = {
+  claude: DraftClaude | null;
+  saveUsage?: (usage: AiUsage) => void | Promise<void>;
+  /** The team's credits: every AI call here is charged to them. Nothing is charged when left out. */
+  credits?: Credits;
+};
 
 /** The whole reply, thinking included, must finish inside this. */
 export const AI_DRAFT_DEADLINE_MS = 240_000;
@@ -122,6 +128,17 @@ async function recordUsage(d: MailDeps, ai: DraftDeps, usage: AiUsage): Promise<
  * model that really wrote it.
  */
 export async function draftAgreement(d: MailDeps, ai: DraftDeps, user: SignedInUser, id: string, b: Record<string, unknown>): Promise<AiDraft> {
+  // One big document, charged once every check has passed; given back when no draft came of it.
+  const bill = billOf(ai.credits, "ai-draft");
+  try {
+    return await draftBilled(d, ai, user, id, b, bill);
+  } catch (e) {
+    await bill.undo();
+    throw e;
+  }
+}
+
+async function draftBilled(d: MailDeps, ai: DraftDeps, user: SignedInUser, id: string, b: Record<string, unknown>, bill: Bill): Promise<AiDraft> {
   const { ctx, a } = await openAgreement(d.store, user, id, "ai-draft");
   if (a.status !== "Draft") throw new AppError(FROZEN_MESSAGE, 409);
   const requirements = requirementsOf(b);
@@ -143,6 +160,7 @@ export async function draftAgreement(d: MailDeps, ai: DraftDeps, user: SignedInU
   const input: DraftInput = { type: a.type, client: client.name, sender: brandingOf(ctx.workspace).companyName, requirements };
   const mutual = isMutual(a.type, requirements);
 
+  await bill.take({ workspaceId: ctx.workspace.id, userId: user.id, action: "ai_big" });
   let message: DraftReply;
   try {
     message = await claude.beta.messages
@@ -234,6 +252,16 @@ export function tidyQuestions(raw: z.infer<typeof QuestionsSchema>): DraftQuesti
  * on a request that cannot run.
  */
 export async function draftQuestions(d: MailDeps, ai: DraftDeps, user: SignedInUser, id: string, b: Record<string, unknown>): Promise<{ questions: DraftQuestion[] }> {
+  const bill = billOf(ai.credits, "ai-questions");
+  try {
+    return await questionsBilled(d, ai, user, id, b, bill);
+  } catch (e) {
+    await bill.undo();
+    throw e;
+  }
+}
+
+async function questionsBilled(d: MailDeps, ai: DraftDeps, user: SignedInUser, id: string, b: Record<string, unknown>, bill: Bill): Promise<{ questions: DraftQuestion[] }> {
   const { ctx, a } = await openAgreement(d.store, user, id, "ai-draft");
   if (a.status !== "Draft") throw new AppError(FROZEN_MESSAGE, 409);
   const requirements = requirementsOf(b);
@@ -244,6 +272,7 @@ export async function draftQuestions(d: MailDeps, ai: DraftDeps, user: SignedInU
     (m) => `You've asked for questions ${AI_QUESTIONS_HOUR_LIMIT} times this hour. Try again in ${minutes(m)}, or draft without them.`,
   );
 
+  await bill.take({ workspaceId: ctx.workspace.id, userId: user.id, action: "ai_short" });
   let message: DraftReply;
   try {
     message = await claude.beta.messages

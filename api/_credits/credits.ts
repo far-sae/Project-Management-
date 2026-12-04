@@ -110,3 +110,29 @@ export function creditsOf(sb: SupabaseClient): Credits {
     },
   };
 }
+
+/** One charge that can be undone: for an action that checks first, charges, and then does work that can fail. */
+export type Bill = {
+  /** Takes the credits (refuses like `Credits.charge`). */
+  take(c: Omit<Charge, "ref">): Promise<void>;
+  /** Gives back what `take` took. Does nothing when nothing was taken, or when it was given back already. */
+  undo(): Promise<void>;
+};
+
+export function billOf(credits: Credits | undefined, what: string): Bill {
+  const wallet = credits ?? FREE;
+  let ref: string | null = null;
+  return {
+    async take(c) {
+      const mine = newRef(what);
+      await wallet.charge({ ...c, ref: mine });
+      ref = mine;
+    },
+    async undo() {
+      if (!ref) return;
+      const mine = ref;
+      ref = null;
+      await wallet.refund(mine);
+    },
+  };
+}

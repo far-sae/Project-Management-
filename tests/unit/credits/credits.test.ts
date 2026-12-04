@@ -104,3 +104,34 @@ describe('charging credits from the server', () => {
     expect(newRef('ai')).not.toBe(a);
   });
 });
+
+describe('one charge that can be undone', () => {
+  it('undoes only what it took, and only once', async () => {
+    const { billOf } = await import('../../../api/_credits/credits');
+    const { fakeCredits } = await import('./fakeCredits');
+    const wallet = fakeCredits();
+    const bill = billOf(wallet.credits, 'ai');
+    await bill.undo(); // nothing taken yet
+    expect(wallet.entries).toEqual([]);
+    await bill.take({ workspaceId: 'ws', userId: 'u', action: 'ai_big' });
+    const [charge] = wallet.of('charge');
+    expect(charge).toMatchObject({ action: 'ai_big', workspaceId: 'ws', userId: 'u' });
+    expect('ref' in charge && charge.ref).toMatch(/^ai:/);
+    await bill.undo();
+    await bill.undo();
+    expect(wallet.of('refund')).toEqual([{ verb: 'refund', ref: 'ref' in charge ? charge.ref : '' }]);
+  });
+
+  it('has nothing to undo after a charge that was refused, and charges nothing without a wallet', async () => {
+    const { billOf } = await import('../../../api/_credits/credits');
+    const { fakeCredits } = await import('./fakeCredits');
+    const wallet = fakeCredits({ empty: true });
+    const bill = billOf(wallet.credits, 'ai');
+    await expect(bill.take({ workspaceId: 'ws', action: 'ai_big' })).rejects.toMatchObject({ status: 402 });
+    await bill.undo();
+    expect(wallet.of('refund')).toEqual([]);
+    const free = billOf(undefined, 'ai');
+    await free.take({ workspaceId: 'ws', action: 'ai_big' });
+    await free.undo();
+  });
+});

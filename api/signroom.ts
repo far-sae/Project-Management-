@@ -1,3 +1,4 @@
+import { creditsOf } from "./_credits/credits.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { adminClient, setupProblem, siteOrigin } from "./_signroom/host/admin.js";
@@ -230,7 +231,7 @@ function buildDeps(): RouteDeps | null {
     jobKey: readJobKey(process.env.SIGNROOM_JOB_KEY),
     evidenceKey: readEvidenceKey(process.env),
   };
-  return { mail, draft: { claude: claudeClient(process.env.ANTHROPIC_API_KEY || undefined) } };
+  return { mail, draft: { claude: claudeClient(process.env.ANTHROPIC_API_KEY || undefined), credits: creditsOf(sb) } };
 }
 
 /** refuseSignedOut already read the account with its token: its id and email go straight to the router. */
