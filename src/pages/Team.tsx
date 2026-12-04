@@ -1,7 +1,9 @@
+import { SeatsCard } from '@/components/team/SeatsCard';
+import { fetchPlan, type PlanUsage } from '@/services/plan';
 import { CHECKOUT_FAILED, startSeatCheckout } from '@/services/billing';
 import { priceText } from '@/types/subscription';
 import { publicMessage } from '@/lib/publicError';
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
@@ -157,6 +159,11 @@ export const Team: React.FC = () => {
   const { hasFeature, currentTier, pricing } = useSubscription();
   const navigate = useNavigate();
 
+  // The seats of the team's plan, read again whenever people are invited.
+  const [plan, setPlan] = useState<PlanUsage | null>(null);
+  const readPlan = useCallback(() => { void fetchPlan().then(setPlan); }, []);
+  useEffect(() => { readPlan(); }, [readPlan]);
+
   const [showInviteModal, setShowInviteModal] = useState(false);
   // Add-existing-member-to-project dialog + per-row project-role busy flag.
   const [openAddMember, setOpenAddMember] = useState(false);
@@ -198,6 +205,20 @@ export const Team: React.FC = () => {
     max: null,
   });
   const [addSeatLoading, setAddSeatLoading] = useState(false);
+  /** Opens the payment page for one more seat, at the price of the plan the team is on (the server decides it). */
+  const buySeat = async () => {
+    setAddSeatLoading(true);
+    const toastId = toast.loading('Opening the payment page...');
+    try {
+      const url = await startSeatCheckout(1, pricing.currency);
+      toast.dismiss(toastId);
+      window.location.href = url;
+    } catch (e) {
+      toast.error(publicMessage(e, CHECKOUT_FAILED), { id: toastId });
+    } finally {
+      setAddSeatLoading(false);
+    }
+  };
   /** What one more seat costs a month on the plan the team is on (Advanced and Premium sell them). */
   const seatPrice = pricing.tiers[currentTier === 'premium' ? 'premium' : 'advanced'].extraUserPrice ?? 0;
 
@@ -625,11 +646,11 @@ export const Team: React.FC = () => {
     const projectOrgId = (currentProject?.organizationId || '').replace('local-', '');
     if (!projectOrgId) return;
 
-    // ✅ Check team member limit BEFORE sending invites — count the entire batch
-    const totalCount = allMembers.length + pendingInvitations.length + filtered.length;
+    // Do the people being invited fit in the plan's seats? The whole batch is counted, and the
+    // database counts the team (every project of it), not this one project.
     const limitCheck = await checkTeamMemberLimit(
       user.userId,
-      totalCount,
+      filtered.length,
       organization?.organizationId,
     );
     if (!limitCheck.allowed) {
@@ -721,6 +742,7 @@ export const Team: React.FC = () => {
       });
     } finally {
       setSending(false);
+      readPlan();
     }
   };
 
@@ -827,6 +849,15 @@ export const Team: React.FC = () => {
                 </Button>
               </>
             }
+          />
+
+          {/* The seats of the team's plan. Nothing is shown while the plan is not known. */}
+          <SeatsCard
+            plan={plan}
+            canManage={isAdmin}
+            seatPrice={priceText(pricing.currencySymbol, seatPrice)}
+            buying={addSeatLoading}
+            onBuySeat={() => void buySeat()}
           />
 
           <StatStrip
@@ -1280,21 +1311,7 @@ export const Team: React.FC = () => {
             {(currentTier === 'advanced' || currentTier === 'premium') && (
               <AlertDialogAction
                 disabled={addSeatLoading}
-                onClick={async () => {
-                  setLimitModal({ open: false, message: '', max: null });
-                  setAddSeatLoading(true);
-                  const toastId = toast.loading('Opening the payment page...');
-                  try {
-                    // One more seat, at the price of the plan the team is on: the server decides it.
-                    const url = await startSeatCheckout(1, pricing.currency);
-                    toast.dismiss(toastId);
-                    window.location.href = url;
-                  } catch (e) {
-                    toast.error(publicMessage(e, CHECKOUT_FAILED), { id: toastId });
-                  } finally {
-                    setAddSeatLoading(false);
-                  }
-                }}
+                onClick={() => { setLimitModal({ open: false, message: '', max: null }); void buySeat(); }}
               >
                 {addSeatLoading ? <><Loader2 className="animate-spin" aria-hidden />Processing...</> : `Add a seat: ${priceText(pricing.currencySymbol, seatPrice)} a month`}
               </AlertDialogAction>

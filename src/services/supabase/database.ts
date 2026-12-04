@@ -1,3 +1,5 @@
+import { PROJECTS_FULL_MESSAGE, SEATS_FULL_MESSAGE } from "@/lib/publicError";
+import { fetchPlan, seatsFor } from "@/services/plan";
 import { supabase } from "./config";
 import {
   Project,
@@ -241,37 +243,22 @@ const getUserLimits = async (userId: string) => {
 
 // ── Project limit check ───────────────────────────────────────────────
 export const checkProjectLimit = async (
-  userId: string,
-  organizationId: string,
+  _userId: string,
+  _organizationId: string,
 ): Promise<{
   allowed: boolean;
   current: number;
   max: number | null;
   message: string;
 }> => {
-  if (await hasWorkspaceFullAccess(userId, organizationId))
-    return { allowed: true, current: 0, max: null, message: "" };
-  const limits = await getUserLimits(userId);
-
-  if (limits.projects === null)
-    return { allowed: true, current: 0, max: null, message: "" };
-
-  const { count } = await supabase
-    .from("projects")
-    .select("*", { count: "exact", head: true })
-    .eq("organization_id", organizationId);
-
-  const current = count ?? 0;
-  const allowed = current < limits.projects;
-
-  return {
-    allowed,
-    current,
-    max: limits.projects,
-    message: allowed
-      ? ""
-      : `You've reached your ${limits.projects} project limit. Upgrade your plan to create more projects.`,
-  };
+  // The plan of the team (the owner's), as the database counts it. The database holds the
+  // limit itself; this is only so a person is told before they fill the form in. When the
+  // plan cannot be read, nothing is refused here: the database decides.
+  const plan = await fetchPlan();
+  const max = plan?.projects.limit ?? null;
+  const current = plan?.projects.used ?? 0;
+  const allowed = max === null || current < max;
+  return { allowed, current, max, message: allowed ? "" : PROJECTS_FULL_MESSAGE };
 };
 
 // ── Workspace limit check ─────────────────────────────────────────────
@@ -353,28 +340,16 @@ export const checkTaskLimit = async (
   };
 };
 
-// ── Team member limit check ───────────────────────────────────────────
+// ── Seats: does the plan have room for this many more people? ────────
 export const checkTeamMemberLimit = async (
-  userId: string,
-  currentMemberCount: number,
-  organizationId?: string,
+  _userId: string,
+  adding: number,
+  _organizationId?: string,
 ): Promise<{ allowed: boolean; max: number | null; message: string }> => {
-  if (organizationId && (await hasWorkspaceFullAccess(userId, organizationId)))
-    return { allowed: true, max: null, message: "" };
-  const limits = await getUserLimits(userId);
-
-  if (limits.teamMembers === null)
-    return { allowed: true, max: null, message: "" };
-
-  const allowed = currentMemberCount < limits.teamMembers;
-
-  return {
-    allowed,
-    max: limits.teamMembers,
-    message: allowed
-      ? ""
-      : `You've reached your ${limits.teamMembers} team member limit. Upgrade your plan to add more members.`,
-  };
+  // As for projects: the database holds the seats; this is to say so before the invitations are written.
+  const plan = await fetchPlan();
+  const allowed = seatsFor(plan, adding);
+  return { allowed, max: plan?.seats.limit ?? null, message: allowed ? "" : SEATS_FULL_MESSAGE };
 };
 
 // ============================================

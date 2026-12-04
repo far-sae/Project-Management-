@@ -1,3 +1,5 @@
+import { TEAM_FULL_MESSAGE } from "@/lib/publicError";
+import { teamIsFull } from "@/services/plan";
 import { supabase } from "./config";
 import { ProjectInvitation, CreateInvitationInput } from "@/types/invitation";
 import { logger } from "@/lib/logger";
@@ -161,6 +163,9 @@ export const acceptInvitation = async (
       typeof result?.error === "string" && result.error.trim() !== ""
         ? result.error
         : "RPC returned failure";
+    // The commonest reason an invitation cannot be taken up: the team's plan has no seat left.
+    // The database says only that it failed, so it is asked whether that is why.
+    if (await teamIsFull(organizationId)) throw new Error(TEAM_FULL_MESSAGE);
     throw new Error(message);
   }
 

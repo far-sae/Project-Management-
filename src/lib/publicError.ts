@@ -20,6 +20,21 @@ export const PERMISSION_MESSAGE = 'You do not have permission to do this.';
 export const SIGN_IN_MESSAGE = 'Please sign in again.';
 export const NOT_ON_YET_MESSAGE = 'This is not switched on yet. Please contact support.';
 
+// What a person reads when their plan has no room for one more. The database
+// refuses with one word (seat_limit, project_limit, mailbox_limit: see 230);
+// wherever that word arrives, in whatever wrapping, it is said like this.
+export const SEATS_FULL_MESSAGE = 'Your plan has no free seats. Buy a seat or move to a bigger plan to add more people.';
+export const PROJECTS_FULL_MESSAGE = 'The free plan has 3 projects. Move to a paid plan to add more.';
+export const MAILBOXES_FULL_MESSAGE = 'Your plan has no more mailboxes. Move to a bigger plan to add another.';
+/** For somebody who was invited to a team whose plan is full. */
+export const TEAM_FULL_MESSAGE = "This team's plan is full. Ask the owner to add a seat, then open the invitation again.";
+
+const PLAN_LIMITS: Array<[RegExp, string]> = [
+  [/\bseat_limit\b/, SEATS_FULL_MESSAGE],
+  [/\bproject_limit\b/, PROJECTS_FULL_MESSAGE],
+  [/\bmailbox_limit\b/, MAILBOXES_FULL_MESSAGE],
+];
+
 const NETWORK = /failed to fetch|networkerror|load failed|fetch failed|econnrefused|etimedout|getaddrinfo|network request failed/i;
 const PERMISSION = /row-level security|permission denied for/i;
 const SIGN_IN = /\bjwt\b.*(expired|invalid|malformed)|invalid jwt|refresh token/i;
@@ -89,6 +104,7 @@ export const internalsAreVisible = (): boolean => internalsVisible;
 export function publicText(text: string, fallback: string = GENERIC_MESSAGE): string {
   const message = text.trim();
   if (!message) return fallback;
+  for (const [word, sentence] of PLAN_LIMITS) if (word.test(message)) return sentence;
   if (NETWORK.test(message)) return NETWORK_MESSAGE;
   if (PERMISSION.test(message)) return PERMISSION_MESSAGE;
   if (SIGN_IN.test(message)) return SIGN_IN_MESSAGE;
