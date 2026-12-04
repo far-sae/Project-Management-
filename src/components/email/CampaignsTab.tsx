@@ -19,7 +19,11 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import type { EmailCampaign, EmailMessage, CampaignStatus } from '@/lib/email/types';
-import { campaignFigures, campaignTotals, share } from '@/lib/email/campaignStats';
+import { campaignFigures, campaignTotals, share, warmupSpam } from '@/lib/email/campaignStats';
+import { Link } from 'react-router-dom';
+import { useCredits } from '@/hooks/useCredits';
+import { warmupStatus } from '@/services/email/warmup';
+import type { WarmupStatus } from '../../../api/_warmup/shared/types';
 import { cn } from '@/lib/utils';
 import { FullEmailDialog } from './FullEmailDialog';
 import { CampaignResults } from './CampaignResults';
@@ -166,6 +170,21 @@ export const CampaignsTab: React.FC<CampaignsTabProps> = ({
    */
   const totals = useMemo(() => campaignTotals(campaigns), [campaigns]);
 
+  // What landed in spam is measured by the warm-up service. When it is not connected, or cannot
+  // be read, the page says "not measured" and nothing else is held up.
+  const [warmup, setWarmup] = useState<WarmupStatus | null>(null);
+  useEffect(() => {
+    if (!orgId) { setWarmup(null); return; }
+    let alive = true;
+    void warmupStatus(orgId, workspaceId).then((s) => { if (alive) setWarmup(s); }).catch(() => { if (alive) setWarmup(null); });
+    return () => { alive = false; };
+  }, [orgId, workspaceId]);
+  const spam = useMemo(() => warmupSpam(warmup), [warmup]);
+
+  // Emails wait in the queue while the team cannot pay for one (once refusing for credits is on).
+  const { credits } = useCredits();
+  const outOfCredits = Boolean(credits && credits.enforced && !credits.unlimited && credits.balance < (credits.costs.email_sent ?? 0.1));
+
   const chartData = useMemo<StackedDatum[]>(
     () => campaigns.slice(0, CHART_CAMPAIGNS).reverse().map((c) => ({
       label: axisLabel(c.name),
@@ -272,14 +291,32 @@ export const CampaignsTab: React.FC<CampaignsTabProps> = ({
     <div className="space-y-6">
       {/* All campaigns together. The rates are of the emails that were sent. */}
       {!loading && campaigns.length > 0 && (
-        <dl aria-label="All campaigns together" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-          <SummaryTile label="Campaigns" value={totals.campaigns} note={totals.sending > 0 ? `${totals.sending} going out or waiting` : 'none going out now'} />
-          <SummaryTile label="Emails sent" value={totals.sent} note={totals.stillToSend > 0 ? `${totals.stillToSend} still to send` : `to ${totals.people} people`} tone="text-emerald-600 dark:text-emerald-400" />
+        <dl aria-label="All campaigns together" className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <SummaryTile label="Campaigns" value={totals.campaigns} note={`${totals.active} active · ${totals.paused} paused`} />
+          <SummaryTile label="Delivered" value={totals.delivered} note={`of ${totals.sent} sent`} tone="text-emerald-600 dark:text-emerald-400" />
           <SummaryTile label="Replies" value={totals.replied} note={`${share(totals.replyRate)} of sent`} tone="text-blue-600 dark:text-blue-400" />
           <SummaryTile label="Opened" value={totals.opened} note={`${share(totals.openRate)} of sent · an estimate`} tone="text-violet-600 dark:text-violet-400" />
-          <SummaryTile label="Bounced" value={totals.bounced} note={`${share(totals.bounceRate)} of sent`} tone={totals.bounced > 0 ? 'text-amber-600 dark:text-amber-400' : undefined} />
-          <SummaryTile label="Failed" value={totals.failed} note="could not be sent" tone={totals.failed > 0 ? 'text-red-600 dark:text-red-400' : undefined} />
+          <SummaryTile label="Bounced" value={totals.bounced} note={`${share(totals.bounceRate)} of sent · not charged`} tone={totals.bounced > 0 ? 'text-amber-600 dark:text-amber-400' : undefined} />
+          <SummaryTile label="Failed" value={totals.failed} note="could not be sent · not charged" tone={totals.failed > 0 ? 'text-red-600 dark:text-red-400' : undefined} />
+          <SummaryTile
+            label="Not sent" value={totals.stillToSend}
+            note={totals.stillToSend === 0 ? 'nothing is waiting' : outOfCredits ? 'your team is out of credits' : 'waiting for their turn'}
+            tone={outOfCredits && totals.stillToSend > 0 ? 'text-red-600 dark:text-red-400' : undefined}
+          />
+          <SummaryTile
+            label="Spam" value={spam ? spam.spam : '–'}
+            note={spam
+              ? `${spam.percent}% of ${spam.sent} warm-up emails, last ${spam.days} days`
+              : warmup && !warmup.linked ? 'not measured: warm-up is not connected' : 'not measured'}
+            tone={spam && spam.percent >= 10 ? 'text-red-600 dark:text-red-400' : undefined}
+          />
         </dl>
+      )}
+      {!loading && outOfCredits && totals.stillToSend > 0 && (
+        <p role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-foreground">
+          <span>Your team is out of credits. {totals.stillToSend} {totals.stillToSend === 1 ? 'email is' : 'emails are'} waiting. They go out when your team has credits again.</span>
+          <Button asChild size="sm" variant="outline"><Link to="/settings?tab=subscription">Top up</Link></Button>
+        </p>
       )}
 
       {/* One campaign is not a comparison, and a chart of a single bar says

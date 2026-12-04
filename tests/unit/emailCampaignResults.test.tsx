@@ -102,11 +102,12 @@ describe('all campaigns together', () => {
   it('are added up above the list, the rates on the sums', async () => {
     await show([campaign('c1', 'Spring news'), campaign('c2', 'Winter sale', { status: 'sending', queuedCount: 50, sentCount: 20, failedCount: 0, repliedCount: 2, openedCount: 5, openedPrefetchCount: 0, bouncedCount: 3 })]);
     const summary = screen.getByLabelText('All campaigns together');
-    expect(figure(summary, 'Campaigns')).toBe('Campaigns21 going out or waiting');
+    expect(figure(summary, 'Campaigns')).toBe('Campaigns21 active · 1 paused');
     expect(screen.getByText('Winter sale')).toBeTruthy();
-    expect(figure(summary, 'Emails sent')).toBe('Emails sent10045 still to send');
+    expect(figure(summary, 'Delivered')).toBe('Delivered95of 100 sent');
+    expect(figure(summary, 'Not sent')).toBe('Not sent45waiting for their turn');
     expect(figure(summary, 'Replies')).toBe('Replies1010% of sent');
-    expect(figure(summary, 'Bounced')).toBe('Bounced55% of sent');
+    expect(figure(summary, 'Bounced')).toBe('Bounced55% of sent · not charged');
   });
 });
 
@@ -117,6 +118,8 @@ describe('the results of one campaign', () => {
     expect(h.listMessages).toHaveBeenCalledWith('c1');
     expect(figure(results, 'People')).toBe('People100in this campaign');
     expect(figure(results, 'Still to send')).toBe('Still to send15not sent yet');
+    // Sent and did not come back: 80 sent, 2 bounced.
+    expect(figure(results, 'Delivered')).toBe('Delivered7898% of sent');
     expect(figure(results, 'Replied')).toBe('Replied810% of sent');
     expect(figure(results, 'Opened')).toBe('Opened4050% of sent · +10 automatic');
     await waitFor(() => expect(figure(results, 'Unsubscribed')).toBe('Unsubscribed34 left out before sending'));

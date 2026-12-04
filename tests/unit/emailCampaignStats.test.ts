@@ -3,7 +3,7 @@
 // it has got, who replied, and what happened to each person over time.
 import { describe, expect, it } from 'vitest';
 import {
-  OUTCOMES, campaignFigures, campaignTimeline, campaignTotals, filterRecipients, outcomeCounts, outcomeOf, share,
+  OUTCOMES, campaignFigures, campaignTimeline, campaignTotals, filterRecipients, outcomeCounts, outcomeOf, share, warmupSpam,
 } from '@/lib/email/campaignStats';
 import type { EmailCampaign, EmailMessage } from '@/lib/email/types';
 
@@ -21,7 +21,7 @@ const message = (id: string, over: Partial<EmailMessage> = {}): EmailMessage => 
 describe('the figures of one campaign', () => {
   it('are the people, how many are sent and still to send, and what came back', () => {
     expect(campaignFigures(campaign())).toEqual({
-      people: 100, sent: 80, stillToSend: 15, replied: 8, opened: 40, openedAuto: 10, bounced: 2, failed: 5, leftOut: 4,
+      people: 100, sent: 80, delivered: 78, stillToSend: 15, replied: 8, opened: 40, openedAuto: 10, bounced: 2, failed: 5, leftOut: 4,
       progress: 0.85, replyRate: 0.1, openRate: 0.5, bounceRate: 0.025,
     });
   });
@@ -49,6 +49,20 @@ describe('the figures of all campaigns together', () => {
   it('are added up, and the rates worked out on the sum', () => {
     const totals = campaignTotals([campaign(), campaign({ id: 'c2', queuedCount: 50, sentCount: 20, failedCount: 0, repliedCount: 2, openedCount: 5, openedPrefetchCount: 0, bouncedCount: 3, status: 'sending' })]);
     expect(totals).toMatchObject({ campaigns: 2, sending: 2, people: 150, sent: 100, stillToSend: 45, replied: 10, opened: 45, bounced: 5, failed: 5, replyRate: 0.1, openRate: 0.45, bounceRate: 0.05 });
+    // Delivered: what was sent and did not come back.
+    expect(totals.delivered).toBe(95);
+  });
+
+  it('say how many campaigns are active (going out, or waiting for their time) and how many are paused', () => {
+    const totals = campaignTotals([
+      campaign({ id: 'a', status: 'sending' }), campaign({ id: 'b', status: 'scheduled' }), campaign({ id: 'c', status: 'paused' }),
+      campaign({ id: 'd', status: 'sent' }), campaign({ id: 'e', status: 'draft' }), campaign({ id: 'f', status: 'failed' }),
+    ]);
+    expect(totals).toMatchObject({ campaigns: 6, active: 2, paused: 1 });
+  });
+
+  it('never count fewer than none delivered, whatever the counters say', () => {
+    expect(campaignFigures(campaign({ sentCount: 1, bouncedCount: 3 })).delivered).toBe(0);
   });
 
   it('are zeros, with no rates, for no campaigns', () => {
@@ -159,5 +173,20 @@ describe('a campaign over time', () => {
     const line = campaignTimeline([message('a', { sentAt: at('2026-01-01T10:00:00') }), message('b', { sentAt: at('2026-11-20T10:00:00') })]);
     expect(line.points.length).toBeLessThanOrEqual(120);
     expect(line.points.reduce((sum, p) => sum + p.sent, 0)).toBe(2);
+  });
+});
+
+describe('what landed in spam, as the warm-up measures it', () => {
+  const box = (sent: number, spam: number) => ({ state: 'warming' as const, score: 90, days: 20, sent, spam, spamPercent: sent ? Math.round((spam / sent) * 1000) / 10 : null, ready: true });
+
+  it('adds up the warm-up emails of every mailbox, and how many of them landed in spam', () => {
+    expect(warmupSpam({ linked: true, problem: null, periodDays: 14, mailboxes: { a: box(120, 3), b: box(80, 2) } } as never)).toEqual({ sent: 200, spam: 5, percent: 2.5, days: 14 });
+  });
+
+  it('is not known while warm-up is not connected, has a problem, or has sent nothing', () => {
+    expect(warmupSpam(null)).toBeNull();
+    expect(warmupSpam({ linked: false, problem: null, periodDays: 14, mailboxes: {} } as never)).toBeNull();
+    expect(warmupSpam({ linked: true, problem: 'The key was refused.', periodDays: 14, mailboxes: { a: box(10, 1) } } as never)).toBeNull();
+    expect(warmupSpam({ linked: true, problem: null, periodDays: 14, mailboxes: { a: box(0, 0) } } as never)).toBeNull();
   });
 });

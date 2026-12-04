@@ -7,11 +7,14 @@
 // the connector say the same numbers. What happened to each person, and when,
 // comes from the campaign's messages.
 import type { EmailCampaign, EmailMessage } from './types';
+import type { WarmupStatus } from '../../../api/_warmup/shared/types';
 
 export interface CampaignFigures {
   /** Everybody the campaign was made for. */
   people: number;
   sent: number;
+  /** Sent, and did not come back. */
+  delivered: number;
   /** Not sent yet, and not failed. Nothing for a campaign that is finished: what it did not send, it will not send. */
   stillToSend: number;
   replied: number;
@@ -44,6 +47,7 @@ export function campaignFigures(c: EmailCampaign): CampaignFigures {
   const finished = c.status === 'sent' || c.status === 'failed';
   return {
     people, sent, failed,
+    delivered: Math.max(0, sent - whole(c.bouncedCount)),
     stillToSend: finished ? 0 : Math.max(0, people - sent - failed),
     replied: whole(c.repliedCount), opened: whole(c.openedCount), openedAuto: whole(c.openedPrefetchCount),
     bounced: whole(c.bouncedCount), leftOut: whole(c.suppressedCount),
@@ -56,21 +60,44 @@ export interface CampaignTotals extends Omit<CampaignFigures, 'progress'> {
   campaigns: number;
   /** Campaigns going out now or waiting for their start time. */
   sending: number;
+  /** The same, under the name the page uses beside "paused". */
+  active: number;
+  /** Campaigns somebody paused: nothing more goes out until they are resumed. */
+  paused: number;
 }
 
 /** All campaigns together. The rates are worked out on the sums, not averaged. */
 export function campaignTotals(campaigns: EmailCampaign[]): CampaignTotals {
-  const sum = { people: 0, sent: 0, stillToSend: 0, replied: 0, opened: 0, openedAuto: 0, bounced: 0, failed: 0, leftOut: 0 };
+  const sum = { people: 0, sent: 0, delivered: 0, stillToSend: 0, replied: 0, opened: 0, openedAuto: 0, bounced: 0, failed: 0, leftOut: 0 };
   let sending = 0;
+  let paused = 0;
   for (const c of campaigns) {
     const f = campaignFigures(c);
     for (const key of Object.keys(sum) as Array<keyof typeof sum>) sum[key] += f[key];
     if (c.status === 'sending' || c.status === 'scheduled') sending += 1;
+    if (c.status === 'paused') paused += 1;
   }
   return {
-    ...sum, campaigns: campaigns.length, sending,
+    ...sum, campaigns: campaigns.length, sending, active: sending, paused,
     replyRate: rate(sum.replied, sum.sent), openRate: rate(sum.opened, sum.sent), bounceRate: rate(sum.bounced, sum.sent),
   };
+}
+
+/**
+ * What landed in spam, as the warm-up service measured it over its period:
+ * the warm-up emails of every mailbox together. Null while it is not known
+ * (warm-up is not connected, has a problem, or has sent nothing yet).
+ */
+export function warmupSpam(status: WarmupStatus | null): { sent: number; spam: number; percent: number; days: number } | null {
+  if (!status || !status.linked || status.problem) return null;
+  let sent = 0;
+  let spam = 0;
+  for (const mailbox of Object.values(status.mailboxes ?? {})) {
+    sent += whole(mailbox.sent);
+    spam += whole(mailbox.spam);
+  }
+  if (sent === 0) return null;
+  return { sent, spam, percent: Math.round((spam / sent) * 1000) / 10, days: status.periodDays };
 }
 
 /** A share as a person reads it: "10%", "2.5%", or a dash when there is nothing to divide by. */

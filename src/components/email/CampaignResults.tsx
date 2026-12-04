@@ -86,9 +86,10 @@ export const CampaignResults: React.FC<Props> = ({ campaign, messages, loading, 
 
   return (
     <div className="space-y-5 border-t border-border bg-secondary/20 p-4" aria-label={`Results of ${campaign.name}`} role="region">
-      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
+      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-9">
         <Figure label="People" value={figures.people} note="in this campaign" />
         <Figure label="Sent" value={figures.sent} note={figures.people > 0 ? `${share(figures.sent / figures.people)} of the people` : undefined} tone="text-emerald-600 dark:text-emerald-400" />
+        <Figure label="Delivered" value={figures.delivered} note={`${share(figures.sent > 0 ? figures.delivered / figures.sent : null)} of sent`} title="Sent, and did not come back." />
         <Figure label="Still to send" value={figures.stillToSend} note={figures.stillToSend > 0 ? 'not sent yet' : 'nothing waiting'} />
         <Figure label="Replied" value={figures.replied} note={`${share(figures.replyRate)} of sent`} tone="text-blue-600 dark:text-blue-400" />
         <Figure
