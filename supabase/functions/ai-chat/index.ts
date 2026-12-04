@@ -12,6 +12,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import OpenAI from "https://esm.sh/openai@4.104.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
+import { OUT_OF_CREDITS_MESSAGE, refundCredits, spendCredits } from "../_shared/credits.ts";
 
 const allowedOriginsRaw = Deno.env.get("ALLOWED_ORIGINS") ?? "";
 const allowedOrigins = allowedOriginsRaw
@@ -56,6 +57,7 @@ serve(async (req) => {
   }
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY");
+  let userId: string | null = null;
   if (supabaseUrl && supabaseAnonKey) {
     const authClient = createClient(supabaseUrl, supabaseAnonKey);
     const { data: { user }, error: authError } = await authClient.auth.getUser(
@@ -64,7 +66,11 @@ serve(async (req) => {
     if (authError || !user) {
       return json({ error: "Unauthorized" }, 401);
     }
+    userId = user.id;
   }
+  // Credits are written with the service key: the browser's roles cannot reach the wallet.
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const wallet = supabaseUrl && serviceKey ? createClient(supabaseUrl, serviceKey) : null;
 
   const apiKeyRaw = Deno.env.get("OPENAI_API_KEY");
   const apiKey = typeof apiKeyRaw === "string" ? apiKeyRaw.trim() : "";
@@ -86,6 +92,7 @@ serve(async (req) => {
     return json({ error: "Invalid JSON body" }, 400);
   }
 
+  let creditRef: string | null = null;
   try {
     const body = payload as {
       prompt?: unknown;
@@ -114,6 +121,15 @@ serve(async (req) => {
       return json({ error: "Missing or invalid prompt" }, 400);
     }
 
+    // Short AI writing, charged to the person's team before the model is asked.
+    // The Functions client hides the body of an answer that is not 2xx, so "out
+    // of credits" travels as a body the page already reads.
+    creditRef = `chat:${crypto.randomUUID()}`;
+    if (!(await spendCredits(wallet, { userId, action: "ai_short", mode: "charge", ref: creditRef }))) {
+      creditRef = null;
+      return json({ error: OUT_OF_CREDITS_MESSAGE, code: "OUT_OF_CREDITS" }, 200);
+    }
+
     const client = new OpenAI({ apiKey });
     const response = await client.chat.completions.create({
       model,
@@ -126,6 +142,8 @@ serve(async (req) => {
     return json({ content }, 200);
   } catch (err: unknown) {
     console.error("ai-chat error:", err);
+    // The model gave nothing: what was charged comes back.
+    if (creditRef) await refundCredits(wallet, creditRef);
 
     const any = err as {
       status?: number;
