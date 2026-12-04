@@ -2,12 +2,13 @@
 // with the plan credits, the top-ups, when they fill up again and what things cost.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { CreditsOverview } from '../../../api/_credits/shared/actions';
 
-const state = vi.hoisted(() => ({ rpc: vi.fn() }));
+const state = vi.hoisted(() => ({ rpc: vi.fn(), topup: vi.fn(), go: vi.fn() }));
 vi.mock('@/services/supabase/config', () => ({ supabase: { rpc: (...a: unknown[]) => state.rpc(...a) } }));
+vi.mock('@/services/billing', () => ({ CHECKOUT_FAILED: 'The payment page could not be opened. Please try again.', startTopupCheckout: (...a: unknown[]) => state.topup(...a) }));
 
 import { CreditsChip } from '@/components/credits/CreditsChip';
 import { CreditsCard } from '@/components/credits/CreditsCard';
@@ -151,5 +152,62 @@ describe('the credits card in Settings', () => {
     const { container } = card();
     await screen.findByRole('heading', { name: 'Credits' });
     expect(container.textContent).not.toMatch(/twilio|anthropic|claude|openai|whisper|runway|people data|millionverifier|post for me|credit_|rpc|sql|undefined|NaN/i);
+  });
+});
+
+describe('buying more credits', () => {
+  const buying = (props: Partial<React.ComponentProps<typeof CreditsCard>> = {}) =>
+    render(<MemoryRouter><CreditsCard topUp={{ currency: 'gbp', symbol: '£', go: state.go }} {...props} /></MemoryRouter>);
+
+  beforeEach(() => { state.topup.mockReset(); state.go.mockReset(); });
+
+  it('offers the three packs with their price in the visitor’s currency', async () => {
+    answers(overview());
+    buying();
+    const packs = await screen.findByRole('group', { name: 'Buy more credits' });
+    const said = within(packs).getAllByRole('button').map((b) => b.textContent);
+    expect(said).toEqual(['1,000 credits£12', '5,000 credits£50', '20,000 credits£180']);
+    expect(within(packs).getByRole('button', { name: 'Buy 5,000 credits for £50' })).toBeTruthy();
+    cleanup();
+    answers(overview());
+    render(<MemoryRouter><CreditsCard topUp={{ currency: 'inr', symbol: '₹', go: state.go }} /></MemoryRouter>);
+    expect((await screen.findByRole('button', { name: 'Buy 1,000 credits for ₹1,299' })).textContent).toBe('1,000 credits₹1,299');
+  });
+
+  it('opens the payment page for the pack that was chosen, in that currency', async () => {
+    answers(overview());
+    state.topup.mockResolvedValue('https://pay.example/topup');
+    buying();
+    fireEvent.click(await screen.findByRole('button', { name: 'Buy 5,000 credits for £50' }));
+    await waitFor(() => expect(state.go).toHaveBeenCalledWith('https://pay.example/topup'));
+    expect(state.topup).toHaveBeenCalledWith('pack_5000', 'gbp');
+  });
+
+  it('says so when the payment page could not be opened', async () => {
+    answers(overview());
+    state.topup.mockRejectedValue(new Error('Only the owner or an admin can buy credits.'));
+    buying();
+    fireEvent.click(await screen.findByRole('button', { name: 'Buy 1,000 credits for £12' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Only the owner or an admin can buy credits.');
+    expect(state.go).not.toHaveBeenCalled();
+  });
+
+  it('is not offered where it was not asked for (a member), nor to an account with no limit', async () => {
+    answers(overview());
+    card();
+    await screen.findByRole('heading', { name: 'Credits' });
+    expect(screen.queryByRole('group', { name: 'Buy more credits' })).toBeNull();
+    cleanup();
+    answers(overview({ unlimited: true }));
+    buying();
+    await screen.findByRole('heading', { name: 'Credits' });
+    expect(screen.queryByRole('group', { name: 'Buy more credits' })).toBeNull();
+  });
+
+  it('thanks the person who comes back from paying, and reads the balance again', async () => {
+    answers(overview());
+    buying({ thanks: true });
+    expect((await screen.findByRole('status')).textContent).toBe('Thank you. Your credits are added within a minute.');
+    await waitFor(() => expect(state.rpc.mock.calls.length).toBeGreaterThanOrEqual(2), { timeout: 4000 });
   });
 });

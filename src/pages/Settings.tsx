@@ -1,3 +1,4 @@
+import { PLAN_CHANGE_FAILED, endPlanNow, setAutoRenew } from "@/services/billing";
 import { CreditsCard } from "@/components/credits/CreditsCard";
 import { publicMessage } from '@/lib/publicError';
 import React, { useState, useEffect, useRef } from "react";
@@ -24,7 +25,6 @@ import { Separator } from "@/components/ui/separator";
 import {
   updateUserProfile,
   changePassword,
-  setUserCancelAtPeriodEnd,
 } from "@/services/supabase/auth";
 import { supabase } from "@/services/supabase/config";
 import { SUPPORT_EMAIL } from "@/lib/support-email";
@@ -70,6 +70,7 @@ export const Settings: React.FC = () => {
     trialInfo,
     refreshSubscription,
     loading: subscriptionLoading,
+    pricing,
   } = useSubscription();
   // Organization tab is owner/admin-only — regular members don't see workspace
   // settings like country, currency, branding, or feature toggles.
@@ -402,7 +403,7 @@ export const Settings: React.FC = () => {
     });
   };
 
-  // ── Handle Cancel at Period End ───────────────────────────
+  // ── Auto-renew: switched at the payment provider, so a plan that is switched off is really not renewed ──
   const handleCancelAtPeriodEnd = async (checked: boolean) => {
     if (!user?.userId) return;
 
@@ -412,21 +413,20 @@ export const Settings: React.FC = () => {
     );
 
     try {
-      await setUserCancelAtPeriodEnd(user.userId, checked);
+      await setAutoRenew(!checked);
       await refreshSubscription();
       toast.success(
         checked ? "Auto-renew turned off" : "Auto-renew turned on",
         { id: toastId },
       );
     } catch (error) {
-      toast.error("Failed to update subscription", { id: toastId });
-      console.error("Error updating subscription:", error);
+      toast.error(publicMessage(error, PLAN_CHANGE_FAILED), { id: toastId });
     } finally {
       setCancelLoading(false);
     }
   };
 
-  // ── Cancel subscription immediately (right away) ───────────
+  // ── End the plan now (with the extra seats bought for it) ──
   const handleCancelNow = async () => {
     if (!user?.userId) return;
     if (!window.confirm("End your subscription now? You’ll lose access to paid features immediately. You can re-subscribe anytime from Pricing.")) return;
@@ -435,29 +435,11 @@ export const Settings: React.FC = () => {
     const toastId = toast.loading("Cancelling subscription...");
 
     try {
-      const { data: { session }, error: refreshError } = await supabase.auth.refreshSession();
-      if (refreshError) {
-        toast.error("Please sign in again", { id: toastId });
-        return;
-      }
-      const token = session?.access_token;
-      if (!token) {
-        toast.error("Please sign in again", { id: toastId });
-        return;
-      }
-      const { data, error } = await supabase.functions.invoke("cancel-subscription-now", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (error) {
-        const msg = error.message || "Edge function error";
-        throw new Error(msg.includes("401") || msg.includes("Unauthorized") ? "Session expired. Please sign in again." : publicMessage(msg, "The subscription could not be changed. Please try again."));
-      }
-      if (data?.error) throw new Error(data.error);
+      await endPlanNow();
       await refreshSubscription();
       toast.success("Subscription cancelled. You’re now on Starter.", { id: toastId });
     } catch (err) {
-      toast.error(publicMessage(err, "Failed to cancel"), { id: toastId });
+      toast.error(publicMessage(err, PLAN_CHANGE_FAILED), { id: toastId });
     } finally {
       setCancelNowLoading(false);
     }
@@ -792,7 +774,10 @@ export const Settings: React.FC = () => {
           {canManageSettings && (
           <TabsContent value="subscription" className="space-y-3">
             {/* What the team has left to spend, and what things cost. Not shown until credits exist. */}
-            <CreditsCard />
+            <CreditsCard
+              topUp={{ currency: pricing.currency, symbol: pricing.currencySymbol }}
+              thanks={searchParams.get('topup') === 'done'}
+            />
             <Card>
               <CardHeader>
                 <CardTitle>Subscription</CardTitle>
