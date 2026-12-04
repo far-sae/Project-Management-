@@ -31,6 +31,8 @@ const NUMBER_SID = sidOf("PN");
 const ADDRESS_SID = sidOf("AD");
 const BUNDLE_SID = sidOf("BU");
 export const SEARCH_SIZE = 20;
+/** How long the phone company gets to answer one request. */
+export const ANSWER_MS = 15_000;
 const LABEL_MAX = 64;
 
 const root = (a: ProviderAccount): string => `https://api.twilio.com/2010-04-01/Accounts/${a.accountSid}`;
@@ -44,6 +46,8 @@ async function ask(a: ProviderAccount, url: string, init: { method: string; form
   let res: Response;
   try {
     res = await a.fetch(url, {
+      // A request that hangs would hold the whole call until the server gives up, with nothing settled.
+      signal: AbortSignal.timeout(ANSWER_MS),
       method: init.method,
       headers: init.form ? { ...auth(a), "Content-Type": "application/x-www-form-urlencoded" } : auth(a),
       ...(init.form ? { body: new URLSearchParams(init.form).toString() } : {}),
@@ -67,12 +71,16 @@ async function ask(a: ProviderAccount, url: string, init: { method: string; form
  * (three digits); for the United Kingdom the first digits of the number as it
  * is written there ("020", "0161"). Anything else is left out of the question.
  */
-export async function searchNumbers(a: ProviderAccount, q: { country: CallCountry; digits?: string }): Promise<Offered[]> {
+export async function searchNumbers(a: ProviderAccount, q: { country: CallCountry; digits?: string; exact?: string }): Promise<Offered[]> {
   const params = new URLSearchParams({ VoiceEnabled: "true", PageSize: String(SEARCH_SIZE) });
   const digits = (q.digits ?? "").trim();
-  if (q.country === "US") {
-    // A number that needs an address on file is left out: nothing is asked of the buyer for a US number.
-    params.set("ExcludeAllAddressRequired", "true");
+  const exact = q.exact && E164.test(q.exact) ? q.exact : "";
+  // A number that needs an address on file is left out: nothing is asked of the buyer for a US number.
+  if (q.country === "US") params.set("ExcludeAllAddressRequired", "true");
+  if (exact) {
+    // One number, in full: is it one of the local numbers that can be bought here?
+    params.set("Contains", exact);
+  } else if (q.country === "US") {
     if (/^[2-9]\d{2}$/.test(digits)) params.set("AreaCode", digits);
   } else if (/^0?[1-9]\d{1,4}$/.test(digits)) {
     params.set("Contains", "+44" + digits.replace(/^0/, ""));
@@ -111,6 +119,21 @@ export async function buyNumber(
   const sid = typeof json.sid === "string" ? json.sid : "";
   if (!NUMBER_SID.test(sid)) throw new ProviderRefusal(null, 0);
   return { sid, number: n.number };
+}
+
+/**
+ * Whether the site has this number: its id there, or null when it has not.
+ * For a purchase whose answer never arrived. Throws when it cannot be told.
+ */
+export async function findNumber(a: ProviderAccount, number: string): Promise<string | null> {
+  if (!E164.test(number)) throw new ProviderRefusal(null, 0);
+  const json = await ask(a, `${root(a)}/IncomingPhoneNumbers.json?${new URLSearchParams({ PhoneNumber: number }).toString()}`, { method: "GET" });
+  if (!Array.isArray(json.incoming_phone_numbers)) throw new ProviderRefusal(null, 0);
+  const first = (json.incoming_phone_numbers as Array<Record<string, unknown>>)[0];
+  if (!first) return null;
+  const sid = typeof first.sid === "string" ? first.sid : "";
+  if (!NUMBER_SID.test(sid)) throw new ProviderRefusal(null, 0);
+  return sid;
 }
 
 /** Gives a number back. One that is gone already is fine. */

@@ -4,11 +4,11 @@
 // the exact addresses and fields of its public API, with a stand-in for the
 // network: no number is ever bought in a test.
 import { describe, expect, it } from 'vitest';
-import { ProviderRefusal, buyNumber, releaseNumber, saveAddress, searchNumbers, type ProviderAccount } from '../../../api/_voice/numbersProvider';
+import { ProviderRefusal, buyNumber, findNumber, releaseNumber, saveAddress, searchNumbers, type ProviderAccount } from '../../../api/_voice/numbersProvider';
 
 const SID = 'AC' + 'a'.repeat(32);
 const ROOT = `https://api.twilio.com/2010-04-01/Accounts/${SID}`;
-type Sent = { url: string; method: string; headers: Record<string, string>; body: Record<string, string> };
+type Sent = { url: string; method: string; headers: Record<string, string>; body: Record<string, string>; signal: unknown };
 
 function account(answers: Array<{ status?: number; json?: unknown } | Error>): { a: ProviderAccount; sent: Sent[] } {
   const sent: Sent[] = [];
@@ -16,6 +16,7 @@ function account(answers: Array<{ status?: number; json?: unknown } | Error>): {
     sent.push({
       url: String(url), method: init.method ?? 'GET', headers: (init.headers ?? {}) as Record<string, string>,
       body: Object.fromEntries(new URLSearchParams(typeof init.body === 'string' ? init.body : '')),
+      signal: init.signal,
     });
     const answer = answers.shift() ?? { status: 500, json: {} };
     if (answer instanceof Error) throw answer;
@@ -69,6 +70,20 @@ describe('searching for a number to buy', () => {
     expect((await searchNumbers(a, { country: 'US' })).map((n) => n.number)).toEqual(['+14155550135']);
   });
 
+  it('asks for one exact number, to know whether it is one of those that can be bought here', async () => {
+    const { a, sent } = account([{ json: { available_phone_numbers: [offered('+14155550132')] } }, { json: { available_phone_numbers: [] } }]);
+    expect((await searchNumbers(a, { country: 'US', exact: '+14155550132' })).map((n) => n.number)).toEqual(['+14155550132']);
+    expect(Object.fromEntries(new URL(sent[0].url).searchParams)).toEqual({ VoiceEnabled: 'true', PageSize: '20', ExcludeAllAddressRequired: 'true', Contains: '+14155550132' });
+    expect(await searchNumbers(a, { country: 'GB', exact: '+442079460958' })).toEqual([]);
+    expect(new URL(sent[1].url).searchParams.get('Contains')).toBe('+442079460958');
+  });
+
+  it('gives up on a phone company that does not answer, instead of waiting for ever', async () => {
+    const { a, sent } = account([{ json: { available_phone_numbers: [] } }]);
+    await searchNumbers(a, { country: 'US' });
+    expect(sent[0].signal).toBeInstanceOf(AbortSignal);
+  });
+
   it('says it was refused, with the code and nothing of what the phone company wrote', async () => {
     const { a } = account([{ status: 401, json: { code: 20003, message: 'Authenticate: secret detail' } }]);
     const refusal = await searchNumbers(a, { country: 'US' }).catch((e) => e);
@@ -110,6 +125,24 @@ describe('buying a number', () => {
     await expect(buyNumber(a, { number: '+14155550132', voiceUrl: 'https://x.example/in', label: 'x', addressSid: 'AD1; drop' })).rejects.toBeInstanceOf(ProviderRefusal);
     await expect(releaseNumber(a, '../Accounts')).rejects.toBeInstanceOf(ProviderRefusal);
     expect(sent).toEqual([]);
+  });
+});
+
+describe('a number that may or may not have been bought', () => {
+  it('is looked up among the numbers the site has: its id when it is there, nothing when it is not', async () => {
+    const { a, sent } = account([{ json: { incoming_phone_numbers: [{ sid: 'PN' + 'b'.repeat(32), phone_number: '+14155550132' }] } }, { json: { incoming_phone_numbers: [] } }]);
+    expect(await findNumber(a, '+14155550132')).toBe('PN' + 'b'.repeat(32));
+    const url = new URL(sent[0].url);
+    expect(url.origin + url.pathname).toBe(`${ROOT}/IncomingPhoneNumbers.json`);
+    expect(Object.fromEntries(url.searchParams)).toEqual({ PhoneNumber: '+14155550132' });
+    expect(await findNumber(a, '+14155550133')).toBeNull();
+  });
+
+  it('says so when it could not be looked up: not knowing is not the same as not there', async () => {
+    const down = account([new Error('socket hang up')]);
+    await expect(findNumber(down.a, '+14155550132')).rejects.toBeInstanceOf(ProviderRefusal);
+    const odd = account([{ json: { incoming_phone_numbers: [{ sid: 'nope' }] } }]);
+    await expect(findNumber(odd.a, '+14155550132')).rejects.toBeInstanceOf(ProviderRefusal);
   });
 });
 

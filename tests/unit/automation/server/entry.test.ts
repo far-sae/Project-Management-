@@ -286,7 +286,9 @@ describe("vercel.json", () => {
     expect(v.crons).toContainEqual({ path: "/api/social/publish?autopilot=tick", schedule: "*/5 * * * *" });
     // The saved searches that find leads by themselves (tests/unit/prospects/auto.test.ts): every ten minutes, one search a call.
     expect(v.crons).toContainEqual({ path: "/api/voice?path=prospects/ops/run", schedule: "*/10 * * * *" });
-    expect(v.crons).toHaveLength(5);
+    // The month of the teams' phone numbers, once a day.
+    expect(v.crons).toContainEqual({ path: "/api/voice?path=numbers/ops/run", schedule: "20 5 * * *" });
+    expect(v.crons).toHaveLength(6);
   });
 
   it("rewrites /api/automation/* to the function before the SPA rewrite, and leaves the documents rewrite alone", () => {

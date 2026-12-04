@@ -1,12 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Credits } from "../_credits/credits.js";
-import { OUT_OF_CREDITS_MESSAGE, type CreditAction } from "../_credits/shared/actions.js";
+import { OUT_OF_CREDITS_MESSAGE } from "../_credits/shared/actions.js";
 import { orgRoleOf, type OrgRole } from "../_signroom/context.js";
 import { AppError, StoreError } from "../_signroom/errors.js";
 import { isUuid } from "../_signroom/validate.js";
 import { incomingAddress } from "./inbound.js";
 import { ProviderRefusal, type Offered } from "./numbersProvider.js";
-import { COUNTRY_NAME, dialable, formatNumber, type CallCountry } from "./shared/numbers.js";
+import { dialable, formatNumber, type CallCountry } from "./shared/numbers.js";
 import type { NumberAddress, NumbersOverview, TeamNumber } from "./shared/types.js";
 
 /**
@@ -19,28 +18,35 @@ import type { NumberAddress, NumbersOverview, TeamNumber } from "./shared/types.
  *   POST   numbers             buy one
  *   DELETE numbers/<id>        give one back (the owner only; it cannot be undone)
  * From the scheduler, once a day (settleNumbers): the month of every number
- * that is due. A number of the plan goes on for nothing; one beyond it is paid
- * with credits; one that cannot be paid is paused, and given back after a week.
+ * that is due, numbers that are to be given back, and purchases that were left
+ * half way.
  *
  * Every number is bought on the site's one phone account and costs the site
- * money each month, so this side fails closed: when the plan or the wallet
- * cannot be read, nothing is bought.
+ * money each month. So what decides about money is done in the database, one
+ * owner at a time (232): holding a number and taking its first month before it
+ * is bought, and the month of a number that is due. This file asks the
+ * database, then the phone company, and never guesses: when either cannot be
+ * asked, nothing is bought, nothing is paused and nothing is given back.
  */
 
 export const NUMBERS_MAX = 10;
 export const UNPAID_DAYS = 7;
+/** A purchase that is still "being bought" after this long was left half way. */
+export const STALE_PENDING_MS = 10 * 60_000;
 
 export const MANAGE_ONLY_MESSAGE = "Only the owner and admins can manage phone numbers.";
+export const ORG_NOT_ALLOWED_MESSAGE = "Calling is not switched on for this organisation.";
 export const OWNER_RELEASE_MESSAGE = "Only the owner can give a phone number back.";
 export const PLAN_NEEDED_MESSAGE = "Phone numbers can be bought on the Advanced and Premium plans.";
-export const TOO_MANY_NUMBERS_MESSAGE = `A team can have ${NUMBERS_MAX} phone numbers. Give one back to buy another.`;
+export const TOO_MANY_NUMBERS_MESSAGE = `You can have ${NUMBERS_MAX} phone numbers. Give one back to buy another.`;
 export const BAD_NUMBER_MESSAGE = "Choose a number from the list.";
 export const BAD_COUNTRY_MESSAGE = "Choose the United States or the United Kingdom.";
 export const ADDRESS_NEEDED_MESSAGE = "A United Kingdom number needs your business name and address first.";
 export const ADDRESS_INCOMPLETE_MESSAGE = "Fill in the business name, street, town, county and a United Kingdom postcode.";
 export const ADDRESS_REFUSED_MESSAGE = "This address could not be checked. Correct it, then try again.";
-export const NUMBER_GONE_MESSAGE = "This number could not be bought. It may have been taken: choose another one.";
-export const NOT_BOUGHT_MESSAGE = "The number could not be bought. Nothing was charged. Please try again.";
+export const NUMBER_GONE_MESSAGE = "This number is no longer free. Choose another one.";
+export const CANNOT_BUY_MESSAGE = "This number cannot be bought just now. Nothing was charged. Please contact support.";
+export const UNCONFIRMED_MESSAGE = "We could not confirm the purchase. Look at your numbers again in a few minutes: it is either there, or nothing was charged.";
 export const NOT_REACHED_MESSAGE = "Phone numbers cannot be looked up just now. Please try again in a moment.";
 export const NOT_RELEASED_MESSAGE = "The number could not be given back. Please try again.";
 export const NUMBER_NOT_FOUND_MESSAGE = "This phone number was not found.";
@@ -48,13 +54,15 @@ export const PLAN_UNREADABLE_MESSAGE = "Your plan could not be checked just now.
 export const CALLING_OFF_MESSAGE = "Calling is not set up yet.";
 export const NUMBERS_NOT_SET_UP_MESSAGE = "Phone numbers are not set up yet: run supabase/crm_setup.sql in the Supabase SQL editor.";
 
-export type NumberStatus = "active" | "unpaid" | "released";
+/** 'pending': held while it is being bought. 'releasing': to be given back at the phone company. */
+export type NumberStatus = "pending" | "active" | "unpaid" | "releasing" | "released";
 export type NumberRow = {
   id: string;
   organizationId: string;
   number: string;
   country: CallCountry;
-  providerSid: string;
+  /** Its id at the phone company; null while it is being bought. */
+  providerSid: string | null;
   status: NumberStatus;
   boughtBy: string | null;
   boughtAt: string;
@@ -63,8 +71,13 @@ export type NumberRow = {
   releasedAt?: string | null;
 };
 export type NumbersPlan = { owner: string | null; tier: string; included: number; held: number; mayBuy: boolean };
+/** What the database answered to "hold this number" (phone_number_reserve). */
+export type Reserved = { ok: true; id: string; paid: boolean } | { ok: false; reason: "plan" | "max" | "taken" | "credits" | "number" };
+/** What the database did about the month of a number (phone_number_settle). */
+export type SettledState = { state: "none" | "included" | "charged" | "unpaid" | "waiting" | "releasing"; planGone?: boolean };
 type StoredAddress = NumberAddress & { providerSid: string | null };
 
+/** What is needed of the database. A method throws when the database could not be asked: not knowing is never an answer. */
 export interface NumbersStore {
   /** False until the database part (232) is there. */
   ready(): Promise<boolean>;
@@ -73,19 +86,29 @@ export interface NumbersStore {
   orgName(organizationId: string): Promise<string>;
   /** The team's plan as far as numbers go. Null when it cannot be read. */
   plan(organizationId: string): Promise<NumbersPlan | null>;
-  /** Whether the wallet really holds one month of a number. False when it cannot be read. */
-  canPay(organizationId: string, country: CallCountry): Promise<boolean>;
   /** Whether a number is one of those its plan includes. */
   included(id: string): Promise<boolean>;
   /** What a month of a number costs, in credits. */
   cost(): Promise<Record<CallCountry, number>>;
-  /** A team's numbers that were not given back, oldest first. */
+  /** A team's numbers (in use, or paused), oldest first. */
   numbersOf(organizationId: string): Promise<NumberRow[]>;
   numberById(id: string): Promise<NumberRow | null>;
-  insertNumber(n: Pick<NumberRow, "organizationId" | "number" | "country" | "providerSid" | "boughtBy" | "boughtAt" | "paidUntil">): Promise<NumberRow>;
-  patchNumber(id: string, patch: Partial<Pick<NumberRow, "status" | "paidUntil" | "unpaidSince" | "releasedAt">>): Promise<void>;
-  /** Every number, of any team, whose month is over. */
+  /** Holds a number before it is bought, and takes its first month when it is not one of the plan's own. */
+  reserve(organizationId: string, userId: string, number: string, country: CallCountry, max: number): Promise<Reserved>;
+  /** The held number was bought. False when it was not held any more. */
+  confirm(id: string, providerSid: string): Promise<boolean>;
+  /** The held number was not bought: it is let go and what it took is given back. */
+  cancel(id: string): Promise<void>;
+  /** The month of one number that is due. */
+  settle(id: string, unpaidDays: number): Promise<SettledState>;
+  /** Changes a number's state only when it is still in the state it was read in. False when it was not. */
+  setStatus(id: string, from: NumberStatus, to: NumberStatus, at?: string): Promise<boolean>;
+  /** Every number, of any team, in use or paused, whose month is over. */
   due(nowIso: string): Promise<NumberRow[]>;
+  /** Numbers that are to be given back at the phone company. */
+  releasing(): Promise<NumberRow[]>;
+  /** Numbers still "being bought" since before this moment. */
+  stalePending(beforeIso: string): Promise<NumberRow[]>;
   address(organizationId: string): Promise<StoredAddress | null>;
   saveAddress(organizationId: string, address: NumberAddress, providerSid: string, userId: string): Promise<void>;
   orgAdmins(organizationId: string): Promise<string[]>;
@@ -94,8 +117,10 @@ export interface NumbersStore {
 
 /** The phone company, already bound to the site's account. */
 export type NumbersProvider = {
-  search(q: { country: CallCountry; digits?: string }): Promise<Offered[]>;
+  search(q: { country: CallCountry; digits?: string; exact?: string }): Promise<Offered[]>;
   buy(n: { number: string; voiceUrl: string; label: string; addressSid?: string; bundleSid?: string }): Promise<{ sid: string; number: string }>;
+  /** Whether the site has this number: its id, or null. Throws when it cannot be told. */
+  find(number: string): Promise<string | null>;
   release(sid: string): Promise<void>;
   saveAddress(x: { name: string; street: string; city: string; region: string; postalCode: string }): Promise<string>;
 };
@@ -104,29 +129,25 @@ export type NumbersDeps = {
   store: NumbersStore;
   /** Null while calling is not set up. */
   provider: NumbersProvider | null;
-  credits: Credits;
   now: () => Date;
   /** This site's own address: calls to a bought number are sent there. */
   site: () => string | null;
   /** The approved bundle the phone company asks for with a United Kingdom number, when the site has one. */
   ukBundleSid?: string | null;
+  /** The organisations that may use the site's phone account. Empty: every organisation may. */
+  allowedOrgs?: string[];
+  /** So many tries an hour for one person. Throws an AppError (429) when there were too many. Nothing is counted when left out. */
+  limit?: (userId: string, what: "buy" | "search" | "address") => Promise<void>;
 };
 
 type NumbersRequest = { method: string; path: string[]; body: Record<string, unknown>; query?: Record<string, string>; user: { id: string } };
 type NumbersResult = { status: number; json?: unknown };
 
-const ACTION: Record<CallCountry, CreditAction> = { US: "phone_number_month_us", GB: "phone_number_month_uk" };
 const DAY_MS = 86_400_000;
-const day = (iso: string): string => iso.slice(0, 10);
-
-/** The same moment a month later; the last day of that month when it is shorter. */
-export function monthAfter(iso: string): string {
-  const d = new Date(iso);
-  const next = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1, d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), d.getUTCMilliseconds()));
-  const last = new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0)).getUTCDate();
-  next.setUTCDate(Math.min(d.getUTCDate(), last));
-  return next.toISOString();
-}
+/** The phone company's code for "this number is not available". */
+const NOT_AVAILABLE_CODE = 21422;
+/** An answer that says nothing about what happened: it could not be reached, or it failed on its side. */
+const unclear = (e: ProviderRefusal): boolean => e.status === 0 || e.status >= 500;
 
 /** The team a request is for, for somebody who may manage its numbers. Anybody else is refused the same way. */
 async function manager(d: NumbersDeps, r: NumbersRequest): Promise<{ organizationId: string; role: "owner" | "admin" }> {
@@ -134,6 +155,9 @@ async function manager(d: NumbersDeps, r: NumbersRequest): Promise<{ organizatio
   const organizationId = isUuid(workspaceId) ? await d.store.workspaceOrg(workspaceId as string) : null;
   const role = organizationId ? await d.store.orgRole(organizationId, r.user.id) : null;
   if (!organizationId || (role !== "owner" && role !== "admin")) throw new AppError(MANAGE_ONLY_MESSAGE, 403);
+  // The phone account is one for the whole site: when a list of organisations is set, only they may use it.
+  const allowed = d.allowedOrgs ?? [];
+  if (allowed.length > 0 && !allowed.includes(organizationId.toLowerCase())) throw new AppError(ORG_NOT_ALLOWED_MESSAGE, 403);
   if (!(await d.store.ready())) throw new AppError(NUMBERS_NOT_SET_UP_MESSAGE, 503);
   return { organizationId, role };
 }
@@ -153,7 +177,8 @@ async function overview(d: NumbersDeps, organizationId: string, role: "owner" | 
   ]);
   const numbers: TeamNumber[] = [];
   for (const row of rows) {
-    const included = plan?.mayBuy ? await d.store.included(row.id) : false;
+    // For the page only: when it cannot be told, the number is shown at its price.
+    const included = plan?.mayBuy ? await d.store.included(row.id).catch(() => false) : false;
     numbers.push({
       id: row.id,
       number: row.number,
@@ -183,7 +208,7 @@ async function list(d: NumbersDeps, r: NumbersRequest): Promise<NumbersResult> {
   // The team's own numbers are brought up to date first, so the list never shows a month that is over.
   const nowIso = d.now().toISOString();
   const due = (await d.store.numbersOf(organizationId)).filter((row) => row.paidUntil <= nowIso);
-  if (due.length > 0) await settleRows(d, due).catch(() => undefined);
+  if (due.length > 0) await settleDue(d, due).catch(() => undefined);
   return { status: 200, json: await overview(d, organizationId, role) };
 }
 
@@ -193,6 +218,7 @@ async function search(d: NumbersDeps, r: NumbersRequest): Promise<NumbersResult>
   if (country !== "US" && country !== "GB") throw new AppError(BAD_COUNTRY_MESSAGE, 400);
   if (!d.provider) throw new AppError(CALLING_OFF_MESSAGE, 503);
   if (!(await planOrRefuse(d, organizationId)).mayBuy) throw new AppError(PLAN_NEEDED_MESSAGE, 403);
+  await d.limit?.(r.user.id, "search");
   const digits = (r.query?.digits ?? "").replace(/\D/g, "").slice(0, 6);
   try {
     return { status: 200, json: { numbers: await d.provider.search({ country, ...(digits ? { digits } : {}) }) } };
@@ -211,6 +237,8 @@ const field = (v: unknown, max: number): string => (typeof v === "string" ? v.tr
 async function saveAddress(d: NumbersDeps, r: NumbersRequest): Promise<NumbersResult> {
   const { organizationId, role } = await manager(d, r);
   if (!d.provider) throw new AppError(CALLING_OFF_MESSAGE, 503);
+  // An address is written at the phone company on the site's account: only for a team that can buy a number with it.
+  if (!(await planOrRefuse(d, organizationId)).mayBuy) throw new AppError(PLAN_NEEDED_MESSAGE, 403);
   const address: NumberAddress = {
     businessName: field(r.body.businessName, 100),
     street: field(r.body.street, 120),
@@ -221,13 +249,14 @@ async function saveAddress(d: NumbersDeps, r: NumbersRequest): Promise<NumbersRe
   if (!address.businessName || !address.street || !address.city || !address.region || !POSTCODE.test(address.postalCode)) {
     throw new AppError(ADDRESS_INCOMPLETE_MESSAGE, 400);
   }
+  await d.limit?.(r.user.id, "address");
   let sid: string;
   try {
     sid = await d.provider.saveAddress({ name: address.businessName, street: address.street, city: address.city, region: address.region, postalCode: address.postalCode });
   } catch (e) {
     if (e instanceof ProviderRefusal) {
       console.error("[numbers] address refused", e.code ?? e.status);
-      throw new AppError(e.status === 0 || e.status >= 500 ? NOT_REACHED_MESSAGE : ADDRESS_REFUSED_MESSAGE, e.status === 0 || e.status >= 500 ? 502 : 400);
+      throw new AppError(unclear(e) ? NOT_REACHED_MESSAGE : ADDRESS_REFUSED_MESSAGE, unclear(e) ? 502 : 400);
     }
     throw e;
   }
@@ -235,39 +264,71 @@ async function saveAddress(d: NumbersDeps, r: NumbersRequest): Promise<NumbersRe
   return { status: 200, json: await overview(d, organizationId, role) };
 }
 
+const REFUSED: Record<Exclude<Reserved, { ok: true }>["reason"], [string, number]> = {
+  plan: [PLAN_NEEDED_MESSAGE, 403],
+  max: [TOO_MANY_NUMBERS_MESSAGE, 409],
+  taken: [NUMBER_GONE_MESSAGE, 409],
+  credits: [OUT_OF_CREDITS_MESSAGE, 402],
+  number: [BAD_NUMBER_MESSAGE, 400],
+};
+
 async function buy(d: NumbersDeps, r: NumbersRequest): Promise<NumbersResult> {
   const { organizationId, role } = await manager(d, r);
   const site = d.site();
-  if (!d.provider || !site) throw new AppError(CALLING_OFF_MESSAGE, 503);
+  const provider = d.provider;
+  if (!provider || !site) throw new AppError(CALLING_OFF_MESSAGE, 503);
   const country = r.body.country;
   if (country !== "US" && country !== "GB") throw new AppError(BAD_COUNTRY_MESSAGE, 400);
   const typed = typeof r.body.number === "string" ? r.body.number.trim() : "";
   const number = typed.startsWith("+") ? dialable(typed) : null;
   if (!number || !number.ok || number.country !== country) throw new AppError(BAD_NUMBER_MESSAGE, 400);
 
-  const plan = await planOrRefuse(d, organizationId);
-  if (!plan.mayBuy) throw new AppError(PLAN_NEEDED_MESSAGE, 403);
-  if (plan.held >= NUMBERS_MAX) throw new AppError(TOO_MANY_NUMBERS_MESSAGE, 409);
-
   const address = country === "GB" ? await d.store.address(organizationId) : null;
   if (country === "GB" && !address?.providerSid) throw new AppError(ADDRESS_NEEDED_MESSAGE, 409);
+  await d.limit?.(r.user.id, "buy");
 
-  // A number beyond the plan's own costs a month of credits now. The site pays the phone company
-  // for it either way, so the wallet must really hold the cost, also while nothing is refused yet.
-  const nowIso = d.now().toISOString();
-  const paid = plan.held >= plan.included;
-  const ref = `number:${number.e164}:${day(nowIso)}`;
-  if (paid) {
-    if (!(await d.store.canPay(organizationId, country).catch(() => false))) throw new AppError(OUT_OF_CREDITS_MESSAGE, 402);
-    await d.credits.charge({ organizationId, userId: r.user.id, action: ACTION[country], units: 1, ref, note: `Phone number ${formatNumber(number.e164)}` });
+  // Only a number that is offered here: a local one of that country, free now. Whatever was typed
+  // into the request, a freephone, mobile or Canadian number is never bought at this price.
+  let offered: Offered[];
+  try {
+    offered = await provider.search({ country, exact: number.e164 });
+  } catch (e) {
+    if (e instanceof ProviderRefusal) {
+      console.error("[numbers] the check before buying was refused", e.code ?? e.status);
+      throw new AppError(NOT_REACHED_MESSAGE, 502);
+    }
+    throw e;
   }
-  const giveBack = async (): Promise<void> => {
-    if (paid) await d.credits.refund(ref);
+  if (!offered.some((n) => n.number === number.e164)) throw new AppError(NUMBER_GONE_MESSAGE, 409);
+
+  // Held in the database first, one owner at a time: whether it is the plan's own or paid for, the
+  // most an owner may hold, and the credits. From here it is counted, bought or not.
+  let held: Reserved;
+  try {
+    held = await d.store.reserve(organizationId, r.user.id, number.e164, country, NUMBERS_MAX);
+  } catch {
+    throw new AppError(PLAN_UNREADABLE_MESSAGE, 503);
+  }
+  if (!held.ok) throw new AppError(...REFUSED[held.reason]);
+
+  const keep = async (sid: string): Promise<NumbersResult> => {
+    let written = false;
+    try {
+      written = await d.store.confirm(held.id, sid);
+    } catch {
+      written = false;
+    }
+    if (!written) {
+      // Bought, and still only held here: the daily run finds it at the phone company and finishes.
+      console.error("[numbers] a bought number could not be written down", sid);
+      throw new AppError(UNCONFIRMED_MESSAGE, 502);
+    }
+    return { status: 200, json: await overview(d, organizationId, role) };
   };
 
   let bought: { sid: string; number: string };
   try {
-    bought = await d.provider.buy({
+    bought = await provider.buy({
       number: number.e164,
       voiceUrl: incomingAddress(site),
       label: (await d.store.orgName(organizationId).catch(() => "")) || "Team number",
@@ -275,26 +336,29 @@ async function buy(d: NumbersDeps, r: NumbersRequest): Promise<NumbersResult> {
       ...(country === "GB" && d.ukBundleSid ? { bundleSid: d.ukBundleSid } : {}),
     });
   } catch (e) {
-    await giveBack();
-    if (e instanceof ProviderRefusal) {
-      console.error("[numbers] buying refused", e.code ?? e.status);
-      if (e.status === 0 || e.status >= 500) throw new AppError(NOT_REACHED_MESSAGE, 502);
-      throw new AppError(NUMBER_GONE_MESSAGE, 409);
+    if (!(e instanceof ProviderRefusal)) {
+      await d.store.cancel(held.id).catch(() => undefined);
+      throw e;
     }
-    throw e;
+    console.error("[numbers] buying refused", e.code ?? e.status);
+    if (!unclear(e)) {
+      // A clear no: nothing was bought. The number is let go with what it took.
+      await d.store.cancel(held.id);
+      throw new AppError(e.code === NOT_AVAILABLE_CODE ? NUMBER_GONE_MESSAGE : CANNOT_BUY_MESSAGE, 409);
+    }
+    // No answer, or a failure on their side: it may have been bought all the same. Look.
+    let sid: string | null;
+    try {
+      sid = await provider.find(number.e164);
+    } catch {
+      // It cannot be told now. The number stays held; the daily run looks again.
+      throw new AppError(UNCONFIRMED_MESSAGE, 502);
+    }
+    if (sid) return keep(sid);
+    await d.store.cancel(held.id);
+    throw new AppError(NOT_REACHED_MESSAGE, 502);
   }
-
-  try {
-    await d.store.insertNumber({
-      organizationId, number: number.e164, country, providerSid: bought.sid, boughtBy: r.user.id, boughtAt: nowIso, paidUntil: monthAfter(nowIso),
-    });
-  } catch {
-    // Bought, but not written down: nobody could use it or give it back. It goes back at once.
-    await d.provider.release(bought.sid).catch(() => console.error("[numbers] a number that was not written down could not be given back"));
-    await giveBack();
-    throw new AppError(NOT_BOUGHT_MESSAGE, 500);
-  }
-  return { status: 200, json: await overview(d, organizationId, role) };
+  return keep(bought.sid);
 }
 
 async function release(d: NumbersDeps, r: NumbersRequest, id: string): Promise<NumbersResult> {
@@ -302,17 +366,23 @@ async function release(d: NumbersDeps, r: NumbersRequest, id: string): Promise<N
   if (role !== "owner") throw new AppError(OWNER_RELEASE_MESSAGE, 403);
   if (!d.provider) throw new AppError(CALLING_OFF_MESSAGE, 503);
   const row = isUuid(id) ? await d.store.numberById(id) : null;
-  if (!row || row.organizationId !== organizationId || row.status === "released") throw new AppError(NUMBER_NOT_FOUND_MESSAGE, 404);
+  if (!row || row.organizationId !== organizationId || (row.status !== "active" && row.status !== "unpaid") || !row.providerSid) {
+    throw new AppError(NUMBER_NOT_FOUND_MESSAGE, 404);
+  }
+  const was = row.status;
+  // Marked first, so that nothing else (the daily run, a second press) acts on it meanwhile.
+  if (!(await d.store.setStatus(row.id, was, "releasing"))) throw new AppError(NUMBER_NOT_FOUND_MESSAGE, 404);
   try {
     await d.provider.release(row.providerSid);
   } catch (e) {
+    await d.store.setStatus(row.id, "releasing", was).catch(() => undefined);
     if (e instanceof ProviderRefusal) {
       console.error("[numbers] giving back refused", e.code ?? e.status);
       throw new AppError(NOT_RELEASED_MESSAGE, 502);
     }
     throw e;
   }
-  await d.store.patchNumber(row.id, { status: "released", releasedAt: d.now().toISOString() });
+  await d.store.setStatus(row.id, "releasing", "released", d.now().toISOString());
   return { status: 200, json: await overview(d, organizationId, role) };
 }
 
@@ -332,9 +402,10 @@ export async function numbersRoute(d: NumbersDeps, r: NumbersRequest): Promise<N
   }
 }
 
-// ── The month of each number ────────────────────────────────────────────────
+// ── The daily run ───────────────────────────────────────────────────────────
 
 type Settled = { charged: number; unpaid: number; released: number };
+const nothing = (): Settled => ({ charged: 0, unpaid: 0, released: 0 });
 
 const pausedNotice = (row: NumberRow, planGone: boolean): string =>
   planGone
@@ -349,72 +420,65 @@ async function tell(d: NumbersDeps, row: NumberRow, title: string, message: stri
   }
 }
 
-async function settleRows(d: NumbersDeps, rows: NumberRow[]): Promise<Settled> {
-  const out: Settled = { charged: 0, unpaid: 0, released: 0 };
-  const now = d.now();
-  const nowIso = now.toISOString();
+/** The month of each of these numbers, as the database settles it. One that could not be asked about is left as it is. */
+async function settleDue(d: NumbersDeps, rows: NumberRow[]): Promise<Settled> {
+  const out = nothing();
   for (const row of rows) {
     try {
-      if (row.status === "released") continue;
-      // A team whose plan cannot be read is left exactly as it is.
-      const plan = await d.store.plan(row.organizationId).catch(() => null);
-      if (!plan) continue;
-      const next = monthAfter(row.status === "unpaid" ? nowIso : row.paidUntil);
-
-      if (plan.mayBuy && (await d.store.included(row.id))) {
-        await d.store.patchNumber(row.id, { status: "active", paidUntil: next, unpaidSince: null });
-        continue;
-      }
-
-      let paid = false;
-      if (plan.mayBuy && (await d.store.canPay(row.organizationId, row.country).catch(() => false))) {
-        try {
-          // Named by the number and the month, so the same month is never taken twice.
-          await d.credits.charge({
-            organizationId: row.organizationId, action: ACTION[row.country], units: 1,
-            ref: `number:${row.id}:${day(row.paidUntil)}`, note: `Phone number ${formatNumber(row.number)}, ${COUNTRY_NAME[row.country]}`,
-          });
-          paid = true;
-        } catch (e) {
-          if (!(e instanceof AppError)) throw e;
-        }
-      }
-      if (paid) {
-        await d.store.patchNumber(row.id, { status: "active", paidUntil: next, unpaidSince: null });
-        out.charged += 1;
-        continue;
-      }
-
-      if (row.status !== "unpaid") {
-        await d.store.patchNumber(row.id, { status: "unpaid", unpaidSince: nowIso });
+      const done = await d.store.settle(row.id, UNPAID_DAYS);
+      if (done.state === "charged") out.charged += 1;
+      if (done.state === "unpaid") {
         out.unpaid += 1;
-        await tell(d, row, "A phone number is paused", pausedNotice(row, !plan.mayBuy));
-        continue;
+        await tell(d, row, "A phone number is paused", pausedNotice(row, done.planGone === true));
       }
-      const since = row.unpaidSince ? new Date(row.unpaidSince).getTime() : now.getTime();
-      if (now.getTime() - since < UNPAID_DAYS * DAY_MS || !d.provider) continue;
-      try {
-        await d.provider.release(row.providerSid);
-      } catch {
-        // Kept as it is, and tried again at the next run.
-        console.error("[numbers] an unpaid number could not be given back");
-        continue;
-      }
-      await d.store.patchNumber(row.id, { status: "released", releasedAt: nowIso });
-      out.released += 1;
-      await tell(d, row, "A phone number was given back", `${formatNumber(row.number)} was not paid for and is no longer yours.`);
     } catch {
-      // One number that fails does not stop the others.
+      // Not knowing is never "cannot pay": nothing is paused or given back on a failure.
       console.error("[numbers] a number could not be settled");
     }
   }
   return out;
 }
 
-/** The daily run: every number, of any team, whose month is over. */
+/** Gives back at the phone company every number that is marked for it. One that fails stays marked, for the next run. */
+async function giveBack(d: NumbersDeps): Promise<number> {
+  if (!d.provider) return 0;
+  let released = 0;
+  for (const row of await d.store.releasing()) {
+    try {
+      if (row.providerSid) await d.provider.release(row.providerSid);
+      if (!(await d.store.setStatus(row.id, "releasing", "released", d.now().toISOString()))) continue;
+      released += 1;
+      await tell(d, row, "A phone number was given back", `${formatNumber(row.number)} is no longer yours.`);
+    } catch {
+      console.error("[numbers] a number could not be given back", row.providerSid ?? "");
+    }
+  }
+  return released;
+}
+
+/** Finishes purchases that were left half way: kept when the site has the number, let go (with what it took) when it has not. */
+async function finishPending(d: NumbersDeps): Promise<void> {
+  if (!d.provider) return;
+  const before = new Date(d.now().getTime() - STALE_PENDING_MS).toISOString();
+  for (const row of await d.store.stalePending(before)) {
+    try {
+      const sid = await d.provider.find(row.number);
+      if (sid) await d.store.confirm(row.id, sid);
+      else await d.store.cancel(row.id);
+    } catch {
+      // It cannot be told now: left held, and looked at again at the next run.
+      console.error("[numbers] a purchase left half way could not be looked up");
+    }
+  }
+}
+
+/** The daily run: every number, of any team, whose month is over; then what is to be given back; then what was left half way. */
 export async function settleNumbers(d: NumbersDeps): Promise<Settled> {
-  if (!(await d.store.ready())) return { charged: 0, unpaid: 0, released: 0 };
-  return settleRows(d, await d.store.due(d.now().toISOString()));
+  if (!(await d.store.ready())) return nothing();
+  const out = await settleDue(d, await d.store.due(d.now().toISOString()));
+  out.released = await giveBack(d).catch(() => 0);
+  await finishPending(d).catch(() => undefined);
+  return out;
 }
 
 // ── The database ────────────────────────────────────────────────────────────
@@ -426,8 +490,8 @@ const rowOf = (r: Row): NumberRow => ({
   organizationId: r.organization_id,
   number: r.number,
   country: r.country === "GB" ? "GB" : "US",
-  providerSid: r.provider_sid,
-  status: r.status === "unpaid" || r.status === "released" ? r.status : "active",
+  providerSid: typeof r.provider_sid === "string" && r.provider_sid ? r.provider_sid : null,
+  status: ["pending", "unpaid", "releasing", "released"].includes(r.status) ? r.status : "active",
   boughtBy: r.bought_by ?? null,
   boughtAt: new Date(r.bought_at).toISOString(),
   paidUntil: new Date(r.paid_until).toISOString(),
@@ -464,13 +528,8 @@ export function supabaseNumbersStore(sb: SupabaseClient): NumbersStore {
       if (!p || typeof p.tier !== "string") return null;
       return { owner: typeof p.owner === "string" ? p.owner : null, tier: p.tier, included: Number(p.included) || 0, held: Number(p.held) || 0, mayBuy: p.may_buy === true };
     },
-    async canPay(organizationId, country) {
-      const got = await sb.rpc("phone_number_can_pay", { p_org: organizationId, p_country: country });
-      return !got.error && got.data === true;
-    },
     async included(id) {
-      const got = await sb.rpc("phone_number_included", { p_id: id });
-      return !got.error && got.data === true;
+      return must(await sb.rpc("phone_number_included", { p_id: id })) === true;
     },
     async cost() {
       const got = await sb.from("credit_costs").select("action, credits").in("action", ["phone_number_month_us", "phone_number_month_uk"]);
@@ -482,32 +541,51 @@ export function supabaseNumbersStore(sb: SupabaseClient): NumbersStore {
       return out;
     },
     async numbersOf(organizationId) {
-      const rows = must(await sb.from(TABLE).select("*").eq("organization_id", organizationId).neq("status", "released").order("bought_at", { ascending: true })) as Row[] | null;
+      const rows = must(await sb.from(TABLE).select("*").eq("organization_id", organizationId).in("status", ["active", "unpaid"]).order("bought_at", { ascending: true })) as Row[] | null;
       return (rows ?? []).map(rowOf);
     },
     async numberById(id) {
       const r = must(await sb.from(TABLE).select("*").eq("id", id).maybeSingle()) as Row | null;
       return r ? rowOf(r) : null;
     },
-    async insertNumber(n) {
-      const r = must(
-        await sb.from(TABLE).insert({
-          organization_id: n.organizationId, number: n.number, country: n.country, provider_sid: n.providerSid,
-          bought_by: n.boughtBy, bought_at: n.boughtAt, paid_until: n.paidUntil, status: "active",
-        }).select("*").single(),
-      ) as Row;
-      return rowOf(r);
+    async reserve(organizationId, userId, number, country, max) {
+      const got = must(await sb.rpc("phone_number_reserve", { p_org: organizationId, p_user: userId, p_number: number, p_country: country, p_max: max })) as Row | null;
+      if (!got || typeof got.ok !== "boolean") throw new StoreError("phone numbers");
+      if (got.ok) {
+        if (typeof got.id !== "string") throw new StoreError("phone numbers");
+        return { ok: true, id: got.id, paid: got.paid === true };
+      }
+      const reason = ["plan", "max", "taken", "credits", "number"].includes(got.reason) ? got.reason : "plan";
+      return { ok: false, reason };
     },
-    async patchNumber(id, patch) {
-      const row: Row = {};
-      if (patch.status !== undefined) row.status = patch.status;
-      if (patch.paidUntil !== undefined) row.paid_until = patch.paidUntil;
-      if (patch.unpaidSince !== undefined) row.unpaid_since = patch.unpaidSince;
-      if (patch.releasedAt !== undefined) row.released_at = patch.releasedAt;
-      must(await sb.from(TABLE).update(row).eq("id", id));
+    async confirm(id, providerSid) {
+      return must(await sb.rpc("phone_number_confirm", { p_id: id, p_sid: providerSid })) === true;
+    },
+    async cancel(id) {
+      must(await sb.rpc("phone_number_cancel", { p_id: id }));
+    },
+    async settle(id, unpaidDays) {
+      const got = must(await sb.rpc("phone_number_settle", { p_id: id, p_unpaid_days: unpaidDays })) as Row | null;
+      const state = got && ["none", "included", "charged", "unpaid", "waiting", "releasing"].includes(got.state) ? got.state : null;
+      if (!state) throw new StoreError("phone numbers");
+      return { state, planGone: got?.plan_gone === true };
+    },
+    async setStatus(id, from, to, at) {
+      const patch: Row = { status: to };
+      if (to === "released") patch.released_at = at ?? new Date().toISOString();
+      const rows = must(await sb.from(TABLE).update(patch).eq("id", id).eq("status", from).select("id")) as Row[] | null;
+      return (rows ?? []).length > 0;
     },
     async due(nowIso) {
-      const rows = must(await sb.from(TABLE).select("*").neq("status", "released").lte("paid_until", nowIso).order("paid_until", { ascending: true }).limit(500)) as Row[] | null;
+      const rows = must(await sb.from(TABLE).select("*").in("status", ["active", "unpaid"]).lte("paid_until", nowIso).order("paid_until", { ascending: true }).limit(500)) as Row[] | null;
+      return (rows ?? []).map(rowOf);
+    },
+    async releasing() {
+      const rows = must(await sb.from(TABLE).select("*").eq("status", "releasing").limit(200)) as Row[] | null;
+      return (rows ?? []).map(rowOf);
+    },
+    async stalePending(beforeIso) {
+      const rows = must(await sb.from(TABLE).select("*").eq("status", "pending").lt("bought_at", beforeIso).limit(200)) as Row[] | null;
       return (rows ?? []).map(rowOf);
     },
     async address(organizationId) {

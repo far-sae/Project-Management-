@@ -20,7 +20,7 @@ import { route as prospectRoute } from "./_prospect/router.js";
 import { route as realRoute, webhook as realWebhook, WEBHOOKS, type RouteRequest, type RouteResult, type VoiceDeps, type Webhook, type WebhookRequest } from "./_voice/router.js";
 import { supabaseStore } from "./_voice/store.js";
 import { numbersRoute, settleNumbers, supabaseNumbersStore, type NumbersDeps } from "./_voice/numbers.js";
-import { buyNumber, releaseNumber, saveAddress, searchNumbers } from "./_voice/numbersProvider.js";
+import { buyNumber, findNumber, releaseNumber, saveAddress, searchNumbers } from "./_voice/numbersProvider.js";
 import { callToken } from "./_voice/token.js";
 
 /**
@@ -292,7 +292,10 @@ function prospectAi() {
   };
 }
 
-/** What a team's own numbers need: the database, the phone company on the site's account, the wallet. */
+export const NUMBER_TRIES_AN_HOUR = { buy: 10, search: 60, address: 5 } as const;
+export const numbersLimitMessage = (minutes: number): string => `Too many tries. Please try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
+
+/** What a team's own numbers need: the database and the phone company on the site's account. */
 function numbersDeps(): NumbersDeps | null {
   const sb = adminClient();
   if (!sb) return null;
@@ -304,14 +307,19 @@ function numbersDeps(): NumbersDeps | null {
       ? {
           search: (q) => searchNumbers(account, q),
           buy: (n) => buyNumber(account, n),
+          find: (number) => findNumber(account, number),
           release: (sid) => releaseNumber(account, sid),
           saveAddress: (x) => saveAddress(account, x),
         }
       : null,
-    credits: creditsOf(sb),
     now: () => new Date(),
     site: siteOrigin,
     ukBundleSid: config?.ukBundleSid ?? null,
+    allowedOrgs: config?.allowedOrgs ?? [],
+    // Each of these asks the phone company something on the site's account: so many an hour for one person.
+    limit: async (userId, what) => {
+      refuseVerdict(await spend(sb, `numbers_${what}`, userLimitKey(userId), NUMBER_TRIES_AN_HOUR[what], 60), numbersLimitMessage);
+    },
   };
 }
 
