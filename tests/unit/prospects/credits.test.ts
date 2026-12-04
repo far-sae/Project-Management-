@@ -28,13 +28,13 @@ const dns: MxResolver = {
   a: async () => { throw Object.assign(new Error("x"), { code: "ENOTFOUND" }); },
 };
 
-function setUp(over: { env?: Record<string, string | undefined>; people?: string[]; ai?: ProspectDeps["ai"]; empty?: boolean } = {}) {
+function setUp(over: { env?: Record<string, string | undefined>; people?: string[]; ai?: ProspectDeps["ai"]; empty?: boolean; checker?: unknown } = {}) {
   const calls: URL[] = [];
   const people = over.people ?? ["p1", "p2", "p3"];
   const fetchFake = vi.fn(async (raw: string) => {
     const url = new URL(String(raw));
     calls.push(url);
-    const json = url.hostname.includes("peopledatalabs") ? { total: people.length, data: people.map(record) } : { result: "ok", error: "" };
+    const json = url.hostname.includes("peopledatalabs") ? { total: people.length, data: people.map(record) } : (over.checker ?? { result: "ok", error: "" });
     return new Response(JSON.stringify(json), { status: 200, headers: { "content-type": "application/json", "x-call-credits-spent": String(people.length) } });
   });
   const wallet = fakeCredits({ empty: over.empty });
@@ -98,6 +98,15 @@ describe("credits for checking addresses", () => {
     expect(t.provider("millionverifier")).toBe(0);
   });
 
+  it("gives the credits back when the outside checker could not check", async () => {
+    // The site's own account at the checker is empty: nobody got an answer, so nobody pays.
+    const t = setUp({ checker: { result: "", error: "Insufficient credits" } });
+    expect((await t.ask("verify", { workspaceId: WS, emails })).status).toBe(402);
+    const [charge] = t.wallet.of("charge");
+    expect(charge).toMatchObject({ action: "email_check", units: 2 });
+    expect(t.wallet.of("refund")).toEqual([{ verb: "refund", ref: "ref" in charge ? charge.ref : "" }]);
+  });
+
   it("is free while only our own check runs, or when no address passed it", async () => {
     const own = setUp({ env: { [PDL_KEY_SETTING]: "p", [ORGS_SETTING]: ORG } });
     expect((await own.ask("verify", { workspaceId: WS, emails })).status).toBe(200);
@@ -148,8 +157,8 @@ describe("credits for the searches that run by themselves", () => {
   const search = (over: Partial<AutoSearch> = {}): AutoSearch => ({
     id: "s1", organizationId: ORG, workspaceId: WS, name: "UK dentists", filters: FILTERS, dailyLimit: 5, category: "Dentists", createdBy: OWNER, totalAdded: 0, ...over,
   });
-  function run(over: { empty?: boolean; people?: string[]; searches?: AutoSearch[] } = {}) {
-    const t = setUp({ empty: over.empty, people: over.people });
+  function run(over: { empty?: boolean; people?: string[]; searches?: AutoSearch[]; checker?: unknown } = {}) {
+    const t = setUp({ empty: over.empty, people: over.people, checker: over.checker });
     const leads: NewLead[] = [];
     const finished: Array<{ note: string; added: number }> = [];
     const store: AutoStore = {
@@ -182,6 +191,15 @@ describe("credits for the searches that run by themselves", () => {
     expect(r.finished[0]!.note).toBe(OUT_OF_CREDITS_MESSAGE);
     expect(r.t.provider("peopledatalabs")).toBe(0);
     expect(r.leads).toEqual([]);
+  });
+
+  it("gives the check back when the outside checker could not check; the leads that came back stay charged", async () => {
+    const r = run({ checker: { result: "", error: "Insufficient credits" } });
+    expect(await r.go()).toEqual({ ran: 1, added: 0 });
+    const settled = r.t.wallet.of("settle");
+    expect(settled.map((e) => ("action" in e ? e.action : ""))).toEqual(["lead_found", "email_check"]);
+    const check = settled[1];
+    expect(r.t.wallet.of("refund")).toEqual([{ verb: "refund", ref: "ref" in check ? check.ref : "" }]);
   });
 
   it("charges nothing when nobody came back", async () => {

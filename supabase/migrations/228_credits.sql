@@ -133,6 +133,10 @@ $do$;
 -- Whose wallet pays: the owner of the organisation; or of the workspace's
 -- organisation; or, for a person, of the organisation they belong to. A person
 -- in no organisation pays themselves. Null when nothing was given.
+--
+-- "Belong to" is decided by the organisation, never by the person: they own
+-- it, or its own list of members has them (not removed, and not only invited).
+-- p_org and p_workspace are trusted: only the server can call this.
 create or replace function public.credit_owner(p_org uuid, p_workspace uuid, p_user uuid)
 returns uuid
 language plpgsql
@@ -160,12 +164,24 @@ begin
 
   if p_user is null then return null; end if;
 
+  -- The organisation the person's profile names, but only when they really are
+  -- in it. The profile row is the person's own to write: on its word alone,
+  -- anybody could name another team and spend that team's credits.
   if to_regclass('public.user_profiles') is not null then
     select replace(up.organization_id::text, 'local-', '') into v_org
       from public.user_profiles up where up.id::text = p_user::text limit 1;
     if v_org is not null and v_org <> '' then
       select o.owner_id::text::uuid into v_owner from public.organizations o
-        where o.organization_id::text = v_org and o.owner_id is not null limit 1;
+        where o.organization_id::text = v_org and o.owner_id is not null
+          and (
+            o.owner_id::text = p_user::text
+            or exists (
+              select 1
+              from jsonb_array_elements(case when jsonb_typeof(o.members) = 'array' then o.members else '[]'::jsonb end) m
+              where m->>'userId' = p_user::text and coalesce(m->>'status', 'active') not in ('removed', 'invited')
+            )
+          )
+        limit 1;
       if v_owner is not null then return v_owner; end if;
     end if;
   end if;
@@ -180,7 +196,7 @@ begin
       and exists (
         select 1
         from jsonb_array_elements(case when jsonb_typeof(o.members) = 'array' then o.members else '[]'::jsonb end) m
-        where m->>'userId' = p_user::text and coalesce(m->>'status', 'active') <> 'removed'
+        where m->>'userId' = p_user::text and coalesce(m->>'status', 'active') not in ('removed', 'invited')
       )
     order by o.created_at asc
     limit 1;

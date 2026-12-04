@@ -364,16 +364,22 @@ async function ownCall(d: VoiceDeps, id: string, userId: string): Promise<Call> 
 
 /**
  * The minutes of a call we placed, charged to the team once the call is over.
- * Named by the call, so the provider's report and the browser's own count (and
- * a report that arrives twice) are one charge. Nothing for a call nobody answered.
+ * Nothing for a call nobody answered.
+ *
+ * The phone provider's report is what a call is billed by. The browser's own
+ * count only stands in when that report has not come; `already` is how many
+ * minutes that stand-in was charged for. The report then charges the rest
+ * under a name of its own, so a browser that said "one second" and went on
+ * talking does not get an hour for a minute. Each name is charged once, so a
+ * report that arrives twice adds nothing.
  */
-async function chargeCall(d: VoiceDeps, call: Call): Promise<void> {
+async function chargeCall(d: VoiceDeps, call: Call, already = 0): Promise<void> {
   if (call.status !== "completed") return;
-  const minutes = startedMinutes(call.seconds);
+  const minutes = startedMinutes(call.seconds) - already;
   if (minutes <= 0) return;
   await (d.credits ?? FREE).settle({
     organizationId: call.organizationId, workspaceId: call.workspaceId, userId: call.userId,
-    action: callAction(call.toNumber), units: minutes, ref: `call:${call.id}`,
+    action: callAction(call.toNumber), units: minutes, ref: already > 0 ? `call:${call.id}:provider` : `call:${call.id}`,
   });
 }
 
@@ -687,9 +693,11 @@ export async function webhook(d: VoiceDeps, r: WebhookRequest): Promise<string> 
   if (r.what === "done") {
     const status = DIAL_STATUS[r.params.DialCallStatus] ?? "failed";
     const seconds = status === "completed" ? Math.max(0, Math.round(Number(r.params.DialCallDuration) || 0)) : 0;
+    // The minutes charged so far: by the browser's stand-in count, or by this report when it came before.
+    const already = call.endedAt && call.status === "completed" ? startedMinutes(call.seconds) : 0;
     const saved = (await d.store.patchCall(call.id, { status, seconds, endedAt: nowOf(d).toISOString() })) ?? call;
     await writeEntry(d, saved);
-    await chargeCall(d, saved);
+    await chargeCall(d, saved, already);
     return hangupTwiml();
   }
 

@@ -82,6 +82,20 @@ describe('the subscription row', () => {
     expect((await rows(db))[0]).toMatchObject({ status: 'trial' });
   });
 
+  it("does not hand an owner's row to somebody who only says they are in the team", async () => {
+    const db = await team();
+    await db.query(`insert into subscriptions (user_id, status, plan, stripe_customer_id, stripe_subscription_id) values ($1, 'active', 'premium', 'cus_1', 'sub_1')`, [OWNER]);
+    const OUTSIDER = '44444444-4444-4444-8444-444444444444';
+    await db.query(`insert into user_profiles (id, organization_id) values ($1, $2)`, [OUTSIDER, ORG]);
+    // Their own row, a trial of their own: nothing of the owner's.
+    const got = await sync(db, OUTSIDER);
+    expect(got).toMatchObject({ user_id: OUTSIDER, status: 'trial', plan: 'advanced', stripe_subscription_id: null });
+    expect(JSON.stringify(got)).not.toContain('cus_1');
+    // A member who was removed is in the same place.
+    await db.query(`update organizations set members = $1::jsonb`, [JSON.stringify([{ userId: MEMBER, status: 'removed' }])]);
+    expect(await sync(db, MEMBER)).toMatchObject({ user_id: MEMBER, status: 'trial' });
+  });
+
   it('never touches a paid or lifetime row', async () => {
     const db = await team();
     await db.query(`insert into subscriptions (user_id, status, plan, current_period_end) values ($1, 'active', 'premium', '2099-12-31T23:59:59Z')`, [OWNER]);

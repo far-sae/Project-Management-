@@ -54,6 +54,14 @@ describe('the credits in the side menu', () => {
     expect(link.getAttribute('href')).toBe('/settings?tab=subscription');
   });
 
+  it('is words only, not a link, for a team member who cannot open the plan in Settings', async () => {
+    answers(overview({ balance: 1234.6 }));
+    render(<MemoryRouter><CreditsChip canManage={false} /></MemoryRouter>);
+    const words = await screen.findByLabelText('1,234 credits left');
+    expect(words.textContent).toContain('1,234 credits');
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
   it('says "No limit" for an account that never runs out', async () => {
     answers(overview({ unlimited: true }));
     chip();

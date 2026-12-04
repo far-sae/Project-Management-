@@ -529,7 +529,7 @@ export const Sidebar: React.FC = () => {
               )}
 
               {/* How many credits the team has left. Nothing is shown until credits exist. */}
-              <CreditsChip />
+              <CreditsChip canManage={isOrgAdminOrOwner} />
 
               <Link
                 to="/settings"

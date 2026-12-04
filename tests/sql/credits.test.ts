@@ -63,6 +63,35 @@ describe('the credits wallet', () => {
     expect(await wallet(db, LONER)).toEqual({ plan: 46, topup: 0 });
   });
 
+  it("never charges, or shows, a team to somebody who only says they are in it", async () => {
+    const db = await team();
+    await topUp(db, 1000, 'pack-1');
+    const OUTSIDER = '44444444-4444-4444-8444-444444444444';
+    const REMOVED = '55555555-5555-4555-8555-555555555555';
+    const INVITED = '66666666-6666-4666-8666-666666666666';
+    // The profile row is the person's own to write: each of these points theirs at the team.
+    await db.query(`insert into user_profiles (id, organization_id) values ($1, $4), ($2, $4), ($3, $4)`, [OUTSIDER, REMOVED, INVITED, ORG]);
+    await db.query(`update organizations set members = members || $1::jsonb`, [
+      JSON.stringify([{ userId: REMOVED, status: 'removed' }, { userId: INVITED, status: 'invited' }]),
+    ]);
+    for (const who of [OUTSIDER, REMOVED, INVITED]) {
+      // They pay for themselves, from a Starter wallet of their own.
+      expect(await spend(db, { org: null, user: who }), who).toMatchObject({ ok: true, charged: 4, balance: 46 });
+      expect(await wallet(db, who)).toEqual({ plan: 46, topup: 0 });
+      // And they are shown their own balance, not the team's.
+      expect(await asUser(db, who, () => one<Record<string, unknown>>(db, `select my_credits()`))).toMatchObject({ balance: 46, topup: 0 });
+    }
+    expect(await wallet(db)).toEqual({ plan: 50, topup: 1000 });
+    // A real member, and the owner, still spend the team's.
+    await spend(db, { org: null, user: MEMBER });
+    await spend(db, { org: null, user: OWNER });
+    expect(await wallet(db)).toEqual({ plan: 42, topup: 1000 });
+    // A profile written with the old "local-" prefix is still the team's for a real member.
+    await db.query(`update user_profiles set organization_id = 'local-' || $2 where id = $1`, [MEMBER, ORG]);
+    await spend(db, { org: null, user: MEMBER });
+    expect(await wallet(db)).toEqual({ plan: 38, topup: 1000 });
+  });
+
   it('uses top-up credits only when the plan credits are gone', async () => {
     const db = await team();
     await topUp(db, 100, 'pack-1');

@@ -13,6 +13,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import OpenAI from "https://esm.sh/openai@4.104.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { OUT_OF_CREDITS_MESSAGE, refundCredits, spendCredits } from "../_shared/credits.ts";
+import { chatLimits } from "../_shared/aiChatLimits.ts";
 
 const allowedOriginsRaw = Deno.env.get("ALLOWED_ORIGINS") ?? "";
 const allowedOrigins = allowedOriginsRaw
@@ -102,20 +103,8 @@ serve(async (req) => {
     };
     const prompt = body.prompt;
 
-    const model =
-      typeof body.model === "string" && body.model.trim().length > 0
-        ? body.model.trim()
-        : "gpt-4o-mini";
-    const temperature =
-      typeof body.temperature === "number" && Number.isFinite(body.temperature)
-        ? body.temperature
-        : 0.7;
-    const max_tokens =
-      typeof body.max_tokens === "number" &&
-        Number.isFinite(body.max_tokens) &&
-        body.max_tokens > 0
-        ? Math.min(Math.floor(body.max_tokens), 16_384)
-        : 500;
+    // The server decides the model and the longest answer: the price of a call is set for those.
+    const { model, temperature, max_tokens } = chatLimits(body);
 
     if (typeof prompt !== "string" || !prompt.trim()) {
       return json({ error: "Missing or invalid prompt" }, 400);

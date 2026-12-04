@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OUT_OF_CREDITS_MESSAGE as SERVER_MESSAGE } from '../../../api/_credits/shared/actions';
 import { OUT_OF_CREDITS_MESSAGE, refundCredits, spendCredits } from '../../../supabase/functions/_shared/credits';
+import { CHAT_MAX_TOKENS, chatLimits } from '../../../supabase/functions/_shared/aiChatLimits';
 
 const read = (name: string): string => readFileSync(join(process.cwd(), 'supabase', 'functions', name, 'index.ts'), 'utf8');
 const USER = '0c000000-0000-4000-8000-000000000001';
@@ -61,6 +62,19 @@ describe('credits in the edge functions: the shared helper', () => {
 
 describe('credits in the edge functions: the AI chat', () => {
   const src = read('ai-chat');
+
+  it('answers with the one model and the size the price was set for, whatever the browser asks', () => {
+    // What the page sends today goes through as it is.
+    expect(chatLimits({ model: 'gpt-4o-mini', temperature: 0.4, max_tokens: 1400 })).toEqual({ model: 'gpt-4o-mini', temperature: 0.4, max_tokens: 1400 });
+    expect(chatLimits({})).toEqual({ model: 'gpt-4o-mini', temperature: 0.7, max_tokens: 500 });
+    // A dearer model, or a very long answer, is not to be had for the price of short writing.
+    expect(chatLimits({ model: 'gpt-5-pro', max_tokens: 16384 })).toEqual({ model: 'gpt-4o-mini', temperature: 0.7, max_tokens: CHAT_MAX_TOKENS });
+    expect(CHAT_MAX_TOKENS).toBe(3000);
+    expect(chatLimits({ model: 42, temperature: 'hot', max_tokens: -5 })).toEqual({ model: 'gpt-4o-mini', temperature: 0.7, max_tokens: 500 });
+    expect(chatLimits({ temperature: 9, max_tokens: 2.9 })).toEqual({ model: 'gpt-4o-mini', temperature: 2, max_tokens: 2 });
+    expect(src).toContain('chatLimits(');
+    expect(src).not.toContain('16_384');
+  });
 
   it('charges short AI writing before the model is asked, and gives it back when the model fails', () => {
     expect(src).toContain('from "../_shared/credits.ts"');

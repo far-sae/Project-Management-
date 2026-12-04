@@ -154,12 +154,15 @@ async function runPdl(d: AutoDeps, config: ProspectConfig, search: AutoSearch, f
   const today = d.now().toISOString().slice(0, 10);
   // Our own check always; MillionVerifier too when it is set up. Only addresses that pass are added.
   let status: Map<string, string>;
+  const checkRef = newRef(`check-auto:${search.id}`);
   try {
     // The leads are paid for by now, so their check is settled and never refused.
-    const pay = (addresses: number) => credits.settle({ ...payer, action: "email_check", units: addresses, ref: newRef(`check-auto:${search.id}`) });
+    const pay = (addresses: number) => credits.settle({ ...payer, action: "email_check", units: addresses, ref: checkRef });
     const results = await checkEmails(d.fetch, d.dns ?? systemResolver, config.verifyKey ?? null, fresh.map((p) => p.email), pay);
     status = new Map(results.map((r) => [r.email.toLowerCase(), r.status]));
   } catch (e) {
+    // The outside checker could not check: what was settled for it comes back.
+    await credits.refund(checkRef);
     if (!(e instanceof VerifyError)) throw e;
     const why = e.kind === "credits" ? "Your MillionVerifier credits are used up" : "MillionVerifier did not accept the key";
     return { added: 0, note: `${why}, so nobody was added. The search used ${spent}.` };

@@ -162,14 +162,17 @@ async function assist(d: ProspectDeps, r: RouteRequest): Promise<RouteResult> {
 async function verify(d: ProspectDeps, r: RouteRequest): Promise<RouteResult> {
   const organizationId = await adminOrg(d, r, r.body.workspaceId);
   const config = readyConfig(d, organizationId);
-  const credits = d.credits ?? FREE;
-  const pay = (addresses: number) => credits.charge({ ...payerOf(organizationId, r), action: "email_check", units: addresses, ref: newRef("check") });
+  // Charged for the addresses that go to the outside checker; given back when it could not check them.
+  const bill = billOf(d.credits, "check");
+  const pay = (addresses: number) => bill.take({ ...payerOf(organizationId, r), action: "email_check", units: addresses });
   const raw = Array.isArray(r.body.emails) ? r.body.emails : [];
   if (raw.length === 0 || raw.length > VERIFY_MAX || !raw.every((e) => typeof e === "string" && e.length <= 254)) throw new AppError(VERIFY_COUNT_MESSAGE, 400);
   try {
     const out: ProspectVerify = { results: await checkEmails(d.fetch, d.dns ?? systemResolver, config.verifyKey ?? null, raw as string[], pay) };
     return { status: 200, json: out };
   } catch (e) {
+    // Nobody got an answer: nobody pays. (A team that could not pay never got this far: nothing to give back then.)
+    await bill.undo();
     if (e instanceof VerifyError) throw e.kind === "credits" ? new AppError(VERIFY_CREDITS_MESSAGE, 402) : new AppError(VERIFY_KEY_REFUSED_MESSAGE, 502);
     throw e;
   }

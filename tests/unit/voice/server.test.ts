@@ -1245,13 +1245,38 @@ describe("calling: what a call costs the team", () => {
     expect(new Set(wallet.of("settle").map((e) => ("ref" in e ? e.ref : "")))).toEqual(new Set([`call:${id}`]));
   });
 
-  it("charges from the browser's count when the provider's report has not come, under the same name", async () => {
+  it("charges from the browser's count when the provider's report has not come, and nothing more when the report agrees", async () => {
     const { w, wallet } = paid();
     const id = await w.startCall();
     await w.as(OWNER).post(`calls/${id}/end`, { seconds: 75, answered: true, outcome: "connected" });
     expect(wallet.of("settle")).toEqual([expect.objectContaining({ action: "call_minute_home", units: 2, ref: `call:${id}` })]);
+    // The report: 80 seconds, the same two started minutes. Nothing is added.
     await w.hook("done", { DialCallStatus: "completed", DialCallDuration: "80" }, { call: id });
-    expect(wallet.of("settle").map((e) => ("ref" in e ? e.ref : ""))).toEqual([`call:${id}`, `call:${id}`]);
+    expect(wallet.of("settle")).toHaveLength(1);
+  });
+
+  it("is billed by the provider's report, not by what the browser said first", async () => {
+    const { w, wallet } = paid();
+    const id = await w.startCall();
+    // The browser says "one second" the moment the call connects; the call then goes on for an hour.
+    await w.as(OWNER).post(`calls/${id}/end`, { seconds: 1, answered: true });
+    await w.hook("done", { DialCallStatus: "completed", DialCallDuration: "3600" }, { call: id });
+    expect(wallet.of("settle")).toEqual([
+      expect.objectContaining({ action: "call_minute_home", units: 1, ref: `call:${id}` }),
+      // The rest, under a name of its own, so the first charge does not hide it.
+      expect.objectContaining({ action: "call_minute_home", units: 59, ref: `call:${id}:provider`, organizationId: ORG, workspaceId: WS, userId: OWNER }),
+    ]);
+    // The report arriving again adds nothing.
+    await w.hook("done", { DialCallStatus: "completed", DialCallDuration: "3600" }, { call: id });
+    expect(wallet.of("settle")).toHaveLength(2);
+  });
+
+  it("charges the whole call from the report when the browser said the call was not answered", async () => {
+    const { w, wallet } = paid();
+    const id = await w.startCall();
+    await w.as(OWNER).post(`calls/${id}/end`, { seconds: 0, answered: false });
+    await w.hook("done", { DialCallStatus: "completed", DialCallDuration: "125" }, { call: id });
+    expect(wallet.of("settle")).toEqual([expect.objectContaining({ units: 3, ref: `call:${id}` })]);
   });
 
   it("charges nothing for a call nobody answered, or that the caller only wrote a note on", async () => {
