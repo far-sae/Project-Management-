@@ -2,7 +2,6 @@ import { googleClientId, startGoogleSignIn } from "./googleSignIn";
 import { supabase } from "./config";
 import { User, UserSubscription } from "@/types";
 import { logger } from "@/lib/logger";
-import { SubscriptionTier, BillingCycle } from "@/types/subscription";
 
 export const getUserCountry = async (): Promise<string> => {
   try {
@@ -21,7 +20,7 @@ export const getUserCountry = async (): Promise<string> => {
 
 const createInitialSubscription = (): UserSubscription => {
   const now = new Date();
-  const trialEnd = new Date(now.getTime() + 28 * 24 * 60 * 60 * 1000); // ✅ 28 days
+  const trialEnd = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000); // 14 days, as the server sets it (229)
   return {
     status: "trial",
     tier: null,
@@ -130,67 +129,11 @@ export const createUserProfile = async (
     };
 
     try {
-      const trialStart = now;
-      const trialEnd = new Date(now.getTime() + 28 * 24 * 60 * 60 * 1000);
-
-      // Some DB setups auto-create a row with schema defaults (plan='trial', status='active').
-      // Normalize that row to the app's expected onboarding state.
-      const { data: existingSub } = await supabase
-        .from("subscriptions")
-        .select("user_id, plan, status, stripe_subscription_id")
-        .eq("user_id", userId)
-        .maybeSingle();
-
-      if (!existingSub) {
-        const { error: subInsertError } = await supabase
-          .from("subscriptions")
-          .insert({
-            user_id: userId,
-            status: "trial",
-            plan: "advanced",
-            billing_cycle: null,
-            trial_starts_at: trialStart.toISOString(),
-            trial_ends_at: trialEnd.toISOString(),
-            cancel_at_period_end: false,
-          });
-
-        if (subInsertError) {
-          logger.error(
-            "❌ Subscription insert failed:",
-            JSON.stringify(subInsertError),
-          );
-        } else {
-          logger.log("✅ Advanced trial created for:", userId);
-        }
-      } else if (
-        !existingSub.stripe_subscription_id &&
-        (existingSub.plan === "trial" ||
-          existingSub.plan === null ||
-          existingSub.status === "active")
-      ) {
-        const { error: subFixError } = await supabase
-          .from("subscriptions")
-          .update({
-            status: "trial",
-            plan: "advanced",
-            billing_cycle: null,
-            trial_starts_at: trialStart.toISOString(),
-            trial_ends_at: trialEnd.toISOString(),
-            cancel_at_period_end: false,
-            updated_at: new Date().toISOString(),
-          })
-          .eq("user_id", userId);
-
-        if (subFixError) {
-          logger.error(
-            "❌ Subscription normalization failed:",
-            JSON.stringify(subFixError),
-          );
-        } else {
-          logger.log("✅ Existing subscription normalized to advanced trial:", userId);
-        }
-      } else {
-        logger.log("ℹ️ Keeping existing subscription as-is for:", userId);
+      // The server starts the 14-day trial (and puts right a row the database
+      // made with its defaults). The page cannot write the row itself.
+      const { error: syncError } = await supabase.rpc("subscription_sync");
+      if (syncError) {
+        logger.error("❌ Subscription setup failed:", syncError.code ?? "unknown");
       }
     } catch (err) {
       logger.error("❌ Subscription setup exception:", err);
@@ -515,38 +458,19 @@ export const deleteUserAccount = async (): Promise<void> => {
   throw new Error("Account deletion must be done through support");
 };
 
-export const updateUserSubscription = async (
-  userId: string,
-  tier: SubscriptionTier,
-  billingCycle: BillingCycle,
-): Promise<void> => {
-  const now = new Date();
-  const periodEnd = new Date(now);
-
-  if (billingCycle === "monthly") {
-    periodEnd.setMonth(periodEnd.getMonth() + 1);
-  } else {
-    periodEnd.setFullYear(periodEnd.getFullYear() + 1);
-  }
-
-  await supabase.from("subscriptions").upsert({
-    user_id: userId,
-    plan: tier,
-    status: "active",
-    current_period_start: now.toISOString(),
-    current_period_end: periodEnd.toISOString(),
-    cancel_at_period_end: false,
-  });
-};
-
+/** The auto-renew switch. The server changes the signed-in person's own row (229). */
 export const setUserCancelAtPeriodEnd = async (
-  userId: string,
+  _userId: string,
   cancelAtPeriodEnd: boolean,
 ): Promise<void> => {
-  await supabase
-    .from("subscriptions")
-    .update({ cancel_at_period_end: cancelAtPeriodEnd })
-    .eq("user_id", userId);
+  const { error } = await supabase.rpc("subscription_set_cancel", { p_cancel: cancelAtPeriodEnd });
+  if (error) throw new Error(error.message);
+};
+
+/** Moves the signed-in person to the free plan. The server refuses ("active_subscription") while a paid plan runs. */
+export const chooseStarterPlan = async (): Promise<void> => {
+  const { error } = await supabase.rpc("subscription_choose_starter");
+  if (error) throw new Error(error.message);
 };
 
 // ✅ 1. Token refresh helper - checks and refreshes if needed

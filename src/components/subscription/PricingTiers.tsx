@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useSubscription } from '@/context/SubscriptionContext';
 import { useAuth } from '@/context/AuthContext';
 import { SubscriptionTier, BillingCycle } from '@/types/subscription';
-import { supabase } from '@/services/supabase/config';
+import { chooseStarterPlan } from '@/services/supabase/auth';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -48,25 +48,14 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({ onSelectPlan, loadin
     if (!user?.userId) return;
     setStarterLoading(true);
     try {
-      const { error } = await supabase
-        .from('subscriptions')
-        .upsert({
-          user_id: user.userId,
-          status: 'starter',
-          plan: 'starter',
-          billing_cycle: null,
-          stripe_customer_id: null,
-          stripe_subscription_id: null,
-          cancel_at_period_end: false,
-          updated_at: new Date().toISOString(),
-        }, { onConflict: 'user_id' });
-
-      if (error) throw error;
+      await chooseStarterPlan();
       await refreshSubscription();
       toast.success('You are now on the free Starter plan!');
       navigate('/dashboard');
     } catch (err) {
-      toast.error('Failed to activate Starter plan. Please try again.');
+      // A paid plan is still running: it has to be cancelled first, or it would go on being charged.
+      const running = err instanceof Error && err.message.includes('active_subscription');
+      toast.error(running ? 'Cancel your paid plan first (Settings, then Billing). Then you can move to Starter.' : 'Failed to activate Starter plan. Please try again.');
     } finally {
       setStarterLoading(false);
     }
@@ -302,8 +291,8 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({ onSelectPlan, loadin
       </div>
 
       <p className="text-center text-sm text-muted-foreground mt-8 max-w-2xl mx-auto">
-        🎁 <strong className="text-foreground">28-day free trial</strong> for all new users. No credit card required.
-        After 28 days, you&apos;ll automatically move to the free Starter plan if you don&apos;t subscribe. Subscribe in monthly or
+        🎁 <strong className="text-foreground">14-day free trial</strong> for all new users. No credit card required.
+        After 14 days, you&apos;ll automatically move to the free Starter plan if you don&apos;t subscribe. Subscribe in monthly or
         yearly billing using the toggle above; upgrade to Basic or Advanced anytime.
       </p>
     </div>

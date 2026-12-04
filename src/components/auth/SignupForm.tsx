@@ -103,7 +103,7 @@ export const SignupForm: React.FC = () => {
       const { data: { session } } = await supabase.auth.getSession();
 
       if (session) {
-        toast.success('Welcome! Your 28-day trial has started 🎉', { id: toastId });
+        toast.success('Welcome! Your 14-day trial has started 🎉', { id: toastId });
         navigate(getPostAuthRedirect());
       } else {
         toast.success(
@@ -135,7 +135,7 @@ export const SignupForm: React.FC = () => {
     const toastId = toast.loading('Signing up with Google...');
     try {
       await signInGoogle();
-      toast.success('Welcome! Your 28-day trial has started 🎉', { id: toastId });
+      toast.success('Welcome! Your 14-day trial has started 🎉', { id: toastId });
       navigate(getPostAuthRedirect());
     } catch (err) {
       toast.error(
@@ -155,7 +155,7 @@ export const SignupForm: React.FC = () => {
   const isFormEmpty = !displayName || !email || !password || !confirmPassword;
 
   const trialFeatures = [
-    '28 days free trial',
+    '14 days free trial',
     'No credit card required',
     'Full access to all features',
     'Cancel anytime',
@@ -167,7 +167,7 @@ export const SignupForm: React.FC = () => {
         <CardHeader className="space-y-1">
           <CardTitle className="text-2xl font-semibold text-center">Create an account</CardTitle>
           <CardDescription className="text-center">
-            Start your free 28-day trial today
+            Start your free 14-day trial today
           </CardDescription>
         </CardHeader>
 

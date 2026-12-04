@@ -796,7 +796,7 @@ export const Settings: React.FC = () => {
               <CardHeader>
                 <CardTitle>Subscription</CardTitle>
                 <CardDescription>
-                  28-day free trial, then subscribe with Stripe. Email
+                  14-day free trial, then subscribe with Stripe. Email
                   confirmation on purchase and renewal.
                 </CardDescription>
               </CardHeader>

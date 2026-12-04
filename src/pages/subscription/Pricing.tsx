@@ -161,7 +161,7 @@ export const Pricing: React.FC = () => {
             Choose Your Plan
           </h1>
           <p className="text-xl text-muted-foreground max-w-2xl mx-auto">
-            Start with a 28-day free trial (no credit card required). After 28 days, if you don&apos;t subscribe, you&apos;ll automatically move to the free Starter plan. Use the monthly/yearly switch above the plans to see prices for each billing period. Basic and Advanced are paid through Stripe; you&apos;ll get an email when you buy and when your plan renews. Cancel anytime.
+            Start with a 14-day free trial (no credit card required). After 14 days, if you don&apos;t subscribe, you&apos;ll automatically move to the free Starter plan. Use the monthly/yearly switch above the plans to see prices for each billing period. Basic and Advanced are paid through Stripe; you&apos;ll get an email when you buy and when your plan renews. Cancel anytime.
             {(subscription?.tier === 'starter' || subscription?.status === 'expired') && subscription?.tier !== undefined && (
               <span className="block text-sm text-primary font-medium mt-3">
                 On Starter or cancelled? Upgrade or re-subscribe to Basic or Advanced below anytime.

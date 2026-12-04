@@ -36,11 +36,11 @@ export type AppFeature =
   | "custom_integrations";
 
 // ── Subscription flow ────────────────────────────────────────────────
-// 1. First login: no subscription row → we create one with 28-day trial (Advanced access).
-// 2. After 28 days: if not subscribed, we auto-downgrade to Starter (DB + UI).
+// 1. First login: no subscription row → the server makes one with a 14-day trial (Advanced access).
+// 2. After 14 days: if not subscribed, the server moves the row to Starter.
 // 3. Starter: only Starter limits/features (see FEATURE_TIERS — starter not in paid features).
 // 4. When user subscribes (Stripe): webhook/checkout sets status=active, plan=basic|advanced|premium; we read that and grant that plan's features.
-// ── Trial = full Advanced access for 28 days ──────────────────────────
+// ── Trial = full Advanced access for 14 days ──────────────────────────
 // ── Starter = free forever, limited features only ────────────────────
 // ── Lock: Basic = projects/tasks/workspaces/members/storage/AI/reports only; Advanced+ = + Team, Timeline, Contracts, Analytics; Premium = + API & custom integrations ──
 const FEATURE_TIERS: Record<AppFeature, Array<SubscriptionTier | "trial" | "starter">> = {
@@ -72,6 +72,9 @@ interface SubscriptionContextType {
   userLocation: GeoLocation | null;
   refreshPricing: () => Promise<void>;
 }
+
+/** How long the trial is. The server sets the real dates (229); this is for a member whose owner has no row yet. */
+export const TRIAL_DAYS = 14;
 
 const SubscriptionContext = createContext<SubscriptionContextType | undefined>(undefined);
 
@@ -111,53 +114,31 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode; }> = ({
     const isHolderSelf = subscriptionHolderId === uid;
 
     try {
-      const { data: fetched, error } = await supabase
-        .from("subscriptions")
-        .select("*")
-        .eq("user_id", subscriptionHolderId)
-        .maybeSingle();
-
-      if (error) {
-        console.error("Subscription fetch error:", error);
-        return;
-      }
-
-      let row = fetched;
-
-      // ── No row exists: only create one for the SUBSCRIPTION HOLDER (org owner
-      //    or solo user). Members must never insert their own row — RLS would
-      //    block it anyway, and we don't want to start an extra trial clock per
-      //    invited teammate. ─────
-      if (!row && isHolderSelf) {
-        const now = new Date();
-        const trialEnd = new Date(now.getTime() + 28 * 24 * 60 * 60 * 1000); // 28 days from now
-        const { error: insertError } = await supabase
-          .from("subscriptions")
-          .insert({
-            user_id: uid,
-            status: "trial",
-            plan: "advanced",
-            billing_cycle: null,
-            trial_starts_at: now.toISOString(),
-            trial_ends_at: trialEnd.toISOString(),
-            cancel_at_period_end: false,
-          });
-
-        if (insertError) {
-          console.warn("⚠️ Could not create trial row (RLS?):", insertError.message);
-          setSubscription(null);
-          return;
+      // The row is the server's: the page never writes it. For the plan's own
+      // holder the server is asked, and it starts the trial or ends it there
+      // (subscription_sync, 229). A team member only reads their owner's row.
+      let row: Record<string, any> | null = null;
+      let synced = false;
+      if (isHolderSelf) {
+        const { data, error } = await supabase.rpc("subscription_sync");
+        if (!error) {
+          row = (data as Record<string, any> | null) ?? null;
+          synced = true;
         }
-        const { data: newRow } = await supabase
+      }
+      // A member, or a database that does not have the function yet: read only.
+      if (!synced) {
+        const { data: fetched, error } = await supabase
           .from("subscriptions")
           .select("*")
-          .eq("user_id", uid)
+          .eq("user_id", subscriptionHolderId)
           .maybeSingle();
-        row = newRow ?? null;
-        if (!row) {
-          setSubscription(null);
+
+        if (error) {
+          console.error("Subscription fetch error:", error);
           return;
         }
+        row = fetched ?? null;
       }
 
       // Member of an org whose owner has no subscription row yet → treat as
@@ -172,45 +153,26 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode; }> = ({
           currentPeriodStart: null,
           currentPeriodEnd: null,
           trialStartDate: new Date(),
-          trialEndDate: new Date(Date.now() + 28 * 86_400_000),
+          trialEndDate: new Date(Date.now() + TRIAL_DAYS * 86_400_000),
           cancelAtPeriodEnd: false,
         });
+        return;
+      }
+      if (!row) {
+        setSubscription(null);
         return;
       }
 
       let effectiveStatus = row.status;
       let effectivePlan = row.plan;
 
-      // ── After 28 days: if not subscribed, auto-downgrade to Starter ─
-      // Only the OWNER (subscription holder) can update their own row; members
-      // must skip this branch or RLS will reject the update.
-      if (row.status === "trial" && row.trial_ends_at && isHolderSelf) {
-        const trialEnd = new Date(row.trial_ends_at);
-        if (trialEnd < new Date()) {
-          console.log("⏰ 28-day trial ended — auto-moving to Starter in DB...");
-          const { error: updateError } = await supabase
-            .from("subscriptions")
-            .update({
-              status: "starter",
-              plan: "starter",
-              updated_at: new Date().toISOString(),
-            })
-            .eq("user_id", uid);
-
-          if (updateError) {
-            console.error("❌ Failed to downgrade to starter:", updateError);
-          } else {
-            console.log("✅ Downgraded to starter successfully");
-            effectiveStatus = "starter";
-            effectivePlan = "starter";
-          }
-        }
-      } else if (
+      // A trial whose last day has passed is Starter. The server writes that
+      // down on the owner's next visit; until then it is only shown so.
+      if (
         row.status === "trial" &&
         row.trial_ends_at &&
         new Date(row.trial_ends_at) < new Date()
       ) {
-        // Member view of an expired-trial owner: surface as starter without writing.
         effectiveStatus = "starter";
         effectivePlan = "starter";
       }
@@ -334,7 +296,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode; }> = ({
       ? {
         isInTrial: trialEndTs > Date.now(),
         daysRemaining: Math.max(0, Math.ceil((trialEndTs - Date.now()) / 86_400_000)),
-        trialEndDate: new Date(trialEndTs > 0 ? trialEndTs : Date.now() + 28 * 86_400_000),
+        trialEndDate: new Date(trialEndTs > 0 ? trialEndTs : Date.now() + TRIAL_DAYS * 86_400_000),
       }
       : null;
 
