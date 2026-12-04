@@ -1,152 +1,51 @@
-// Create Stripe Checkout for one extra team seat (Advanced plan).
+// Supabase Edge Function: opens the payment page for extra seats.
 // Deploy: supabase functions deploy create-checkout-extra-seat
-// Set secret: STRIPE_SECRET_KEY
-// Optional: STRIPE_ALLOWED_PRICE_IDS (comma-separated) — restrict checkout to known prices.
-// Optional: ALLOWED_ORIGINS (comma-separated) for CORS allowlist.
+//
+// Extra seats are sold on the Advanced and Premium plans, by the month, at the
+// price of the plan the team is on (_shared/plans.ts). The plan is read from
+// the person's own subscription here; the page says only how many, and in
+// which currency.
+//
+// Body: { count?, currency, successUrl, cancelUrl }
+// Answer: { url } to go to, or { error } with a sentence for the person.
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import Stripe from "https://esm.sh/stripe@14.10.0?target=deno";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
+import { seatCheckout } from "../_shared/plans.ts";
+import { PAYMENT_FAILED, caller, safeRedirect } from "../_shared/payHttp.ts";
 
-const allowedOriginsRaw = Deno.env.get("ALLOWED_ORIGINS") ?? "";
-const allowedOrigins = allowedOriginsRaw
-  .split(",")
-  .map((o) => o.trim())
-  .filter(Boolean);
-
-function buildCorsHeaders(origin: string | null): Record<string, string> {
-  const allow =
-    origin && (allowedOrigins.length === 0 || allowedOrigins.includes(origin))
-      ? origin
-      : (allowedOrigins[0] ?? "null");
-  return {
-    "Access-Control-Allow-Origin": allow,
-    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Vary": "Origin",
-  };
-}
-
-const allowedPriceIdsRaw = Deno.env.get("STRIPE_ALLOWED_PRICE_IDS") ?? "";
-const allowedPriceIds = allowedPriceIdsRaw
-  .split(",")
-  .map((p) => p.trim())
-  .filter(Boolean);
-
-function isSafeRedirect(url: string): boolean {
-  if (typeof url !== "string" || url.length === 0 || url.length > 2048) return false;
-  try {
-    const u = new URL(url);
-    return u.protocol === "https:" || u.protocol === "http:";
-  } catch {
-    return false;
-  }
-}
+const WRONG_PLAN = "Extra seats can be bought on the Advanced and Premium plans.";
 
 serve(async (req) => {
-  const corsHeaders = buildCorsHeaders(req.headers.get("Origin"));
-
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
-  if (req.method !== "POST") {
-    return new Response(JSON.stringify({ error: "Method not allowed" }), {
-      status: 405,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  }
-
-  const authHeader = req.headers.get("Authorization");
-  if (!authHeader?.startsWith("Bearer ")) {
-    return new Response(JSON.stringify({ error: "Unauthorized" }), {
-      status: 401,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  }
-  const token = authHeader.slice(7);
-
-  const secret = Deno.env.get("STRIPE_SECRET_KEY");
-  const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!secret || !supabaseUrl || !supabaseServiceKey) {
-    return new Response(JSON.stringify({ error: "Server configuration error" }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  }
-
-  const supabase = createClient(supabaseUrl, supabaseServiceKey);
-  const { data: { user }, error: authError } = await supabase.auth.getUser(token);
-  if (authError || !user) {
-    return new Response(JSON.stringify({ error: "Unauthorized" }), {
-      status: 401,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  }
+  const who = await caller(req);
+  if (who instanceof Response) return who;
+  const { user, supabase, json, refuse } = who;
 
   try {
-    const body = (await req.json()) as {
-      extraUserPriceId?: unknown;
-      successUrl?: unknown;
-      cancelUrl?: unknown;
-    };
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const successUrl = safeRedirect(body.successUrl);
+    const cancelUrl = safeRedirect(body.cancelUrl);
+    if (!successUrl || !cancelUrl) return refuse(PAYMENT_FAILED);
 
-    const extraUserPriceId =
-      typeof body.extraUserPriceId === "string" ? body.extraUserPriceId.trim() : "";
-    const successUrl = typeof body.successUrl === "string" ? body.successUrl : "";
-    const cancelUrl = typeof body.cancelUrl === "string" ? body.cancelUrl : "";
+    // Seats are added to the buyer's own plan: only somebody with a running Advanced or Premium plan has one to add to.
+    const { data: row } = await supabase.from("subscriptions").select("status, plan, stripe_customer_id").eq("user_id", user.id).maybeSingle();
+    const plan = row?.status === "active" ? row.plan : null;
+    const count = body.count === undefined ? 1 : body.count;
+    const asked = seatCheckout(user.id, { plan, currency: body.currency ?? "gbp", count });
+    if (!asked) return refuse(WRONG_PLAN);
 
-    if (!extraUserPriceId || !successUrl || !cancelUrl) {
-      return new Response(
-        JSON.stringify({ error: "Missing required fields: extraUserPriceId, successUrl, cancelUrl" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-    if (!isSafeRedirect(successUrl) || !isSafeRedirect(cancelUrl)) {
-      return new Response(
-        JSON.stringify({ error: "Invalid redirect URL" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-    if (!/^price_[A-Za-z0-9_]+$/.test(extraUserPriceId)) {
-      return new Response(
-        JSON.stringify({ error: "Invalid extraUserPriceId" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-    if (allowedPriceIds.length > 0 && !allowedPriceIds.includes(extraUserPriceId)) {
-      return new Response(
-        JSON.stringify({ error: "Price not permitted" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-
-    const stripe = new Stripe(secret, { apiVersion: "2023-10-16" });
-
+    const customer = typeof row?.stripe_customer_id === "string" && row.stripe_customer_id ? row.stripe_customer_id : null;
+    const stripe = new Stripe(who.stripeKey, { apiVersion: "2023-10-16" });
     const session = await stripe.checkout.sessions.create({
-      mode: "subscription",
-      line_items: [{ price: extraUserPriceId, quantity: 1 }],
+      ...asked,
       success_url: successUrl,
       cancel_url: cancelUrl,
-      customer_email: user.email || undefined,
       client_reference_id: user.id,
-      subscription_data: {
-        metadata: {
-          userId: user.id,
-          extraSeat: "true",
-        },
-      },
+      ...(customer ? { customer } : { customer_email: user.email || undefined }),
     });
-
-    return new Response(JSON.stringify({ url: session.url }), {
-      status: 200,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return json({ url: session.url });
   } catch (err) {
-    console.error("create-checkout-extra-seat error:", err);
-    return new Response(JSON.stringify({ error: "Checkout failed" }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    console.error("[billing] the seat payment page could not be opened", (err as { code?: string })?.code ?? (err instanceof Error ? err.name : "unknown"));
+    return json({ error: PAYMENT_FAILED });
   }
 });

@@ -7,6 +7,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import Stripe from "https://esm.sh/stripe@14.10.0?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
+import { checkoutAction, subscriptionAction, type BillingAction } from "../_shared/stripeEvents.ts";
 
 const stripeSecret = Deno.env.get("STRIPE_SECRET_KEY");
 const webhookSecret = Deno.env.get("STRIPE_WEBHOOK_SECRET");
@@ -49,6 +50,88 @@ serve(async (req) => {
 
   const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
+  // Each event is acted on once, however often it is sent. (When the database does not have
+  // the list of events yet, it is acted on: what is done below is safe to do again.)
+  const seen = await supabase.rpc("billing_event_once", { p_id: event.id, p_kind: event.type });
+  if (!seen.error && seen.data === false) return new Response("OK", { status: 200 });
+
+  /** Does what an event means. Throws when the database refuses, so the event is sent again. */
+  async function carryOut(action: BillingAction, stripe: Stripe | null, subscription: Stripe.Subscription | null): Promise<void> {
+    const must = <T extends { error: unknown }>(result: T): T => {
+      if (result.error) throw new Error("the database refused");
+      return result;
+    };
+    switch (action.kind) {
+      case "none":
+        return;
+
+      case "topup":
+        // Named by the payment: the same payment is never added twice.
+        must(await supabase.rpc("credits_topup_for_user", { p_user: action.userId, p_credits: action.credits, p_ref: action.ref }));
+        return;
+
+      case "seats_added":
+        must(await supabase.rpc("subscription_add_seats", { p_user: action.userId, p_count: action.count }));
+        return;
+
+      case "seats_removed":
+        must(await supabase.rpc("subscription_remove_seats", { p_user: action.userId, p_count: action.count }));
+        return;
+
+      case "plan_started": {
+        // A plan bought while another is running takes its place: the old one is ended, never two bills.
+        const { data: before } = await supabase.from("subscriptions").select("stripe_subscription_id").eq("user_id", action.userId).maybeSingle();
+        const former = typeof before?.stripe_subscription_id === "string" ? before.stripe_subscription_id : null;
+        must(await supabase.from("subscriptions").upsert(
+          {
+            user_id: action.userId,
+            plan: action.plan,
+            status: "active",
+            billing_cycle: action.cycle,
+            stripe_customer_id: action.customerId,
+            stripe_subscription_id: action.subscriptionId,
+            current_period_start: subscription ? new Date(subscription.current_period_start * 1000).toISOString() : new Date().toISOString(),
+            current_period_end: subscription ? new Date(subscription.current_period_end * 1000).toISOString() : null,
+            cancel_at_period_end: subscription?.cancel_at_period_end ?? false,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "user_id" },
+        ));
+        if (former && former !== action.subscriptionId && stripe) {
+          try {
+            await stripe.subscriptions.cancel(former, { prorate: true });
+          } catch (err) {
+            // Ended already, or not there: the new plan stands either way.
+            console.error("[billing] the former plan could not be ended", (err as { code?: string })?.code ?? "unknown");
+          }
+        }
+        return;
+      }
+
+      case "plan_updated": {
+        // Written to the row of this very subscription. A subscription that is not the row's own
+        // (a former plan, extra seats) changes nothing.
+        const patch: Record<string, unknown> = {
+          current_period_start: action.periodStart,
+          current_period_end: action.periodEnd,
+          cancel_at_period_end: action.cancelAtPeriodEnd,
+          updated_at: new Date().toISOString(),
+        };
+        if (action.plan) patch.plan = action.plan;
+        if (action.cycle) patch.billing_cycle = action.cycle;
+        if (action.status !== "active") patch.status = action.status;
+        must(await supabase.from("subscriptions").update(patch).eq("stripe_subscription_id", action.subscriptionId));
+        return;
+      }
+
+      case "plan_ended":
+        must(await supabase.from("subscriptions")
+          .update({ status: "expired", plan: "starter", stripe_subscription_id: null, updated_at: new Date().toISOString() })
+          .eq("stripe_subscription_id", action.subscriptionId));
+        return;
+    }
+  }
+
   try {
     switch (event.type) {
       case "checkout.session.completed": {
@@ -89,129 +172,31 @@ serve(async (req) => {
           return new Response("OK", { status: 200 });
         }
 
-        const subId = session.subscription as string;
-        const userId = session.client_reference_id || (session.metadata?.userId as string);
-        const isExtraSeat = session.metadata?.extraSeat === "true";
-
-        if (!userId) {
-          console.error("checkout.session.completed missing userId");
-          return new Response("OK", { status: 200 });
-        }
-
-        if (isExtraSeat) {
-          const { data: row } = await supabase
-            .from("subscriptions")
-            .select("extra_seats")
-            .eq("user_id", userId)
-            .maybeSingle();
-          const next = (row?.extra_seats ?? 0) + 1;
-          await supabase
-            .from("subscriptions")
-            .update({ extra_seats: next, updated_at: new Date().toISOString() })
-            .eq("user_id", userId);
-          break;
-        }
-
-        if (!subId) {
-          console.error("checkout.session.completed missing subscription id");
-          return new Response("OK", { status: 200 });
-        }
-
-        const tier = (session.metadata?.tier as string) || "basic";
-        const billingCycle = (session.metadata?.billingCycle as string) || "monthly";
-
+        // A plan, extra seats or a pack of credits: what it is comes from the shared rules.
         const stripe = new Stripe(stripeSecret, { apiVersion: "2023-10-16" });
-        const subscription = await stripe.subscriptions.retrieve(subId);
-        const periodStart = new Date(subscription.current_period_start * 1000);
-        const periodEnd = new Date(subscription.current_period_end * 1000);
-
-        const { error } = await supabase.from("subscriptions").upsert(
-          {
-            user_id: userId,
-            plan: tier,
-            status: "active",
-            billing_cycle: billingCycle,
-            stripe_customer_id: session.customer as string,
-            stripe_subscription_id: subId,
-            current_period_start: periodStart.toISOString(),
-            current_period_end: periodEnd.toISOString(),
-            cancel_at_period_end: subscription.cancel_at_period_end ?? false,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: "user_id" }
-        );
-
-        if (error) console.error("subscriptions upsert error:", error);
+        const subscriptionId = typeof session.subscription === "string" ? session.subscription : session.subscription?.id ?? null;
+        const made = subscriptionId ? await stripe.subscriptions.retrieve(subscriptionId) : null;
+        await carryOut(checkoutAction(session as never, made as never), stripe, made);
         break;
       }
 
       case "customer.subscription.updated": {
-        const subscription = event.data.object as Stripe.Subscription;
-        const subId = subscription.id;
-        let userId = subscription.metadata?.userId as string | undefined;
-        if (!userId) {
-          const { data: row } = await supabase
-            .from("subscriptions")
-            .select("user_id")
-            .eq("stripe_subscription_id", subId)
-            .maybeSingle();
-          userId = row?.user_id;
-        }
-        if (!userId) {
-          console.error("subscription.updated: no user_id found for sub", subId);
-          return new Response("OK", { status: 200 });
-        }
-
-        const periodStart = new Date(subscription.current_period_start * 1000);
-        const periodEnd = new Date(subscription.current_period_end * 1000);
-        const tier = (subscription.metadata?.tier as string) || undefined;
-        const billingCycle = (subscription.metadata?.billingCycle as string) || undefined;
-
-        const updatePayload: Record<string, unknown> = {
-          current_period_start: periodStart.toISOString(),
-          current_period_end: periodEnd.toISOString(),
-          cancel_at_period_end: subscription.cancel_at_period_end ?? false,
-          updated_at: new Date().toISOString(),
-        };
-        if (tier) updatePayload.plan = tier;
-        if (billingCycle) updatePayload.billing_cycle = billingCycle;
-        if (subscription.status !== "active" && subscription.status !== "trialing") {
-          updatePayload.status = subscription.status === "canceled" ? "cancelled" : "expired";
-        }
-
-        await supabase.from("subscriptions").update(updatePayload).eq("user_id", userId);
+        await carryOut(subscriptionAction("updated", event.data.object as never), null, event.data.object as Stripe.Subscription);
         break;
       }
 
       case "customer.subscription.deleted": {
-        const subscription = event.data.object as Stripe.Subscription;
-        const subId = subscription.id;
-
-        const { data: row } = await supabase
-          .from("subscriptions")
-          .select("user_id")
-          .eq("stripe_subscription_id", subId)
-          .maybeSingle();
-
-        if (row) {
-          await supabase
-            .from("subscriptions")
-            .update({
-              status: "expired",
-              plan: "starter",
-              stripe_subscription_id: null,
-              updated_at: new Date().toISOString(),
-            })
-            .eq("user_id", row.user_id);
-        }
+        await carryOut(subscriptionAction("deleted", event.data.object as never), null, null);
         break;
       }
 
       default:
-        console.log("Unhandled event type:", event.type);
+        break;
     }
   } catch (err) {
-    console.error("Webhook handler error:", err);
+    console.error("[billing] an event could not be acted on", event.type, err instanceof Error ? err.message : "unknown");
+    // Forgotten again, so that it is acted on when the payment provider sends it again.
+    await supabase.rpc("billing_event_forget", { p_id: event.id });
     return new Response("Handler error", { status: 500 });
   }
 

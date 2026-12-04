@@ -1,178 +1,66 @@
-// Supabase Edge Function: create Stripe Checkout Session for subscription
+// Supabase Edge Function: opens the payment page for a plan, or for a pack of credits.
 // Deploy: supabase functions deploy create-checkout-session
-// Set secret: STRIPE_SECRET_KEY (Stripe Dashboard -> Developers -> API keys)
-// Optional: STRIPE_ALLOWED_PRICE_IDS (comma-separated) to restrict checkout to known prices.
-// Optional: ALLOWED_ORIGINS (comma-separated) for CORS allowlist; defaults to none (browser blocks unknown).
+//
+// What is paid is decided here, from the price list (_shared/plans.ts). The
+// page says which plan (or pack), by the month or the year, and in which of
+// the four currencies; it never says an amount, and a price it sends is not read.
+//
+// Body: { kind?: "plan" | "topup", plan (or tier), billingCycle, currency, pack, successUrl, cancelUrl }
+// Answer: { url } to go to, or { error } with a sentence for the person.
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import Stripe from "https://esm.sh/stripe@14.10.0?target=deno";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
+import { planCheckout, topupCheckout, type CheckoutParams } from "../_shared/plans.ts";
+import { PAYMENT_FAILED, caller, mayManagePlan, safeRedirect, teamOwner } from "../_shared/payHttp.ts";
 
-const allowedOriginsRaw = Deno.env.get("ALLOWED_ORIGINS") ?? "";
-const allowedOrigins = allowedOriginsRaw
-  .split(",")
-  .map((o) => o.trim())
-  .filter(Boolean);
-
-function buildCorsHeaders(origin: string | null): Record<string, string> {
-  const allow =
-    origin && (allowedOrigins.length === 0 || allowedOrigins.includes(origin))
-      ? origin
-      : (allowedOrigins[0] ?? "null");
-  return {
-    "Access-Control-Allow-Origin": allow,
-    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Vary": "Origin",
-  };
-}
-
-const ALLOWED_TIERS = new Set(["starter", "basic", "advanced", "premium"]);
-const ALLOWED_BILLING_CYCLES = new Set(["monthly", "yearly"]);
-
-const allowedPriceIdsRaw = Deno.env.get("STRIPE_ALLOWED_PRICE_IDS") ?? "";
-const allowedPriceIds = allowedPriceIdsRaw
-  .split(",")
-  .map((p) => p.trim())
-  .filter(Boolean);
-
-function isSafeRedirect(url: string): boolean {
-  if (typeof url !== "string" || url.length === 0 || url.length > 2048) return false;
-  try {
-    const u = new URL(url);
-    return u.protocol === "https:" || u.protocol === "http:";
-  } catch {
-    return false;
-  }
-}
+const NOT_SOLD = "That plan is not available.";
+const OWNER_ONLY_PLAN = "Only the owner of your team can change the plan.";
+const OWNER_ONLY_CREDITS = "Only the owner or an admin can buy credits.";
 
 serve(async (req) => {
-  const corsHeaders = buildCorsHeaders(req.headers.get("Origin"));
-
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
-
-  if (req.method !== "POST") {
-    return new Response(JSON.stringify({ error: "Method not allowed" }), {
-      status: 405,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  }
-
-  const authHeader = req.headers.get("Authorization");
-  if (!authHeader?.startsWith("Bearer ")) {
-    return new Response(JSON.stringify({ error: "Unauthorized" }), {
-      status: 401,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  }
-  const token = authHeader.slice(7);
-
-  const secret = Deno.env.get("STRIPE_SECRET_KEY");
-  const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!secret || !supabaseUrl || !supabaseServiceKey) {
-    return new Response(JSON.stringify({ error: "Server configuration error" }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  }
-
-  const supabase = createClient(supabaseUrl, supabaseServiceKey);
-  const { data: { user }, error: authError } = await supabase.auth.getUser(token);
-  if (authError || !user) {
-    return new Response(JSON.stringify({ error: "Unauthorized" }), {
-      status: 401,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  }
+  const who = await caller(req);
+  if (who instanceof Response) return who;
+  const { user, supabase, json, refuse } = who;
 
   try {
-    const body = await req.json() as {
-      priceId?: unknown;
-      tier?: unknown;
-      billingCycle?: unknown;
-      successUrl?: unknown;
-      cancelUrl?: unknown;
-    };
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const successUrl = safeRedirect(body.successUrl);
+    const cancelUrl = safeRedirect(body.cancelUrl);
+    if (!successUrl || !cancelUrl) return refuse(PAYMENT_FAILED);
 
-    const priceId = typeof body.priceId === "string" ? body.priceId.trim() : "";
-    const tier = typeof body.tier === "string" ? body.tier.trim().toLowerCase() : "basic";
-    const billingCycle =
-      typeof body.billingCycle === "string"
-        ? body.billingCycle.trim().toLowerCase()
-        : "monthly";
-    const successUrl = typeof body.successUrl === "string" ? body.successUrl : "";
-    const cancelUrl = typeof body.cancelUrl === "string" ? body.cancelUrl : "";
+    const topup = body.kind === "topup";
+    // A page that does not say the currency (the page before this one) pays in pounds.
+    const currency = body.currency ?? "gbp";
+    const asked: CheckoutParams | null = topup
+      ? topupCheckout(user.id, { pack: body.pack, currency })
+      : planCheckout(user.id, { plan: body.plan ?? body.tier, cycle: body.billingCycle ?? body.cycle ?? "monthly", currency });
+    if (!asked) return refuse(NOT_SOLD);
 
-    if (!priceId || !successUrl || !cancelUrl) {
-      return new Response(
-        JSON.stringify({ error: "Missing required fields" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-    if (!isSafeRedirect(successUrl) || !isSafeRedirect(cancelUrl)) {
-      return new Response(
-        JSON.stringify({ error: "Invalid redirect URL" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-    if (!/^price_[A-Za-z0-9_]+$/.test(priceId)) {
-      return new Response(
-        JSON.stringify({ error: "Invalid priceId" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-    if (allowedPriceIds.length > 0 && !allowedPriceIds.includes(priceId)) {
-      return new Response(
-        JSON.stringify({ error: "Price not permitted" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-    if (!ALLOWED_TIERS.has(tier) || !ALLOWED_BILLING_CYCLES.has(billingCycle)) {
-      return new Response(
-        JSON.stringify({ error: "Invalid tier or billingCycle" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+    // Whose plan this person is on. A plan is the owner's to buy; credits can be bought by an admin too
+    // (they go to the team's wallet). When it cannot be told, the person pays for themselves, as before.
+    const owner = await teamOwner(supabase, user.id);
+    if (owner && owner !== user.id) {
+      if (!topup) return refuse(OWNER_ONLY_PLAN);
+      if (!(await mayManagePlan(supabase, user.id, owner))) return refuse(OWNER_ONLY_CREDITS);
     }
 
-    const stripe = new Stripe(secret, { apiVersion: "2023-10-16" });
+    // The same customer as before when there is one, so one person is one customer.
+    const { data: row } = await supabase.from("subscriptions").select("stripe_customer_id").eq("user_id", user.id).maybeSingle();
+    const customer = typeof row?.stripe_customer_id === "string" && row.stripe_customer_id ? row.stripe_customer_id : null;
 
+    const stripe = new Stripe(who.stripeKey, { apiVersion: "2023-10-16" });
     const session = await stripe.checkout.sessions.create({
-      mode: "subscription",
-      line_items: [{ price: priceId, quantity: 1 }],
+      ...asked,
       success_url: successUrl,
       cancel_url: cancelUrl,
-      // Bind to the authenticated user — never trust a userId from the request body.
-      customer_email: user.email || undefined,
+      // Bound to the signed-in person: never a user id from the request.
       client_reference_id: user.id,
-      subscription_data: {
-        metadata: {
-          userId: user.id,
-          tier,
-          billingCycle,
-        },
-      },
+      ...(customer ? { customer } : { customer_email: user.email || undefined }),
     });
-
-    return new Response(JSON.stringify({ url: session.url }), {
-      status: 200,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  } catch (err: unknown) {
-    const stripeErr = err as { type?: string; code?: string; message?: string };
-    console.error("create-checkout-session error:", err);
-    // Avoid leaking raw provider error messages to the client.
-    return new Response(
-      JSON.stringify({
-        error: "Checkout failed",
-        code: stripeErr?.code ?? undefined,
-      }),
-      {
-        status: 500,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      }
-    );
+    return json({ url: session.url });
+  } catch (err) {
+    // The provider's own words stay in the log.
+    console.error("[billing] the payment page could not be opened", (err as { code?: string })?.code ?? (err instanceof Error ? err.name : "unknown"));
+    return json({ error: PAYMENT_FAILED });
   }
 });
