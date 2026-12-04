@@ -63,27 +63,29 @@ the plan becomes smaller; nobody new joins until the team is under the limit.
 
 | Key | Action | Credits |
 |---|---|---|
-| `ai_short` | AI short writing (email, reply, summary, questions, receipt, find-leads help) | 2 |
-| `ai_big` | AI big document (agreement or proposal draft, automation assistant) | 20 |
-| `ai_agent_step` | One step of an AI agent (also in a test run) | 3 |
+| `ai_short` | AI short writing (email, reply, summary, questions, receipt, find-leads help) | 4 |
+| `ai_big` | AI big document (agreement or proposal draft, automation assistant) | 30 |
+| `ai_agent_step` | One step of an AI agent (also in a test run) | 6 |
 | `meeting_minute` | Meeting notes from a recording, per started minute | 1 |
 | `email_sent` | One campaign email accepted by the mail server | 0.1 |
 | `email_check` | One address checked by the outside checker | 1 |
-| `lead_found` | One lead returned by Find leads | 25 |
+| `lead_found` | One lead returned by Find leads | 40 |
 | `call_minute_home` | Call minute, the other phone in the US or UK | 5 |
 | `call_minute_abroad` | Call minute, the other phone anywhere else | 10 |
 | `social_post` | One post published to one network | 1 |
-| `social_ai` | AI caption, plan, improvement, brief or look-up for Social | 2 |
+| `social_ai` | AI caption, improvement or brief for Social | 4 |
+| `social_research` | AI plan of the week, study of pages, trends or reading a site for Social | 20 |
 | `social_picture` | One AI picture | 10 |
-| `social_video_second` | One second of AI video | 10 |
-| `phone_number_month` | One bought phone number, per month | 300 |
+| `social_video_second` | One second of AI video | 20 |
+| `phone_number_month_us` | One bought US phone number, per month | 300 |
+| `phone_number_month_uk` | One bought UK phone number, per month | 500 |
 
 Free: emails that bounce, fail or are not sent; warm-up emails; the site's own
 address check; call recordings.
 
-These numbers were estimates of provider prices with about twice the cost as
-margin. They are checked against current provider prices before they are
-fixed; a number that would lose money is raised only with the owner's yes.
+These numbers were checked against provider prices on 2026-12-04
+(`2026-12-04-credit-cost-check.md`). Eight were raised or added, with the
+owner's yes; the table above is the result.
 
 ## What is wrong today (found 2026-12-04) and must be put right
 

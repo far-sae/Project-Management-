@@ -58,7 +58,7 @@
   - `credits_refund(p_ref text) returns jsonb` → `{ "ok": true, "refunded": n }`: no such spend, or a refund for it exists → 0. Gives the top-up part back always; the plan part only when the spend's `created_at >= period_start` of the wallet.
   - `credits_grant_topup(p_owner uuid, p_credits numeric, p_ref text) returns jsonb`: adds to `topup_credits`; a `grant` row with this ref exists → nothing. (Used by piece 2 and by the tests here.)
   - `my_credits() returns jsonb` (the only one `authenticated` may execute): for `auth.uid()` → `{ "plan": n, "topup": n, "balance": n, "planGrant": n, "periodEnd": iso|null, "tier": text, "unlimited": bool, "enforced": bool, "costs": { action: credits, ... } }` after a refresh.
-  - Seeds (`on conflict do nothing`): the 14 rows of the spec's cost table; plan amounts `starter 50, basic 1000, advanced 5000, premium 15000, trial 500`; the one settings row with `enforce = false`.
+  - Seeds (`on conflict do nothing`): the 16 rows of the spec's cost table; plan amounts `starter 50, basic 1000, advanced 5000, premium 15000, trial 500`; the one settings row with `enforce = false`.
   - Grants: RLS on for all five tables with no policies; `revoke all ... from public, anon, authenticated`; `grant all ... to service_role`; every function revoked from `public, anon, authenticated` and granted to `service_role`, except `my_credits` (granted to `authenticated`). Pattern: `supabase/migrations/187_automation.sql:255-290`.
 - `tests/sql/harness.ts` produces `openDb(...files: string[]): Promise<PGlite>`: a fresh in-memory database with roles `anon`, `authenticated`, `service_role`, schema `auth` with `auth.uid()` reading `current_setting('request.jwt.claim.sub', true)::uuid`, minimal `auth.users`, `organizations`, `workspaces`, `user_profiles`, `subscriptions` (columns as the report in the spec lists), then the named migration files run in order **twice** (so "safe to run more than once" is proven), and `asUser(db, id, fn)` that runs `fn` under `set role authenticated` with that subject.
 
@@ -67,34 +67,34 @@
 
 ```ts
 it('gives a Starter account 50 plan credits and takes plan credits first', …)
-  // no subscriptions row → spend 'ai_short' ×1 → { ok: true, charged: 2, owed: 0, balance: 48 }
+  // no subscriptions row → spend 'ai_short' ×1 → { ok: true, charged: 4, owed: 0, balance: 46 }
 it('charges the owner's wallet whoever in the team spends, found by organisation, workspace or user', …)
-  // three spends (p_org / p_workspace / p_user = MEMBER) → one wallet, balance 50 - 6
+  // three spends (p_org / p_workspace / p_user = MEMBER) → one wallet, balance 50 - 12
 it('uses top-up credits only when the plan credits are gone', …)
-  // grant_topup 100; spend 'lead_found' ×3 (75) → plan 0, topup 75, row plan_delta -50, topup_delta -25
+  // grant_topup 100; spend 'lead_found' ×2 (80) → plan 0, topup 70, row plan_delta -50, topup_delta -30
 it('charges one event once', …)
   // same ref twice → second { repeat: true, charged: 0 }; one ledger row; balance unchanged
 it('counts but never refuses while the switch is off, and writes down what is owed', …)
-  // 'ai_big' ×5 (100) on 50 → { ok: true, charged: 50, owed: 50, balance: 0 }
+  // 'ai_big' ×3 (90) on 50 → { ok: true, charged: 50, owed: 40, balance: 0 }
 it('refuses a charge the team cannot pay once the switch is on, and takes nothing', …)
-  // update credit_settings set enforce = true → charge 'ai_big' ×5 → { ok: false, charged: 0, balance: 50 }; no row
-it('settles use that already happened also when the switch is on', …)   // mode 'settle' → ok true, owed 50
+  // update credit_settings set enforce = true → charge 'ai_big' ×3 → { ok: false, charged: 0, balance: 50 }; no row
+it('settles use that already happened also when the switch is on', …)   // mode 'settle' → ok true, owed 40
 it('check takes nothing', …)                                             // mode 'check' → balance 50 before and after, no row
 it('writes nothing for nothing', …)                                      // units 0; and all three ids null → ok true, no wallet, no row
 it('refuses an action it does not know', …)                              // rejects /unknown credit action/
-it('gives the credits back once when an action failed', …)               // refund(ref) twice → refunded 2 then 0; balance 50
+it('gives the credits back once when an action failed', …)               // refund(ref) twice → refunded 4 then 0; balance 50
 it('sets plan credits to the plan's number when the month is over, keeps top-ups, and gives back no plan credits for last month', …)
-  // spend 2 (ref a), topup 100, update credit_wallets set period_end = now() - interval '1 day', period_start = now() - interval '32 days'
-  // → my balance after any spend/refresh: plan 50, topup 100; ledger has 'expire' 48 and 'grant' 50; refund(a) → refunded 0
+  // spend 4 (ref a), topup 100, update credit_wallets set period_end = now() - interval '1 day', period_start = now() - interval '32 days'
+  // → my balance after any spend/refresh: plan 50, topup 100; ledger has 'expire' 46 and 'grant' 50; refund(a) → refunded 0
 it('follows the plan: trial 500 until the trial ends, a paid plan its own number, a changed plan at once', …)
   // subscriptions trial/advanced ends in 5 days → 500, period_end = trial_ends_at; then status active plan basic → 1000
 it('never runs out for an account with lifetime access, and still writes the use down', …)
   // active, premium, stripe_subscription_id null, current_period_end 2099 → spend 'lead_found' ×1000 ok, balance unchanged, one row
 it('lets a signed-in person read their team's balance and the costs, and nothing else', …)
-  // asUser(MEMBER): select my_credits() → balance 50, costs.ai_short = 2, enforced false;
+  // asUser(MEMBER): select my_credits() → balance 50, costs.ai_short = 4, enforced false;
   // asUser(MEMBER): select from credit_wallets → permission denied; select credits_spend(...) → permission denied
 it('keeps a cost that was changed by hand when the file is run again', …)
-  // update credit_costs set credits = 3 where action = 'ai_short'; run the file again; still 3
+  // update credit_costs set credits = 7 where action = 'ai_short'; run the file again; still 7
 ```
 
 - [ ] **Step 3: Run** `npx vitest run tests/sql/credits.test.ts`. Expected: FAIL (the file does not exist).
@@ -145,7 +145,7 @@ it('sets and clears cancel at period end on the own row only', …)
 
 **Interfaces:**
 - Produces, `api/_credits/shared/actions.ts` (imported by the page too, like `api/_voice/shared`):
-  - `export const CREDIT_ACTIONS = ['ai_short','ai_big','ai_agent_step','meeting_minute','email_sent','email_check','lead_found','call_minute_home','call_minute_abroad','social_post','social_ai','social_picture','social_video_second','phone_number_month'] as const; export type CreditAction = (typeof CREDIT_ACTIONS)[number];`
+  - `export const CREDIT_ACTIONS = ['ai_short','ai_big','ai_agent_step','meeting_minute','email_sent','email_check','lead_found','call_minute_home','call_minute_abroad','social_post','social_ai','social_research','social_picture','social_video_second','phone_number_month_us','phone_number_month_uk'] as const; export type CreditAction = (typeof CREDIT_ACTIONS)[number];`
   - `export const CREDIT_LABEL: Record<CreditAction, string>` (the "Action" column of the spec's table, in those words).
   - `export const OUT_OF_CREDITS_MESSAGE = 'Your team is out of credits. Top up to continue.';`
   - `export function callAction(otherNumber: string): 'call_minute_home' | 'call_minute_abroad'` (`+1…` or `+44…` → home).
@@ -157,7 +157,7 @@ it('sets and clears cancel at period end on the own row only', …)
   - `export const FREE: Credits` (does nothing). `export function creditsOf(sb: SupabaseClient): Credits`. `export const newRef = (what: string): string` → `` `${what}:${randomUUID()}` ``.
   - Any error from the rpc (function missing, network): `console.error('[credits]', action, code)` and the call resolves as if paid.
 
-- [ ] **Step 1: Write the failing tests.** `credits.test.ts` with a fake `sb.rpc`: `charge` sends `credits_spend` with `{ p_org, p_workspace, p_user, p_action, p_units: 1 (default), p_ref, p_note: null, p_mode: 'charge' }`; `ok: false` → rejects with status 402 and the exact message; `settle` sends mode `settle` and resolves also on `ok: false`; `check` sends mode `check` with `p_ref: null`; `refund` sends `credits_refund`; **an rpc error `{ code: 'PGRST202' }` → `charge`, `check`, `settle`, `refund` all resolve and one `[credits]` line is logged**; `FREE` calls nothing. `costs.test.ts`: reads `supabase/migrations/228_credits.sql`, and the actions seeded there are exactly `CREDIT_ACTIONS` with the spec's numbers (`ai_short 2, ai_big 20, ai_agent_step 3, meeting_minute 1, email_sent 0.1, email_check 1, lead_found 25, call_minute_home 5, call_minute_abroad 10, social_post 1, social_ai 2, social_picture 10, social_video_second 10, phone_number_month 300`); `callAction('+14155550132')` and `'+447700900123'` → home, `'+919812345678'` → abroad; `startedMinutes(0) = 0, (1) = 1, (60) = 1, (61) = 2`.
+- [ ] **Step 1: Write the failing tests.** `credits.test.ts` with a fake `sb.rpc`: `charge` sends `credits_spend` with `{ p_org, p_workspace, p_user, p_action, p_units: 1 (default), p_ref, p_note: null, p_mode: 'charge' }`; `ok: false` → rejects with status 402 and the exact message; `settle` sends mode `settle` and resolves also on `ok: false`; `check` sends mode `check` with `p_ref: null`; `refund` sends `credits_refund`; **an rpc error `{ code: 'PGRST202' }` → `charge`, `check`, `settle`, `refund` all resolve and one `[credits]` line is logged**; `FREE` calls nothing. `costs.test.ts`: reads `supabase/migrations/228_credits.sql`, and the actions seeded there are exactly `CREDIT_ACTIONS` with the spec's numbers (`ai_short 4, ai_big 30, ai_agent_step 6, meeting_minute 1, email_sent 0.1, email_check 1, lead_found 40, call_minute_home 5, call_minute_abroad 10, social_post 1, social_ai 4, social_research 20, social_picture 10, social_video_second 20, phone_number_month_us 300, phone_number_month_uk 500`); `callAction('+14155550132')` and `'+447700900123'` → home, `'+919812345678'` → abroad; `startedMinutes(0) = 0, (1) = 1, (60) = 1, (61) = 2`.
 - [ ] **Step 2: Run. Expected: FAIL. Step 3: implement. Step 4: run, pass, type checks. Step 5: commit.**
 
 ### Task 5: Charge the AI agents (automation)
@@ -231,7 +231,7 @@ it('sets and clears cancel at period end on the own row only', …)
 - [ ] **Step 1: Failing tests:**
   - **Publishing:** one `charge({ action: 'social_post', units: 1, ref: 'post:<content id>:<network>', organizationId: row.organization_id, workspaceId: row.workspace_id })` per network, before that network is posted to (both the service path and the direct path); the post fails → `refund` of that ref; a 402 → the post is marked failed with `OUT_OF_CREDITS_MESSAGE` as its public reason and no network is called.
   - **Pictures and video:** before `startMaking`: a picture → `social_picture` ×1; a video → `social_video_second` × `VIDEO_SECONDS` (8); ref `media:<job id>`; the job fails or is refused by the provider → `refund`; a 402 → no job is started and the engine does what it does at `engine.ts:294` when over budget. The workspace's own budget check stays as it is.
-  - **AI:** every `brain.ts` call made from `engine.ts` (`improvePost`, `learnSite`, `lookUpTrends`, `studyPages`, `planWeek`) and from the router's `learn` route charges `social_ai` ×1 (`newRef('social-ai')`) and refunds on failure.
+  - **AI:** every `brain.ts` call made from `engine.ts` (`improvePost`, `learnSite`, `lookUpTrends`, `studyPages`, `planWeek`) and from the router's `learn` route is charged ×1 (`newRef('social-ai')`) and refunded on failure: `social_ai` for a caption, an improvement or a brief (`improve`, `briefFromSite`); `social_research` for the week's plan, the study of pages, trends and reading a site (`plan`, `study`, `trends`, `readSite`).
 - [ ] **Steps 2-5:** run-fail, implement, run-pass, commit.
 
 ### Task 10: Charge sent emails in the worker
