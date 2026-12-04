@@ -1,0 +1,47 @@
+// @vitest-environment node
+// The actions the code can charge are exactly the ones the database has a
+// price for, at the prices the owner agreed.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { CREDIT_ACTIONS, CREDIT_LABEL, callAction, startedMinutes } from '../../../api/_credits/shared/actions';
+
+const AGREED: Record<string, number> = {
+  ai_short: 4, ai_big: 30, ai_agent_step: 6, meeting_minute: 1, email_sent: 0.1, email_check: 1, lead_found: 40,
+  call_minute_home: 5, call_minute_abroad: 10, social_post: 1, social_ai: 4, social_research: 20, social_picture: 10,
+  social_video_second: 20, phone_number_month_us: 300, phone_number_month_uk: 500,
+};
+
+describe('what things cost', () => {
+  it('is the same list in the code and in the database file, at the agreed prices', () => {
+    const sql = readFileSync(join(process.cwd(), 'supabase', 'migrations', '228_credits.sql'), 'utf8');
+    const block = sql.slice(sql.indexOf('insert into public.credit_costs'), sql.indexOf('on conflict (action) do nothing'));
+    const seeded = Object.fromEntries([...block.matchAll(/\('([a-z_]+)',\s*([\d.]+)\)/g)].map((m) => [m[1], Number(m[2])]));
+    expect(seeded).toEqual(AGREED);
+    expect([...CREDIT_ACTIONS].sort()).toEqual(Object.keys(AGREED).sort());
+  });
+
+  it('has words for every action, and none that name a provider', () => {
+    for (const action of CREDIT_ACTIONS) {
+      expect(CREDIT_LABEL[action].length, action).toBeGreaterThan(3);
+      expect(CREDIT_LABEL[action]).not.toMatch(/twilio|anthropic|claude|openai|whisper|runway|people data|millionverifier|post for me/i);
+    }
+  });
+
+  it('prices a call by where the other phone is', () => {
+    expect(callAction('+14155550132')).toBe('call_minute_home');
+    expect(callAction('+447700900123')).toBe('call_minute_home');
+    expect(callAction('+919812345678')).toBe('call_minute_abroad');
+    expect(callAction('')).toBe('call_minute_abroad');
+  });
+
+  it('counts started minutes', () => {
+    expect(startedMinutes(0)).toBe(0);
+    expect(startedMinutes(-5)).toBe(0);
+    expect(startedMinutes(Number.NaN)).toBe(0);
+    expect(startedMinutes(1)).toBe(1);
+    expect(startedMinutes(60)).toBe(1);
+    expect(startedMinutes(61)).toBe(2);
+    expect(startedMinutes(184)).toBe(4);
+  });
+});
