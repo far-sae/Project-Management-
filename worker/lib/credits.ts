@@ -35,3 +35,39 @@ export async function settleSentEmail(
     console.error('[credits]', 'email_sent', 'unreachable');
   }
 }
+
+/** What the worker says (in its own log) while a team's emails wait for credits. */
+export const OUT_OF_CREDITS_NOTE = 'The team is out of credits: its emails wait until it has credits again.';
+
+/**
+ * Whether a team could pay for one email now. Asked once for an organisation
+ * before its batch is taken from the queue, so the emails of a team with an
+ * empty wallet simply wait where they are: nothing is claimed, nothing has to
+ * be put back, and no try is used up.
+ *
+ * Only a clear "this team cannot pay" holds anything back (the database says
+ * so only once refusing for credits is switched on). When the wallet cannot be
+ * asked, or answers something else, sending goes on as always.
+ */
+export async function teamCanSend(db: SupabaseClient, organizationId: string): Promise<boolean> {
+  try {
+    const { data, error } = await db.rpc('credits_spend', {
+      p_org: organizationId,
+      p_workspace: null,
+      p_user: null,
+      p_action: 'email_sent',
+      p_units: 1,
+      p_ref: null,
+      p_note: null,
+      p_mode: 'check',
+    });
+    if (error) {
+      console.error('[credits]', 'email_sent', error.code || 'unreachable');
+      return true;
+    }
+    return !(data && typeof data === 'object' && (data as { ok?: unknown }).ok === false);
+  } catch {
+    console.error('[credits]', 'email_sent', 'unreachable');
+    return true;
+  }
+}

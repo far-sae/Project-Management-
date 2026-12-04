@@ -66,7 +66,7 @@ import type {
 } from '@/lib/email/types';
 import { signUnsubscribeToken, unsubscribeUrl } from '@/lib/email/unsubscribe';
 
-import { settleSentEmail } from './credits.js';
+import { OUT_OF_CREDITS_NOTE, settleSentEmail, teamCanSend } from './credits.js';
 import { domainOfEmail } from './dns.js';
 import { imapConfigFor, type ImapConfig } from './imap.js';
 import type { SmtpConfig } from './mailer.js';
@@ -525,6 +525,13 @@ async function runOrganisation(
   const selection = selectMailboxes(pool, deps.maxPerCycle);
   if (selection.length === 0) {
     noteBlocked(blockedReason(pool) ?? 'No mailbox is currently able to send.');
+    return;
+  }
+
+  // A team that cannot pay for one email sends none: its queue waits, untouched, until it has
+  // credits again. Asked here, before a row is claimed, and once for the organisation.
+  if (!(await teamCanSend(deps.db, organizationId))) {
+    noteBlocked(OUT_OF_CREDITS_NOTE);
     return;
   }
 

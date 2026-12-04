@@ -1884,7 +1884,8 @@ describe('worker/lib/engine — one campaign through many mailboxes', () => {
 });
 
 describe('worker/lib/engine — credits for a sent email', () => {
-  const spends = (stub: ReturnType<typeof oneMailbox>) => stub.rpcCalls.filter((c) => c.name === 'credits_spend');
+  /** What was charged: the question asked before a batch ("could this team pay for one?") takes nothing. */
+  const spends = (stub: ReturnType<typeof oneMailbox>) => stub.rpcCalls.filter((c) => c.name === 'credits_spend' && c.args.p_mode !== 'check');
 
   it('charges one email, to the organisation of the message, named by the message, once it is on its way', async () => {
     const stub = oneMailbox([claimedRow(1), claimedRow(2)]);
@@ -1923,6 +1924,63 @@ describe('worker/lib/engine — credits for a sent email', () => {
       // One line for the people who run the site: what, and a code. Never who or what was written.
       expect(logged.mock.calls.every((c) => c[0] === '[credits]' && c[1] === 'email_sent')).toBe(true);
       expect(logged.mock.calls.length).toBeGreaterThan(0);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+});
+
+describe('worker/lib/engine — a team that is out of credits', () => {
+  type Rpc = (name: string, args: Record<string, unknown>) => Promise<unknown>;
+  /** The wallet's answer to "could this team pay for one email?". */
+  const withWallet = (stub: ReturnType<typeof oneMailbox>, answer: () => Promise<unknown>) => {
+    const db = stub.db as unknown as { rpc: Rpc };
+    const real = db.rpc;
+    db.rpc = async (name, args) => {
+      if (name === 'credits_spend' && args.p_mode === 'check') {
+        stub.rpcCalls.push({ name, args });
+        return answer();
+      }
+      return real(name, args);
+    };
+    return stub;
+  };
+  const checks = (stub: ReturnType<typeof oneMailbox>) => stub.rpcCalls.filter((c) => c.name === 'credits_spend' && c.args.p_mode === 'check');
+
+  it('takes nothing from the queue and sends nothing while the team cannot pay for one email, and says why', async () => {
+    const stub = withWallet(oneMailbox([claimedRow(1), claimedRow(2)]), async () => ({ data: { ok: false, enforced: true }, error: null }));
+    const mailer = makeMailer(okSend);
+    const result = await runCycle(makeDeps(stub.db, mailer.createTransport));
+    expect(mailer.sent).toHaveLength(0);
+    expect(result).toMatchObject({ claimed: 0, sent: 0, failed: 0 });
+    expect(result.blocked).toBe('The team is out of credits: its emails wait until it has credits again.');
+    // Nothing was claimed, so nothing has to be put back and no try is used up.
+    expect(stub.claims()).toEqual([]);
+    expect(checks(stub).map((c) => c.args)).toEqual([{
+      p_org: 'org-1', p_workspace: null, p_user: null, p_action: 'email_sent', p_units: 1, p_ref: null, p_note: null, p_mode: 'check',
+    }]);
+  });
+
+  it('sends as always when the team can pay', async () => {
+    const stub = withWallet(oneMailbox([claimedRow(1)]), async () => ({ data: { ok: true, enforced: true }, error: null }));
+    const result = await runCycle(makeDeps(stub.db, makeMailer(okSend).createTransport));
+    expect(result.sent).toBe(1);
+    expect(result.blocked).toBeNull();
+  });
+
+  it('never holds emails back because the wallet could not be asked', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      for (const broken of [
+        async () => { throw new Error('fetch failed'); },
+        async () => ({ data: null, error: { code: 'PGRST202', message: 'Could not find the function public.credits_spend' } }),
+        async () => ({ data: null, error: null }),
+        async () => ({ data: { balance: 0 }, error: null }),
+      ]) {
+        const stub = withWallet(oneMailbox([claimedRow(1)]), broken);
+        const result = await runCycle(makeDeps(stub.db, makeMailer(okSend).createTransport));
+        expect(result.sent).toBe(1);
+      }
     } finally {
       logged.mockRestore();
     }
