@@ -53,6 +53,10 @@ vi.mock('@/components/crmHub/CallDialog', () => ({
     ) : null),
 }));
 
+vi.mock('@/components/crmHub/PhoneNumbersDialog', () => ({
+  PhoneNumbersDialog: ({ open, workspaceId }: { open: boolean; workspaceId: string }) =>
+    (open ? <div role="dialog" aria-label="Numbers window">the team's numbers · {workspaceId}</div> : null),
+}));
 vi.mock('@/components/crmHub/CallBacksDialog', () => ({
   CallBacksDialog: ({ open, workspaceId }: { open: boolean; workspaceId: string }) =>
     (open ? <div role="dialog" aria-label="Call-backs window">who takes call-backs · {workspaceId}</div> : null),
@@ -443,6 +447,15 @@ describe('calls that come in', () => {
     state.calling = state.off;
     await renderPage();
     expect(screen.queryByRole('button', { name: 'Call-backs' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Numbers' })).toBeNull();
+  });
+
+  it("opens the window of the team's own phone numbers, for this workspace", async () => {
+    await renderPage();
+    await screen.findByText('Send the quote on Friday');
+    expect(screen.queryByRole('dialog', { name: 'Numbers window' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Numbers' }));
+    expect(screen.getByRole('dialog', { name: 'Numbers window' }).textContent).toContain("the team's numbers · ws-1");
   });
 });
 

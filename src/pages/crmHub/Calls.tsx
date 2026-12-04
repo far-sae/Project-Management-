@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarDays, Grip, Loader2, Phone, PhoneCall, Search, Trash2, PhoneIncoming } from 'lucide-react';
+import { CalendarDays, Grip, Hash, Loader2, Phone, PhoneCall, Search, Trash2, PhoneIncoming } from 'lucide-react';
 import { toast } from 'sonner';
 import { useOrganization } from '@/context/OrganizationContext';
 import { useCrmContacts, useWorkspaceForCreate } from '@/hooks/useCrmHub';
@@ -13,6 +13,7 @@ import { publicText } from '@/lib/publicError';
 import { deleteCall, errorSentence, listCalls } from '@/services/voice/client';
 import { PageHeader } from '@/components/common/PageHeader';
 import { CallBacksDialog } from '@/components/crmHub/CallBacksDialog';
+import { PhoneNumbersDialog } from '@/components/crmHub/PhoneNumbersDialog';
 import { StatusPill, type StatusTone } from '@/components/common/StatusPill';
 import { CallDialog } from '@/components/crmHub/CallDialog';
 import { CallRecording } from '@/components/crmHub/CallRecording';
@@ -113,6 +114,7 @@ export const CrmCallsPage: React.FC = () => {
   const { isAdmin, isOwner } = useOrganization();
   /** The window that says who takes the calls that come in. */
   const [callBacksOpen, setCallBacksOpen] = useState(false);
+  const [numbersOpen, setNumbersOpen] = useState(false);
   const workspaceId = useWorkspaceForCreate();
   const calling = useCalling();
   // The owner, admins, and a person who was given Calls on the Team page.
@@ -355,6 +357,11 @@ export const CrmCallsPage: React.FC = () => {
                   <SelectItem value="recorded">With a recording</SelectItem>
                 </SelectContent>
               </Select>
+              {canCall && isAdmin && workspaceId && (
+                <Button variant="outline" onClick={() => setNumbersOpen(true)}>
+                  <Hash aria-hidden />Numbers
+                </Button>
+              )}
               {canCall && isAdmin && workspaceId && (
                 <Button variant="outline" onClick={() => setCallBacksOpen(true)}>
                   <PhoneIncoming aria-hidden />Call-backs
@@ -672,6 +679,7 @@ export const CrmCallsPage: React.FC = () => {
       </Dialog>
 
       {workspaceId && <CallBacksDialog open={callBacksOpen} workspaceId={workspaceId} onOpenChange={setCallBacksOpen} />}
+      {workspaceId && isAdmin && <PhoneNumbersDialog open={numbersOpen} workspaceId={workspaceId} onOpenChange={setNumbersOpen} />}
 
       <AlertDialog open={askMany} onOpenChange={(open) => { if (!open && manyDone === null) setAskMany(false); }}>
         <AlertDialogContent>

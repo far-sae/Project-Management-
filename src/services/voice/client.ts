@@ -7,7 +7,9 @@
  */
 import { publicMessage } from '@/lib/publicError';
 import { supabase } from '@/services/supabase/config';
-import type { CallBackPerson, CallBackSettings, CallList, CallResult, EndCallInput, PersonCalls, StartCallInput, StartedCall, VoiceSetup } from '../../../api/_voice/shared/types';
+import type {
+  CallBackPerson, CallBackSettings, CallList, CallResult, EndCallInput, NumberAddress, NumberSearch, NumbersOverview, PersonCalls, StartCallInput, StartedCall, VoiceSetup,
+} from '../../../api/_voice/shared/types';
 
 const BASE = '/api/voice/';
 
@@ -116,6 +118,30 @@ export const saveCallBacks = (workspaceId: string, input: { enabled: boolean; pe
 
 /** Removes a call for good, with its recording and its timeline entry. The owner only. */
 export const deleteCall = (id: string): Promise<void> => send(`calls/${id}`, undefined, 'DELETE').then(() => undefined);
+
+// ── The team's own phone numbers (the owner and admins) ────────────────────
+
+const ws = (workspaceId: string): string => `workspaceId=${encodeURIComponent(workspaceId)}`;
+
+/** The team's numbers, what the plan includes and what one more costs. */
+export const teamNumbers = (workspaceId: string): Promise<NumbersOverview> => json<NumbersOverview>(`numbers?${ws(workspaceId)}`);
+
+/** Numbers that can be bought now. `digits`: a US area code, or the first digits of a UK number. */
+export const searchTeamNumbers = (workspaceId: string, country: 'US' | 'GB', digits: string): Promise<NumberSearch> =>
+  json<NumberSearch>(`numbers/search?${ws(workspaceId)}&country=${country}${digits ? `&digits=${encodeURIComponent(digits)}` : ''}`);
+
+export const buyTeamNumber = (workspaceId: string, number: string, country: 'US' | 'GB'): Promise<NumbersOverview> =>
+  json<NumbersOverview>('numbers', { workspaceId, number, country });
+
+/** The business name and address a United Kingdom number needs, given once. */
+export const saveNumberAddress = (workspaceId: string, address: NumberAddress): Promise<NumbersOverview> =>
+  json<NumbersOverview>('numbers/address', { workspaceId, ...address });
+
+/** Gives a number back for good (the owner only). */
+export const releaseTeamNumber = async (workspaceId: string, id: string): Promise<NumbersOverview> => {
+  const response = await send(`numbers/${encodeURIComponent(id)}?${ws(workspaceId)}`, undefined, 'DELETE');
+  return (await response.json()) as NumbersOverview;
+};
 
 /** The calls made to one lead, for a copy of that person's data. The owner and admins. */
 export const personCalls = (contactId: string): Promise<PersonCalls> => json<PersonCalls>(`contacts/${contactId}/calls`);

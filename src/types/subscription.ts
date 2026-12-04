@@ -89,6 +89,7 @@ const TIER_FEATURES: Record<SubscriptionTier, string[]> = {
     'Unlimited projects',
     'CRM, calls and social media',
     'Email campaigns with 5 mailboxes',
+    '1 phone number included',
     'Timeline, contracts and analytics',
   ],
   premium: [
@@ -96,6 +97,7 @@ const TIER_FEATURES: Record<SubscriptionTier, string[]> = {
     credits('premium'),
     'Everything in Advanced',
     'Email campaigns with 20 mailboxes',
+    '3 phone numbers included',
     'Priority support',
   ],
 };

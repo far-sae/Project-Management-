@@ -153,4 +153,11 @@ describe('what each plan opens', () => {
     expect(gbp.tiers.starter.limits.projects).toBe(3);
     expect(gbp.tiers.basic.limits.projects).toBeNull();
   });
+
+  it('promises the phone numbers each plan includes, and none on the plans that have none', () => {
+    const gbp = getPricingForCountry('GB');
+    expect(gbp.tiers.advanced.features).toContain('1 phone number included');
+    expect(gbp.tiers.premium.features).toContain('3 phone numbers included');
+    for (const tier of ['starter', 'basic'] as const) expect(gbp.tiers[tier].features.join(' ')).not.toMatch(/phone number/);
+  });
 });
