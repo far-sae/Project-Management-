@@ -206,7 +206,7 @@ describe("the daily search", () => {
       email: "p1@harbour.example", source: PDL_SOURCE, category: "Dentists", phone: "+447700900123",
       customFields: { [PDL_ID_FIELD]: "p1", [EMAIL_CHECK_FIELD]: "valid", [EMAIL_CHECKED_FIELD]: "2026-11-29" },
     });
-    expect(r.finished[0]!.note).toBe("Added 1 new lead, using 2 People Data Labs credits. 1 email failed the check and was left out.");
+    expect(r.finished[0]!.note).toBe("Added 1 new lead. 2 people were found. 1 email failed the check and was left out.");
   });
 
   it("checks with our own check alone when MillionVerifier is not set up", async () => {

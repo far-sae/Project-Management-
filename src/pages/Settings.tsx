@@ -780,8 +780,6 @@ export const Settings: React.FC = () => {
 
                 <p className="text-xs text-muted-foreground">
                   Saved to your account so in-app and email notifications follow these choices.
-                  Emails are sent through Resend; they need RESEND_API_KEY set on the
-                  server.
                 </p>
               </CardContent>
             </Card>

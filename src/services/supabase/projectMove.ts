@@ -29,7 +29,7 @@ export async function moveProjectToWorkspace(
   if (error) {
     if (error.code === 'PGRST202' || /could not find the function/i.test(error.message ?? '')) {
       throw new Error(
-        'Moving projects needs a database update (migration 170) that has not been applied yet.',
+        'Moving projects is not switched on yet. Please contact support.',
       );
     }
     throw new Error(error.message || 'Could not move the project');

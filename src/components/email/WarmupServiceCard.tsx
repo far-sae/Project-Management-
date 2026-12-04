@@ -1,3 +1,4 @@
+import { publicText } from '@/lib/publicError';
 import React, { useCallback, useEffect, useId, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -25,6 +26,9 @@ const KEY_HELP: Record<WarmupServiceName, string> = {
   mailivery:
     'In Mailivery, open Settings, then Team Settings, then API Access, and make a key. It is stored encrypted and never shown again. A mailbox that is already warming in Mailivery is found by its address: nothing is added twice.',
 };
+/** What a customer reads when warm-up cannot be used: never which database file or setting is missing. */
+const WARMUP_OFF = 'Warm-up is not switched on yet. Please contact support.';
+
 export const WarmupServiceCard: React.FC<{ orgId: string; isAdmin: boolean }> = ({ orgId, isAdmin }) => {
   const fieldId = useId();
   const [status, setStatus] = useState<WarmupStatus | null>(null);
@@ -113,7 +117,7 @@ export const WarmupServiceCard: React.FC<{ orgId: string; isAdmin: boolean }> = 
           </p>
         ) : (
           <>
-            {(problem ?? status?.problem) && <p role="alert" className="text-sm text-destructive">{problem ?? status?.problem}</p>}
+            {(problem ?? status?.problem) && <p role="alert" className="text-sm text-destructive">{publicText(problem ?? status?.problem ?? '', WARMUP_OFF)}</p>}
             {status?.linked && !status.problem && (
               <p className="text-sm text-foreground">
                 {warming === 0

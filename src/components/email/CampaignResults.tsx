@@ -1,6 +1,7 @@
 // The results of one campaign, shown when the campaign is opened in the list:
 // its figures in words, what happened to each person, what happened when, and
 // the people themselves, narrowed by what happened to them.
+import { publicText } from '@/lib/publicError';
 import React, { useEffect, useMemo, useState } from 'react';
 import { format } from 'date-fns';
 import { Loader2, MailWarning, Reply, Search } from 'lucide-react';
@@ -175,7 +176,7 @@ export const CampaignResults: React.FC<Props> = ({ campaign, messages, loading, 
                         {message.toName ? <>{message.toName} <span className="text-muted-foreground">· {message.toEmail}</span></> : message.toEmail}
                       </p>
                       {message.status === 'failed' && message.lastError && (
-                        <p className="truncate text-xs text-red-600 dark:text-red-400">{message.lastError}</p>
+                        <p className="truncate text-xs text-red-600 dark:text-red-400">{publicText(message.lastError, 'This email could not be sent.')}</p>
                       )}
                       {/* A bounce also puts the address on the "do not email" list, which is why it gets no later campaign either. */}
                       {message.bouncedAt && (

@@ -34,7 +34,7 @@ export async function moveTaskToProject(
   if (error) {
     if (error.code === 'PGRST202' || /could not find the function/i.test(error.message ?? '')) {
       throw new Error(
-        'Moving tasks needs a database update (migration 171) that has not been applied yet.',
+        'Moving tasks is not switched on yet. Please contact support.',
       );
     }
     throw new Error(error.message || 'Could not move the task');

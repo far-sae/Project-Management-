@@ -116,7 +116,7 @@ export const SavedViewsMenu: React.FC<SavedViewsMenuProps> = ({
         filters: currentFilters,
         sort: currentSort,
       });
-      if (!created) throw new Error('Could not save view (table may be missing)');
+      if (!created) throw new Error('The view could not be saved. Please try again.');
       toast.success(`Saved view "${created.name}"`);
       setName('');
       setShowSaveDialog(false);

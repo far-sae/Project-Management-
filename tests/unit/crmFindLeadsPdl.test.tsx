@@ -80,7 +80,9 @@ afterEach(cleanup);
 describe('the filters, with People Data Labs', () => {
   it('offer job areas, experience, skills, schools, a recent job change, company names, mobile and LinkedIn, and no hiring or revenue', async () => {
     await show();
-    expect(screen.getByText(/Search People Data Labs for the people/)).toBeTruthy();
+    expect(screen.getByText(/Search for the people you want to reach/)).toBeTruthy();
+    // The page does not say whose service finds the people.
+    expect(document.body.textContent).not.toMatch(/People Data Labs|MillionVerifier/);
     expect(screen.getByRole('group', { name: 'Job area' })).toBeTruthy();
     for (const label of ['Years of experience from', 'Years of experience up to', 'Skills', 'Schools or universities', 'Company names', 'Started their job within']) {
       expect(screen.getByLabelText(label)).toBeTruthy();
@@ -103,7 +105,7 @@ describe('a search', () => {
     type('Job titles', 'Practice Manager');
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     const dialog = await screen.findByRole('alertdialog');
-    expect(dialog.textContent).toContain('up to 25 People Data Labs credits');
+    expect(dialog.textContent).toContain('This search shows up to 25 people. Each person shown is paid for with your credits');
     expect(h.searchPdl).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Search' }));
     await screen.findByRole('table');

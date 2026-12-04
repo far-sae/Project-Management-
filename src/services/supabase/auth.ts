@@ -246,7 +246,6 @@ export const signInWithEmail = async (
 
   // If no profile exists, create one
   if (!profile) {
-    console.log("No profile found, creating one...");
     profile = await createUserProfile(
       data.user.id,
       data.user.email!,

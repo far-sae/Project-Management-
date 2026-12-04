@@ -1,4 +1,5 @@
 // One run at /crm/automation/runs/:id: what each agent received, decided and did, in order.
+import { publicText } from '@/lib/publicError';
 import React, { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Loader2 } from 'lucide-react';
@@ -17,6 +18,9 @@ import { Bar, CardSkeleton, LoadFailed, Loading, NotReady, StaleNote } from '@/c
 import { useAutomationRead } from '@/components/automation/useAutomationRead';
 import { useConfirm } from '@/components/signroom/agreements/useConfirm';
 import { Card, PickWorkspace } from '@/components/signroom/billing/shared';
+
+/** A line of what an agent did, as this person may read it: a line that says why an email could not go out can name how the site is set up. */
+const shown = (line: string): string => publicText(line, 'This step could not be completed.');
 
 const LAYOUT = 'grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]';
 const STEP = 'flex gap-3 rounded-lg border border-border bg-card p-4';
@@ -52,9 +56,9 @@ const StepCard: React.FC<{
         <dd className="break-words font-medium text-foreground">
           {step.did.length === 0 ? (
             <span className="font-normal text-muted-foreground">{step.status === 'waiting_approval' ? 'Nothing yet' : 'Nothing'}</span>
-          ) : step.did.length === 1 ? step.did[0] : (
+          ) : step.did.length === 1 ? shown(step.did[0]) : (
             <ul className="flex flex-col gap-0.5">
-              {step.did.map((line, i) => <li key={i}>{line}</li>)}
+              {step.did.map((line, i) => <li key={i}>{shown(line)}</li>)}
             </ul>
           )}
         </dd>

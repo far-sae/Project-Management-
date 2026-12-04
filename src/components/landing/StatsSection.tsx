@@ -30,7 +30,7 @@ const stats: Stat[] = [
     value: 100,
     suffix: '%',
     label: 'Your data',
-    description: 'Multi-tenant Postgres, RLS on every table, OAuth tokens encrypted at rest.',
+    description: 'Each company’s data is kept apart from every other, and sign-ins are encrypted.',
   },
   {
     icon: CheckCircle,

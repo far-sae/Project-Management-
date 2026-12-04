@@ -170,9 +170,8 @@ export const createContract = async (
 
 export const getContractsAssignedToUser = async (
   userId: string,
-  organizationId: string,
+  _organizationId: string,
 ): Promise<Contract[]> => {
-  console.log("Querying with:", { userId, organizationId });
 
   const { data, error } = await supabase
     .from("contracts")
@@ -181,8 +180,6 @@ export const getContractsAssignedToUser = async (
     .eq("status", "pending")
     .order("created_at", { ascending: false });
 
-  console.log("Raw DB response:", data);
-  console.log("DB error:", error);
 
   if (error) {
     console.error("Failed to get assigned contracts:", error);

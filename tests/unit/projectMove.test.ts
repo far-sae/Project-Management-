@@ -64,6 +64,6 @@ describe('moveProjectToWorkspace', () => {
       data: null,
       error: { message: 'Could not find the function public.move_project_to_workspace', code: 'PGRST202' },
     });
-    await expect(moveProjectToWorkspace('p1', 'ws-b')).rejects.toThrow(/migration 170/);
+    await expect(moveProjectToWorkspace('p1', 'ws-b')).rejects.toThrow('Moving projects is not switched on yet. Please contact support.');
   });
 });

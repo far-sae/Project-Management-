@@ -233,7 +233,7 @@ export const removeOrganizationMember = async (
   if (error) {
     if (error.code === "PGRST202" || /could not find the function/i.test(error.message ?? "")) {
       throw new Error(
-        "Removing people needs a database update (migration 172) that has not been applied yet.",
+        "Removing people is not switched on yet. Please contact support.",
       );
     }
     throw new Error(error.message || "Failed to remove member");

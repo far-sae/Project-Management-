@@ -1,4 +1,5 @@
 // Document settings: send agreement and invoice emails from the workspace's own mailbox instead of from TaskCalendar.
+import { publicText } from '@/lib/publicError';
 import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -89,7 +90,7 @@ const Panel: React.FC<{ readOnly: boolean }> = ({ readOnly }) => {
         )}
         {view && !readOnly && view.available === false && (
           <p role="status" aria-label="Not set up yet" className="rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground">
-            {NOT_SET_UP_SENTENCE}
+            {publicText(NOT_SET_UP_SENTENCE, 'Sending from your own mailbox is not switched on yet. Please contact support.')}
           </p>
         )}
         {/* With nothing connected and no key on the server there is nothing an owner can do here yet. */}

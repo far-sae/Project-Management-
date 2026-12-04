@@ -105,7 +105,7 @@ export const ConvertLeadDialog: React.FC<Props> = ({ lead, stages, companies, op
         newCompanyName: companyChoice === NEW ? newCompany : null,
       });
       if (currencyNotSaved(currency, deal, companyCurrency)) {
-        toast.warning(`Saved, but in ${companyCurrency}. This database cannot keep a deal in another currency until migration 182 has been run.`);
+        toast.warning(`Saved, but in ${companyCurrency}. Deals in another currency are not switched on yet.`);
       } else {
         toast.success(`Deal opened in ${stage.name}`);
       }

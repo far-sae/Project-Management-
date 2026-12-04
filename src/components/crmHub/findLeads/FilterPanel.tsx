@@ -207,7 +207,7 @@ export const FilterPanel: React.FC<Props> = ({ form, onChange, onSearch, onClear
           Search
         </Button>
         <span className="text-center text-xs text-muted-foreground">
-          Each person shown uses 1 People Data Labs credit. You are asked first.
+          Each person shown is paid for with your credits. You are asked first.
         </span>
       </div>
     </form>

@@ -240,7 +240,6 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode; }> = ({
         "postgres_changes",
         { event: "*", schema: "public", table: "subscriptions", filter: `user_id=eq.${holderId}` },
         () => {
-          console.log("🔄 Subscription row changed — refetching...");
           fetchSub();
         }
       )
@@ -262,7 +261,6 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode; }> = ({
       const location = await detectUserCountry();
       setUserLocation(location);
       setPricing(getPricingForCountry(location.countryCode));
-      console.log("🌍 Pricing loaded for:", location.countryCode);
     } catch {
       console.warn("⚠️ Geo detection failed, using default pricing");
       setPricing(DEFAULT_PRICING);

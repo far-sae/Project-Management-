@@ -50,6 +50,6 @@ describe('removeOrganizationMember', () => {
 
   it('explains when the database update has not been applied yet', async () => {
     rpc.mockResolvedValue({ data: null, error: { message: 'Could not find the function', code: 'PGRST202' } });
-    await expect(removeOrganizationMember('org-1', 'u-sam')).rejects.toThrow(/migration 172/);
+    await expect(removeOrganizationMember('org-1', 'u-sam')).rejects.toThrow('Removing people is not switched on yet. Please contact support.');
   });
 });

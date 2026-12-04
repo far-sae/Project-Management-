@@ -1,3 +1,4 @@
+import { publicText } from '@/lib/publicError';
 import React from 'react';
 import { Button } from '@/components/ui/button';
 import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react';
@@ -34,10 +35,10 @@ export const LoadFailure: React.FC<LoadFailureProps> = ({ message, onRetry, retr
           <p className="text-sm font-medium text-red-800 dark:text-red-200">
             This didn&apos;t load
           </p>
-          {/* The message, not a summary of it: where it names a migration, that
-              sentence is the entire answer and paraphrasing it would lose the
-              number somebody needs. */}
-          <p className="mt-1 text-sm text-red-700 dark:text-red-300">{message}</p>
+          {/* For the people who run the site, the message itself: where it names a
+              database file, that sentence is the entire answer. For everybody
+              else, that it is not switched on yet; and never the database's own words. */}
+          <p className="mt-1 text-sm text-red-700 dark:text-red-300">{publicText(message, 'Please try again in a moment.')}</p>
         </div>
         <Button variant="outline" size="sm" onClick={onRetry} disabled={retrying}>
           {retrying

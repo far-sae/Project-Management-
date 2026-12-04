@@ -205,7 +205,8 @@ export const CallDialog: React.FC<CallDialogProps> = ({ open, onOpenChange, name
         if (event === 'ended') {
           line.current = null;
           if (answeredAt.current) setSeconds(Math.round((Date.now() - answeredAt.current) / 1000));
-          if (why) setProblem(why);
+          // Why the line failed can say how calling is set up: that is for the people who run the site only.
+          if (why) setProblem(publicText(why, 'The call could not be placed. Please try again.'));
           // A line that failed before the other phone rang was never a call: back to the start, nothing logged.
           if (why && !rang.current) {
             callId.current = null;

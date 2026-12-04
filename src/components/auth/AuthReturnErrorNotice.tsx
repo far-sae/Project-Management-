@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { toast } from 'sonner';
-import { readAuthReturnError, stripAuthReturnError } from '@/lib/authReturnError';
+import { authReturnSentence, readAuthReturnError, stripAuthReturnError } from '@/lib/authReturnError';
 import { GOOGLE_CALLBACK_PATH } from '@/services/supabase/googleSignIn';
 
 // Read once, when the app's code first loads: the router may redirect (and
@@ -20,7 +20,7 @@ export function AuthReturnErrorNotice(): null {
   useEffect(() => {
     if (!initialError || shown) return;
     shown = true;
-    toast.error('Sign-in did not complete', { description: initialError, duration: 20000 });
+    toast.error('Sign-in did not complete', { description: authReturnSentence(initialError), duration: 20000 });
     const { pathname, search, hash } = window.location;
     const cleaned = stripAuthReturnError(pathname, search, hash);
     if (cleaned !== `${pathname}${search}${hash}`) {

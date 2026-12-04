@@ -29,8 +29,8 @@ describe('explainMediaError', () => {
     expect(explainMediaError(new Error('Could not start audio source'), 'microphone')).toMatch(/another app/);
   });
 
-  it('falls back to the raw message for anything else', () => {
-    expect(explainMediaError(new Error('Something odd'), 'camera')).toContain('Something odd');
+  it("says only that the device could not be used for anything else: the browser's own words are not passed on", () => {
+    expect(explainMediaError(new Error('Something odd'), 'camera')).toBe("Couldn't use your camera.");
     expect(explainMediaError('nope', 'camera')).toMatch(/camera/i);
   });
 });

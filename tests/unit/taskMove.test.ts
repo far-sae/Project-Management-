@@ -47,7 +47,7 @@ describe('moveTaskToProject', () => {
 
   it('explains when the database update has not been applied yet', async () => {
     rpc.mockResolvedValue({ data: null, error: { message: 'Could not find the function', code: 'PGRST202' } });
-    await expect(moveTaskToProject('t1', 'p2')).rejects.toThrow(/migration 171/);
+    await expect(moveTaskToProject('t1', 'p2')).rejects.toThrow('Moving tasks is not switched on yet. Please contact support.');
   });
 
   it('does not announce a change when the move failed', async () => {

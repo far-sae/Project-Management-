@@ -15,7 +15,6 @@ import {
   summarizeMeetingTranscript,
   isAIEnabled,
   type MeetingNotes,
-  type AIError,
 } from '@/services/ai';
 import type { MeetingRecording } from '@/hooks/useMeetingRecorder';
 import { toast } from 'sonner';
@@ -165,9 +164,8 @@ export const MeetingNotesReviewModal: React.FC<MeetingNotesReviewModalProps> = (
       setNotes(result);
       toast.success('AI notes ready');
     } catch (err) {
-      const msg =
-        (err as AIError)?.message ||
-        (publicMessage(err, 'Failed to generate notes'));
+      // The filter's word, never the raw error: that can say how the AI is set up.
+      const msg = publicMessage(err, 'Failed to generate notes. Please try again.');
       setError(msg);
       toast.error(msg);
     } finally {

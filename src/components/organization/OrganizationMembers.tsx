@@ -3,6 +3,7 @@
  * Allows organization owners and admins to manage members
  */
 
+import { publicText } from '@/lib/publicError';
 import React, { useState } from 'react';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -85,7 +86,8 @@ export const OrganizationMembers: React.FC = () => {
         });
         const emailHint = getInvitationEmailFailureHint(emailResult);
         toast('Email client opened', {
-          description: `We couldn’t send the invitation email.${emailHint ? ` ${emailHint}` : ''} A draft was opened for ${inviteEmail}.`,
+          // The reason can say how email is set up on the server: that is for the people who run the site only.
+          description: `We couldn’t send the invitation email.${emailHint && publicText(emailHint, '') === emailHint ? ` ${emailHint}` : ''} A draft was opened for ${inviteEmail}.`,
         });
         void recordAuditEvent(
           organization.organizationId,

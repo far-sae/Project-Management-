@@ -48,7 +48,6 @@ import {
   generateMindMapFromText,
   isAIEnabled,
   type MindMapNode,
-  type AIError,
 } from '@/services/ai';
 import { useAuth } from '@/context/AuthContext';
 import { toast } from 'sonner';
@@ -590,9 +589,8 @@ const AIMindMapInner: React.FC<AIMindMapInnerProps> = ({ onSendToProjectMap, hea
       setHasGenerated(true);
       setGenerationCount((c) => c + 1);
     } catch (err) {
-      const msg =
-        (err as AIError)?.message ||
-        (publicMessage(err, 'Failed to generate mind map'));
+      // The filter's word, never the raw error: that can say how the AI is set up.
+      const msg = publicMessage(err, 'Failed to generate mind map. Please try again.');
       setError(msg);
       toast.error(msg);
     } finally {

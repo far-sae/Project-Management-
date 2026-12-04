@@ -92,13 +92,16 @@ export type AutoDeps = {
 
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
-/** People Data Labs' answer as a sentence for the owner. */
+/**
+ * What a search that could not run leaves as its note. A customer reads these,
+ * so they say what happened to their search and never whose service it is or
+ * how it is set up; that goes to the server's log, for the people who run the site.
+ */
 function pdlNote(e: PdlError): string {
-  if (e.status === 401 || e.status === 403) return "People Data Labs did not accept the key. It will try again tomorrow.";
-  if (e.status === 402) return "Your People Data Labs credits are used up. It will try again tomorrow.";
-  if (e.status === 429) return "People Data Labs' limit was reached. It will try again tomorrow.";
-  if (e.status === 400) return "People Data Labs could not read this search. Open it, check the filters and save it again.";
-  return "People Data Labs could not be reached. It will try again tomorrow.";
+  console.error("[prospect] the lead search answered", e.status);
+  if (e.status === 400) return "This search could not be read. Open it, check the filters and save it again.";
+  if (e.status === 429) return "Too many searches were made today. It will try again tomorrow.";
+  return "Finding leads was not available today. It will try again tomorrow.";
 }
 
 type Known = { apolloIds: Set<string>; emails: Set<string> };
@@ -147,9 +150,9 @@ async function runPdl(d: AutoDeps, config: ProspectConfig, search: AutoSearch, f
   }
   // Every lead that came back was paid for at the provider, added or not.
   if (result.people.length > 0) await credits.settle({ ...payer, action: "lead_found", units: result.people.length, ref: newRef(`leads-auto:${search.id}`) });
-  const spent = count(result.credits, "People Data Labs credit", "People Data Labs credits");
+  const found = count(result.people.length, "person was found", "people were found");
   const fresh = result.people.filter((p) => p.email !== "" && !known.emails.has(p.email.toLowerCase()) && !known.apolloIds.has(p.id));
-  if (fresh.length === 0) return { added: 0, note: result.credits ? `Nobody new matched today (${spent} used).` : "Nobody new matched today." };
+  if (fresh.length === 0) return { added: 0, note: "Nobody new matched today." };
 
   const today = d.now().toISOString().slice(0, 10);
   // Our own check always; MillionVerifier too when it is set up. Only addresses that pass are added.
@@ -164,15 +167,15 @@ async function runPdl(d: AutoDeps, config: ProspectConfig, search: AutoSearch, f
     // The outside checker could not check: what was settled for it comes back.
     await credits.refund(checkRef);
     if (!(e instanceof VerifyError)) throw e;
-    const why = e.kind === "credits" ? "Your MillionVerifier credits are used up" : "MillionVerifier did not accept the key";
-    return { added: 0, note: `${why}, so nobody was added. The search used ${spent}.` };
+    console.error("[prospect] the email check answered", e.kind);
+    return { added: 0, note: "The emails could not be checked today, so nobody was added. It will try again tomorrow." };
   }
   const passes = (s: string | undefined) => s === "valid" || s === "domain_ok";
   const keep = fresh.filter((p) => passes(status.get(p.email.toLowerCase())));
   const added = await insertAll(d, search, keep.map((p) => pdlLeadOf(p, status.get(p.email.toLowerCase()) ?? "unknown", today)), PDL_SOURCE, known);
   const failed = fresh.length - keep.length;
   const what = added > 0 ? `Added ${count(added, "new lead", "new leads")}` : "No new leads were added";
-  let note = `${what}, using ${spent}.`;
+  let note = `${what}. ${found}.`;
   if (failed > 0) note += ` ${count(failed, "email", "emails")} failed the check and ${failed === 1 ? "was" : "were"} left out.`;
   return { added, note };
 }

@@ -1,3 +1,4 @@
+import { publicText } from '@/lib/publicError';
 import React from 'react';
 import { Flame, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -54,7 +55,7 @@ export const WarmupPanel: React.FC<WarmupPanelProps> = ({ status, mailbox, isAdm
       </div>
 
       {status.problem ? (
-        <p role="alert" className="mt-1.5 text-xs text-destructive">{status.problem}</p>
+        <p role="alert" className="mt-1.5 text-xs text-destructive">{publicText(status.problem, 'Warm-up is not switched on yet. Please contact support.')}</p>
       ) : !status.linked ? (
         <p className="mt-1.5 text-xs text-muted-foreground">
           No warm-up service is connected. Add your MailReach or Mailivery key in Settings to see how this mailbox

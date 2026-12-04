@@ -5,6 +5,7 @@
 // and adds the new people it finds (api/_prospect/auto.ts). That spends People
 // Data Labs credits with nobody watching, so it is off until somebody switches it on
 // here, it says what it will cost first, and it says what the last run did.
+import { publicText } from '@/lib/publicError';
 import React, { useCallback, useEffect, useState } from 'react';
 import { format } from 'date-fns';
 import { Bookmark, Loader2, Trash2, Zap } from 'lucide-react';
@@ -206,7 +207,7 @@ export const SavedSearches: React.FC<Props> = ({ organizationId, workspaceId, cu
           {confirmingAuto && (
             <div role="alertdialog" aria-label="Switch on finding leads by itself" className="flex flex-col gap-2 rounded-md border border-border bg-background p-3 text-sm">
               <p className="text-foreground">
-                This uses up to <span className="font-semibold tabular-nums">{limitNow}</span> People Data Labs {limitNow === 1 ? 'credit' : 'credits'} a day, every day, without asking again,
+                This finds up to <span className="font-semibold tabular-nums">{limitNow}</span> {limitNow === 1 ? 'person' : 'people'} a day, every day, and pays for each with your credits, without asking again,
                 until you switch it off.
               </p>
               <p className="text-xs text-muted-foreground">
@@ -223,7 +224,7 @@ export const SavedSearches: React.FC<Props> = ({ organizationId, workspaceId, cu
 
           <p className="text-xs text-muted-foreground" role="status">
             {open.lastRunAt
-              ? <>Last run {format(open.lastRunAt, 'd MMM yyyy, HH:mm')}: {open.lastRunNote || `${open.lastRunAdded} added.`}{open.totalAdded > 0 && ` ${open.totalAdded} added in all.`}</>
+              ? <>Last run {format(open.lastRunAt, 'd MMM yyyy, HH:mm')}: {publicText(open.lastRunNote || '', `${open.lastRunAdded} added.`)}{open.totalAdded > 0 && ` ${open.totalAdded} added in all.`}</>
               : open.autoEnabled ? 'It has not run yet. The first run comes within the hour.' : 'It has never run by itself.'}
           </p>
         </div>

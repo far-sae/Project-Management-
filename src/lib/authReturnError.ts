@@ -31,3 +31,15 @@ export function stripAuthReturnError(pathname: string, search: string, hash: str
   const q = query.toString();
   return `${pathname}${q ? `?${q}` : ''}${hashHadError ? '' : hash}`;
 }
+
+/**
+ * What to say under "Sign-in did not complete". The words in the address are
+ * never shown: they come from outside, anybody can put anything there, and
+ * what the sign-in service writes is not written for a customer.
+ */
+export function authReturnSentence(raw: string | null | undefined): string {
+  const text = (raw ?? '').toLowerCase();
+  if (/expired|invalid|already (been )?used|otp/.test(text)) return 'That sign-in link is no longer valid. Ask for a new one and try again.';
+  if (/denied|cancel/.test(text)) return 'Sign-in was cancelled. Please try again.';
+  return 'Please try again. If it keeps happening, contact support.';
+}

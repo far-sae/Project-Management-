@@ -80,7 +80,7 @@ describe('the page', () => {
     expect(screen.getByRole('heading', { name: 'Who do you want to reach?' })).toBeTruthy();
     expect(within(screen.getByRole('list', { name: 'Example searches' })).getAllByRole('button')).toHaveLength(4);
     // The top bar says where people come from, and the quick search is above the results.
-    expect(within(screen.getByRole('region', { name: 'Lead source' })).getByText('Source: People Data Labs')).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Lead source' })).getByText('Source: Lead search')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Quick search' })).toBeTruthy();
     expect(screen.queryByRole('table')).toBeNull();
   });
@@ -275,7 +275,7 @@ describe('a saved search that finds leads by itself', () => {
     const group = await openSaved();
     fireEvent.click(box(group));
     const ask = within(group).getByRole('alertdialog', { name: 'Switch on finding leads by itself' });
-    expect(ask.textContent).toContain('This uses up to 10 People Data Labs credits a day, every day, without asking again');
+    expect(ask.textContent).toContain('This finds up to 10 people a day, every day, and pays for each with your credits, without asking again');
     expect(ask.textContent).toContain('Each email is checked and only real ones are added');
     expect(h.updateLeadSearch).not.toHaveBeenCalled();
     fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
@@ -289,7 +289,7 @@ describe('a saved search that finds leads by itself', () => {
     fireEvent.change(within(group).getByLabelText('New people a day, at most'), { target: { value: '25' } });
     fireEvent.change(within(group).getByLabelText('Category for the new leads'), { target: { value: 'Dentists' } });
     fireEvent.click(box(group));
-    expect(within(group).getByRole('alertdialog').textContent).toContain('up to 25 People Data Labs credits a day');
+    expect(within(group).getByRole('alertdialog').textContent).toContain('up to 25 people a day');
     fireEvent.click(within(group).getByRole('button', { name: 'Switch on' }));
     await waitFor(() => expect(h.updateLeadSearch).toHaveBeenCalledWith('s1', { autoEnabled: true, autoDailyLimit: 25, autoCategory: 'Dentists' }));
     await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('“UK dentists” now finds leads by itself, up to 25 a day.'));
@@ -300,7 +300,7 @@ describe('a saved search that finds leads by itself', () => {
     const group = await openSaved();
     fireEvent.change(within(group).getByLabelText('New people a day, at most'), { target: { value: '5000' } });
     fireEvent.click(box(group));
-    expect(within(group).getByRole('alertdialog').textContent).toContain('up to 50 People Data Labs credits a day');
+    expect(within(group).getByRole('alertdialog').textContent).toContain('up to 50 people a day');
   });
 
   it('is switched off at once, without being asked', async () => {

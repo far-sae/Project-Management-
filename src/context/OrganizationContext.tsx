@@ -167,7 +167,6 @@ export const OrganizationProvider: React.FC<{ children: ReactNode; }> = ({ child
 
       // Organization creation is centralized in AuthContext to avoid duplicate inserts.
       // This is expected during initial login - don't show error, just set loading
-      console.log('Organization not found yet; AuthContext may still be creating it');
       setOrganization(null);
       setError(null); // Don't show error - this is a temporary state during login
 
@@ -296,7 +295,6 @@ export const OrganizationProvider: React.FC<{ children: ReactNode; }> = ({ child
           filter: `organization_id=eq.${organization.organizationId}`,
         },
         () => {
-          console.log('🔄 Organization updated - refreshing...');
           void fetchOrganization({ silent: true });
         },
       )

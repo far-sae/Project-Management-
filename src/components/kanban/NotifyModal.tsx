@@ -118,7 +118,7 @@ export const NotifyModal: React.FC<NotifyModalProps> = ({
         }
         if (rls > 0) {
           parts.push(
-            `${rls} blocked by database policy — check notifications table and RLS migrations.`,
+            `${rls} could not be delivered. Please try again.`,
           );
         }
         const extra = parts.length ? ` ${parts.join(' ')}` : '';

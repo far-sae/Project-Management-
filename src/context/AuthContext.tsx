@@ -190,10 +190,6 @@ const ensureOrganizationExists = async (
     }
 
     if (invitePending) {
-      console.log(
-        '⏸️ Skipping org auto-create — pending invite detected for',
-        email,
-      );
       return null;
     }
 
@@ -239,7 +235,6 @@ const ensureOrganizationExists = async (
 
     if (profileError) console.warn('⚠️ Failed to link org to profile:', profileError);
 
-    console.log('✅ Organization + workspace created:', orgId);
     return orgId;
 
   } catch (err) {

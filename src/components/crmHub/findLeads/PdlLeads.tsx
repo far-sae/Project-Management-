@@ -374,9 +374,9 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
       <AlertDialog open={asking} onOpenChange={setAsking}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Search People Data Labs?</AlertDialogTitle>
+            <AlertDialogTitle>Search for these people?</AlertDialogTitle>
             <AlertDialogDescription>
-              This search uses up to {plural(perPage, 'People Data Labs credit', 'People Data Labs credits')}: one for each person shown,
+              This search shows up to {plural(perPage, 'person', 'people')}. Each person shown is paid for with your credits,
               with their email, phone and LinkedIn. Leads already in this workspace are left out, so they are not paid for again.
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -402,7 +402,7 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
             <AlertDialogTitle>Add {plural(chosen.length, 'person', 'people')} as leads?</AlertDialogTitle>
             <AlertDialogDescription>
               {deepVerify
-                ? 'Each email is checked first: by our own check, then by MillionVerifier (1 credit each, unless it was checked already). Only real emails are added, so your mailboxes do not bounce.'
+                ? 'Each email is checked first, twice: by our own check, then by a deeper check of the mailbox (1 credit each, unless it was checked already). Only real emails are added, so your mailboxes do not bounce.'
                 : 'Each email is checked first by our own check: written right, the company takes mail, and not a throw-away address. Only emails that pass are added.'}
               {' '}Anybody who is a lead already is not added again.
             </AlertDialogDescription>

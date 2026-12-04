@@ -117,7 +117,7 @@ export const SetupCheck: React.FC = () => {
             <p className="text-xs text-muted-foreground">The settings on the server that let the CRM place calls.</p>
             {calling && !calling.configured && (
               <p className="mt-1.5 text-xs text-foreground">
-                Calling is not switched on. Only the owner and admins can see this check. If you are one, add the
+                Calling is not switched on. Only the people who run the site can see this check. Add the
                 seven <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.6875rem]">TWILIO_</code> settings in Vercel, then deploy again.
               </p>
             )}

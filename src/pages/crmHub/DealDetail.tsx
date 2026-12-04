@@ -465,7 +465,7 @@ const EditDealDialog: React.FC<{
         ...(ownerId !== (deal.ownerId ?? '') ? { ownerId: ownerId || null } : {}),
       });
       if (currency !== savedCurrency && currencyNotSaved(currency, saved, companyCurrency)) {
-        toast.warning(`Saved, but in ${companyCurrency}. This database cannot keep a deal in another currency until migration 182 has been run.`);
+        toast.warning(`Saved, but in ${companyCurrency}. Deals in another currency are not switched on yet.`);
       } else {
         toast.success('Deal updated');
       }

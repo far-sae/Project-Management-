@@ -5,6 +5,10 @@
  * keyboard key, a device held by Zoom/Teams, or a firewall/VPN.
  */
 
+import { publicText } from '@/lib/publicError';
+
+export const CALL_FAILED_MESSAGE = 'Could not connect to the call. Please try again.';
+
 export type MediaKind = 'microphone' | 'camera' | 'both';
 
 const LABEL: Record<MediaKind, string> = {
@@ -56,7 +60,8 @@ export function explainMediaError(err: unknown, kind: MediaKind): string {
     return `Your ${device} is being used by another app (Zoom, Teams, the Camera app…) or was switched off. Close the other app and try again.`;
   }
 
-  return message ? `Couldn't use your ${device}: ${message}` : `Couldn't use your ${device}.`;
+  // What the browser itself said is not passed on: it is not written for the person, and helps nobody.
+  return `Couldn't use your ${device}.`;
 }
 
 export function explainConnectError(err: unknown): string {
@@ -67,5 +72,6 @@ export function explainConnectError(err: unknown): string {
   if (!message || /signal connection|websocket|failed to fetch|network ?error|timed? ?out|timeout/i.test(message)) {
     return "Can't reach the call server. Check your internet connection; on office Wi-Fi, a VPN or antivirus firewall, try another network.";
   }
-  return message;
+  // Our own sentences are shown as they are; a raw error, or anything about how calls are set up, is not.
+  return publicText(message, CALL_FAILED_MESSAGE);
 }

@@ -34,17 +34,35 @@ const TECHNICAL = new RegExp(
     'is not a function', 'cannot read propert', 'cannot access', 'is not defined', 'is not iterable',
     'unexpected token', 'unexpected end of', 'status code \\d{3}', '\\b(Type|Reference|Syntax|Range)Error\\b',
     '^\\s*[{\\[]\\s*"', 'at [\\w.<>]+ \\(.*:\\d+:\\d+\\)',
+    // The functions client's own errors: they say nothing but that a call inside the product failed.
+    'edge function returned', 'request to the edge function', 'relay error invoking', 'non-2xx',
+    // An error by the name of its class ("ConnectionError: …", "NotReadableError"): written by code, for code.
+    '\\b[a-z]{3,}Error\\b:?',
   ].join('|'),
   'i',
 );
 
-/** The marks of a message about how the site is set up. */
-const INTERNAL_WORDS = /supabase|migrations\/|\.sql\b|sql editor|vercel|railway|environment variable/i;
+/**
+ * The marks of a message about how the site is set up or what it is built on:
+ * where it is hosted, its database files, how it is deployed, and the names of
+ * the outside services behind it. A customer buys calling, AI and finding
+ * leads from us; whose machinery does the work is not theirs to be told.
+ */
+const INTERNAL_WORDS = new RegExp(
+  [
+    'supabase', 'migrations\\/', '\\.sql\\b', 'sql editor', 'vercel', 'railway', 'environment variable',
+    '\\bmigrations?\\b', 'edge functions?', '\\bredeploy', 'functions deploy', '\\bRLS\\b', 'database policy', 'postgres',
+    'twilio', 'twiml', 'livekit', 'openai', 'anthropic', 'people data labs', 'millionverifier', 'post for me', 'cloudmersive',
+  ].join('|'),
+  'i',
+);
+/** A service whose name is also an everyday word: only with its capital letter. */
+const INTERNAL_NAMES = /\bRunway\b(?! of\b)/;
 /** A setting's name, written the way settings are: TWILIO_AUTH_TOKEN. Capitals matter here. */
 const SETTING_NAME = /\b[A-Z][A-Z0-9]{2,}(_[A-Z0-9]+)+\b/;
 
 export const isTechnical = (text: string): boolean => NETWORK.test(text) || TECHNICAL.test(text);
-export const isInternal = (text: string): boolean => INTERNAL_WORDS.test(text) || SETTING_NAME.test(text);
+export const isInternal = (text: string): boolean => INTERNAL_WORDS.test(text) || INTERNAL_NAMES.test(text) || SETTING_NAME.test(text);
 
 // Hidden until the app learns who is looking. A public page (a web form, a
 // document to sign) never learns it, and so never shows a set-up message.

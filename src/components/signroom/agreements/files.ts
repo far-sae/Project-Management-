@@ -6,6 +6,7 @@
  * cookie), then the browser talks to Storage directly with no credentials. The
  * file never passes through the server function and its response size limit.
  */
+import { publicMessage } from '@/lib/publicError';
 import { supabase } from '@/services/supabase/config';
 import { SignroomError, type SignroomClient } from '@/services/signroom/client';
 import type { Agreement } from '../../../../api/_signroom/shared/types';
@@ -20,9 +21,14 @@ const UPLOAD_BUCKET = 'signroom';
 
 type SignedLink = { url: string; filename: string };
 
-/** The server's sentence when there is one, otherwise a plain fallback. */
+/**
+ * The sentence for an error on a Documents screen, as this person may read
+ * it: the server's own sentence when it is one of ours, a plain one for a raw
+ * error, and "not switched on yet" for anything about how the site is set up.
+ * The public signing page uses this too, and nobody there runs the site.
+ */
 export const messageOf = (error: unknown, fallback = 'Something went wrong. Please try again.'): string =>
-  error instanceof Error && error.message ? error.message : fallback;
+  publicMessage(error, fallback);
 
 async function fetchLinked(link: SignedLink): Promise<{ blob: Blob; filename: string }> {
   let response: Response;

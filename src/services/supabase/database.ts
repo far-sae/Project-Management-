@@ -398,10 +398,6 @@ export const createProject = async (
   const now = new Date().toISOString();
   const projectId = crypto.randomUUID();
 
-  console.log("🔧 Creating project with:", {
-    organizationId,
-    inputWorkspaceId: input.workspaceId,
-  });
 
   const rawWs = input.workspaceId?.trim();
   const workspaceId: string | null =
@@ -436,7 +432,6 @@ export const createProject = async (
     updated_at: now,
   };
 
-  console.log("📤 Inserting project:", project);
 
   const { data, error } = await supabase
     .from("projects")
@@ -449,7 +444,6 @@ export const createProject = async (
     throw error;
   }
 
-  console.log("✅ Project created successfully:", data.project_id);
 
   return {
     projectId: data.project_id,
@@ -893,7 +887,6 @@ export const subscribeToProjects = (
       "postgres_changes",
       { event: "*", schema: "public", table: "projects" },
       () => {
-        console.log("📡 Project change detected, refreshing...");
         getUserProjects(userId, organizationId, userEmail).then(callback);
       },
     );
@@ -908,7 +901,6 @@ export const subscribeToProjects = (
         filter: `email=eq.${userEmail.toLowerCase().trim()}`,
       },
       () => {
-        console.log("📡 Invitation change detected, refreshing projects...");
         getUserProjects(userId, organizationId, userEmail).then(callback);
       },
     );

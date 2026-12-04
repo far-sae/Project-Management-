@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils';
 import type { FilterForm } from '@/lib/findLeadsForm';
 import type { LeadSource } from '../../../../api/_prospect/shared/types';
 
-const SOURCE_NAME: Record<LeadSource, string> = { pdl: 'People Data Labs', apollo: 'Apollo' };
+const SOURCE_NAME: Record<LeadSource, string> = { pdl: 'Lead search', apollo: 'Lead search' };
 
 const Chip: React.FC<{ icon: React.ReactNode; children: React.ReactNode; tone?: 'default' | 'good' | 'muted' }> = ({ icon, children, tone = 'default' }) => (
   <span
@@ -28,7 +28,7 @@ export const SourceBar: React.FC<{ source: LeadSource; verify: boolean; deepVeri
   <div role="region" aria-label="Lead source" className="flex flex-wrap items-center gap-2">
     <Chip icon={<Database className="h-3.5 w-3.5" aria-hidden />}>Source: {SOURCE_NAME[source]}</Chip>
     {verify
-      ? <Chip tone="good" icon={<MailCheck className="h-3.5 w-3.5" aria-hidden />}>{deepVerify ? 'Emails checked: our check + MillionVerifier' : 'Emails checked before adding'}</Chip>
+      ? <Chip tone="good" icon={<MailCheck className="h-3.5 w-3.5" aria-hidden />}>{deepVerify ? 'Emails checked twice before adding' : 'Emails checked before adding'}</Chip>
       : <Chip tone="muted" icon={<MailX className="h-3.5 w-3.5" aria-hidden />}>Emails not checked</Chip>}
     <Chip tone="muted" icon={<Coins className="h-3.5 w-3.5" aria-hidden />}>
       {credits.toLocaleString('en-GB')} {credits === 1 ? 'credit' : 'credits'} used this visit

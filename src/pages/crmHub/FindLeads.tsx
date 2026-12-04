@@ -45,7 +45,7 @@ export const CrmFindLeadsPage: React.FC<{
       <div className="flex w-full flex-col gap-6 px-4 py-6 lg:px-6">
         <PageHeader
           title="Find leads"
-          description="Search People Data Labs for the people you want to reach, check their emails are real, then add them as leads. Use the filters, or say who you want in plain words and let the AI fill them in. Each person shown uses 1 People Data Labs credit."
+          description="Search for the people you want to reach, check their emails are real, then add them as leads. Use the filters, or say who you want in plain words and let the AI fill them in. Each person shown is paid for with your credits."
         />
         {children}
       </div>
