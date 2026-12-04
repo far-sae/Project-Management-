@@ -163,11 +163,29 @@ async function writeEntry(d: VoiceDeps, call: Call): Promise<void> {
   if (again && again.updatedAt !== call.updatedAt) await d.store.saveActivity(again, describeCall(again), metaOf(again));
 }
 
-async function setup(d: VoiceDeps): Promise<RouteResult> {
+/** The number a team bought for itself to call a country from, or null. A failure reading it is "none". */
+async function teamNumber(d: VoiceDeps, organizationId: string, country: CallCountry): Promise<string | null> {
+  if (!d.store.orgNumber) return null;
+  try {
+    return await d.store.orgNumber(organizationId, country);
+  } catch {
+    return null;
+  }
+}
+
+async function setup(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
   const state = d.config();
   const out: VoiceSetup = { configured: state.configured, ready: false, problem: state.problem, numbers: { US: false, GB: false } };
   if (state.config) {
     out.numbers = { US: Boolean(state.config.numbers.US), GB: Boolean(state.config.numbers.GB) };
+    // For a workspace of the person's own team: a country also counts when the team bought a number for it.
+    const workspaceId = r.query?.workspaceId;
+    const organizationId = isUuid(workspaceId) ? await d.store.workspaceOrg(workspaceId as string) : null;
+    if (organizationId && (await d.store.orgRole(organizationId, r.user.id))) {
+      for (const country of ["US", "GB"] as CallCountry[]) {
+        if (!out.numbers[country] && (await teamNumber(d, organizationId, country))) out.numbers[country] = true;
+      }
+    }
     if (!(await d.store.tablesReady())) out.problem = TABLES_MISSING_MESSAGE;
     else {
       // Settings of the right shape can still be refused by the provider: say which one, before anyone calls.
@@ -297,7 +315,8 @@ async function start(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
 
   const number = dialable(typeof to === "string" ? to : "", country === "US" || country === "GB" ? country : null);
   if (!number.ok) throw new AppError(number.error, 400);
-  const from = config.numbers[number.country];
+  // The team's own number first; the site's shared one when it has none.
+  const from = (await teamNumber(d, target.organizationId, number.country)) ?? config.numbers[number.country];
   if (!from) throw new AppError(noNumberMessage(number.country), 409);
 
   if (!(await d.store.tablesReady())) throw new AppError(TABLES_MISSING_MESSAGE, 503);
@@ -578,7 +597,7 @@ async function removePersonCalls(d: VoiceDeps, r: RouteRequest, contactId: strin
 export async function route(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
   try {
     const [a, b, c] = r.path;
-    if (r.path.length === 1 && a === "setup" && r.method === "GET") return await setup(d);
+    if (r.path.length === 1 && a === "setup" && r.method === "GET") return await setup(d, r);
     if (r.path.length === 1 && a === "calls" && r.method === "GET") return await list(d, r);
     if (r.path.length === 1 && a === "callbacks" && (r.method === "GET" || r.method === "POST")) return await callBacks(d, r);
     if (r.path.length === 1 && a === "calls" && r.method === "POST") return await start(d, r);
@@ -610,7 +629,9 @@ async function callBacks(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
   const role = organizationId ? await d.store.orgRole(organizationId, r.user.id) : null;
   if (!organizationId || (role !== "owner" && role !== "admin")) throw new AppError(CALL_BACKS_OWNER_ONLY_MESSAGE, 403);
   if (config.allowedOrgs.length > 0 && !config.allowedOrgs.includes(organizationId)) throw new AppError(ORG_NOT_ALLOWED_MESSAGE, 403);
-  const numbers = [...new Set(Object.values(config.numbers).filter((n): n is string => Boolean(n)))].map(formatNumber);
+  // The team's own numbers first, then the site's shared ones.
+  const own = [await teamNumber(d, organizationId, "US"), await teamNumber(d, organizationId, "GB")];
+  const numbers = [...new Set([...own, ...Object.values(config.numbers)].filter((n): n is string => Boolean(n)))].map(formatNumber);
   const ready = await d.store.forwardingReady();
 
   if (r.method === "GET") {

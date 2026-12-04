@@ -23,6 +23,11 @@ export type VoiceConfig = {
    * site, so without this list any organisation's owner or admin can spend it.
    */
   allowedOrgs: string[];
+  /**
+   * The approved bundle the phone company asks for with a United Kingdom number (TWILIO_UK_BUNDLE_SID,
+   * optional). Passed along when a team buys a number there. Null when it is not set.
+   */
+  ukBundleSid?: string | null;
 };
 
 /** The optional setting that limits calling to the organisations it lists. */
@@ -37,7 +42,7 @@ export type ConfigState =
   | { configured: true; config: null; problem: string }
   | { configured: true; config: VoiceConfig; problem: null };
 
-const REQUIRED: Array<[keyof Omit<VoiceConfig, "numbers" | "allowedOrgs">, string, RegExp]> = [
+const REQUIRED: Array<[keyof Omit<VoiceConfig, "numbers" | "allowedOrgs" | "ukBundleSid">, string, RegExp]> = [
   ["accountSid", "TWILIO_ACCOUNT_SID", /^AC[0-9a-fA-F]{32}$/],
   ["authToken", "TWILIO_AUTH_TOKEN", /^\S{16,}$/],
   ["apiKeySid", "TWILIO_API_KEY_SID", /^SK[0-9a-fA-F]{32}$/],
@@ -92,5 +97,8 @@ export function readConfig(env: Record<string, string | undefined> = process.env
   if (value(ALLOWED_ORGS_SETTING) && allowedOrgs.length === 0) {
     return { configured: true, config: null, problem: wrongSetting(ALLOWED_ORGS_SETTING, "one or more organisation ids, with a comma between them") };
   }
-  return { configured: true, config: { ...(out as Omit<VoiceConfig, "numbers" | "allowedOrgs">), numbers, allowedOrgs }, problem: null };
+  // Optional, and never a reason for calling to stop: a value of the wrong shape is simply left out.
+  const bundle = value("TWILIO_UK_BUNDLE_SID");
+  const ukBundleSid = /^BU[0-9a-fA-F]{32}$/.test(bundle) ? bundle : null;
+  return { configured: true, config: { ...(out as Omit<VoiceConfig, "numbers" | "allowedOrgs" | "ukBundleSid">), numbers, allowedOrgs, ukBundleSid }, problem: null };
 }

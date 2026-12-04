@@ -19,6 +19,8 @@ import { readProspectConfig } from "./_prospect/config.js";
 import { route as prospectRoute } from "./_prospect/router.js";
 import { route as realRoute, webhook as realWebhook, WEBHOOKS, type RouteRequest, type RouteResult, type VoiceDeps, type Webhook, type WebhookRequest } from "./_voice/router.js";
 import { supabaseStore } from "./_voice/store.js";
+import { numbersRoute, settleNumbers, supabaseNumbersStore, type NumbersDeps } from "./_voice/numbers.js";
+import { buyNumber, releaseNumber, saveAddress, searchNumbers } from "./_voice/numbersProvider.js";
 import { callToken } from "./_voice/token.js";
 
 /**
@@ -59,6 +61,10 @@ export type VoiceHandlerDeps = {
    * <CRON_SECRET>" instead. Null when the database is not configured.
    */
   prospectsCron?: () => Promise<{ ran: number; added: number } | null>;
+  /** A team's own phone numbers (the Calls page). Share this function too, for the same reason. */
+  numbers?: (deps: VoiceDeps, r: RouteRequest) => Promise<RouteResult>;
+  /** The daily run that settles the month of every number that is due. Null when the server is not set up. */
+  numbersCron?: () => Promise<{ charged: number; unpaid: number; released: number } | null>;
   /** CRON_SECRET when omitted (tests pass their own). */
   cronSecret?: () => string | undefined;
 };
@@ -74,6 +80,27 @@ function cronSecretMatches(req: VercelRequest, secret: string): boolean {
   if (!m) return false;
   const digest = (text: string) => createHash("sha256").update(text, "utf8").digest();
   return timingSafeEqual(digest(m[1]), digest(secret));
+}
+
+/** A scheduled run, for the scheduler only (by its secret). Nothing of it is answered but its counts. */
+async function cronRun(d: VoiceHandlerDeps, req: VercelRequest, res: VercelResponse, what: string, run: (() => Promise<Record<string, number> | null>) | undefined): Promise<void> {
+  const secret = d.cronSecret ? d.cronSecret() : process.env.CRON_SECRET;
+  res.setHeader("Cache-Control", "private, no-store");
+  if (!secret || !cronSecretMatches(req, secret)) {
+    res.status(401).json({ error: "Not allowed." });
+    return;
+  }
+  try {
+    const out = run ? await run() : null;
+    if (!out) {
+      res.status(503).json({ error: UNAVAILABLE_MESSAGE });
+      return;
+    }
+    res.status(200).json(out);
+  } catch (e) {
+    console.error(`[${what}] scheduled run failed`, e instanceof Error ? e.name : "unknown");
+    res.status(500).json({ error: FAILED_MESSAGE });
+  }
 }
 
 /** The scheduled run of the saved searches that find leads by themselves. Nothing of it is answered but two numbers. */
@@ -197,6 +224,7 @@ export function voiceHandler(d: VoiceHandlerDeps) {
 
     // Vercel's cron sends no Origin and no sign-in: the scheduled run is checked by its secret instead.
     if ((req.method === "GET" || req.method === "POST") && path.length === 3 && path[0] === "prospects" && path[1] === "ops" && path[2] === "run") return prospectsCronRun(d, req, res);
+    if ((req.method === "GET" || req.method === "POST") && path.length === 3 && path[0] === "numbers" && path[1] === "ops" && path[2] === "run") return cronRun(d, req, res, "numbers", d.numbersCron);
 
     if (refuseForeign(req, res)) return;
     if (refuseOversize(req, res, MAX_BODY_BYTES, BODY_TOO_LARGE_MESSAGE)) return;
@@ -213,7 +241,9 @@ export function voiceHandler(d: VoiceHandlerDeps) {
       const query: Record<string, string> = {};
       for (const [k, v] of Object.entries(req.query ?? {})) if (k !== "path") query[k] = first(v);
       const request: RouteRequest = { method: String(req.method), path, body: bodyOf(req.body), query, user: { id: who.id } };
-      out = path[0] === "prospects" && d.prospects ? await d.prospects(deps, request) : await d.route(deps, request);
+      out = path[0] === "prospects" && d.prospects ? await d.prospects(deps, request)
+        : path[0] === "numbers" && d.numbers ? await d.numbers(deps, request)
+        : await d.route(deps, request);
     } catch (e) {
       console.error("[voice] failed", e instanceof Error ? e.name : "unknown");
       res.status(500).json({ error: FAILED_MESSAGE });
@@ -262,6 +292,29 @@ function prospectAi() {
   };
 }
 
+/** What a team's own numbers need: the database, the phone company on the site's account, the wallet. */
+function numbersDeps(): NumbersDeps | null {
+  const sb = adminClient();
+  if (!sb) return null;
+  const config = readConfig().config;
+  const account = config ? { fetch, accountSid: config.accountSid, authToken: config.authToken } : null;
+  return {
+    store: supabaseNumbersStore(sb),
+    provider: account
+      ? {
+          search: (q) => searchNumbers(account, q),
+          buy: (n) => buyNumber(account, n),
+          release: (sid) => releaseNumber(account, sid),
+          saveAddress: (x) => saveAddress(account, x),
+        }
+      : null,
+    credits: creditsOf(sb),
+    now: () => new Date(),
+    site: siteOrigin,
+    ukBundleSid: config?.ukBundleSid ?? null,
+  };
+}
+
 export default voiceHandler({
   signedIn: realSignedIn,
   route: realRoute,
@@ -269,6 +322,14 @@ export default voiceHandler({
   build: buildDeps,
   authToken: () => readConfig().config?.authToken ?? null,
   prospects: (deps, r) => prospectRoute({ store: deps.store, fetch: deps.fetch, config: () => readProspectConfig(), ai: prospectAi(), credits: deps.credits }, r),
+  numbers: async (_deps, r) => {
+    const d = numbersDeps();
+    return d ? numbersRoute(d, r) : { status: 503, json: { error: UNAVAILABLE_MESSAGE } };
+  },
+  numbersCron: async () => {
+    const d = numbersDeps();
+    return d ? settleNumbers(d) : null;
+  },
   prospectsCron: async () => {
     const sb = adminClient();
     return sb ? runAutoSearches({ store: supabaseAutoStore(sb), config: () => readProspectConfig(), fetch, now: () => new Date(), credits: creditsOf(sb) }) : null;

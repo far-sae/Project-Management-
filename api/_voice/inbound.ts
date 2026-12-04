@@ -151,8 +151,10 @@ export interface InboundStore {
   forwarding(organizationId: string): Promise<Forwarding>;
   /** The organisations that have call-backs switched on. */
   forwardingOrgs(): Promise<string[]>;
-  /** The last call we placed to this number: whose lead it is. */
-  lastCallTo(number: string): Promise<Pick<Call, "organizationId" | "workspaceId" | "userId" | "contactId" | "companyId"> | null>;
+  /** The last call we placed to this number: whose lead it is. With an organisation: the last one that team placed. */
+  lastCallTo(number: string, organizationId?: string): Promise<Pick<Call, "organizationId" | "workspaceId" | "userId" | "contactId" | "companyId"> | null>;
+  /** The team that bought this number for itself (232), or null when it is nobody's. Absent on an older store. */
+  numberTeam?(number: string): Promise<{ organizationId: string; country: CallCountry } | null>;
   orgOwner(organizationId: string): Promise<string | null>;
   /** The owner and the admins of an organisation. */
   orgAdmins(organizationId: string): Promise<string[]>;
@@ -212,11 +214,17 @@ async function missed(d: InboundDeps, call: Call): Promise<string> {
 /** Answers one request of the provider about a call that came in. The caller has already checked the signature. */
 export async function inboundWebhook(d: InboundDeps, r: InboundRequest): Promise<string> {
   if (r.what === "incoming") {
-    const ours = ourNumber(d.numbers, r.params.To);
+    // A number a team bought is that team's. The site's own numbers are shared: there the call
+    // goes to whoever rang this person last.
+    const called = typeof r.params.To === "string" && E164.test(r.params.To) ? r.params.To : "";
+    const team = called && d.store.numberTeam ? await d.store.numberTeam(called).catch(() => null) : null;
+    const ours = team ? { number: called, country: team.country } : ourNumber(d.numbers, r.params.To);
     if (!ours) return hangupTwiml();
     const from = callerOf(r.params.From);
-    const last = from ? await d.store.lastCallTo(from) : null;
-    let organizationId = last?.organizationId ?? null;
+    const found = from ? await d.store.lastCallTo(from, team?.organizationId) : null;
+    // Another team's lead and workspace are never handed to the team that was called.
+    const last = team && found && found.organizationId !== team.organizationId ? null : found;
+    let organizationId = team?.organizationId ?? last?.organizationId ?? null;
     if (!organizationId) {
       // Nobody has called this number. With one organisation taking call-backs, it is theirs.
       const orgs = await d.store.forwardingOrgs();

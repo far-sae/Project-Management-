@@ -98,6 +98,11 @@ export interface VoiceStore extends InboundStore {
   callsOfContact(contactId: string): Promise<Call[]>;
   /** The phone numbers on a workspace's leads, as they were typed, to match a dialled number to its lead. */
   leadPhones(workspaceId: string): Promise<Array<{ id: string; phone: string }>>;
+  /**
+   * The number a team bought for itself to call a country from (232): the oldest that is paid for.
+   * Null when it has none. Absent on an older store.
+   */
+  orgNumber?(organizationId: string, country: CallCountry): Promise<string | null>;
 }
 
 type Row = Record<string, any>;
@@ -331,10 +336,26 @@ export function supabaseStore(sb: SupabaseClient): VoiceStore {
       return ((data ?? []) as Row[]).filter((r) => Array.isArray(r.people) && r.people.length > 0).map((r) => String(r.organization_id));
     },
 
-    async lastCallTo(number) {
+    async orgNumber(organizationId, country) {
+      // A number that is not paid for is not called from. No table yet, or any failure: the team has none.
+      const got = await sb.from("org_phone_numbers").select("number").eq("organization_id", organizationId).eq("country", country).eq("status", "active")
+        .order("bought_at", { ascending: true }).limit(1);
+      const row = got.error ? null : ((got.data as Row[] | null) ?? [])[0];
+      return row && typeof row.number === "string" ? row.number : null;
+    },
+
+    async numberTeam(number) {
+      // Also one that is not paid for: a lead who calls back is not turned away.
+      const got = await sb.from("org_phone_numbers").select("organization_id, country").eq("number", number).neq("status", "released").limit(1);
+      const row = got.error ? null : ((got.data as Row[] | null) ?? [])[0];
+      return row && typeof row.organization_id === "string" ? { organizationId: row.organization_id, country: row.country === "GB" ? "GB" : "US" } : null;
+    },
+
+    async lastCallTo(number, organizationId) {
       // Only calls we placed: a call back is never the reason the next one finds its organisation.
-      const { data, error } = await sb.from("crm_calls").select("organization_id, workspace_id, user_id, contact_id, company_id, direction")
-        .eq("to_number", number).order("created_at", { ascending: false }).limit(5);
+      let q = sb.from("crm_calls").select("organization_id, workspace_id, user_id, contact_id, company_id, direction").eq("to_number", number);
+      if (organizationId) q = q.eq("organization_id", organizationId);
+      const { data, error } = await q.order("created_at", { ascending: false }).limit(5);
       if (error) return null;
       const r = ((data ?? []) as Row[]).find((row) => row.direction !== "in");
       return r ? { organizationId: r.organization_id, workspaceId: r.workspace_id ?? null, userId: r.user_id, contactId: r.contact_id ?? null, companyId: r.company_id ?? null } : null;

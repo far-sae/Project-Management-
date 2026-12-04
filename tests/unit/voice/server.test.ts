@@ -237,6 +237,34 @@ describe("calling: starting a call", () => {
     expect([...w.calls.values()][1]).toMatchObject({ userId: ADMIN, contactId: null, companyId: COMPANY, fromNumber: "+14155550100" });
   });
 
+  it("calls from the team's own number of that country when it has one, and from the site's when it has none", async () => {
+    const w = world();
+    w.store.orgNumber = async (org, country) => (org === ORG && country === "US" ? "+14155550199" : null);
+    await w.as(OWNER).post("calls", { companyId: COMPANY, to: "(415) 555-0132" });
+    await w.as(OWNER).post("calls", { contactId: LEAD, to: "07700 900123" });
+    expect([...w.calls.values()].map((c) => c.fromNumber)).toEqual(["+14155550199", "+442079460000"]);
+  });
+
+  it("is not stopped by a team number that could not be read", async () => {
+    const w = world();
+    w.store.orgNumber = async () => { throw new Error("relation org_phone_numbers does not exist"); };
+    expect((await w.as(OWNER).post("calls", { companyId: COMPANY, to: "(415) 555-0132" })).status).toBe(200);
+    expect([...w.calls.values()][0].fromNumber).toBe("+14155550100");
+  });
+
+  it("can ring a country the site has no number for, once the team has bought one", async () => {
+    const w = world();
+    w.deps.config = () => readConfig({ ...ENV, TWILIO_NUMBER_UK: "" });
+    expect((await w.as(OWNER).post("calls", { contactId: LEAD, to: "07700 900123" })).status).toBe(409);
+    w.store.orgNumber = async (_org, country) => (country === "GB" ? "+442079460958" : null);
+    expect((await w.as(OWNER).post("calls", { contactId: LEAD, to: "07700 900123" })).status).toBe(200);
+    expect([...w.calls.values()][0].fromNumber).toBe("+442079460958");
+    // The page is told the same, for this team only.
+    expect((await w.as(OWNER).get("setup", { workspaceId: WS })).json).toMatchObject({ numbers: { US: true, GB: true } });
+    expect((await w.as(OWNER).get("setup")).json).toMatchObject({ numbers: { US: true, GB: false } });
+    expect((await w.as("0c000000-0000-4000-8000-000000000099").get("setup", { workspaceId: WS })).json).toMatchObject({ numbers: { US: true, GB: false } });
+  });
+
   it("refuses a member, an outsider and a record that is not there", async () => {
     const w = world();
     expect(await w.as(MEMBER).post("calls", { contactId: LEAD, to: "+14155550132" })).toEqual({ status: 403, json: { error: OWNER_ONLY_MESSAGE } });
@@ -1014,6 +1042,14 @@ describe("calling: one person's calls", () => {
   });
 });
 
+describe("calling: the bundle a United Kingdom number is bought with", () => {
+  it("is read from its setting when it has the right shape, and left out otherwise", () => {
+    expect(readConfig({ ...ENV, TWILIO_UK_BUNDLE_SID: "BU" + HEX }).config).toMatchObject({ ukBundleSid: "BU" + HEX });
+    expect(readConfig({ ...ENV, TWILIO_UK_BUNDLE_SID: "nonsense" }).config).toMatchObject({ ukBundleSid: null });
+    expect(readConfig(ENV).config).toMatchObject({ ukBundleSid: null });
+  });
+});
+
 describe("calling: the way in", () => {
   const SITE = "https://app.example.com";
   type Res = { statusCode: number; body: unknown; headers: Record<string, string>; status(c: number): Res; json(b: unknown): Res; send(b: unknown): Res; setHeader(k: string, v: string): Res };
@@ -1098,6 +1134,38 @@ describe("calling: the way in", () => {
     expect(JSON.stringify(failed.body)).not.toContain("crm_lead_searches");
   });
 
+  it("settles the teams' phone numbers only for the scheduler, by its secret, and sends the page's number requests to their own router", async () => {
+    const cronReq = (authorization?: string) =>
+      ({ method: "GET", url: "/api/voice?path=numbers/ops/run", headers: authorization ? { authorization } : {}, query: { path: "numbers/ops/run" }, body: {} }) as never;
+    const numbersCron = vi.fn(async () => ({ charged: 2, unpaid: 1, released: 0 }));
+    const numbers = vi.fn(async () => ({ status: 200, json: { numbers: [] } }));
+    const d = handlerDeps({ numbers, numbersCron, cronSecret: () => "cron-secret-for-tests" } as never);
+    const ok = res();
+    await voiceHandler(d)(cronReq("Bearer cron-secret-for-tests"), ok as never);
+    expect(ok.statusCode).toBe(200);
+    expect(ok.body).toEqual({ charged: 2, unpaid: 1, released: 0 });
+    expect(d.signedIn).not.toHaveBeenCalled();
+    for (const header of [undefined, "Bearer wrong"]) {
+      numbersCron.mockClear();
+      const no = res();
+      await voiceHandler(d)(cronReq(header), no as never);
+      expect(no.statusCode, String(header)).toBe(401);
+      expect(numbersCron).not.toHaveBeenCalled();
+    }
+    const broken = handlerDeps({ numbersCron: vi.fn(async () => { throw new Error("relation org_phone_numbers is on fire"); }), cronSecret: () => "cron-secret-for-tests" } as never);
+    const failed = res();
+    await voiceHandler(broken)(cronReq("Bearer cron-secret-for-tests"), failed as never);
+    expect(failed.statusCode).toBe(500);
+    expect(JSON.stringify(failed.body)).not.toContain("org_phone_numbers");
+
+    // From the page: signed in, from our own site, and to the numbers router.
+    const page = res();
+    await voiceHandler(d)(({ method: "GET", url: "/api/voice?path=numbers/search", headers: { origin: SITE, host: "app.example.com" }, query: { path: "numbers/search", workspaceId: WS, country: "US" }, body: {} }) as never, page as never);
+    expect(page.body).toEqual({ numbers: [] });
+    expect(numbers).toHaveBeenCalledWith(expect.anything(), { method: "GET", path: ["numbers", "search"], body: {}, query: { workspaceId: WS, country: "US" }, user: { id: OWNER } });
+    expect(d.route).not.toHaveBeenCalled();
+  });
+
   it("answers the provider only when its signature matches the address and the fields", async () => {
     const url = "/api/voice?path=twiml";
     const good = getExpectedTwilioSignature(ENV.TWILIO_AUTH_TOKEN, SITE + url, fields);
@@ -1178,6 +1246,12 @@ describe("calling: the way in", () => {
 
 describe("vercel.json", () => {
   const v = JSON.parse(readFileSync(resolve(process.cwd(), "vercel.json"), "utf8"));
+
+  it("settles the month of the teams' phone numbers once a day", () => {
+    const cron = v.crons.find((c: { path: string }) => c.path === "/api/voice?path=numbers/ops/run");
+    expect(cron).toBeTruthy();
+    expect(cron.schedule).toMatch(/^\d+ \d+ \* \* \*$/);
+  });
 
   it("sends /api/voice/* to the function, before the rewrite that serves the app", () => {
     const at = v.rewrites.findIndex((r: { source: string }) => r.source === "/api/voice/:path*");

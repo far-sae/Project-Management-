@@ -21,16 +21,22 @@ const PRIYA = { name: "Priya", number: "+919812345678" };
 const SAM = { name: "Sam", number: "+447700900123" };
 const NOW = new Date("2026-11-25T15:00:00Z");
 
-function setUp(over: { forwarding?: Partial<Forwarding>; called?: boolean; orgs?: string[]; insertFails?: boolean; credits?: Credits } = {}) {
+function setUp(over: { forwarding?: Partial<Forwarding>; called?: boolean; orgs?: string[]; insertFails?: boolean; credits?: Credits; bought?: { number: string; organizationId: string } } = {}) {
   const forwarding: Forwarding = { enabled: true, people: [PRIYA, SAM], ringSeconds: 12, screen: true, ...over.forwarding };
   const calls = new Map<string, Call>();
   const entries: Call[] = [];
   const notices: Array<{ users: string[]; title: string; message: string; link: string }> = [];
+  const lastAsked: Array<[string, string | undefined]> = [];
   let n = 0;
   const store: InboundStore = {
     forwarding: async () => forwarding,
     forwardingOrgs: async () => over.orgs ?? [ORG],
-    lastCallTo: async (number) => (over.called === false || number !== CALLER ? null : { organizationId: ORG, workspaceId: "ws-1", userId: "u-caller", contactId: "lead-1", companyId: null }),
+    lastCallTo: async (number, organizationId) => {
+      lastAsked.push([number, organizationId]);
+      return over.called === false || number !== CALLER ? null : { organizationId: ORG, workspaceId: "ws-1", userId: "u-caller", contactId: "lead-1", companyId: null };
+    },
+    // A number a team bought for itself.
+    ...(over.bought ? { numberTeam: async (number: string) => (number === over.bought!.number ? { organizationId: over.bought!.organizationId, country: "US" as const } : null) } : {}),
     orgOwner: async () => "u-owner",
     orgAdmins: async () => ["u-owner", "u-admin"],
     insertIncoming: async (c) => {
@@ -58,7 +64,7 @@ function setUp(over: { forwarding?: Partial<Forwarding>; called?: boolean; orgs?
   const ask = (what: InboundWebhook, query: Record<string, string> = {}, params: Record<string, string> = {}) => inboundWebhook(deps, { what, base: BASE, query, params });
   const ring = () => ask("incoming", {}, { From: CALLER, To: US, CallSid: `CA${"a".repeat(32)}` });
   const only = () => [...calls.values()][0];
-  return { ask, ring, calls, entries, notices, only };
+  return { ask, ring, calls, entries, notices, only, lastAsked };
 }
 const numbersRung = (twiml: string) => [...twiml.matchAll(/<Number[^>]*>([^<]+)<\/Number>/g)].map((m) => m[1]);
 const attr = (twiml: string, name: string) => (twiml.match(new RegExp(`${name}="([^"]*)"`)) ?? [])[1]?.replace(/&amp;/g, "&");
@@ -254,6 +260,26 @@ describe("whose call it is", () => {
     }
   });
 
+  it("goes to the team that bought the number that was called, also when another team rang this person last", async () => {
+    const BOUGHT = "+14155550177";
+    const THEIRS = "33333333-3333-4333-8333-333333333333";
+    const s = setUp({ bought: { number: BOUGHT, organizationId: THEIRS }, orgs: [ORG, THEIRS] });
+    const twiml = await s.ask("incoming", {}, { From: CALLER, To: BOUGHT, CallSid: `CA${"a".repeat(32)}` });
+    expect(numbersRung(twiml)).toEqual([PRIYA.number]);
+    // The person who picks up sees the number that was called.
+    expect(attr(twiml, "callerId")).toBe(BOUGHT);
+    // The other team's lead and workspace are not theirs to have.
+    expect(s.only()).toMatchObject({ organizationId: THEIRS, toNumber: BOUGHT, country: "US", userId: "u-owner", contactId: null, workspaceId: null });
+    expect(s.lastAsked).toEqual([[CALLER, THEIRS]]);
+  });
+
+  it("keeps the lead when it was the number's own team that rang them", async () => {
+    const BOUGHT = "+14155550177";
+    const s = setUp({ bought: { number: BOUGHT, organizationId: ORG } });
+    await s.ask("incoming", {}, { From: CALLER, To: BOUGHT, CallSid: `CA${"a".repeat(32)}` });
+    expect(s.only()).toMatchObject({ organizationId: ORG, toNumber: BOUGHT, userId: "u-caller", contactId: "lead-1", workspaceId: "ws-1" });
+  });
+
   it("answers nothing for a number that is not ours", async () => {
     const s = setUp();
     const twiml = await s.ask("incoming", {}, { From: CALLER, To: "+12025550199" });
@@ -330,8 +356,14 @@ describe("the settings, for the owner and admins", () => {
     };
     const get = () => route(deps, { method: "GET", path: ["callbacks"], body: {}, query: { workspaceId: WS }, user: { id: "u1" } });
     const save = (body: Record<string, unknown>) => route(deps, { method: "POST", path: ["callbacks"], body: { workspaceId: WS, ...body }, query: {}, user: { id: "u1" } });
-    return { get, save, asked, stored: () => stored };
+    return { get, save, asked, stored: () => stored, store };
   }
+
+  it("names the team's own numbers first among the numbers people can call back", async () => {
+    const s = settings();
+    (s.store as VoiceStore).orgNumber = async (_org, country) => (country === "GB" ? "+442079460958" : null);
+    expect((await s.get()).json).toMatchObject({ numbers: ["+44 20 7946 0958", "+1 (415) 555-0100"] });
+  });
 
   it("starts switched off, with twelve seconds and our own numbers named", async () => {
     const out = await settings().get();
