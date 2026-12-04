@@ -77,10 +77,17 @@ export async function verifyEmails(fetchFn: typeof fetch, key: string, emails: s
  * passed, when its key is set. Without MillionVerifier an address that passed
  * our check is "domain_ok": the domain takes mail, the mailbox is not known.
  */
-export async function checkEmails(fetchFn: typeof fetch, dns: MxResolver, verifyKey: string | null, emails: string[]): Promise<CheckedEmail[]> {
+export async function checkEmails(
+  fetchFn: typeof fetch, dns: MxResolver, verifyKey: string | null, emails: string[],
+  /** Called with how many addresses are about to go to MillionVerifier, before the first is sent. Throwing sends none. */
+  pay?: (addresses: number) => Promise<void>,
+): Promise<CheckedEmail[]> {
   const own = await ownChecks(emails, dns);
   if (!verifyKey) return own;
   const passed = own.filter((c) => c.status === "domain_ok").map((c) => c.email);
+  // Each different address is sent once, so each is paid for once.
+  const different = new Set(passed.map((e) => e.trim().toLowerCase())).size;
+  if (pay && different > 0) await pay(different);
   const deep = new Map((passed.length ? await verifyEmails(fetchFn, verifyKey, passed) : []).map((c) => [c.email.toLowerCase(), c]));
   return own.map((c) => {
     const d = deep.get(c.email.toLowerCase());

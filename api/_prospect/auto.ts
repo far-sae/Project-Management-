@@ -1,3 +1,6 @@
+import { AppError } from "../_signroom/errors.js";
+import { FREE, newRef, type Credits } from "../_credits/credits.js";
+import { OUT_OF_CREDITS_MESSAGE } from "../_credits/shared/actions.js";
 import { hasFilters, readFilters } from "./filters.js";
 import { orgMayProspect, type ProspectConfig } from "./config.js";
 import { systemResolver, type MxResolver } from "./ownCheck.js";
@@ -83,6 +86,8 @@ export type AutoDeps = {
   now: () => Date;
   /** Domain lookups for our own email check. The system's when left out. */
   dns?: MxResolver;
+  /** The team's credits: each lead that comes back and each address checked outside are charged to them. Nothing is charged when left out. */
+  credits?: Credits;
 };
 
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
@@ -124,6 +129,15 @@ async function insertAll(d: AutoDeps, search: AutoSearch, leads: ProspectLead[],
  * added.
  */
 async function runPdl(d: AutoDeps, config: ProspectConfig, search: AutoSearch, filters: FullProspectFilters, budget: number, known: Known): Promise<{ added: number; note: string }> {
+  const credits = d.credits ?? FREE;
+  const payer = { organizationId: search.organizationId, workspaceId: search.workspaceId, userId: search.createdBy };
+  // A team that cannot pay for even one lead is not searched for today.
+  try {
+    await credits.check({ ...payer, action: "lead_found", units: 1 });
+  } catch (e) {
+    if (e instanceof AppError && e.status === 402) return { added: 0, note: OUT_OF_CREDITS_MESSAGE };
+    throw e;
+  }
   let result: Awaited<ReturnType<typeof pdlSearch>>;
   try {
     result = await pdlSearch(d.fetch, config.key, filters, budget, null, d.now(), [...known.emails]);
@@ -131,6 +145,8 @@ async function runPdl(d: AutoDeps, config: ProspectConfig, search: AutoSearch, f
     if (e instanceof PdlError) return { added: 0, note: pdlNote(e) };
     throw e;
   }
+  // Every lead that came back was paid for at the provider, added or not.
+  if (result.people.length > 0) await credits.settle({ ...payer, action: "lead_found", units: result.people.length, ref: newRef(`leads-auto:${search.id}`) });
   const spent = count(result.credits, "People Data Labs credit", "People Data Labs credits");
   const fresh = result.people.filter((p) => p.email !== "" && !known.emails.has(p.email.toLowerCase()) && !known.apolloIds.has(p.id));
   if (fresh.length === 0) return { added: 0, note: result.credits ? `Nobody new matched today (${spent} used).` : "Nobody new matched today." };
@@ -139,7 +155,9 @@ async function runPdl(d: AutoDeps, config: ProspectConfig, search: AutoSearch, f
   // Our own check always; MillionVerifier too when it is set up. Only addresses that pass are added.
   let status: Map<string, string>;
   try {
-    const results = await checkEmails(d.fetch, d.dns ?? systemResolver, config.verifyKey ?? null, fresh.map((p) => p.email));
+    // The leads are paid for by now, so their check is settled and never refused.
+    const pay = (addresses: number) => credits.settle({ ...payer, action: "email_check", units: addresses, ref: newRef(`check-auto:${search.id}`) });
+    const results = await checkEmails(d.fetch, d.dns ?? systemResolver, config.verifyKey ?? null, fresh.map((p) => p.email), pay);
     status = new Map(results.map((r) => [r.email.toLowerCase(), r.status]));
   } catch (e) {
     if (!(e instanceof VerifyError)) throw e;

@@ -1,3 +1,4 @@
+import { creditsOf } from "./_credits/credits.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Readable } from "node:stream";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
@@ -241,7 +242,7 @@ const check = accountChecker(fetch, siteOrigin);
 
 function buildDeps(): VoiceDeps | null {
   const sb = adminClient();
-  return sb ? { store: supabaseStore(sb), config: () => readConfig(), token: callToken, fetch, check, site: siteOrigin } : null;
+  return sb ? { store: supabaseStore(sb), config: () => readConfig(), token: callToken, fetch, check, site: siteOrigin, credits: creditsOf(sb) } : null;
 }
 
 /**
@@ -267,9 +268,9 @@ export default voiceHandler({
   webhook: realWebhook,
   build: buildDeps,
   authToken: () => readConfig().config?.authToken ?? null,
-  prospects: (deps, r) => prospectRoute({ store: deps.store, fetch: deps.fetch, config: () => readProspectConfig(), ai: prospectAi() }, r),
+  prospects: (deps, r) => prospectRoute({ store: deps.store, fetch: deps.fetch, config: () => readProspectConfig(), ai: prospectAi(), credits: deps.credits }, r),
   prospectsCron: async () => {
     const sb = adminClient();
-    return sb ? runAutoSearches({ store: supabaseAutoStore(sb), config: () => readProspectConfig(), fetch, now: () => new Date() }) : null;
+    return sb ? runAutoSearches({ store: supabaseAutoStore(sb), config: () => readProspectConfig(), fetch, now: () => new Date(), credits: creditsOf(sb) }) : null;
   },
 });

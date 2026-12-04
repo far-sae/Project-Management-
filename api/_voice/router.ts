@@ -1,3 +1,4 @@
+import type { Credits } from "../_credits/credits.js";
 import { AppError } from "../_signroom/errors.js";
 import { isUuid } from "../_signroom/validate.js";
 import { orgMayCall, type ConfigState, type VoiceConfig } from "./config.js";
@@ -72,6 +73,8 @@ export type VoiceDeps = {
   now?: () => Date;
   /** This site's own address, which the provider is given for calls that come in. */
   site?: () => string | null;
+  /** The team's credits: the minutes of a call are charged to them (and Find leads, which shares this function). Nothing is charged when left out. */
+  credits?: Credits;
 };
 
 export type RouteRequest = { method: string; path: string[]; body: Record<string, unknown>; query?: Record<string, string>; user: { id: string } };

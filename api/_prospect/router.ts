@@ -1,3 +1,4 @@
+import { FREE, billOf, newRef, type Credits } from "../_credits/credits.js";
 import { AppError } from "../_signroom/errors.js";
 import { hasFilters, readFilters } from "./filters.js";
 import { ASSIST_TEXT_MAX, ASSIST_TOO_SHORT_MESSAGE, draftFilters, type AssistClaude } from "./assist.js";
@@ -41,7 +42,16 @@ export type ProspectDeps = {
    * throws when they are over it. Left out on a server that has none.
    */
   ai?: { claude: AssistClaude | null; spend: (userId: string) => Promise<void> };
+  /** The team's credits: each lead that comes back, each address sent to the outside checker and the AI help are charged to them. Nothing is charged when left out. */
+  credits?: Credits;
 };
+
+/** Who pays for a request: the workspace's organisation, with the person who asked. */
+const payerOf = (organizationId: string, r: RouteRequest) => ({
+  organizationId,
+  workspaceId: typeof r.body.workspaceId === "string" ? r.body.workspaceId : null,
+  userId: r.user.id,
+});
 
 export type RouteRequest = { method: string; path: string[]; body: Record<string, unknown>; query?: Record<string, string>; user: { id: string } };
 export type RouteResult = { status: number; json?: unknown };
@@ -104,7 +114,10 @@ async function setup(d: ProspectDeps, r: RouteRequest): Promise<RouteResult> {
 }
 
 async function search(d: ProspectDeps, r: RouteRequest, now: Date): Promise<RouteResult> {
-  const config = readyConfig(d, await adminOrg(d, r, r.body.workspaceId));
+  const organizationId = await adminOrg(d, r, r.body.workspaceId);
+  const config = readyConfig(d, organizationId);
+  const credits = d.credits ?? FREE;
+  const payer = payerOf(organizationId, r);
   const filters = readFilters(r.body.filters);
   if (!hasFilters(filters)) throw new AppError(NO_FILTER_MESSAGE, 400);
   const asked = Number(r.body.perPage);
@@ -114,7 +127,10 @@ async function search(d: ProspectDeps, r: RouteRequest, now: Date): Promise<Rout
   const exclude = Array.isArray(r.body.excludeEmails)
     ? r.body.excludeEmails.filter((e): e is string => typeof e === "string" && e.length <= 254).slice(0, EXCLUDE_MAX)
     : [];
+  // Every lead that comes back is paid for at the provider, saved or not: the team must be able to pay for the page it asks for.
+  await credits.check({ ...payer, action: "lead_found", units: size });
   const result = await pdlSearch(d.fetch, config.key, filters, size, token, now, exclude);
+  if (result.people.length > 0) await credits.settle({ ...payer, action: "lead_found", units: result.people.length, ref: newRef("leads") });
   const out: ProspectSearch = {
     source: "pdl", total: result.total, page: 1, perPage: size, people: [], found: result.people, nextToken: result.nextToken, credits: result.credits,
   };
@@ -124,22 +140,34 @@ async function search(d: ProspectDeps, r: RouteRequest, now: Date): Promise<Rout
 /** The filters for a description in plain words. It reads and writes nothing, and searches nobody. */
 async function assist(d: ProspectDeps, r: RouteRequest): Promise<RouteResult> {
   // The same people, and the same organisations, as the search itself.
-  readyConfig(d, await adminOrg(d, r, r.body.workspaceId));
+  const organizationId = await adminOrg(d, r, r.body.workspaceId);
+  readyConfig(d, organizationId);
   if (!d.ai) throw new AppError(AI_OFF_MESSAGE, 503);
   const text = typeof r.body.text === "string" ? r.body.text.replace(/\s+/g, " ").trim().slice(0, ASSIST_TEXT_MAX) : "";
   if (text.length < 4) throw new AppError(ASSIST_TOO_SHORT_MESSAGE, 400);
   await d.ai.spend(r.user.id);
-  const out: ProspectAssist = await draftFilters(d.ai.claude, text);
-  return { status: 200, json: out };
+  // Short AI writing: charged before the AI is asked, given back when it gave nothing.
+  const bill = billOf(d.credits, "leads-ai");
+  await bill.take({ ...payerOf(organizationId, r), action: "ai_short" });
+  try {
+    const out: ProspectAssist = await draftFilters(d.ai.claude, text);
+    return { status: 200, json: out };
+  } catch (e) {
+    await bill.undo();
+    throw e;
+  }
 }
 
 /** Whether emails are real: our own check, then MillionVerifier when set up. At most VERIFY_MAX a request. Nothing is written. */
 async function verify(d: ProspectDeps, r: RouteRequest): Promise<RouteResult> {
-  const config = readyConfig(d, await adminOrg(d, r, r.body.workspaceId));
+  const organizationId = await adminOrg(d, r, r.body.workspaceId);
+  const config = readyConfig(d, organizationId);
+  const credits = d.credits ?? FREE;
+  const pay = (addresses: number) => credits.charge({ ...payerOf(organizationId, r), action: "email_check", units: addresses, ref: newRef("check") });
   const raw = Array.isArray(r.body.emails) ? r.body.emails : [];
   if (raw.length === 0 || raw.length > VERIFY_MAX || !raw.every((e) => typeof e === "string" && e.length <= 254)) throw new AppError(VERIFY_COUNT_MESSAGE, 400);
   try {
-    const out: ProspectVerify = { results: await checkEmails(d.fetch, d.dns ?? systemResolver, config.verifyKey ?? null, raw as string[]) };
+    const out: ProspectVerify = { results: await checkEmails(d.fetch, d.dns ?? systemResolver, config.verifyKey ?? null, raw as string[], pay) };
     return { status: 200, json: out };
   } catch (e) {
     if (e instanceof VerifyError) throw e.kind === "credits" ? new AppError(VERIFY_CREDITS_MESSAGE, 402) : new AppError(VERIFY_KEY_REFUSED_MESSAGE, 502);
