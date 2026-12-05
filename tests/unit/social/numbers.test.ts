@@ -280,3 +280,63 @@ describe("keeping the numbers in the database", () => {
     expect(snaps[0].rows[0]).not.toHaveProperty("watch_seconds");
   });
 });
+
+describe("one deadline for the timer", () => {
+  /** A feed that takes `ms` of the clock for each account it is asked for. */
+  const slow = (clock: { now: number }, ms: number) => {
+    const asked: string[] = [];
+    const d = {
+      env: { POST_FOR_ME_API_KEY: "pfm_key" },
+      now: () => clock.now,
+      fetch: (async (input: unknown) => {
+        asked.push(String(input).split("/").pop()?.split("?")[0] ?? "");
+        clock.now += ms;
+        return new Response(JSON.stringify({ data: [] }), { status: 200 });
+      }) as unknown as typeof fetch,
+    };
+    return { d, asked };
+  };
+
+  it("starts no new account read once its time is spent, and leaves an unfinished workspace due", async () => {
+    const clock = { now: NOW };
+    const n = fakeNumbers(clock);
+    n.accounts[WS].push({ id: "a5", provider: "youtube", name: "Harbour Dental TV", status: "connected", serviceId: "spc_yt2" });
+    const { d, asked } = slow(clock, 30_000);
+    // 45 s: the first account (30 s) and the second (starts at 30 s, ends at 60 s); the third, and the next workspace, are not started.
+    expect(await readDueNumbers(n.store, d, NOW + 45_000)).toBe(0);
+    expect(asked).toEqual(["spc_ig", "spc_tt"]);
+    expect(n.reads.get(WS)).toEqual({ readAt: null, busy: false });
+    expect(n.reads.get(WS2)).toEqual({ readAt: null, busy: false });
+  });
+
+  it("stops a feed that does not answer in time", async () => {
+    const { readFeed, FeedError } = await import("../../../api/_social/autopilot/feed");
+    const d = {
+      env: { POST_FOR_ME_API_KEY: "pfm_key" },
+      fetch: ((_url: unknown, init?: { signal?: AbortSignal }) => new Promise((_ok, fail) => {
+        init?.signal?.addEventListener("abort", () => fail(new Error("aborted")));
+      })) as unknown as typeof fetch,
+    };
+    await expect(readFeed(d, "spc_ig", "instagram", 20)).rejects.toBeInstanceOf(FeedError);
+  });
+
+  it("gives the autopilot only the time the numbers left over", async () => {
+    const clock = { now: NOW };
+    const n = fakeNumbers(clock);
+    const { d } = slow(clock, 210_000);
+    const released: Array<string | null> = [];
+    const row = { workspaceId: WS, organizationId: ORG, settings: { mode: "auto" } };
+    const pilot = {
+      claim: async () => [row],
+      release: async (_ws: string, at: Date | null) => { released.push(at ? at.toISOString() : null); },
+    } as unknown as PilotStore;
+    const out = { code: 0, body: null as unknown, status(c: number) { this.code = c; return this; }, json(b: unknown) { this.body = b; return this; }, setHeader() {} };
+    await pilotHandler({
+      engine: { ...d, uuid: () => "x", claude: null }, store: pilot, numbers: n.store,
+      isWorker: () => true, userOf: async () => null, organizationOf: async () => null, isAdmin: async () => false,
+    })({ method: "GET", body: {}, headers: { authorization: "Bearer worker" }, query: {} } as never, out as never, "tick");
+    // One slow read (210 s) ran past the 200 s the whole tick may start work in: the autopilot's workspace waits for the next tick.
+    expect(out.body).toEqual({ workspaces: 0 });
+    expect(released).toEqual([null]);
+  });
+});

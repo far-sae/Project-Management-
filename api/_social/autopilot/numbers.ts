@@ -15,7 +15,7 @@
  */
 import type { ServiceDeps } from "../service.js";
 import type { PilotAccount } from "./engine.js";
-import { FeedError, readFeed, type FeedItem } from "./feed.js";
+import { FEED_TIMEOUT_MS, FeedError, readFeed, type FeedItem } from "./feed.js";
 
 /** The workspace a page's posts are kept for. */
 export type FeedOwner = { workspaceId: string; organizationId: string };
@@ -51,15 +51,26 @@ export type NumbersRead = {
   read: number;
   /** The names of the accounts that must be connected again before their numbers can be read. */
   reconnect: string[];
+  /** Set when the time ran out before every account was read. */
+  unfinished?: true;
 };
 
-/** Reads every connected account of one workspace and keeps its posts and their numbers. */
-export async function readNumbers(store: NumbersStore, d: NumbersDeps, owner: FeedOwner): Promise<NumbersRead> {
+/**
+ * Reads every connected account of one workspace and keeps its posts and
+ * their numbers. With a `deadline` (a time on d.now()'s clock) no account is
+ * started once it has passed, and no feed may take beyond it.
+ */
+export async function readNumbers(store: NumbersStore, d: NumbersDeps, owner: FeedOwner, deadline?: number): Promise<NumbersRead> {
   const accounts = (await store.accounts(owner.workspaceId)).filter((a) => a.serviceId && a.status !== "disconnected");
   const out: NumbersRead = { accounts: accounts.length, read: 0, reconnect: [] };
   for (const account of accounts) {
+    const left = deadline === undefined ? FEED_TIMEOUT_MS : deadline - d.now();
+    if (left <= 0) {
+      out.unfinished = true;
+      break;
+    }
     try {
-      const items = await readFeed(d, account.serviceId as string, account.provider);
+      const items = await readFeed(d, account.serviceId as string, account.provider, Math.min(FEED_TIMEOUT_MS, left));
       await store.saveFeed(owner, account.id, account.provider, items, new Date(d.now()));
       await store.markFeed(account.id, "ok", new Date(d.now()));
       out.read += 1;
@@ -72,23 +83,31 @@ export async function readNumbers(store: NumbersStore, d: NumbersDeps, owner: Fe
   return out;
 }
 
-/** One tick of the timer: the workspaces whose numbers are due. Answers how many were read. */
-export async function readDueNumbers(store: NumbersStore, d: NumbersDeps): Promise<number> {
+/**
+ * One tick of the timer: the workspaces whose numbers are due, until
+ * `deadline` (on d.now()'s clock; NUMBERS_BUDGET_MS from now when left out).
+ * Answers how many workspaces were read to the end.
+ */
+export async function readDueNumbers(store: NumbersStore, d: NumbersDeps, deadline?: number): Promise<number> {
   const started = d.now();
+  const until = deadline ?? started + NUMBERS_BUDGET_MS;
   const owners = await store.claimReads(NUMBERS_PER_TICK, new Date(started), new Date(started - NUMBERS_EVERY_MS));
   let done = 0;
   for (const owner of owners) {
-    const inTime = d.now() - started < NUMBERS_BUDGET_MS;
+    // A workspace the time ran out on (before it or part-way) is let go unread: it stays due for the next tick.
+    let finished = false;
     try {
-      if (inTime) {
-        await readNumbers(store, d, owner);
-        done += 1;
+      if (d.now() < until) {
+        const read = await readNumbers(store, d, owner, until);
+        finished = !read.unfinished;
+        if (finished) done += 1;
       }
     } catch (e) {
+      // A read that failed still counts as done: it is tried again in six hours, not at every tick.
+      finished = true;
       console.error("[numbers] a read failed", e instanceof Error ? e.name : "unknown");
     } finally {
-      // A read that failed still counts as done: it is tried again in six hours, not at every tick.
-      await store.finishRead(owner.workspaceId, inTime ? new Date(d.now()) : null).catch(() => undefined);
+      await store.finishRead(owner.workspaceId, finished ? new Date(d.now()) : null).catch(() => undefined);
     }
   }
   return done;

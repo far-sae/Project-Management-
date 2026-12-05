@@ -23,8 +23,8 @@ import { CHANGE_MAX, SPOKEN_MAX, siteOf, type AutopilotReady, type RunReport, ty
 import { briefFromSite, readSite } from "./brain.js";
 import { serviceOn } from "../service.js";
 import { makerOn } from "./runway.js";
-import { readDueNumbers, refreshNumbers, type NumbersStore } from "./numbers.js";
-import { improvePost, refreshTrends, remake, runMedia, runNow, tick, type EngineDeps, type PilotStore, paidThinking } from "./engine.js";
+import { NUMBERS_BUDGET_MS, readDueNumbers, refreshNumbers, type NumbersStore } from "./numbers.js";
+import { TICK_BUDGET_MS, improvePost, refreshTrends, remake, runMedia, runNow, tick, type EngineDeps, type PilotStore, paidThinking } from "./engine.js";
 
 export type PilotRouterDeps = {
   engine: EngineDeps;
@@ -82,11 +82,16 @@ function routes(d: PilotRouterDeps) {
 
     if (route === "tick") {
       if (!d.isWorker(req)) { res.status(401).json({ error: "Unauthorized" }); return; }
-      // The numbers first: a quick read, which a long autopilot run must not crowd out.
+      // One deadline for the whole tick, inside the function's time limit. The
+      // numbers first (a quick read a long autopilot run must not crowd out),
+      // with at most NUMBERS_BUDGET_MS of it; the autopilot gets what is left.
+      const started = d.engine.now();
+      const until = started + TICK_BUDGET_MS;
       if (d.numbers) {
-        await readDueNumbers(d.numbers, d.engine).catch((e: unknown) => console.error("[numbers] the timed read failed", e instanceof Error ? e.name : "unknown"));
+        await readDueNumbers(d.numbers, d.engine, Math.min(until, started + NUMBERS_BUDGET_MS))
+          .catch((e: unknown) => console.error("[numbers] the timed read failed", e instanceof Error ? e.name : "unknown"));
       }
-      const result = await tick(d.store, d.engine);
+      const result = await tick(d.store, d.engine, undefined, until);
       res.status(200).json({ workspaces: result.workspaces });
       return;
     }

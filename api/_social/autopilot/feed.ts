@@ -190,6 +190,8 @@ export function feedItemOf(raw: unknown, platform = ""): FeedItem | null {
 
 /** How many posts of one account are read in a run. */
 export const FEED_LIMIT = 50;
+/** How long one account's feed may take before it is given up. */
+export const FEED_TIMEOUT_MS = 20_000;
 
 /** Why a feed could not be read. `permission`: the account was connected before reading was asked for. */
 export class FeedError extends Error {
@@ -200,10 +202,11 @@ export class FeedError extends Error {
 }
 
 /** The latest posts of one account connected through the service, with their numbers. */
-export async function readFeed(d: ServiceDeps, serviceAccountId: string, platform = ""): Promise<FeedItem[]> {
+export async function readFeed(d: ServiceDeps, serviceAccountId: string, platform = "", timeoutMs = FEED_TIMEOUT_MS): Promise<FeedItem[]> {
   let answer: { status: number; json: Record<string, unknown> };
   try {
-    answer = await serviceCall(d, "GET", `/v1/social-account-feeds/${encodeURIComponent(serviceAccountId)}?expand=metrics&limit=${FEED_LIMIT}`);
+    const path = `/v1/social-account-feeds/${encodeURIComponent(serviceAccountId)}?expand=metrics&limit=${FEED_LIMIT}`;
+    answer = await serviceCall(d, "GET", path, undefined, AbortSignal.timeout(Math.max(1, timeoutMs)));
   } catch {
     throw new FeedError("failed");
   }

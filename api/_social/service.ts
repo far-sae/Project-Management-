@@ -49,11 +49,12 @@ export function serviceIdOf(account: SocialAccountRow): string | null {
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 const obj = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 
-async function call(d: ServiceDeps, method: "GET" | "POST" | "PATCH", path: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown> }> {
+async function call(d: ServiceDeps, method: "GET" | "POST" | "PATCH", path: string, body?: unknown, signal?: AbortSignal): Promise<{ status: number; json: Record<string, unknown> }> {
   const response = await d.fetch(`${base(d.env)}${path}`, {
     method,
     headers: { Authorization: `Bearer ${key(d.env)}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(signal ? { signal } : {}),
   });
   let json: Record<string, unknown> = {};
   try { json = obj(await response.json()); } catch { /* not JSON: only the status counts */ }
