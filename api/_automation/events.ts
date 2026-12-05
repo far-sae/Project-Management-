@@ -32,6 +32,8 @@ async function startRuns(env: Env, contactId: string): Promise<void> {
   const lead = await store.getLead(ws, contactId);
   // Someone added straight in as a customer is not a lead to be worked.
   if (!lead || lead.lifecycleStage === "customer" || lead.lifecycleStage === "evangelist") return;
+  // Nor is a prospect of the Email page (migration 235): it starts when it is moved to the CRM.
+  if (lead.isProspect) return;
   const company = lead.companyId ? await store.getCompany(ws, lead.companyId) : null;
   for (const a of await store.listAutomations(ws)) {
     if (a.status !== "on" || a.steps.length === 0 || a.trigger.type !== "lead_created") continue;

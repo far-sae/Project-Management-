@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { orgRoleOf, type OrgRole } from "../_signroom/context.js";
 import { AppError, StoreError } from "../_signroom/errors.js";
 import { AUTOMATION_NAME_TAKEN } from "./messages.js";
+import { withProspectColumn } from "../_lib/prospectColumn.js";
 import type { Automation, LeadStatus } from "./shared/types.js";
 import type {
   ApprovalPatch,
@@ -228,6 +229,7 @@ function leadFrom(r: Row): Lead {
     source: str(r.source),
     notes: str(r.notes),
     created: r.created_at,
+    isProspect: r.is_prospect === true,
   };
 }
 
@@ -766,7 +768,13 @@ export function supabaseStore(sb: SupabaseClient): AutoStore {
     },
 
     async newestLead(workspaceId) {
-      const data = must(await sb.from("crm_contacts").select("*").eq("workspace_id", workspaceId).order("created_at", { ascending: false }).limit(1)) as Row[] | null;
+      // The newest CRM lead: a prospect of the Email page is not one (migration 235; everybody until it is run).
+      const answer = await withProspectColumn((useColumn) => {
+        let q = sb.from("crm_contacts").select("*").eq("workspace_id", workspaceId);
+        if (useColumn) q = q.eq("is_prospect", false);
+        return q.order("created_at", { ascending: false }).limit(1);
+      });
+      const data = must(answer) as Row[] | null;
       return data && data.length > 0 ? leadFrom(data[0]) : null;
     },
 
