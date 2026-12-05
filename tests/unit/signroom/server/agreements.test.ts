@@ -141,6 +141,22 @@ describe("prepare", () => {
 });
 
 describe("create", () => {
+  it("a quote is a type, and starts with the text it is sent with", async () => {
+    const { store, client } = await setup();
+    const a = await createAgreement(store, owner, { clientId: client.id, type: "Quote", content: "# Quote\n| Website | 1 | £1 | £1 |" });
+    expect(a.type).toBe("Quote");
+    expect(a.title).toBe(`Quote — ${client.name}`);
+    expect(a.content).toBe("# Quote\n| Website | 1 | £1 | £1 |");
+  });
+
+  it("refuses starting text that is too long, and ignores text that is not text", async () => {
+    const { store, client } = await setup();
+    await expect(createAgreement(store, owner, { clientId: client.id, type: "Quote", content: "x".repeat(200001) }))
+      .rejects.toMatchObject({ status: 400, message: "The document is too long." });
+    const a = await createAgreement(store, owner, { clientId: client.id, type: "Quote", content: { no: 1 } });
+    expect(a.content).toBe("");
+  });
+
   it("needs a client", async () => {
     const { store } = await setup();
     await expect(createAgreement(store, owner, { type: "NDA" })).rejects.toMatchObject({ status: 400, message: "Create or choose a client first." });

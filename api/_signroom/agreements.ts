@@ -197,6 +197,9 @@ export async function createAgreement(store: Store, user: SignedInUser, b: Body)
   if ((await store.countDrafts(ctx.workspace.id)) >= DRAFT_LIMIT) throw new AppError("Workspace draft limit reached.");
   const dealId = await dealOf(store, ctx.workspace.id, b.dealId);
   const type = TYPES.includes(b.type as (typeof TYPES)[number]) ? String(b.type) : "Other agreement";
+  // The text a draft may start with (a quote starts with the deal's price lines). A template's text replaces it.
+  const startText = typeof b.content === "string" ? b.content : "";
+  if (startText.length > 200000) throw new AppError("The document is too long.");
   let a: Omit<Agreement, "id" | "created" | "updated" | "deliveries"> = {
     workspaceId: ctx.workspace.id,
     senderId: user.id,
@@ -206,7 +209,7 @@ export async function createAgreement(store: Store, user: SignedInUser, b: Body)
     title: text(b.title, 150) || `${type} — ${c.name}`,
     status: "Draft",
     revision: 1,
-    content: "",
+    content: startText,
     sourceKind: "authored",
     pages: [],
     participants: c.email

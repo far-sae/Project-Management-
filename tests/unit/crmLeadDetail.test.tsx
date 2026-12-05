@@ -13,6 +13,8 @@ const state = vi.hoisted(() => ({
   updateContact: vi.fn(async () => ({})),
   logActivity: vi.fn(async () => ({})),
   createTask: vi.fn(async () => ({})),
+  createCompany: vi.fn(async (input: { name: string; workspaceId: string }) => ({ id: 'co-new', name: input.name, workspaceId: input.workspaceId })),
+  categories: ['Clients', 'Leads', 'Warm intro'] as string[],
 }));
 
 vi.mock('@/hooks/useSelectedWorkspace', () => {
@@ -39,7 +41,7 @@ vi.mock('@/context/OrganizationContext', () => ({
 }));
 vi.mock('@/context/CrmCurrencyContext', () => {
   // The company works in pounds.
-  const currency = { code: 'GBP', format: (n: number) => `£${n}` };
+  const currency = { code: 'GBP', def: { code: 'GBP' }, format: (n: number) => `£${n}` };
   return { useCrmCurrency: () => currency };
 });
 vi.mock('@/lib/fxRates', async (original) => {
@@ -55,6 +57,7 @@ vi.mock('@/services/supabase/crmHub/contacts', () => ({
   getContact: async () => state.lead,
   updateContact: state.updateContact,
   deleteContact: vi.fn(),
+  listLeadCategories: async () => state.categories,
 }));
 vi.mock('@/services/supabase/crmHub/activities', () => ({ listActivities: async () => [], logActivity: state.logActivity }));
 vi.mock('@/services/supabase/crmHub/notes', () => ({ listNotes: async () => [], createNote: vi.fn() }));
@@ -69,10 +72,13 @@ vi.mock('@/services/supabase/crmHub/dealStages', () => ({
 }));
 vi.mock('@/services/supabase/crmHub/companies', () => ({
   getCompany: async () => ({ id: 'co-1', name: 'Northwind', workspaceId: 'ws-1' }),
+  createCompany: state.createCompany,
+  updateCompany: vi.fn(),
 }));
 vi.mock('@/hooks/useCrmHub', () => ({
   useCrmCompanies: () => ({ items: [], loading: false, error: null, refresh: vi.fn() }),
-  useWorkspaceForCreate: () => 'ws-1',
+  // The sidebar is on another workspace than the lead's: a company made from the lead goes to the lead's.
+  useWorkspaceForCreate: () => 'ws-other',
 }));
 vi.mock('@/hooks/useProjects', () => ({ useProjects: () => ({ projects: state.projects }) }));
 vi.mock('@/components/crmHub/ContactTagPicker', () => ({ ContactTagPicker: () => <div>tag picker</div> }));
@@ -138,6 +144,8 @@ beforeEach(() => {
   state.updateContact.mockClear();
   state.logActivity.mockClear();
   state.createTask.mockClear();
+  state.createCompany.mockClear();
+  state.categories = ['Clients', 'Leads', 'Warm intro'];
 });
 afterEach(cleanup);
 
@@ -380,6 +388,68 @@ describe('lead page', () => {
     fireEvent.click(within(again).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(state.updateContact).toHaveBeenCalledTimes(2));
     expect(state.updateContact.mock.calls[1][1]).toMatchObject({ ownerId: null });
+  });
+
+  it('makes a new company from the Company list and puts the lead in it', async () => {
+    await renderPage();
+    fireEvent.click(screen.getAllByRole('button', { name: /^Edit/ })[0]);
+    const form = await screen.findByRole('dialog', { name: 'Edit lead' });
+    fireEvent.keyDown(within(form).getByRole('combobox', { name: 'Company' }), { key: 'ArrowDown' });
+    fireEvent.keyDown(await screen.findByRole('option', { name: 'New company…' }), { key: 'Enter' });
+
+    const made = await screen.findByRole('dialog', { name: 'New company' });
+    fireEvent.change(within(made).getByLabelText('Company name'), { target: { value: 'Harbour Dental' } });
+    fireEvent.click(within(made).getByRole('button', { name: 'Add company' }));
+
+    await waitFor(() => expect(state.createCompany).toHaveBeenCalledTimes(1));
+    // Made in the lead's own workspace, not the one the sidebar is on.
+    expect(state.createCompany.mock.calls[0][0]).toMatchObject({ organizationId: 'org-1', workspaceId: 'ws-1', name: 'Harbour Dental' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New company' })).toBeNull());
+    const back = screen.getByRole('dialog', { name: 'Edit lead' });
+    expect(within(back).getByRole('combobox', { name: 'Company' }).textContent).toContain('Harbour Dental');
+
+    fireEvent.click(within(back).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(state.updateContact).toHaveBeenCalledTimes(1));
+    expect(state.updateContact.mock.calls[0][1]).toMatchObject({ companyId: 'co-new' });
+  });
+
+  it('moves the lead to another category from a list of the team’s categories', async () => {
+    await renderPage();
+    fireEvent.click(screen.getAllByRole('button', { name: /^Edit/ })[0]);
+    const form = await screen.findByRole('dialog', { name: 'Edit lead' });
+    const category = within(form).getByRole('combobox', { name: 'Category' });
+    expect(category.textContent).toContain('Warm intro');
+    fireEvent.keyDown(category, { key: 'ArrowDown' });
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['No category', 'Clients', 'Leads', 'Warm intro', 'New category…']);
+    fireEvent.keyDown(screen.getByRole('option', { name: 'Clients' }), { key: 'Enter' });
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(state.updateContact).toHaveBeenCalledTimes(1));
+    expect(state.updateContact.mock.calls[0][1]).toMatchObject({ category: 'Clients' });
+  });
+
+  it('puts the lead in a new category typed in the form', async () => {
+    await renderPage();
+    fireEvent.click(screen.getAllByRole('button', { name: /^Edit/ })[0]);
+    const form = await screen.findByRole('dialog', { name: 'Edit lead' });
+    fireEvent.keyDown(within(form).getByRole('combobox', { name: 'Category' }), { key: 'ArrowDown' });
+    fireEvent.keyDown(await screen.findByRole('option', { name: 'New category…' }), { key: 'Enter' });
+    fireEvent.change(within(form).getByLabelText('New category name'), { target: { value: '  Partners ' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(state.updateContact).toHaveBeenCalledTimes(1));
+    expect(state.updateContact.mock.calls[0][1]).toMatchObject({ category: 'Partners' });
+  });
+
+  it('keeps a category the list does not know, and can take the lead out of its category', async () => {
+    state.categories = [];
+    await renderPage();
+    fireEvent.click(screen.getAllByRole('button', { name: /^Edit/ })[0]);
+    const form = await screen.findByRole('dialog', { name: 'Edit lead' });
+    expect(within(form).getByRole('combobox', { name: 'Category' }).textContent).toContain('Warm intro');
+    fireEvent.keyDown(within(form).getByRole('combobox', { name: 'Category' }), { key: 'ArrowDown' });
+    fireEvent.keyDown(await screen.findByRole('option', { name: 'No category' }), { key: 'Enter' });
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(state.updateContact).toHaveBeenCalledTimes(1));
+    expect(state.updateContact.mock.calls[0][1]).toMatchObject({ category: null });
   });
 
   it('shows the single step pill instead of the two raw fields', async () => {

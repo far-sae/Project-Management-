@@ -65,15 +65,18 @@ interface Props {
   /** The company being edited. Leave out to add a new one. */
   company?: CrmCompany | null;
   onSaved: (company: CrmCompany) => void | Promise<void>;
+  /** The workspace a new company goes to, when it is not the one the sidebar is on (a company made from a lead goes to the lead's). */
+  workspaceId?: string | null;
 }
 
 /** Add or edit a company. The same form does both, so a company always has the same fields. */
-export const CompanyFormDialog: React.FC<Props> = ({ open, onOpenChange, company, onSaved }) => {
+export const CompanyFormDialog: React.FC<Props> = ({ open, onOpenChange, company, onSaved, workspaceId: givenWorkspaceId }) => {
   const id = useId();
   const { user } = useAuth();
   const { organization } = useOrganization();
   const { def: currency } = useCrmCurrency();
-  const workspaceId = useWorkspaceForCreate();
+  const sidebarWorkspaceId = useWorkspaceForCreate();
+  const workspaceId = givenWorkspaceId ?? sidebarWorkspaceId;
   const meId = user?.userId ?? null;
   const [form, setForm] = useState<Form>(() => formFor(company, meId));
   const [busy, setBusy] = useState(false);

@@ -75,14 +75,48 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('NewAgreementDialog', () => {
-  it('lists the seven document types', async () => {
+  it('lists the eight document types, a quote among them', async () => {
     renderDialog();
     const types = within(screen.getByRole('radiogroup', { name: 'Document type' })).getAllByRole('radio');
-    expect(types.map((t) => t.textContent?.replace(/(Keep|Define|Set out|Confirm|Bring).*/, ''))).toEqual([
-      'NDA', 'Statement of work', 'Service agreement', 'Engagement letter', 'Contract', 'Agreement', 'Other agreement',
+    expect(types.map((t) => t.textContent?.replace(/(Keep|Define|Set out|Confirm|Bring|Prices).*/, ''))).toEqual([
+      'NDA', 'Quote', 'Statement of work', 'Service agreement', 'Engagement letter', 'Contract', 'Agreement', 'Other agreement',
     ]);
     expect(types[0].getAttribute('aria-checked')).toBe('true');
     await waitFor(() => expect(sr.call).toHaveBeenCalledWith('templates'));
+  });
+
+  it('starts a quote with the deal’s price lines and total written in', async () => {
+    crm.deals.items = [
+      ...crmDeals.filter((d) => d.id !== 'd2'),
+      { id: 'd2', name: 'Northwind rebrand', companyId: 'c1', status: 'open', value: 1500, currency: 'GBP',
+        lineItems: [{ description: 'Brand guide', quantity: 1, unitPrice: 1500 }] },
+    ];
+    renderDialog({ companyId: 'c1', dealId: 'd2' });
+    fireEvent.click(screen.getByRole('radio', { name: /^Quote/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create Quote' }));
+    expect(await screen.findByText('editor for new1')).toBeTruthy();
+    const [body] = posted('agreements') as Array<{ type: string; content: string; dealId: string }>;
+    expect(body).toMatchObject({ clientId: 'cl-c1', type: 'Quote', dealId: 'd2' });
+    expect(body.content).toContain('**For:** Northwind Studio');
+    expect(body.content).toContain('| Brand guide | 1 | £1,500.00 | £1,500.00 |');
+    expect(body.content).toContain('**Total: £1,500.00**');
+  });
+
+  it('starts a quote without a deal with blanks to fill in', async () => {
+    renderDialog({ companyId: 'c2' });
+    fireEvent.click(screen.getByRole('radio', { name: /^Quote/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create Quote' }));
+    await screen.findByText('editor for new1');
+    const [body] = posted('agreements') as Array<{ content: string }>;
+    expect(body.content).toContain('**For:** Harbour Dental');
+    expect(body.content).toContain('{{price}}');
+  });
+
+  it('sends no written text for other types, so they start blank or from their template', async () => {
+    renderDialog({ companyId: 'c1' });
+    fireEvent.click(screen.getByRole('button', { name: 'Create NDA' }));
+    await screen.findByText('editor for new1');
+    expect(posted('agreements')[0]).not.toHaveProperty('content');
   });
 
   it('cannot create until a company is chosen', () => {

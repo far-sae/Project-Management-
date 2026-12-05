@@ -6,6 +6,11 @@ import { useSignroom } from '@/hooks/useSignroom';
 import { useCrmCompanies, useCrmDeals } from '@/hooks/useCrmHub';
 import { clientForCompany } from '@/services/signroom/clients';
 import { newestTemplates, typeHint } from '@/lib/signroom/agreementFormat';
+import { quoteDocument } from '@/lib/signroom/quoteDocument';
+import { quoteNumber } from '@/lib/crmQuote';
+import { formatCurrency } from '@/lib/crmCurrency';
+import { dealCurrency } from '@/lib/crmDealMoney';
+import { useCrmCurrency } from '@/context/CrmCurrencyContext';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -64,6 +69,7 @@ const StartForm: React.FC<Pick<NewAgreementDialogProps, 'companyId' | 'dealId' |
   const { client, workspaceId } = useSignroom();
   const { items: companies } = useCrmCompanies();
   const { items: deals } = useCrmDeals();
+  const { code: companyCurrency } = useCrmCurrency();
 
   const [companyId, setCompanyId] = useState(givenCompanyId ?? '');
   const [dealId, setDealId] = useState(givenDealId ?? '');
@@ -107,12 +113,26 @@ const StartForm: React.FC<Pick<NewAgreementDialogProps, 'companyId' | 'dealId' |
     try {
       // The documents server keeps its own record of who a document is for, made from the CRM company.
       const forCompany = await clientForCompany(client, companyId);
+      // A quote starts with the deal's price lines written in; a template brings its own text.
+      const deal = deals.find((d) => d.id === dealId);
+      const content = type === 'Quote' && !templateId
+        ? quoteDocument({
+          customer: company?.name ?? forCompany.name,
+          dealName: deal?.name ?? null,
+          lines: deal?.lineItems ?? [],
+          value: deal?.value ?? null,
+          format: (amount) => formatCurrency(amount, dealCurrency({ currency: deal?.currency ?? null }, companyCurrency), { maximumFractionDigits: 2 }),
+          number: quoteNumber(deal?.id ?? crypto.randomUUID()),
+          today: new Date(),
+        })
+        : undefined;
       const agreement = await client.call<Agreement>('agreements', {
         clientId: forCompany.id,
         type,
         title: title.trim() || undefined,
         templateId: templateId || undefined,
         dealId: dealId || undefined,
+        ...(content !== undefined ? { content } : {}),
       });
       setBusy(false);
       toast.success('Draft created');

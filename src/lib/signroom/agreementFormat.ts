@@ -49,6 +49,7 @@ export const activityNote = (a: Pick<AgreementSummary, 'status'>): string =>
 
 export const typeHint = (type: string): string =>
   type === 'NDA' ? 'Keep shared information confidential'
+  : type === 'Quote' ? 'Prices for the work; the client signs to accept'
     : type === 'Statement of work' ? 'Define scope, deliverables and timing'
       : type === 'Service agreement' ? 'Set out the terms of your services'
         : type === 'Engagement letter' ? 'Confirm the professional engagement'

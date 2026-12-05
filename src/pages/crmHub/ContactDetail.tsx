@@ -10,8 +10,10 @@ import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
 import { supabase } from '@/services/supabase/config';
 import {
-  getContact, updateContact, deleteContact,
+  getContact, updateContact, deleteContact, listLeadCategories,
 } from '@/services/supabase/crmHub/contacts';
+import { CompanyFormDialog } from '@/components/crmHub/CompanyFormDialog';
+import { CATEGORY_MAX } from '@/lib/crmCategories';
 import { listActivities, logActivity } from '@/services/supabase/crmHub/activities';
 import { listNotes } from '@/services/supabase/crmHub/notes';
 import { LeadNotes } from '@/components/crmHub/LeadNotes';
@@ -86,6 +88,9 @@ const FIELD = 'flex flex-col gap-1.5';
 /** Two fields side by side; stacked on phones. */
 const FIELD_ROW = 'grid grid-cols-1 gap-3 sm:grid-cols-2';
 const NONE = '__none__';
+/** The "New company…" and "New category…" choices of the lead form's lists. */
+const NEW_COMPANY = '__new_company__';
+const NEW_CATEGORY = '__new_category__';
 /** How many notes / follow-ups show before "Show all". */
 const SHORT_LIST = 5;
 
@@ -1354,6 +1359,12 @@ const EditLeadDialog: React.FC<{
   const [companyId, setCompanyId] = useState(contact.companyId ?? '');
   const [source, setSource] = useState(contact.source ?? '');
   const [category, setCategory] = useState(contact.category ?? '');
+  /** The name of a new category being typed; null while one is picked from the list. */
+  const [newCategory, setNewCategory] = useState<string | null>(null);
+  const [categories, setCategories] = useState<string[]>([]);
+  /** Companies made from this form, so the list shows one before the page has loaded it again. */
+  const [madeCompanies, setMadeCompanies] = useState<CrmCompany[]>([]);
+  const [makingCompany, setMakingCompany] = useState(false);
   const [ownerId, setOwnerId] = useState(contact.ownerId ?? '');
   const [lifecycleStage, setLifecycleStage] = useState<LifecycleStage>(contact.lifecycleStage);
   const [leadStatus, setLeadStatus] = useState<LeadStatus>(contact.leadStatus);
@@ -1374,11 +1385,26 @@ const EditLeadDialog: React.FC<{
       setCompanyId(contact.companyId ?? '');
       setSource(contact.source ?? '');
       setCategory(contact.category ?? '');
+      setNewCategory(null);
       setOwnerId(contact.ownerId ?? '');
       setLifecycleStage(contact.lifecycleStage);
       setLeadStatus(contact.leadStatus);
     }
   }, [open, contact]);
+
+  // The categories of the lead's workspace, so the lead can be moved to another (a lead can become a client).
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    listLeadCategories(contact.organizationId, contact.workspaceId)
+      .then((names) => { if (active) setCategories(names); })
+      .catch(() => { /* the list stays as it was; a new category can still be typed */ });
+    return () => { active = false; };
+  }, [open, contact.organizationId, contact.workspaceId]);
+
+  const companyChoices = [...companies, ...madeCompanies.filter((m) => !companies.some((c) => c.id === m.id))];
+  const categoryChoices = Array.from(new Set([...categories, category.trim()].filter(Boolean))).sort((a, b) => a.localeCompare(b));
+  const chosenCategory = (newCategory ?? category).trim();
 
   const handleSave = async () => {
     const custom = readCustomFieldRows(customRows);
@@ -1395,7 +1421,7 @@ const EditLeadDialog: React.FC<{
         jobTitle: jobTitle.trim() || null,
         companyId: companyId || null,
         source: source.trim() || null,
-        category: category.trim() || null,
+        category: chosenCategory || null,
         customFields: custom.fields,
         // Sent only when changed, so saving something else never moves the lead to another person.
         ...(ownerId !== (contact.ownerId ?? '') ? { ownerId: ownerId || null } : {}),
@@ -1447,13 +1473,21 @@ const EditLeadDialog: React.FC<{
             </div>
             <div className={FIELD}>
               <Label htmlFor={`${fieldId}-company`}>Company</Label>
-              <Select value={companyId || NONE} onValueChange={(v) => setCompanyId(v === NONE ? '' : v)} disabled={busy}>
+              <Select
+                value={companyId || NONE}
+                onValueChange={(v) => {
+                  if (v === NEW_COMPANY) setMakingCompany(true);
+                  else setCompanyId(v === NONE ? '' : v);
+                }}
+                disabled={busy}
+              >
                 <SelectTrigger id={`${fieldId}-company`}><SelectValue placeholder="No company" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value={NONE}>No company</SelectItem>
-                  {companies.map((c) => (
+                  {companyChoices.map((c) => (
                     <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
                   ))}
+                  <SelectItem value={NEW_COMPANY} className="text-primary">New company…</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -1465,7 +1499,41 @@ const EditLeadDialog: React.FC<{
             </div>
             <div className={FIELD}>
               <Label htmlFor={`${fieldId}-category`}>Category</Label>
-              <Input id={`${fieldId}-category`} value={category} onChange={(e) => setCategory(e.target.value)} placeholder="Optional" maxLength={64} disabled={busy} />
+              {newCategory === null ? (
+                <Select
+                  value={category.trim() || NONE}
+                  onValueChange={(v) => {
+                    if (v === NEW_CATEGORY) setNewCategory('');
+                    else setCategory(v === NONE ? '' : v);
+                  }}
+                  disabled={busy}
+                >
+                  <SelectTrigger id={`${fieldId}-category`}><SelectValue placeholder="No category" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NONE}>No category</SelectItem>
+                    {categoryChoices.map((name) => (
+                      <SelectItem key={name} value={name}>{name}</SelectItem>
+                    ))}
+                    <SelectItem value={NEW_CATEGORY} className="text-primary">New category…</SelectItem>
+                  </SelectContent>
+                </Select>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <Input
+                    id={`${fieldId}-category`}
+                    aria-label="New category name"
+                    value={newCategory}
+                    onChange={(e) => setNewCategory(e.target.value)}
+                    placeholder="For example: Clients"
+                    maxLength={CATEGORY_MAX}
+                    autoFocus
+                    disabled={busy}
+                  />
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setNewCategory(null)} disabled={busy}>
+                    List
+                  </Button>
+                </div>
+              )}
             </div>
           </div>
           <OwnerField id={`${fieldId}-owner`} value={ownerId} onChange={setOwnerId} disabled={busy} />
@@ -1521,6 +1589,18 @@ const EditLeadDialog: React.FC<{
           </Button>
         </DialogFooter>
       </DialogContent>
+      {/* A company made here goes to the lead's workspace and is chosen for the lead; the lead is saved with the form. */}
+      {makingCompany && (
+        <CompanyFormDialog
+          open
+          onOpenChange={setMakingCompany}
+          workspaceId={contact.workspaceId}
+          onSaved={(made) => {
+            setMadeCompanies((list) => [...list.filter((c) => c.id !== made.id), made]);
+            setCompanyId(made.id);
+          }}
+        />
+      )}
     </Dialog>
   );
 };

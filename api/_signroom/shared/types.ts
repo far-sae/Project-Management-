@@ -256,6 +256,7 @@ export const CONSENT = {
 };
 export const TYPES = [
   "NDA",
+  "Quote",
   "Statement of work",
   "Service agreement",
   "Engagement letter",
