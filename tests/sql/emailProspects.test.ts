@@ -11,12 +11,15 @@ vi.setConfig({ testTimeout: 60_000 });
 
 const ORG = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const WS = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const OWNER = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const GROUP = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 
 /** The parts of the CRM (144, 188) this file looks at. */
 const CRM = `
   create table public.crm_contacts (
     id text primary key, organization_id uuid not null, workspace_id uuid, first_name text not null,
-    source text, lifecycle_stage text not null default 'lead', lead_status text not null default 'new'
+    source text, lifecycle_stage text not null default 'lead', lead_status text not null default 'new',
+    owner_id uuid, pain_point text, group_id uuid
   );
   create table public.crm_deals (id text primary key, contact_id text);
   create table public.crm_tasks (id text primary key, contact_id text);
@@ -36,6 +39,20 @@ async function crm(): Promise<PGlite> {
   await person('mailed', 'Lead search');
   await person('by-hand', 'Website');
   await person('no-source', null);
+  // Added on the Email page: no source, no owner, no "added" line on a timeline.
+  await person('email-page', null);
+  await person('email-page-blank', '  ');
+  await person('in-group', null);
+  await person('pain-point', null);
+  await person('in-group-with-deal', null);
+  await person('website-in-group', 'Website');
+  await person('crm-in-group', null);
+  await db.exec(`
+    update crm_contacts set owner_id = '${OWNER}' where id in ('no-source', 'in-group', 'crm-in-group');
+    update crm_contacts set group_id = '${GROUP}' where id in ('in-group', 'in-group-with-deal', 'website-in-group', 'crm-in-group');
+    update crm_contacts set pain_point = 'Rebooks by phone' where id = 'pain-point';
+    update crm_contacts set lead_status = 'contacted' where id = 'crm-in-group';
+  `);
   await person('with-deal', 'Lead search');
   await person('with-task', 'Lead search');
   await person('with-note', 'Lead search');
@@ -46,7 +63,7 @@ async function crm(): Promise<PGlite> {
   await person('contacted', 'Lead search', 'lead', 'contacted');
   await person('subscriber', 'Lead search', 'subscriber');
   await db.exec(`
-    insert into crm_deals values ('d1', 'with-deal');
+    insert into crm_deals values ('d1', 'with-deal'), ('d2', 'in-group-with-deal');
     insert into crm_tasks values ('t1', 'with-task');
     insert into crm_notes values ('n1', 'with-note');
     insert into crm_calls values ('k1', 'with-call');
@@ -56,7 +73,9 @@ async function crm(): Promise<PGlite> {
       ('a3', 'mailed', 'email', '{"source":"email","direction":"out","automation":"true"}'),
       ('a4', 'mailed', 'email', '{"source":"email","direction":"bounce","automation":"true"}'),
       ('a5', 'replied', 'email', '{"source":"email","direction":"in"}'),
-      ('a6', 'met', 'meeting', '{}');
+      ('a6', 'met', 'meeting', '{}'),
+      ('a7', 'no-source', 'contact_created', '{}'),
+      ('a8', 'in-group', 'contact_created', '{}');
   `);
   return db;
 }
@@ -65,10 +84,14 @@ const prospects = async (db: PGlite): Promise<string[]> =>
   (await db.query<{ id: string }>(`select id from crm_contacts where is_prospect order by id`)).rows.map((r) => r.id);
 
 describe('235: prospects on the Email page', () => {
-  it('makes found people nobody worked on into prospects, and keeps everybody else a lead', async () => {
+  it('makes found people and people of the Email page nobody worked on into prospects, and keeps everybody else a lead', async () => {
     const db = await crm();
     await runFile(db, '235_email_prospects.sql');
-    expect(await prospects(db)).toEqual(['found', 'found-apollo', 'found-old', 'mailed', 'subscriber']);
+    // Email page: in a group or with a pain point (only the Email page writes those), or added
+    // there (no source, no owner, never added in the CRM). A deal or a status change keeps a lead.
+    expect(await prospects(db)).toEqual([
+      'email-page', 'email-page-blank', 'found', 'found-apollo', 'found-old', 'in-group', 'mailed', 'pain-point', 'subscriber',
+    ]);
     // A new person is a CRM lead unless told otherwise.
     await db.query(`insert into crm_contacts (id, organization_id, first_name) values ('new', $1, 'Sam')`, [ORG]);
     expect(await one(db, `select is_prospect from crm_contacts where id = 'new'`)).toBe(false);
@@ -79,7 +102,7 @@ describe('235: prospects on the Email page', () => {
     await runFile(db, '235_email_prospects.sql');
     await db.exec(`update crm_contacts set is_prospect = false where id = 'found'`);
     await runFile(db, '235_email_prospects.sql');
-    expect(await prospects(db)).toEqual(['found-apollo', 'found-old', 'mailed', 'subscriber']);
+    expect(await prospects(db)).toEqual(['email-page', 'email-page-blank', 'found-apollo', 'found-old', 'in-group', 'mailed', 'pain-point', 'subscriber']);
   });
 
   it('adds an index for the lists of one workspace', async () => {

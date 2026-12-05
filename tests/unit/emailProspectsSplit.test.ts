@@ -24,7 +24,7 @@ function builder(table: string) {
   const said: string[] = [];
   let op: { kind: string; row: Row } | null = null;
   let range: [number, number] | null = null;
-  const touchesColumn = () => said.some((s) => s.startsWith('is_prospect')) || (op !== null && 'is_prospect' in op.row);
+  const touchesColumn = () => said.some((s) => s.includes('is_prospect')) || (op !== null && 'is_prospect' in op.row);
   const result = () => {
     if (h.noColumn && touchesColumn()) return { data: null, error: MISSING, count: null };
     if (op?.kind === 'update') {
@@ -50,6 +50,13 @@ function builder(table: string) {
     eq: (col: string, val: unknown) => { said.push(`${col}=${String(val)}`); filters.push((r) => (r[col] ?? (col === 'is_prospect' ? false : undefined)) === val); return b; },
     neq: () => b,
     is: (col: string) => { filters.push((r) => r[col] == null); return b; },
+    // Only the one "or" the Email page uses: prospects, and the members of its groups.
+    or: (expr: string) => {
+      said.push(`or:${expr}`);
+      if (expr !== 'is_prospect.eq.true,group_id.not.is.null') throw new Error(`unexpected or: ${expr}`);
+      filters.push((r) => r.is_prospect === true || r.group_id != null);
+      return b;
+    },
     in: (col: string, vals: unknown[]) => { said.push(`${col} in`); filters.push((r) => vals.includes(r[col])); return b; },
     not: (col: string) => { filters.push((r) => r[col] != null); return b; },
     insert: (row: Row) => { op = { kind: 'insert', row }; return b; },
@@ -170,11 +177,23 @@ describe('the Email page reads prospects only', () => {
     expect((await contactsForCampaign('org-1', 'ws-1')).map((r) => r.name)).toEqual(['Sam', 'Priya', 'Dana']);
   });
 
-  it('a person added on the Email page is a prospect; an edit leaves that alone', async () => {
+  it('a person added on the Email page is a prospect, and says it came from there; an edit leaves both alone', async () => {
     await saveProspect({ organizationId: 'org-1', workspaceId: 'ws-1', firstName: 'Elena', lastName: 'Rossi', email: 'elena@northwind.example', jobTitle: '', painPoint: '', groupId: null });
-    expect(h.writes.at(-1)?.row).toMatchObject({ first_name: 'Elena', is_prospect: true });
+    expect(h.writes.at(-1)?.row).toMatchObject({ first_name: 'Elena', is_prospect: true, source: 'Email page' });
     await saveProspect({ id: 'Priya', organizationId: 'org-1', workspaceId: 'ws-1', firstName: 'Priya', lastName: 'Nair', email: 'priya@harbour.example', jobTitle: '', painPoint: '', groupId: null });
     expect(h.writes.at(-1)?.row).not.toHaveProperty('is_prospect');
+    expect(h.writes.at(-1)?.row).not.toHaveProperty('source');
+  });
+
+  it('keeps a CRM lead that is in an email group on the Email page, so the group still reaches them', async () => {
+    h.tables.crm_contacts.push(person('Northwind', false, { group_id: 'grp-1' }));
+    const list = await listProspects('org-1', 'ws-1');
+    expect(list.map((p) => p.firstName)).toEqual(['Priya', 'Dana', 'Northwind']);
+    // Already a CRM lead: nothing to move.
+    expect(list.find((p) => p.firstName === 'Northwind')?.isProspect).toBe(false);
+    expect((await contactsForCampaign('org-1', 'ws-1')).map((r) => r.name)).toEqual(['Priya', 'Dana', 'Northwind']);
+    // And it is still a CRM lead.
+    expect((await listContacts('org-1', { workspaceId: 'ws-1' })).map((c) => c.firstName)).toEqual(['Sam', 'Northwind']);
   });
 
   it('adds the person anyway while the database has no prospects column', async () => {
@@ -184,8 +203,10 @@ describe('the Email page reads prospects only', () => {
   });
 
   it('moves prospects to the CRM', async () => {
+    h.tables.crm_contacts.find((r) => r.id === 'Priya')!.group_id = 'grp-1';
     await moveProspectsToCrm(['Priya']);
-    expect(h.writes.at(-1)).toMatchObject({ op: 'update', row: { is_prospect: false } });
+    // Out of its email group too: a person moved to the CRM leaves the Email page.
+    expect(h.writes.at(-1)).toMatchObject({ op: 'update', row: { is_prospect: false, group_id: null } });
     expect((await listProspects('org-1', 'ws-1')).map((p) => p.firstName)).toEqual(['Dana']);
     expect((await listContacts('org-1', { workspaceId: 'ws-1' })).map((c) => c.firstName)).toEqual(['Sam', 'Priya']);
   });
