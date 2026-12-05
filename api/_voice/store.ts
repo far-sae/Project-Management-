@@ -333,7 +333,8 @@ export function supabaseStore(sb: SupabaseClient): VoiceStore {
     async forwardingOrgs() {
       const { data, error } = await sb.from("crm_call_forwarding").select("organization_id, people").eq("enabled", true).limit(50);
       if (error) return [];
-      return ((data ?? []) as Row[]).filter((r) => Array.isArray(r.people) && r.people.length > 0).map((r) => String(r.organization_id));
+      // Also with nobody's phone on the list: the app rings then.
+      return ((data ?? []) as Row[]).map((r) => String(r.organization_id));
     },
 
     async orgNumber(organizationId, country) {
@@ -372,6 +373,37 @@ export function supabaseStore(sb: SupabaseClient): VoiceStore {
       const members = Array.isArray(o.members) ? (o.members as Row[]) : [];
       const admins = members.filter((m) => ["owner", "admin"].includes(String(m.role))).map((m) => String(m.userId ?? m.user_id ?? "")).filter(Boolean);
       return [...new Set([...(typeof o.owner_id === "string" ? [o.owner_id] : []), ...admins])];
+    },
+
+    async appPeople(organizationId) {
+      const o = must(await sb.from("organizations").select("owner_id, members").eq("organization_id", organizationId).maybeSingle()) as Row | null;
+      if (!o) return [];
+      // The same rule as placing a call (callReach): the owner and admins take every call; a member what the Team page gave them.
+      const reach = new Map<string, "all" | "own">();
+      const members: string[] = [];
+      if (typeof o.owner_id === "string") reach.set(o.owner_id, "all");
+      for (const m of Array.isArray(o.members) ? (o.members as Row[]) : []) {
+        const id = typeof m?.userId === "string" ? m.userId : "";
+        if (!id || reach.has(id)) continue;
+        const role = orgRoleOf(o, id);
+        if (role === "owner" || role === "admin") reach.set(id, "all");
+        else if (role === "member") members.push(id);
+      }
+      if (members.length) {
+        // No table yet, or any failure: nothing was given to anybody.
+        const got = await sb.from("org_member_access").select("user_id, level").eq("organization_id", organizationId).eq("area", "calls").in("user_id", members);
+        for (const r of (got.error ? [] : (got.data ?? [])) as Row[]) {
+          if (r.level === "manage") reach.set(String(r.user_id), "all");
+          else if (r.level === "use") reach.set(String(r.user_id), "own");
+        }
+      }
+      const ids = [...reach.keys()];
+      const names: Record<string, string> = {};
+      if (ids.length) {
+        const got = await sb.from("user_profiles").select("id, display_name, email").in("id", ids);
+        if (!got.error) for (const r of (got.data ?? []) as Row[]) names[r.id] = String(r.display_name || r.email || "");
+      }
+      return ids.map((userId) => ({ userId, name: names[userId] ?? "", reach: reach.get(userId) as "all" | "own" }));
     },
 
     async insertIncoming(c) {

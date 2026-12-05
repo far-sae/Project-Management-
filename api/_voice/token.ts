@@ -20,3 +20,17 @@ export function callToken(config: VoiceConfig, userId: string): string {
   token.addGrant(new AccessToken.VoiceGrant({ outgoingApplicationSid: config.appSid, incomingAllow: false }));
   return token.toJwt();
 }
+
+/** How long the pass of a waiting browser lasts. The browser asks for a fresh one before it runs out. */
+export const ANSWER_TOKEN_SECONDS = 3600;
+
+/**
+ * The pass a signed-in browser waits for call-backs with: it can receive the
+ * calls this server rings at that person's identity, and place none. A call
+ * already ringing or in progress is not cut off when it runs out.
+ */
+export function answerToken(config: VoiceConfig, userId: string): string {
+  const token = new AccessToken(config.accountSid, config.apiKeySid, config.apiKeySecret, { identity: identityOf(userId), ttl: ANSWER_TOKEN_SECONDS });
+  token.addGrant(new AccessToken.VoiceGrant({ incomingAllow: true }));
+  return token.toJwt();
+}

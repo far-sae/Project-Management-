@@ -29,7 +29,7 @@ import {
 } from "../../../api/_voice/router";
 import { isUnansweredCallEntry, type CallList, type PersonCalls, type StartedCall } from "../../../api/_voice/shared/types";
 import type { Call, CallPatch, Target, VoiceStore } from "../../../api/_voice/store";
-import { callToken, identityOf, TOKEN_SECONDS } from "../../../api/_voice/token";
+import { ANSWER_TOKEN_SECONDS, answerToken, callToken, identityOf, TOKEN_SECONDS } from "../../../api/_voice/token";
 import { dialTwiml, noticeTwiml, RECORDING_NOTICE, RING_SECONDS } from "../../../api/_voice/twiml";
 import { everyTeamPays, signedOrigin, voiceHandler, type VoiceHandlerDeps } from "../../../api/voice";
 
@@ -220,6 +220,63 @@ describe("calling: the pass a browser calls with", () => {
     expect(body.grants).toEqual({ identity: identityOf(OWNER), voice: { outgoing: { application_sid: CONFIG.appSid } } });
     expect(identityOf(OWNER)).toMatch(/^[A-Za-z0-9_]+$/);
     expect(jwt).not.toContain(CONFIG.apiKeySecret);
+  });
+
+  it("a waiting browser's pass can only receive the calls rung at that person, for an hour, and place none", () => {
+    const jwt = answerToken(CONFIG, OWNER);
+    const body = JSON.parse(Buffer.from(jwt.split(".")[1], "base64url").toString("utf8"));
+    expect(body.iss).toBe(CONFIG.apiKeySid);
+    expect(body.sub).toBe(CONFIG.accountSid);
+    expect(body.exp - body.iat).toBe(ANSWER_TOKEN_SECONDS);
+    expect(ANSWER_TOKEN_SECONDS).toBe(3600);
+    expect(body.grants).toEqual({ identity: identityOf(OWNER), voice: { incoming: { allow: true } } });
+    expect(jwt).not.toContain(CONFIG.apiKeySecret);
+  });
+});
+
+describe("calling: waiting for call-backs in the browser", () => {
+  const ask = (w: ReturnType<typeof world>, user: string, organizationId: string = ORG) => w.as(user).get("line", { organizationId });
+  const withPass = () => {
+    const w = world();
+    w.deps.answerToken = (_config, userId) => `answer-pass-for-${userId}`;
+    return w;
+  };
+
+  it("gives the owner and admins a pass of their own, and says how long it lasts", async () => {
+    const w = withPass();
+    expect(await ask(w, OWNER)).toEqual({ status: 200, json: { token: `answer-pass-for-${OWNER}`, seconds: ANSWER_TOKEN_SECONDS } });
+    expect((await ask(w, ADMIN)).json).toMatchObject({ token: `answer-pass-for-${ADMIN}` });
+  });
+
+  it("gives a member one only once calling was given to them on the Team page", async () => {
+    const w = withPass();
+    expect(await ask(w, MEMBER)).toEqual({ status: 403, json: { error: OWNER_ONLY_MESSAGE } });
+    w.given[MEMBER] = "use";
+    expect((await ask(w, MEMBER)).status).toBe(200);
+  });
+
+  it("refuses an outsider, another organisation and an id that is not one", async () => {
+    const w = withPass();
+    expect((await ask(w, "0c000000-0000-4000-8000-000000000099")).status).toBe(403);
+    expect((await ask(w, OWNER, "0b000000-0000-4000-8000-000000000009")).status).toBe(403);
+    expect((await ask(w, OWNER, "not-an-id")).status).toBe(403);
+    expect((await w.as(OWNER).get("line")).status).toBe(403);
+  });
+
+  it("is not opened to a team that may not call", async () => {
+    const w = withPass();
+    w.deps.config = () => readConfig({ ...ENV, TWILIO_ALLOWED_ORGS: "0b000000-0000-4000-8000-000000000009" });
+    expect(await ask(w, OWNER)).toEqual({ status: 403, json: { error: ORG_NOT_ALLOWED_MESSAGE } });
+    w.deps.config = () => readConfig({ ...ENV, TWILIO_ALLOWED_ORGS: ORG });
+    expect((await ask(w, OWNER)).status).toBe(200);
+  });
+
+  it("gives nothing while calling is not set up", async () => {
+    const w = withPass();
+    w.deps.config = () => readConfig({});
+    expect((await ask(w, OWNER)).status).toBe(503);
+    const bare = world();
+    expect((await ask(bare, OWNER)).status).toBe(503);
   });
 });
 

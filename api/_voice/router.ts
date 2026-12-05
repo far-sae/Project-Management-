@@ -4,9 +4,9 @@ import { AppError } from "../_signroom/errors.js";
 import { isUuid } from "../_signroom/validate.js";
 import { orgMayCall, type ConfigState, type VoiceConfig } from "./config.js";
 import { dialable, formatNumber, COUNTRY_NAME, type CallCountry } from "./shared/numbers.js";
-import { NO_REASON_DETAIL, OUTCOME_LABEL, OUTCOMES, STATUS_SENTENCE, type CallActivityMeta, type CallList, type CallResult, type CallListItem, type CallOutcome, type CallStatus, type StartedCall, type VoiceSetup } from "./shared/types.js";
+import { NO_REASON_DETAIL, OUTCOME_LABEL, OUTCOMES, STATUS_SENTENCE, type CallActivityMeta, type CallList, type CallResult, type CallListItem, type CallOutcome, type CallStatus, type LinePass, type StartedCall, type VoiceSetup } from "./shared/types.js";
 import type { Call, CallPatch, CallWho, VoiceStore } from "./store.js";
-import { isIdentity } from "./token.js";
+import { ANSWER_TOKEN_SECONDS, isIdentity } from "./token.js";
 import { dialTwiml, emptyTwiml, hangupTwiml, noticeTwiml, RING_SECONDS } from "./twiml.js";
 import { DEFAULT_FORWARDING, INBOUND_WEBHOOKS, inboundWebhook, incomingAddress, linkNumbers, readForwarding, type InboundWebhook } from "./inbound.js";
 import type { CallBackSettings } from "./shared/types.js";
@@ -20,6 +20,7 @@ import type { CallBackSettings } from "./shared/types.js";
  *   GET  callbacks             who takes the calls that come in (owner and admins)
  *   POST callbacks             save that, and point our numbers at this server
  *   POST calls                 start a call to a lead, a company, or (the dialer) any number for a workspace
+ *   GET  line                  the pass a browser waits for call-backs with (?organizationId=)
  *   POST calls/<id>/end        how the call went, in the caller's words
  *   GET  calls/<id>/recording  the recording, as audio
  *   GET  calls/<id>/result     why the call ended, as the phone provider reported it
@@ -31,6 +32,7 @@ import type { CallBackSettings } from "./shared/types.js";
  *   notice     what the person called hears first
  *   done       the call is over: how long, and how it ended
  *   recording  the recording is ready
+ *   incoming, next, screen, accept, take   a lead calling back (_voice/inbound.ts)
  *
  * Only an organisation's owner and admins may place calls and hear recordings.
  */
@@ -68,6 +70,8 @@ export type VoiceDeps = {
   config: () => ConfigState;
   /** The short-lived pass for one browser call. */
   token: (config: VoiceConfig, userId: string) => string;
+  /** The pass a signed-in browser waits for call-backs with. Nobody can wait for them when left out. */
+  answerToken?: (config: VoiceConfig, userId: string) => string;
   fetch: typeof fetch;
   /** Asks the provider whether the settings really work; a sentence naming what is wrong, or null. Nothing is asked when omitted. */
   check?: (config: VoiceConfig) => Promise<string | null>;
@@ -349,6 +353,22 @@ async function start(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
 }
 
 /**
+ * GET line: the pass a browser waits for call-backs with. For the people who
+ * may place calls, in a team that may call; anybody else is refused, and the
+ * page then simply does not listen.
+ */
+async function line(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
+  const config = readyConfig(d);
+  const organizationId = r.query?.organizationId;
+  if (!isUuid(organizationId)) throw new AppError(OWNER_ONLY_MESSAGE, 403);
+  await reachOrRefuse(d, organizationId as string, r.user.id);
+  if (!orgMayCall(config, organizationId as string)) throw new AppError(ORG_NOT_ALLOWED_MESSAGE, 403);
+  if (!d.answerToken) throw new AppError("Calling is not set up yet.", 503);
+  const pass: LinePass = { token: d.answerToken(config, r.user.id), seconds: ANSWER_TOKEN_SECONDS };
+  return { status: 200, json: pass };
+}
+
+/**
  * The lead of the workspace whose phone is this number, however it was typed
  * on the lead ("020 7946 0958" and "+44 20 7946 0958" are one phone). The
  * oldest lead wins when two share a number. Never fails the call: when the
@@ -601,6 +621,7 @@ export async function route(d: VoiceDeps, r: RouteRequest): Promise<RouteResult>
     if (r.path.length === 1 && a === "calls" && r.method === "GET") return await list(d, r);
     if (r.path.length === 1 && a === "callbacks" && (r.method === "GET" || r.method === "POST")) return await callBacks(d, r);
     if (r.path.length === 1 && a === "calls" && r.method === "POST") return await start(d, r);
+    if (r.path.length === 1 && a === "line" && r.method === "GET") return await line(d, r);
     if (r.path.length === 2 && a === "calls" && r.method === "DELETE") return await remove(d, r, b);
     if (r.path.length === 3 && a === "calls" && c === "end" && r.method === "POST") return await end(d, r, b);
     if (r.path.length === 3 && a === "calls" && c === "recording" && r.method === "GET") return await recording(d, r, b);
@@ -690,7 +711,11 @@ export async function webhook(d: VoiceDeps, r: WebhookRequest): Promise<string> 
   // Somebody called one of our numbers: who is rung, and what happens when they do not answer.
   if ((INBOUND_WEBHOOKS as readonly string[]).includes(r.what)) {
     return inboundWebhook(
-      { store: d.store, numbers: config.numbers, now: () => nowOf(d), writeEntry: (call) => writeEntry(d, call), credits: d.credits },
+      {
+        store: d.store, numbers: config.numbers, now: () => nowOf(d), writeEntry: (call) => writeEntry(d, call), credits: d.credits,
+        // The app is rung only for a team that may call: the same list that decides who may place calls.
+        inApp: (organizationId) => orgMayCall(config, organizationId),
+      },
       { what: r.what as InboundWebhook, base: r.base, query: r.query, params: r.params },
     );
   }

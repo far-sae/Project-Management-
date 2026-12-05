@@ -4,10 +4,10 @@
 // nobody took.
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_FORWARDING, NOBODY_FREE, cleanNumber, forwardingOf, inboundWebhook, incomingAddress, linkNumbers, readForwarding,
-  type Forwarding, type InboundDeps, type InboundStore, type InboundWebhook,
+  APP_RING_SECONDS, DEFAULT_FORWARDING, NOBODY_FREE, cleanNumber, forwardingOf, inboundWebhook, incomingAddress, linkNumbers, readForwarding,
+  type AppPerson, type Forwarding, type InboundDeps, type InboundStore, type InboundWebhook,
 } from "../../../api/_voice/inbound";
-import { CALL_BACKS_NOT_SET_UP_MESSAGE, CALL_BACKS_OWNER_ONLY_MESSAGE, describeCall, route, type VoiceDeps } from "../../../api/_voice/router";
+import { CALL_BACKS_NOT_SET_UP_MESSAGE, CALL_BACKS_OWNER_ONLY_MESSAGE, describeCall, route, webhook, type VoiceDeps } from "../../../api/_voice/router";
 import type { VoiceStore } from "../../../api/_voice/store";
 import type { Call } from "../../../api/_voice/store";
 import type { Credits } from "../../../api/_credits/credits";
@@ -21,7 +21,19 @@ const PRIYA = { name: "Priya", number: "+919812345678" };
 const SAM = { name: "Sam", number: "+447700900123" };
 const NOW = new Date("2026-11-25T15:00:00Z");
 
-function setUp(over: { forwarding?: Partial<Forwarding>; called?: boolean; orgs?: string[]; insertFails?: boolean; credits?: Credits; bought?: { number: string; organizationId: string } } = {}) {
+/** The team's people who may call: the owner and an admin take every call-back, a member given only their own calls takes theirs. */
+const DANA = { userId: "u-owner", name: "Dana", reach: "all" as const };
+const KIT = { userId: "u-admin", name: "Kit", reach: "all" as const };
+const OWN_CALLER = { userId: "u-caller", name: "Sam Lee", reach: "own" as const };
+const OWN_OTHER = { userId: "u-other", name: "Rob", reach: "own" as const };
+
+function setUp(over: {
+  forwarding?: Partial<Forwarding>; called?: boolean; orgs?: string[]; insertFails?: boolean; credits?: Credits; bought?: { number: string; organizationId: string };
+  /** The people the app rings. Left out: a store that cannot tell (an older one). */
+  app?: AppPerson[] | "fails";
+  /** Whether this team may call at all (the site's list of organisations). */
+  inApp?: boolean;
+} = {}) {
   const forwarding: Forwarding = { enabled: true, people: [PRIYA, SAM], ringSeconds: 12, screen: true, ...over.forwarding };
   const calls = new Map<string, Call>();
   const entries: Call[] = [];
@@ -59,13 +71,19 @@ function setUp(over: { forwarding?: Partial<Forwarding>; called?: boolean; orgs?
     },
     nameOf: async (call) => (call.contactId === "lead-1" ? "Elena Rossi" : ""),
     notify: async (users, title, message, link) => { notices.push({ users, title, message, link }); },
+    ...(over.app ? { appPeople: async () => { if (over.app === "fails") throw new Error("relation org_member_access does not exist"); return over.app as AppPerson[]; } } : {}),
   };
-  const deps: InboundDeps = { store, numbers: { US, GB: "+442079460958" }, now: () => NOW, writeEntry: async (call) => { entries.push({ ...call }); }, ...(over.credits ? { credits: over.credits } : {}) };
+  const deps: InboundDeps = {
+    store, numbers: { US, GB: "+442079460958" }, now: () => NOW, writeEntry: async (call) => { entries.push({ ...call }); }, ...(over.credits ? { credits: over.credits } : {}),
+    ...(over.app ? { inApp: () => over.inApp ?? true } : {}),
+  };
   const ask = (what: InboundWebhook, query: Record<string, string> = {}, params: Record<string, string> = {}) => inboundWebhook(deps, { what, base: BASE, query, params });
   const ring = () => ask("incoming", {}, { From: CALLER, To: US, CallSid: `CA${"a".repeat(32)}` });
   const only = () => [...calls.values()][0];
-  return { ask, ring, calls, entries, notices, only, lastAsked };
+  return { ask, ring, calls, entries, notices, only, lastAsked, store, deps };
 }
+/** The browsers rung, by the identity each signed-in person's app listens as. */
+const appsRung = (twiml: string) => [...twiml.matchAll(/<Client[^>]*><Identity>([^<]+)<\/Identity>/g)].map((m) => m[1]);
 const numbersRung = (twiml: string) => [...twiml.matchAll(/<Number[^>]*>([^<]+)<\/Number>/g)].map((m) => m[1]);
 const attr = (twiml: string, name: string) => (twiml.match(new RegExp(`${name}="([^"]*)"`)) ?? [])[1]?.replace(/&amp;/g, "&");
 
@@ -79,7 +97,8 @@ describe("who takes call-backs, as it is saved", () => {
 
   it("says what is wrong, in words for the person", () => {
     expect(readForwarding({ enabled: true, people: [{ name: "Priya", number: "98123 45678" }] }).problem).toBe("The number of Priya must be in international form, starting with + and the country code. For example +91 98123 45678.");
-    expect(readForwarding({ enabled: true, people: [] }).problem).toBe("Add at least one person with a phone number before switching call-backs on.");
+    // Nobody's phone on the list is fine now: the app rings the team (see "the app rings too").
+    expect(readForwarding({ enabled: true, people: [] })).toEqual({ value: { enabled: true, people: [], ringSeconds: 12, screen: true }, problem: null });
     expect(readForwarding({ enabled: false, people: [PRIYA, { name: "Again", number: PRIYA.number }] }).problem).toBe("The same number is in the list twice.");
     expect(readForwarding({ enabled: false, people: Array.from({ length: 6 }, (_, i) => ({ name: `P${i}`, number: `+9198123456${i}0` })) }).problem).toBe("At most 5 people can take call-backs.");
   });
@@ -90,9 +109,10 @@ describe("who takes call-backs, as it is saved", () => {
     expect(readForwarding({ people: [PRIYA], ringSeconds: 500 }).value.ringSeconds).toBe(60);
   });
 
-  it("reads a stored row, and is off when there is none or nobody to ring", () => {
+  it("reads a stored row, and is off when there is none", () => {
     expect(forwardingOf(null)).toEqual(DEFAULT_FORWARDING);
-    expect(forwardingOf({ enabled: true, people: [], ring_seconds: 12, screen: true }).enabled).toBe(false);
+    // Switched on with nobody's phone: only the app rings.
+    expect(forwardingOf({ enabled: true, people: [], ring_seconds: 12, screen: true }).enabled).toBe(true);
     expect(forwardingOf({ enabled: true, people: [PRIYA, { name: "Bad", number: "12" }], ring_seconds: 20, screen: false })).toEqual({ enabled: true, people: [PRIYA], ringSeconds: 20, screen: false });
   });
 });
@@ -446,5 +466,169 @@ describe("what a call-back costs the team", () => {
     await s.ask("next", { call: id, i: "1" }, { DialCallStatus: "busy" });
     // A voicemail that picked up (no key pressed) is not a conversation either.
     expect(wallet.entries).toEqual([]);
+  });
+});
+
+describe("the app rings too", () => {
+  const TEAM = [DANA, KIT, OWN_CALLER, OWN_OTHER];
+  /** The address the provider asks when this person's browser answers. */
+  const take = (twiml: string, identity: string) => {
+    const at = twiml.indexOf(`<Identity>${identity}</Identity>`);
+    return at < 0 ? undefined : attr(twiml.slice(twiml.lastIndexOf("<Client", at), at), "url");
+  };
+  const params = (twiml: string, identity: string) => {
+    const at = twiml.indexOf(`<Identity>${identity}</Identity>`);
+    const client = twiml.slice(at, twiml.indexOf("</Client>", at));
+    return Object.fromEntries([...client.matchAll(/<Parameter name="([^"]+)" value="([^"]*)"\/>/g)].map((m) => [m[1], m[2]]));
+  };
+
+  it("rings the browsers of the people who take every call, and of the person the call is filed under, with the first phone", async () => {
+    const s = setUp({ app: TEAM });
+    const twiml = await s.ring();
+    expect(numbersRung(twiml)).toEqual([PRIYA.number]);
+    // A member who sees only their own calls is rung for their own lead only.
+    expect(appsRung(twiml)).toEqual(["u_u_owner", "u_u_admin", "u_u_caller"]);
+    // One <Dial>: the phone and the browsers ring at the same time; the first to answer takes it.
+    expect(twiml.match(/<Dial /g)).toHaveLength(1);
+    // Still recorded, and still handed on to the next person when nobody answers.
+    expect(attr(twiml, "record")).toBe("record-from-answer-dual");
+    const id = s.only().id;
+    expect(attr(twiml, "action")).toBe(`${BASE}/api/voice?path=next&call=${id}&i=0`);
+    // The window in the app names the caller as the Calls list does: the lead, else the number.
+    expect(params(twiml, "u_u_owner")).toEqual({ callId: id, who: "Elena Rossi", from: "+1 (415) 555-0132" });
+  });
+
+  it("asks no key of a browser: answering there is taking the call, as that person", async () => {
+    const s = setUp({ app: TEAM });
+    const twiml = await s.ring();
+    const id = s.only().id;
+    expect(take(twiml, "u_u_admin")).toBe(`${BASE}/api/voice?path=take&call=${id}&i=0&u=u-admin`);
+    expect(await s.ask("take", { call: id, i: "0", u: "u-admin" })).toContain("<Response/>");
+    expect(s.only()).toMatchObject({ answeredBy: "Kit", status: "completed" });
+    const end = await s.ask("next", { call: id, i: "0" }, { DialCallStatus: "completed", DialCallDuration: "125" });
+    expect(end).toContain("<Hangup/>");
+    expect(s.only()).toMatchObject({ status: "completed", seconds: 125, answeredBy: "Kit" });
+    expect(describeCall(s.entries[0])).toBe("Call back from +1 (415) 555-0132. Answered by Kit. 2 min 5 s.");
+  });
+
+  it("lets only the first answer through", async () => {
+    const s = setUp({ app: TEAM });
+    await s.ring();
+    const id = s.only().id;
+    await s.ask("take", { call: id, i: "0", u: "u-admin" });
+    expect(await s.ask("take", { call: id, i: "0", u: "u-owner" })).toContain("<Hangup/>");
+    expect(s.only().answeredBy).toBe("Kit");
+  });
+
+  it("hangs up the browser of somebody who may no longer take calls, and keeps ringing the others", async () => {
+    const s = setUp({ app: TEAM });
+    await s.ring();
+    const id = s.only().id;
+    expect(await s.ask("take", { call: id, i: "0", u: "u-gone" })).toContain("<Hangup/>");
+    // A member who sees only their own calls cannot take somebody else's.
+    expect(await s.ask("take", { call: id, i: "0", u: "u-other" })).toContain("<Hangup/>");
+    expect(s.only()).toMatchObject({ answeredBy: null, status: "ringing" });
+  });
+
+  it("keeps the browsers ringing alongside each next phone", async () => {
+    const s = setUp({ app: TEAM });
+    await s.ring();
+    const twiml = await s.ask("next", { call: s.only().id, i: "0" }, { DialCallStatus: "no-answer" });
+    expect(numbersRung(twiml)).toEqual([SAM.number]);
+    expect(appsRung(twiml)).toEqual(["u_u_owner", "u_u_admin", "u_u_caller"]);
+    expect(take(twiml, "u_u_owner")).toContain("&i=1&u=u-owner");
+  });
+
+  it("still screens the phones: a phone's voicemail is not an answer, a browser is", async () => {
+    const s = setUp({ app: TEAM });
+    const twiml = await s.ring();
+    expect(twiml).toContain("path=screen");
+    // The screening is on the phone only.
+    expect(attr(twiml.slice(twiml.indexOf("<Client")), "url")).toContain("path=take");
+    const again = await s.ask("next", { call: s.only().id, i: "0" }, { DialCallStatus: "completed", DialCallDuration: "9" });
+    expect(numbersRung(again)).toEqual([SAM.number]);
+  });
+
+  it("with nobody's phone on the list, rings only the browsers, long enough to reach them", async () => {
+    const s = setUp({ app: TEAM, forwarding: { people: [], ringSeconds: 12 } });
+    const twiml = await s.ring();
+    expect(numbersRung(twiml)).toEqual([]);
+    expect(appsRung(twiml)).toEqual(["u_u_owner", "u_u_admin", "u_u_caller"]);
+    expect(attr(twiml, "timeout")).toBe(String(APP_RING_SECONDS));
+    expect(attr(twiml, "callerId")).toBe(US);
+    // A longer ring time that was set is kept.
+    const long = setUp({ app: TEAM, forwarding: { people: [], ringSeconds: 40 } });
+    expect(attr(await long.ring(), "timeout")).toBe("40");
+    // Nobody answered: missed, and the owner and admins are told.
+    const end = await s.ask("next", { call: s.only().id, i: "0" }, { DialCallStatus: "no-answer" });
+    expect(end).toContain(NOBODY_FREE);
+    expect(s.only().status).toBe("no_answer");
+    expect(s.notices).toHaveLength(1);
+  });
+
+  it("is missed straight away with nobody's phone and nobody in the app", async () => {
+    const s = setUp({ app: [], forwarding: { people: [] } });
+    const twiml = await s.ring();
+    expect(twiml).not.toContain("<Dial");
+    expect(twiml).toContain(NOBODY_FREE);
+    expect(s.only().status).toBe("no_answer");
+  });
+
+  it("rings no browser while call-backs are switched off", async () => {
+    const s = setUp({ app: TEAM, forwarding: { enabled: false } });
+    const twiml = await s.ring();
+    expect(appsRung(twiml)).toEqual([]);
+    expect(twiml).toContain(NOBODY_FREE);
+  });
+
+  it("rings no browser of a team that may not call, and still rings its phones", async () => {
+    const s = setUp({ app: TEAM, inApp: false });
+    const twiml = await s.ring();
+    expect(appsRung(twiml)).toEqual([]);
+    expect(numbersRung(twiml)).toEqual([PRIYA.number]);
+    expect(await s.ask("take", { call: s.only().id, i: "0", u: "u-owner" })).toContain("<Hangup/>");
+  });
+
+  it("still rings the phones when the people could not be read", async () => {
+    const s = setUp({ app: "fails" });
+    const twiml = await s.ring();
+    expect(appsRung(twiml)).toEqual([]);
+    expect(numbersRung(twiml)).toEqual([PRIYA.number]);
+  });
+
+  it("charges a call taken in the app at the home price, whatever phone was ringing with it", async () => {
+    const wallet = fakeCredits();
+    const s = setUp({ app: TEAM, credits: wallet.credits });
+    await s.ring();
+    const id = s.only().id;
+    // Priya's phone in India was ringing too; Dana took it in the app.
+    await s.ask("take", { call: id, i: "0", u: "u-owner" });
+    await s.ask("next", { call: id, i: "0" }, { DialCallStatus: "completed", DialCallDuration: "61" });
+    expect(wallet.of("settle")).toEqual([expect.objectContaining({ action: "call_minute_home", units: 2, ref: `call:${id}`, userId: "u-caller" })]);
+  });
+
+  it("also with the key switched off", async () => {
+    const wallet = fakeCredits();
+    const s = setUp({ app: TEAM, credits: wallet.credits, forwarding: { screen: false } });
+    const twiml = await s.ring();
+    expect(twiml).not.toContain("path=screen");
+    expect(take(twiml, "u_u_owner")).toContain("path=take");
+    const id = s.only().id;
+    await s.ask("take", { call: id, i: "0", u: "u-owner" });
+    await s.ask("next", { call: id, i: "0" }, { DialCallStatus: "completed", DialCallDuration: "30" });
+    expect(s.only()).toMatchObject({ answeredBy: "Dana", seconds: 30 });
+    expect(wallet.of("settle")).toEqual([expect.objectContaining({ action: "call_minute_home", units: 1 })]);
+  });
+
+  it("rings browsers only for a team on the site's list of organisations, through the provider's requests", async () => {
+    const s = setUp({ app: TEAM });
+    const ENVCONFIG = { accountSid: "AC1", authToken: "tok", apiKeySid: "SK", apiKeySecret: "s", appSid: "AP", numbers: { US, GB: "+442079460958" } };
+    const ask = (allowedOrgs: string[]) => webhook(
+      { store: s.store as unknown as VoiceStore, config: () => ({ configured: true, problem: null, config: { ...ENVCONFIG, allowedOrgs } }) as never, token: () => "t", fetch: (async () => new Response()) as never, now: () => NOW },
+      { what: "incoming", base: BASE, query: {}, params: { AccountSid: "AC1", From: CALLER, To: US, CallSid: `CA${"a".repeat(32)}` } },
+    );
+    expect(appsRung(await ask([]))).toEqual(["u_u_owner", "u_u_admin", "u_u_caller"]);
+    expect(appsRung(await ask(["33333333-3333-4333-8333-333333333333"]))).toEqual([]);
+    expect(appsRung(await ask([ORG]))).toHaveLength(3);
   });
 });

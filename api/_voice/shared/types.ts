@@ -78,6 +78,9 @@ export type VoiceSetup = {
  * the dialer, to any number for a workspace (`workspaceId` alone).
  */
 export type StartCallInput = { contactId?: string; companyId?: string; workspaceId?: string; to: string; country?: CallCountry };
+/** The pass a signed-in browser waits for call-backs with, and how many seconds it lasts. */
+export type LinePass = { token: string; seconds: number };
+
 export type StartedCall = {
   id: string;
   to: string;

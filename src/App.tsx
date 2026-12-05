@@ -101,6 +101,10 @@ const CommandPalette = React.lazy(() =>
 const CallOverlay = React.lazy(() =>
   import('@/components/calling/CallOverlay').then((m) => ({ default: m.CallOverlay })),
 );
+// A lead calling one of the team's numbers back rings here too, on any page.
+const CallBackRinger = React.lazy(() =>
+  import('@/components/crmHub/CallBackRinger').then((m) => ({ default: m.CallBackRinger })),
+);
 // Used for non-app routes (auth, landing, legal). Authenticated routes get
 // their own scoped fallback inside <AppLayout> so the sidebar stays visible
 // while the page area lazy-loads.
@@ -498,6 +502,7 @@ export default function App() {
                 </ChatDockProvider>
                 <Suspense fallback={null}>
                   <CallOverlay />
+                  <CallBackRinger />
                 </Suspense>
                 <Toaster position='bottom-right' />
                 <AuthReturnErrorNotice />

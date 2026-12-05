@@ -21,7 +21,7 @@ import { route as realRoute, webhook as realWebhook, WEBHOOKS, type RouteRequest
 import { supabaseStore } from "./_voice/store.js";
 import { numbersRoute, settleNumbers, supabaseNumbersStore, type NumbersDeps } from "./_voice/numbers.js";
 import { buyNumber, findNumber, releaseNumber, saveAddress, searchNumbers } from "./_voice/numbersProvider.js";
-import { callToken } from "./_voice/token.js";
+import { answerToken, callToken } from "./_voice/token.js";
 
 /**
  * Calling from the CRM: one Vercel function.
@@ -272,7 +272,7 @@ const check = accountChecker(fetch, siteOrigin);
 
 function buildDeps(): VoiceDeps | null {
   const sb = adminClient();
-  return sb ? { store: supabaseStore(sb), config: () => readConfig(), token: callToken, fetch, check, site: siteOrigin, credits: creditsOf(sb) } : null;
+  return sb ? { store: supabaseStore(sb), config: () => readConfig(), token: callToken, answerToken, fetch, check, site: siteOrigin, credits: creditsOf(sb) } : null;
 }
 
 /**

@@ -1,7 +1,9 @@
 // Who takes the calls that come in when a lead calls back: a short list of
 // people and their phone numbers (anywhere in the world), rung one after the
 // other. Each phone rings for a set time (12 seconds unless changed); when it
-// is not answered, the next person is rung.
+// is not answered, the next person is rung. TaskCalendar itself rings too,
+// for the people who may place calls, the whole time; with nobody on the
+// list, only TaskCalendar rings.
 import React, { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Loader2, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -66,7 +68,7 @@ export const CallBacksDialog: React.FC<Props> = ({ open, workspaceId, onOpenChan
   const wrong = filled.find((p) => !looksInternational(p.number));
   const blocked = wrong
     ? `The number of ${wrong.name.trim() || 'one person'} must start with + and the country code, for example +91 98123 45678.`
-    : enabled && filled.length === 0 ? 'Add at least one person before switching call-backs on.' : null;
+    : null;
 
   const save = async () => {
     setBusy(true);
@@ -77,7 +79,8 @@ export const CallBacksDialog: React.FC<Props> = ({ open, workspaceId, onOpenChan
         setByHand(saved.address ?? '');
         toast.success('Saved. One more step is needed: see the note in the window.');
       } else {
-        toast.success(saved.enabled ? 'Saved. Calls to your number now ring these people.' : 'Saved. Call-backs are off.');
+        toast.success(!saved.enabled ? 'Saved. Call-backs are off.'
+          : saved.people.length ? 'Saved. Calls to your number now ring these people.' : 'Saved. Calls to your number now ring in TaskCalendar.');
         onOpenChange(false);
       }
     } catch (error) {
@@ -94,6 +97,7 @@ export const CallBacksDialog: React.FC<Props> = ({ open, workspaceId, onOpenChan
           <DialogTitle>When somebody calls back</DialogTitle>
           <DialogDescription>
             A call to your number rings these people one after the other. When one does not answer in time, the next one is rung.
+            TaskCalendar rings too, the whole time, for the people who can make calls: they can answer in the app.
             {settings?.numbers.length ? ` Your ${settings.numbers.length === 1 ? 'number' : 'numbers'}: ${settings.numbers.join(', ')}.` : ''}
           </DialogDescription>
         </DialogHeader>
@@ -114,7 +118,8 @@ export const CallBacksDialog: React.FC<Props> = ({ open, workspaceId, onOpenChan
             </label>
 
             <fieldset>
-              <legend className="text-sm font-medium">Who is rung, in this order</legend>
+              <legend className="text-sm font-medium">Whose phone is rung, in this order</legend>
+              <p className="mt-1 text-xs text-muted-foreground">Leave it empty to have only TaskCalendar ring.</p>
               <ol className="mt-2 flex flex-col gap-2">
                 {people.map((person, index) => (
                   <li key={index} className="flex flex-wrap items-center gap-2" aria-label={`Person ${index + 1}`}>
