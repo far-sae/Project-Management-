@@ -481,42 +481,72 @@ describe("the app rings too", () => {
     const client = twiml.slice(at, twiml.indexOf("</Client>", at));
     return Object.fromEntries([...client.matchAll(/<Parameter name="([^"]+)" value="([^"]*)"\/>/g)].map((m) => [m[1], m[2]]));
   };
+  /** The app rang and nobody answered there: the phones' turn. */
+  const appMissed = (s: ReturnType<typeof setUp>, extra: Record<string, string> = {}) =>
+    s.ask("next", { call: s.only().id, app: "1" }, { DialCallStatus: "no-answer", ...extra });
 
-  it("rings the browsers of the people who take every call, and of the person the call is filed under, with the first phone", async () => {
+  it("rings the app first, alone: the browsers of the people who take every call, and of the person the call is filed under", async () => {
     const s = setUp({ app: TEAM });
     const twiml = await s.ring();
-    expect(numbersRung(twiml)).toEqual([PRIYA.number]);
-    // A member who sees only their own calls is rung for their own lead only.
+    // A phone's voicemail cannot take the call away from the app: no phone rings with it.
+    expect(numbersRung(twiml)).toEqual([]);
     expect(appsRung(twiml)).toEqual(["u_u_owner", "u_u_admin", "u_u_caller"]);
-    // One <Dial>: the phone and the browsers ring at the same time; the first to answer takes it.
-    expect(twiml.match(/<Dial /g)).toHaveLength(1);
-    // Still recorded, and still handed on to the next person when nobody answers.
+    expect(twiml).toContain("This call may be recorded.");
+    // Twelve seconds were set: the app rings for at least twenty.
+    expect(attr(twiml, "timeout")).toBe(String(APP_RING_SECONDS));
+    expect(APP_RING_SECONDS).toBe(20);
+    expect(attr(twiml, "callerId")).toBe(US);
     expect(attr(twiml, "record")).toBe("record-from-answer-dual");
     const id = s.only().id;
-    expect(attr(twiml, "action")).toBe(`${BASE}/api/voice?path=next&call=${id}&i=0`);
+    expect(attr(twiml, "action")).toBe(`${BASE}/api/voice?path=next&call=${id}&app=1`);
     // The window in the app names the caller as the Calls list does: the lead, else the number.
     expect(params(twiml, "u_u_owner")).toEqual({ callId: id, who: "Elena Rossi", from: "+1 (415) 555-0132" });
+    // A browser has no voicemail: no key is asked, answering takes the call.
+    expect(take(twiml, "u_u_admin")).toBe(`${BASE}/api/voice?path=take&call=${id}&u=u-admin`);
   });
 
-  it("asks no key of a browser: answering there is taking the call, as that person", async () => {
+  it("keeps a longer ring time that was set", async () => {
+    const s = setUp({ app: TEAM, forwarding: { ringSeconds: 40 } });
+    expect(attr(await s.ring(), "timeout")).toBe("40");
+  });
+
+  it("then rings the phones in their order, without the app, still screened", async () => {
     const s = setUp({ app: TEAM });
-    const twiml = await s.ring();
+    await s.ring();
     const id = s.only().id;
-    expect(take(twiml, "u_u_admin")).toBe(`${BASE}/api/voice?path=take&call=${id}&i=0&u=u-admin`);
-    expect(await s.ask("take", { call: id, i: "0", u: "u-admin" })).toContain("<Response/>");
+    const first = await appMissed(s);
+    expect(numbersRung(first)).toEqual([PRIYA.number]);
+    expect(appsRung(first)).toEqual([]);
+    expect(first).toContain(`path=screen&amp;call=${id}&amp;i=0`);
+    expect(attr(first, "action")).toBe(`${BASE}/api/voice?path=next&call=${id}&i=0`);
+    expect(attr(first, "timeout")).toBe("22");
+    // The notice was said before the app rang; not again.
+    expect(first).not.toContain("This call may be recorded.");
+    const second = await s.ask("next", { call: id, i: "0" }, { DialCallStatus: "no-answer" });
+    expect(numbersRung(second)).toEqual([SAM.number]);
+    expect(appsRung(second)).toEqual([]);
+  });
+
+  it("an answer in the app is taken by that person, logged, and nobody's phone rings", async () => {
+    const s = setUp({ app: TEAM });
+    await s.ring();
+    const id = s.only().id;
+    expect(await s.ask("take", { call: id, u: "u-admin" })).toContain("<Response/>");
     expect(s.only()).toMatchObject({ answeredBy: "Kit", status: "completed" });
-    const end = await s.ask("next", { call: id, i: "0" }, { DialCallStatus: "completed", DialCallDuration: "125" });
+    const end = await s.ask("next", { call: id, app: "1" }, { DialCallStatus: "completed", DialCallDuration: "125" });
     expect(end).toContain("<Hangup/>");
+    expect(numbersRung(end)).toEqual([]);
     expect(s.only()).toMatchObject({ status: "completed", seconds: 125, answeredBy: "Kit" });
     expect(describeCall(s.entries[0])).toBe("Call back from +1 (415) 555-0132. Answered by Kit. 2 min 5 s.");
+    expect(s.notices).toEqual([]);
   });
 
   it("lets only the first answer through", async () => {
     const s = setUp({ app: TEAM });
     await s.ring();
     const id = s.only().id;
-    await s.ask("take", { call: id, i: "0", u: "u-admin" });
-    expect(await s.ask("take", { call: id, i: "0", u: "u-owner" })).toContain("<Hangup/>");
+    await s.ask("take", { call: id, u: "u-admin" });
+    expect(await s.ask("take", { call: id, u: "u-owner" })).toContain("<Hangup/>");
     expect(s.only().answeredBy).toBe("Kit");
   });
 
@@ -524,43 +554,27 @@ describe("the app rings too", () => {
     const s = setUp({ app: TEAM });
     await s.ring();
     const id = s.only().id;
-    expect(await s.ask("take", { call: id, i: "0", u: "u-gone" })).toContain("<Hangup/>");
+    expect(await s.ask("take", { call: id, u: "u-gone" })).toContain("<Hangup/>");
     // A member who sees only their own calls cannot take somebody else's.
-    expect(await s.ask("take", { call: id, i: "0", u: "u-other" })).toContain("<Hangup/>");
+    expect(await s.ask("take", { call: id, u: "u-other" })).toContain("<Hangup/>");
     expect(s.only()).toMatchObject({ answeredBy: null, status: "ringing" });
   });
 
-  it("keeps the browsers ringing alongside each next phone", async () => {
+  it("stops when the caller put the phone down while the app rang: missed, and the owner and admins are told", async () => {
     const s = setUp({ app: TEAM });
     await s.ring();
-    const twiml = await s.ask("next", { call: s.only().id, i: "0" }, { DialCallStatus: "no-answer" });
-    expect(numbersRung(twiml)).toEqual([SAM.number]);
-    expect(appsRung(twiml)).toEqual(["u_u_owner", "u_u_admin", "u_u_caller"]);
-    expect(take(twiml, "u_u_owner")).toContain("&i=1&u=u-owner");
+    const end = await appMissed(s, { CallStatus: "completed" });
+    expect(numbersRung(end)).toEqual([]);
+    expect(end).toContain(NOBODY_FREE);
+    expect(s.only().status).toBe("no_answer");
+    expect(s.notices).toHaveLength(1);
   });
 
-  it("still screens the phones: a phone's voicemail is not an answer, a browser is", async () => {
-    const s = setUp({ app: TEAM });
+  it("with nobody's phone on the list, rings only the app, and logs it as missed when nobody answers", async () => {
+    const s = setUp({ app: TEAM, forwarding: { people: [] } });
     const twiml = await s.ring();
-    expect(twiml).toContain("path=screen");
-    // The screening is on the phone only.
-    expect(attr(twiml.slice(twiml.indexOf("<Client")), "url")).toContain("path=take");
-    const again = await s.ask("next", { call: s.only().id, i: "0" }, { DialCallStatus: "completed", DialCallDuration: "9" });
-    expect(numbersRung(again)).toEqual([SAM.number]);
-  });
-
-  it("with nobody's phone on the list, rings only the browsers, long enough to reach them", async () => {
-    const s = setUp({ app: TEAM, forwarding: { people: [], ringSeconds: 12 } });
-    const twiml = await s.ring();
-    expect(numbersRung(twiml)).toEqual([]);
     expect(appsRung(twiml)).toEqual(["u_u_owner", "u_u_admin", "u_u_caller"]);
-    expect(attr(twiml, "timeout")).toBe(String(APP_RING_SECONDS));
-    expect(attr(twiml, "callerId")).toBe(US);
-    // A longer ring time that was set is kept.
-    const long = setUp({ app: TEAM, forwarding: { people: [], ringSeconds: 40 } });
-    expect(attr(await long.ring(), "timeout")).toBe("40");
-    // Nobody answered: missed, and the owner and admins are told.
-    const end = await s.ask("next", { call: s.only().id, i: "0" }, { DialCallStatus: "no-answer" });
+    const end = await appMissed(s);
     expect(end).toContain(NOBODY_FREE);
     expect(s.only().status).toBe("no_answer");
     expect(s.notices).toHaveLength(1);
@@ -581,43 +595,57 @@ describe("the app rings too", () => {
     expect(twiml).toContain(NOBODY_FREE);
   });
 
-  it("rings no browser of a team that may not call, and still rings its phones", async () => {
-    const s = setUp({ app: TEAM, inApp: false });
-    const twiml = await s.ring();
-    expect(appsRung(twiml)).toEqual([]);
-    expect(numbersRung(twiml)).toEqual([PRIYA.number]);
-    expect(await s.ask("take", { call: s.only().id, i: "0", u: "u-owner" })).toContain("<Hangup/>");
+  it("goes straight to the phones for a team that may not call, or whose people could not be read", async () => {
+    for (const s of [setUp({ app: TEAM, inApp: false }), setUp({ app: "fails" })]) {
+      const twiml = await s.ring();
+      expect(appsRung(twiml)).toEqual([]);
+      expect(numbersRung(twiml)).toEqual([PRIYA.number]);
+      expect(twiml).toContain("This call may be recorded.");
+      expect(attr(twiml, "action")).toContain("&i=0");
+      expect(await s.ask("take", { call: s.only().id, u: "u-owner" })).toContain("<Hangup/>");
+    }
   });
 
-  it("still rings the phones when the people could not be read", async () => {
-    const s = setUp({ app: "fails" });
-    const twiml = await s.ring();
-    expect(appsRung(twiml)).toEqual([]);
-    expect(numbersRung(twiml)).toEqual([PRIYA.number]);
-  });
-
-  it("charges a call taken in the app at the home price, whatever phone was ringing with it", async () => {
+  it("charges an answer in the app at the home price, also when a phone on the list abroad has the same name", async () => {
     const wallet = fakeCredits();
-    const s = setUp({ app: TEAM, credits: wallet.credits });
+    // The owner Dana put her own phone in India on the list, under her own name.
+    const s = setUp({ app: TEAM, credits: wallet.credits, forwarding: { people: [{ name: "Dana", number: PRIYA.number }] } });
     await s.ring();
     const id = s.only().id;
-    // Priya's phone in India was ringing too; Dana took it in the app.
-    await s.ask("take", { call: id, i: "0", u: "u-owner" });
-    await s.ask("next", { call: id, i: "0" }, { DialCallStatus: "completed", DialCallDuration: "61" });
+    await s.ask("take", { call: id, u: "u-owner" });
+    await s.ask("next", { call: id, app: "1" }, { DialCallStatus: "completed", DialCallDuration: "61" });
+    expect(s.only().answeredBy).toBe("Dana");
     expect(wallet.of("settle")).toEqual([expect.objectContaining({ action: "call_minute_home", units: 2, ref: `call:${id}`, userId: "u-caller" })]);
   });
 
-  it("also with the key switched off", async () => {
+  it("charges an answer on that phone at its own price, with the same name", async () => {
     const wallet = fakeCredits();
-    const s = setUp({ app: TEAM, credits: wallet.credits, forwarding: { screen: false } });
-    const twiml = await s.ring();
-    expect(twiml).not.toContain("path=screen");
-    expect(take(twiml, "u_u_owner")).toContain("path=take");
+    const s = setUp({ app: TEAM, credits: wallet.credits, forwarding: { people: [{ name: "Dana", number: PRIYA.number }] } });
+    await s.ring();
     const id = s.only().id;
-    await s.ask("take", { call: id, i: "0", u: "u-owner" });
-    await s.ask("next", { call: id, i: "0" }, { DialCallStatus: "completed", DialCallDuration: "30" });
-    expect(s.only()).toMatchObject({ answeredBy: "Dana", seconds: 30 });
-    expect(wallet.of("settle")).toEqual([expect.objectContaining({ action: "call_minute_home", units: 1 })]);
+    await appMissed(s);
+    await s.ask("accept", { call: id, i: "0" });
+    await s.ask("next", { call: id, i: "0" }, { DialCallStatus: "completed", DialCallDuration: "61" });
+    expect(s.only().answeredBy).toBe("Dana");
+    expect(wallet.of("settle")).toEqual([expect.objectContaining({ action: "call_minute_abroad", units: 2 })]);
+  });
+
+  it("prices by where it was answered also with the key switched off", async () => {
+    const inApp = fakeCredits();
+    const a = setUp({ app: TEAM, credits: inApp.credits, forwarding: { screen: false } });
+    await a.ring();
+    await a.ask("take", { call: a.only().id, u: "u-owner" });
+    await a.ask("next", { call: a.only().id, app: "1" }, { DialCallStatus: "completed", DialCallDuration: "30" });
+    expect(inApp.of("settle")).toEqual([expect.objectContaining({ action: "call_minute_home", units: 1 })]);
+
+    const onPhone = fakeCredits();
+    const b = setUp({ app: TEAM, credits: onPhone.credits, forwarding: { screen: false } });
+    await b.ring();
+    const first = await appMissed(b);
+    expect(first).not.toContain("path=screen");
+    await b.ask("next", { call: b.only().id, i: "0" }, { DialCallStatus: "completed", DialCallDuration: "30" });
+    expect(b.only()).toMatchObject({ answeredBy: "Priya", seconds: 30 });
+    expect(onPhone.of("settle")).toEqual([expect.objectContaining({ action: "call_minute_abroad", units: 1 })]);
   });
 
   it("rings browsers only for a team on the site's list of organisations, through the provider's requests", async () => {
@@ -628,7 +656,9 @@ describe("the app rings too", () => {
       { what: "incoming", base: BASE, query: {}, params: { AccountSid: "AC1", From: CALLER, To: US, CallSid: `CA${"a".repeat(32)}` } },
     );
     expect(appsRung(await ask([]))).toEqual(["u_u_owner", "u_u_admin", "u_u_caller"]);
-    expect(appsRung(await ask(["33333333-3333-4333-8333-333333333333"]))).toEqual([]);
+    const refused = await ask(["33333333-3333-4333-8333-333333333333"]);
+    expect(appsRung(refused)).toEqual([]);
+    expect(numbersRung(refused)).toEqual([PRIYA.number]);
     expect(appsRung(await ask([ORG]))).toHaveLength(3);
   });
 });

@@ -333,8 +333,8 @@ export function supabaseStore(sb: SupabaseClient): VoiceStore {
     async forwardingOrgs() {
       const { data, error } = await sb.from("crm_call_forwarding").select("organization_id, people").eq("enabled", true).limit(50);
       if (error) return [];
-      // Also with nobody's phone on the list: the app rings then.
-      return ((data ?? []) as Row[]).map((r) => String(r.organization_id));
+      // Only a team with a phone on its list: one that rings only its app does not make "the one team" several.
+      return ((data ?? []) as Row[]).filter((r) => Array.isArray(r.people) && r.people.length > 0).map((r) => String(r.organization_id));
     },
 
     async orgNumber(organizationId, country) {

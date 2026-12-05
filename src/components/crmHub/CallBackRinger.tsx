@@ -15,9 +15,10 @@ import { listenForCallBacks, type CallBack, type CallBackEvent } from '@/service
  * Decline, then the call itself. It waits only for people who may place calls
  * from the CRM, once calling is on; for everybody else it is nothing.
  *
- * The server rings the app again with each next phone on the call-backs list,
- * so a call that stops ringing here keeps its window for a moment: when it
- * rings again it goes on in the same window.
+ * The app rings first, before any phone on the call-backs list. A call that
+ * stops ringing here (taken elsewhere, the caller gave up, the app's turn is
+ * over) says so for a moment before its window closes; should the same call
+ * ring here again in that moment, it goes on in the same window.
  */
 
 type Phase = 'ringing' | 'connecting' | 'live' | 'ended' | 'stopped';

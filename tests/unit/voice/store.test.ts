@@ -74,8 +74,12 @@ describe("the people the app rings for a call-back", () => {
     expect(await store.appPeople!("33333333-3333-4333-8333-333333333333")).toEqual([]);
   });
 
-  it("counts a team with call-backs on also when nobody's phone is on its list", async () => {
-    const store = supabaseStore(fakeDb({ crm_call_forwarding: [{ organization_id: ORG, enabled: true, people: [] }] }));
+  it("counts for the shared numbers only a team with a phone on its list, so one that rings only the app does not make it several", async () => {
+    const OTHER = "33333333-3333-4333-8333-333333333333";
+    const store = supabaseStore(fakeDb({ crm_call_forwarding: [
+      { organization_id: ORG, enabled: true, people: [{ name: "Priya", number: "+919812345678" }] },
+      { organization_id: OTHER, enabled: true, people: [] },
+    ] }));
     expect(await store.forwardingOrgs()).toEqual([ORG]);
   });
 });

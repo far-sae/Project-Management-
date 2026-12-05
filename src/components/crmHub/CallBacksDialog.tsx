@@ -1,9 +1,9 @@
 // Who takes the calls that come in when a lead calls back: a short list of
 // people and their phone numbers (anywhere in the world), rung one after the
 // other. Each phone rings for a set time (12 seconds unless changed); when it
-// is not answered, the next person is rung. TaskCalendar itself rings too,
-// for the people who may place calls, the whole time; with nobody on the
-// list, only TaskCalendar rings.
+// is not answered, the next person is rung. Before them, TaskCalendar itself
+// rings, for the people who may place calls; with nobody on the list, only
+// TaskCalendar rings.
 import React, { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Loader2, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -96,8 +96,8 @@ export const CallBacksDialog: React.FC<Props> = ({ open, workspaceId, onOpenChan
         <DialogHeader>
           <DialogTitle>When somebody calls back</DialogTitle>
           <DialogDescription>
-            A call to your number rings these people one after the other. When one does not answer in time, the next one is rung.
-            TaskCalendar rings too, the whole time, for the people who can make calls: they can answer in the app.
+            TaskCalendar rings first, for 20 seconds or the ring time below if that is longer, for the people who can make calls: they can answer in the app.
+            Then a call to your number rings these people one after the other. When one does not answer in time, the next one is rung.
             {settings?.numbers.length ? ` Your ${settings.numbers.length === 1 ? 'number' : 'numbers'}: ${settings.numbers.join(', ')}.` : ''}
           </DialogDescription>
         </DialogHeader>

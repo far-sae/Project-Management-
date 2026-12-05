@@ -82,9 +82,9 @@ describe('who takes call-backs', () => {
     expect(looksInternational('0044 7700 900123')).toBe(false);
   });
 
-  it("says the app rings too, and can be switched on with nobody's phone: then only the app rings", async () => {
+  it("says the app rings first, and can be switched on with nobody's phone: then only the app rings", async () => {
     await open();
-    expect(screen.getByRole('dialog').textContent).toContain('TaskCalendar rings too');
+    expect(screen.getByRole('dialog').textContent).toContain('TaskCalendar rings first, for 20 seconds or the ring time below');
     fireEvent.click(screen.getByRole('checkbox', { name: /Take call-backs/ }));
     expect(screen.queryByRole('alert')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
