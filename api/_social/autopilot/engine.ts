@@ -699,15 +699,19 @@ export const TICK_BUDGET_MS = 200_000;
 /**
  * A timed run: the workspaces whose autopilot is on, the one that waited
  * longest first. With `workspaceId`, only that one (the "Run now" button).
+ * No workspace is started after `until` (on d.now()'s clock; TICK_BUDGET_MS
+ * from now when left out), so a timer that did other work first passes on
+ * only the time that is left.
  */
-export async function tick(store: PilotStore, d: EngineDeps, workspaceId?: string): Promise<{ workspaces: number; did: string[] }> {
+export async function tick(store: PilotStore, d: EngineDeps, workspaceId?: string, until?: number): Promise<{ workspaces: number; did: string[] }> {
   const started = d.now();
+  const deadline = until ?? started + TICK_BUDGET_MS;
   const rows = await store.claim(workspaceId ? 1 : TICK_WORKSPACES, new Date(started), workspaceId);
   const did: string[] = [];
   let worked = 0;
   for (const row of rows) {
     // A workspace that cannot start in time is let go untouched: the next run takes it first.
-    const inTime = d.now() - started < TICK_BUDGET_MS;
+    const inTime = d.now() < deadline;
     try {
       if (inTime) {
         did.push(...(await runWorkspace(store, d, row)));
