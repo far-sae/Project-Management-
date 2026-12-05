@@ -16,6 +16,8 @@ const h = vi.hoisted(() => ({
   chooseSocialAccounts: vi.fn(async (_org: string, _ws: string, add: string[]) => add.length),
   disconnectSocialAccount: vi.fn(async () => undefined),
   toast: { success: vi.fn(), error: vi.fn() },
+  listSocialPerformance: vi.fn(async () => ({ posts: [] as unknown[], snapshots: [] as unknown[] })),
+  refreshSocialNumbers: vi.fn(async () => ({ accounts: 1, read: 1, reconnect: [] as string[] })),
 }));
 
 vi.mock('sonner', () => ({ toast: h.toast }));
@@ -27,6 +29,11 @@ vi.mock('@/services/social/connect', () => ({
   chooseSocialAccounts: h.chooseSocialAccounts,
   disconnectSocialAccount: h.disconnectSocialAccount,
   CONNECT_FAILED_MESSAGE: 'The account could not be connected. Please try again.',
+}));
+vi.mock('@/services/supabase/socialPerformance', () => ({
+  listSocialPerformance: h.listSocialPerformance,
+  refreshSocialNumbers: h.refreshSocialNumbers,
+  REFRESH_FAILED_MESSAGE: 'The numbers cannot be brought up to date just now. Please try again later.',
 }));
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: { userId: 'u1' } }) }));
 const who = vi.hoisted(() => ({ social: 'manage' as 'none' | 'use' | 'manage' }));
@@ -392,6 +399,29 @@ describe('the other tabs', () => {
     open('Analytics');
     expect(await screen.findByRole('heading', { name: 'Analytics' })).toBeTruthy();
     expect((screen.getByLabelText('When') as HTMLSelectElement).value).toBe('last30');
+  });
+
+  it('Analytics loads the numbers of the pages, and Refresh numbers reads them again', async () => {
+    h.listSocialPerformance.mockClear();
+    h.refreshSocialNumbers.mockClear();
+    h.toast.success.mockClear();
+    await show();
+    open('Analytics');
+    expect(await screen.findByText(/No numbers from your pages yet/)).toBeTruthy();
+    expect(h.listSocialPerformance).toHaveBeenCalledWith('ws-1', expect.any(Date));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh numbers' }));
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('The numbers are up to date.'));
+    expect(h.refreshSocialNumbers).toHaveBeenCalledWith('ws-1');
+    expect(h.listSocialPerformance).toHaveBeenCalledTimes(2);
+  });
+
+  it('says the reason in plain words when the numbers cannot be refreshed', async () => {
+    h.refreshSocialNumbers.mockRejectedValueOnce(new Error('function public.claim_social_feed_reads(integer) does not exist'));
+    await show();
+    open('Analytics');
+    fireEvent.click(await screen.findByRole('button', { name: 'Refresh numbers' }));
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalled());
+    expect(String(h.toast.error.mock.calls.at(-1)?.[0])).not.toMatch(/claim_social|function|exist/);
   });
 });
 

@@ -8,6 +8,8 @@ export interface SocialAccount {
   id: string; organizationId: string; workspaceId: string; provider: SocialProvider;
   displayName: string; externalAccountId: string | null; status: 'disconnected' | 'connected' | 'error';
   lastError: string | null; createdAt: Date;
+  /** How the last read of its posts and numbers went. 'permission': it must be connected again before they can be read. */
+  feedState?: '' | 'ok' | 'permission' | 'failed';
 }
 export interface SocialCampaign {
   id: string; organizationId: string; workspaceId: string; name: string; objective: string | null;

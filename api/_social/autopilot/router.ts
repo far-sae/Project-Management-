@@ -8,7 +8,10 @@
  *   POST improve owner or admin: a second try for a post that is out
  *   POST learn   owner or admin: read the business's website and propose the brief
  *   POST trends  owner or admin: look the latest trends up now
- *   *    tick    the timer, with the worker secret: the workspaces that are due
+ *   POST numbers owner or admin: read the numbers of every connected page now
+ *                (at most once every fifteen minutes; see numbers.ts)
+ *   *    tick    the timer, with the worker secret: the workspaces whose
+ *                numbers are due, then those whose autopilot is due
  *
  * The switch and the brief are saved by the screen straight to the database,
  * which lets only the owner and admins do so.
@@ -20,11 +23,14 @@ import { CHANGE_MAX, SPOKEN_MAX, siteOf, type AutopilotReady, type RunReport, ty
 import { briefFromSite, readSite } from "./brain.js";
 import { serviceOn } from "../service.js";
 import { makerOn } from "./runway.js";
+import { readDueNumbers, refreshNumbers, type NumbersStore } from "./numbers.js";
 import { improvePost, refreshTrends, remake, runMedia, runNow, tick, type EngineDeps, type PilotStore, paidThinking } from "./engine.js";
 
 export type PilotRouterDeps = {
   engine: EngineDeps;
   store: PilotStore;
+  /** Where the numbers of the pages are read and kept for the Analytics tab. Left out: they are not read here. */
+  numbers?: NumbersStore;
   isWorker: (req: VercelRequest) => boolean;
   /** The signed-in person's id, or null. */
   userOf: (req: VercelRequest) => Promise<string | null>;
@@ -48,6 +54,10 @@ export const SITE_UNREADABLE = "That website could not be read. Check the addres
 export const TRENDS_NOTHING = "The search gave nothing this time. Please try again in a little while.";
 export const TRENDS_FAILED = "The trends could not be looked up just now. Please try again.";
 export const BUDGET_USED = "This month's budget is used up. Raise it in the settings to carry on.";
+export const NUMBERS_BUSY = "The numbers are being brought up to date right now. Look again in a minute.";
+export const NUMBERS_FAILED = "The numbers cannot be brought up to date just now. Please try again later.";
+export const numbersWait = (minutes: number): string =>
+  `The numbers were brought up to date a few minutes ago. You can refresh them again in ${minutes === 1 ? "1 minute" : `${minutes} minutes`}.`;
 const ID = /^[A-Za-z0-9-]{1,64}$/;
 
 export function pilotHandler(d: PilotRouterDeps) {
@@ -72,6 +82,10 @@ function routes(d: PilotRouterDeps) {
 
     if (route === "tick") {
       if (!d.isWorker(req)) { res.status(401).json({ error: "Unauthorized" }); return; }
+      // The numbers first: a quick read, which a long autopilot run must not crowd out.
+      if (d.numbers) {
+        await readDueNumbers(d.numbers, d.engine).catch((e: unknown) => console.error("[numbers] the timed read failed", e instanceof Error ? e.name : "unknown"));
+      }
       const result = await tick(d.store, d.engine);
       res.status(200).json({ workspaces: result.workspaces });
       return;
@@ -147,6 +161,25 @@ function routes(d: PilotRouterDeps) {
       } finally {
         await d.store.release(workspaceId, null).catch(() => undefined);
       }
+      return;
+    }
+
+    if (route === "numbers" && req.method === "POST") {
+      const workspaceId = String((req.body ?? {}).workspaceId ?? "");
+      const organizationId = UUID.test(workspaceId) ? await d.organizationOf(workspaceId) : null;
+      if (!organizationId || !(await d.isAdmin(organizationId, userId))) { res.status(403).json({ error: "Only the people who manage social media can refresh the numbers." }); return; }
+      if (!d.numbers) { res.status(503).json({ error: NUMBERS_FAILED }); return; }
+      let result: Awaited<ReturnType<typeof refreshNumbers>>;
+      try {
+        result = await refreshNumbers(d.numbers, d.engine, workspaceId);
+      } catch (e) {
+        console.error("[numbers] a refresh failed", e instanceof Error ? e.name : "unknown");
+        res.status(503).json({ error: NUMBERS_FAILED });
+        return;
+      }
+      if (result.status === "wait") res.status(429).json({ error: numbersWait(result.minutes) });
+      else if (result.status === "busy") res.status(409).json({ error: NUMBERS_BUSY });
+      else res.status(200).json(result.read);
       return;
     }
 

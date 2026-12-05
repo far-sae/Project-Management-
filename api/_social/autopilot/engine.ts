@@ -29,6 +29,7 @@ import {
   CHANGE_MAX, CREDIT_CENTS, SPOKEN_MAX, jobCredits, median, score, siteOf, verdictOf,
   type AutopilotSettings, type MediaFormat, type NoteKind, type PostIdea, VIDEO_SECONDS } from "../shared/autopilot.js";
 import { FeedError, readFeed, type FeedItem } from "./feed.js";
+import type { FeedOwner } from "./numbers.js";
 import { MakerError, fetchMade, imageRequest, makerOn, startMaking, taskState, videoPrompt, videoRequest } from "./runway.js";
 import { STUDY_NEEDS, STUDY_READS, findingsOf, howItDid, improve as askImprove, plan as askPlan, readSite, study as askStudy, takes, trends as askTrends, usable, type StudyPost } from "./brain.js";
 
@@ -123,7 +124,7 @@ export type PilotStore = {
   saveSiteNotes(workspaceId: string, notes: string): Promise<void>;
   accounts(workspaceId: string): Promise<PilotAccount[]>;
   /** Keeps the posts of one account and their numbers of today. */
-  saveFeed(row: PilotRow, accountId: string, platform: string, items: FeedItem[], now: Date): Promise<void>;
+  saveFeed(owner: FeedOwner, accountId: string, platform: string, items: FeedItem[], now: Date): Promise<void>;
   /** The latest posts of the workspace's pages, newest first. */
   feed(workspaceId: string, limit: number): Promise<StudyPost[]>;
   addNote(row: PilotRow, note: NewNote): Promise<void>;
@@ -453,7 +454,7 @@ async function read(store: PilotStore, d: EngineDeps, row: PilotRow, did: string
   let readAny = false;
   for (const account of accounts) {
     try {
-      const items = await readFeed(d, account.serviceId as string);
+      const items = await readFeed(d, account.serviceId as string, account.provider);
       await store.saveFeed(row, account.id, account.provider, items, new Date(d.now()));
       readAny = true;
     } catch (e) {
