@@ -415,6 +415,11 @@ export interface EmailProspect {
    * two would disagree within a week.
    */
   suppressedReason: SuppressionReason | null;
+  /**
+   * Kept apart from the CRM's leads (migration 235), so it can be moved there.
+   * False for everybody until that is run: the list then shows CRM leads too.
+   */
+  isProspect: boolean;
   lastContactedAt: Date | null;
   createdAt: Date;
 }

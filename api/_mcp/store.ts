@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { orgRoleOf } from "../_signroom/context.js";
 import { StoreError } from "../_signroom/errors.js";
+import { withProspectColumn } from "../_lib/prospectColumn.js";
 import type { Action, Connection, ConnectionStore } from "./http.js";
 import type { AuthCode, McpAuthStore } from "./oauth.js";
 import type { Campaign, CampaignStatus, Contact, EmailStore, Mailbox, OutboxRow } from "./tools.js";
@@ -229,15 +230,20 @@ export function supabaseStore(sb: SupabaseClient): McpAuthStore & ConnectionStor
       const idChunks: (string[] | null)[] = f.ids ? Array.from({ length: Math.ceil(f.ids.length / 100) }, (_, i) => f.ids!.slice(i * 100, i * 100 + 100)) : [null];
       for (const ids of idChunks) {
         for (let from = 0; out.length < f.limit; from += PAGE) {
-          let q = sb.from("crm_contacts").select("*").eq("organization_id", organizationId).eq("workspace_id", workspaceId);
-          if (ids) q = q.in("id", ids);
-          // Chosen one by one, a lead without an address is still found, so the person can be told.
-          else q = q.not("email", "is", null).neq("email", "");
-          if (f.groupId) q = q.eq("group_id", f.groupId);
-          if (f.ownerId) q = q.eq("owner_id", f.ownerId);
-          const word = f.search ? searchWord(f.search) : "";
-          if (word) q = q.or(`first_name.ilike.*${word}*,last_name.ilike.*${word}*,email.ilike.*${word}*`);
-          const rows = (must(await q.order("created_at", { ascending: true }).order("id", { ascending: true }).range(from, from + Math.min(PAGE, f.limit - out.length) - 1)) as Row[] | null) ?? [];
+          const answer = await withProspectColumn((useColumn) => {
+            let q = sb.from("crm_contacts").select("*").eq("organization_id", organizationId).eq("workspace_id", workspaceId);
+            // The Email page's prospects, not the CRM's leads (migration 235; everybody until it is run).
+            if (useColumn) q = q.eq("is_prospect", true);
+            if (ids) q = q.in("id", ids);
+            // Chosen one by one, a lead without an address is still found, so the person can be told.
+            else q = q.not("email", "is", null).neq("email", "");
+            if (f.groupId) q = q.eq("group_id", f.groupId);
+            if (f.ownerId) q = q.eq("owner_id", f.ownerId);
+            const word = f.search ? searchWord(f.search) : "";
+            if (word) q = q.or(`first_name.ilike.*${word}*,last_name.ilike.*${word}*,email.ilike.*${word}*`);
+            return q.order("created_at", { ascending: true }).order("id", { ascending: true }).range(from, from + Math.min(PAGE, f.limit - out.length) - 1);
+          });
+          const rows = (must(answer) as Row[] | null) ?? [];
           out.push(...rows.map(contactFrom));
           if (rows.length < PAGE) break;
         }
@@ -246,10 +252,14 @@ export function supabaseStore(sb: SupabaseClient): McpAuthStore & ConnectionStor
     },
 
     async countContacts(organizationId, workspaceId, f) {
-      let q = sb.from("crm_contacts").select("id", { count: "exact", head: true }).eq("organization_id", organizationId).eq("workspace_id", workspaceId).not("email", "is", null).neq("email", "");
-      if (f.groupId) q = q.eq("group_id", f.groupId);
-      if (f.ownerId) q = q.eq("owner_id", f.ownerId);
-      const { count, error } = await q;
+      const { count, error } = await withProspectColumn((useColumn) => {
+        let q = sb.from("crm_contacts").select("id", { count: "exact", head: true }).eq("organization_id", organizationId).eq("workspace_id", workspaceId).not("email", "is", null).neq("email", "");
+        // Prospects only, as above.
+        if (useColumn) q = q.eq("is_prospect", true);
+        if (f.groupId) q = q.eq("group_id", f.groupId);
+        if (f.ownerId) q = q.eq("owner_id", f.ownerId);
+        return q;
+      });
       if (error) throw new StoreError(`${error.code ?? ""} ${error.message ?? "database error"}`.trim());
       return count ?? 0;
     },

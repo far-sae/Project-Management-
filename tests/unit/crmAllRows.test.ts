@@ -86,7 +86,8 @@ describe('the CRM lists', () => {
     // The id breaks ties: without it two leads with the same first name could swap places between requests.
     for (const call of h.asked) {
       expect(call.orders).toEqual(['first_name', 'id']);
-      expect(call.filters).toEqual(['organization_id=o', 'workspace_id=w']);
+      // CRM leads only: the Email page's prospects are not in the CRM (migration 235).
+      expect(call.filters).toEqual(['organization_id=o', 'is_prospect=false', 'workspace_id=w']);
     }
   });
 

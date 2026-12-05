@@ -277,6 +277,9 @@ describe('a saved search that finds leads by itself', () => {
     const ask = within(group).getByRole('alertdialog', { name: 'Switch on finding leads by itself' });
     expect(ask.textContent).toContain('This finds up to 10 people a day, every day, and pays for each with your credits, without asking again');
     expect(ask.textContent).toContain('Each email is checked and only real ones are added');
+    // Added to the Email page, not to the CRM's leads.
+    expect(group.textContent).toContain('the new people it finds are added to your Email prospects');
+    expect(ask.textContent).toContain('Nobody added already is paid for');
     expect(h.updateLeadSearch).not.toHaveBeenCalled();
     fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
     expect(within(group).queryByRole('alertdialog')).toBeNull();
@@ -287,7 +290,7 @@ describe('a saved search that finds leads by itself', () => {
   it('is switched on with the number for a day and the category that are on the page', async () => {
     const group = await openSaved();
     fireEvent.change(within(group).getByLabelText('New people a day, at most'), { target: { value: '25' } });
-    fireEvent.change(within(group).getByLabelText('Category for the new leads'), { target: { value: 'Dentists' } });
+    fireEvent.change(within(group).getByLabelText('Category for the new people'), { target: { value: 'Dentists' } });
     fireEvent.click(box(group));
     expect(within(group).getByRole('alertdialog').textContent).toContain('up to 25 people a day');
     fireEvent.click(within(group).getByRole('button', { name: 'Switch on' }));

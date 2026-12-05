@@ -57,7 +57,7 @@ export const GroupsTab: React.FC<GroupsTabProps> = ({ orgId, workspaceId }) => {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  /** The group a category of leads is being added to. */
+  /** The group a category of prospects is being added to. */
   const [fillingGroup, setFillingGroup] = useState<EmailGroup | null>(null);
 
   const load = useCallback(async (silent = false) => {
@@ -238,7 +238,7 @@ export const GroupsTab: React.FC<GroupsTabProps> = ({ orgId, workspaceId }) => {
                       <Button
                         variant="outline"
                         size="sm"
-                        aria-label={`Add a category of leads to ${group.name}`}
+                        aria-label={`Add a category of prospects to ${group.name}`}
                         onClick={() => setFillingGroup(group)}
                       >
                         <Plus className="w-4 h-4" /> Add a category

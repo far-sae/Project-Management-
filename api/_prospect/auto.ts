@@ -182,7 +182,7 @@ async function runPdl(d: AutoDeps, config: ProspectConfig, credits: Credits, sea
   const keep = fresh.filter((p) => passes(status.get(p.email.toLowerCase())));
   const added = await insertAll(d, search, keep.map((p) => pdlLeadOf(p, status.get(p.email.toLowerCase()) ?? "unknown", today)), PDL_SOURCE, known);
   const failed = fresh.length - keep.length;
-  const what = added > 0 ? `Added ${count(added, "new lead", "new leads")}` : "No new leads were added";
+  const what = added > 0 ? `Added ${count(added, "new prospect", "new prospects")}` : "No new prospects were added";
   let note = `${what}. ${found}.`;
   if (failed > 0) note += ` ${count(failed, "email", "emails")} failed the check and ${failed === 1 ? "was" : "were"} left out.`;
   return { added, note };
@@ -197,7 +197,7 @@ async function runOne(d: AutoDeps, config: ProspectConfig, search: AutoSearch): 
   const dayAgo = new Date(d.now().getTime() - 24 * 3_600_000).toISOString();
   const left = ORG_DAILY_MAX - (await d.store.addedSince(search.organizationId, dayAgo));
   const budget = Math.min(Math.max(1, Math.min(SEARCH_DAILY_MAX, Math.floor(search.dailyLimit) || 1)), left);
-  if (budget <= 0) return { added: 0, note: "Today's limit of new leads for the whole organisation is reached." };
+  if (budget <= 0) return { added: 0, note: "Today's limit of new people for the whole organisation is reached." };
 
   const read = await d.store.knownLeads(search.organizationId, search.workspaceId);
   // Emails are compared without regard to capitals, however they were typed into the CRM.

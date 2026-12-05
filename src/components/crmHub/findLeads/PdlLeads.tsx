@@ -1,10 +1,12 @@
 // Find leads with People Data Labs. A search shows the people with their
 // details, so it is paid for when it runs (one credit for each person shown):
-// it says the most it can cost and asks first. Leads already in the workspace
-// are left out of the search, so they are not paid for again. Every email is
-// checked (our own check, and MillionVerifier too when it is set up), and only
-// the ones that pass are added (catch-all ones when asked), each lead saying
-// where it came from and what the check found.
+// it says the most it can cost and asks first. People already in the workspace
+// (CRM leads and Email prospects alike) are left out of the search, so they
+// are not paid for again. Every email is checked (our own check, and
+// MillionVerifier too when it is set up), and only the ones that pass are
+// added (catch-all ones when asked), each saying where it came from and what
+// the check found. They are added as prospects of the Email page, not as CRM
+// leads (migration 235): "Move to CRM" there makes one a lead.
 import React, { useMemo, useState } from 'react';
 import { Download, Loader2, MailCheck, UserPlus, Users, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -66,7 +68,8 @@ interface Props {
 
 export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVerify }) => {
   const { user } = useAuth();
-  const { items: leads, refresh: refreshLeads } = useCrmContacts();
+  // Leads and prospects alike: "already added" means either.
+  const { items: leads, refresh: refreshLeads } = useCrmContacts('all');
 
   const [form, setForm] = useState<FilterForm>(EMPTY_FORM);
   const [problem, setProblem] = useState<string | null>(null);
@@ -92,7 +95,7 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
   const on = useMemo(() => activeFilters(form), [form]);
   const nothingToSearch = isEmptySearch(filtersNow);
 
-  // Who is a lead already: by email, and by the People Data Labs person they were found as.
+  // Who is added already (a lead or a prospect): by email, and by the People Data Labs person they were found as.
   const known = useMemo(() => {
     const emails = new Set<string>();
     const ids = new Set<string>();
@@ -185,7 +188,7 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
         await createContact({
           organizationId, workspaceId, firstName: lead.firstName, lastName: lead.lastName, email: lead.email, phone: lead.phone, jobTitle: lead.jobTitle,
           companyId: lead.company ? companyIds.get(companyKey(lead.company.name)) ?? null : null,
-          source: PDL_SOURCE, customFields: lead.customFields,
+          source: PDL_SOURCE, customFields: lead.customFields, isProspect: true,
           ...(category.trim() ? { category: category.trim().slice(0, CATEGORY_MAX) } : {}),
         }, user?.userId ?? null);
         count += 1;
@@ -193,10 +196,10 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
       const left = chosen.length - count;
       setAdded((old) => new Set([...old, ...fresh.map((p) => p.id)]));
       setChosen([]);
-      toast.success(`Added ${plural(count, 'lead', 'leads')}.${left > 0 ? ` ${left} ${left === 1 ? 'was' : 'were'} left out: ${left === 1 ? 'its' : 'their'} email is not safe to write to.` : ''}`);
+      toast.success(`Added ${plural(count, 'person', 'people')} to Email prospects.${left > 0 ? ` ${left} ${left === 1 ? 'was' : 'were'} left out: ${left === 1 ? 'its' : 'their'} email is not safe to write to.` : ''}`);
       void refreshLeads();
     } catch (err) {
-      toast.error(err instanceof Error && err.name === 'ProspectError' ? errorSentence(err) : publicMessage(err, 'The leads could not be added. Please try again.'));
+      toast.error(err instanceof Error && err.name === 'ProspectError' ? errorSentence(err) : publicMessage(err, 'The people could not be added. Please try again.'));
     } finally {
       setAdding(false);
     }
@@ -334,7 +337,7 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
                           <td className="px-3 py-2 text-muted-foreground">{placeOf(p) || '—'}</td>
                           <td className="px-3 py-2">
                             {done ? <StatusPill tone="success">Added</StatusPill>
-                              : lead ? <StatusPill tone="neutral">Already a lead</StatusPill>
+                              : lead ? <StatusPill tone="neutral">Already added</StatusPill>
                                 : p.email ? (
                                   <span className="flex flex-col items-start gap-1">
                                     <span className="break-all text-foreground">{p.email}</span>
@@ -355,7 +358,7 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
                 </Button>
                 <Button size="sm" disabled={adding || chosen.length === 0} onClick={() => setConfirmAdd(true)}>
                   {adding ? <Loader2 className="animate-spin" aria-hidden /> : <UserPlus aria-hidden />}
-                  {chosen.length ? `Add ${chosen.length} to leads` : 'Add to leads'}
+                  {chosen.length ? `Add ${chosen.length} to Email prospects` : 'Add to Email prospects'}
                 </Button>
               </SelectionBar>
               {nextToken && asked && (
@@ -377,7 +380,7 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
             <AlertDialogTitle>Search for these people?</AlertDialogTitle>
             <AlertDialogDescription>
               This search shows up to {plural(perPage, 'person', 'people')}. Each person shown is paid for with your credits,
-              with their email, phone and LinkedIn. Leads already in this workspace are left out, so they are not paid for again.
+              with their email, phone and LinkedIn. People already added to this workspace are left out, so they are not paid for again.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="space-y-1.5">
@@ -399,12 +402,12 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
       <AlertDialog open={confirmAdd} onOpenChange={setConfirmAdd}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Add {plural(chosen.length, 'person', 'people')} as leads?</AlertDialogTitle>
+            <AlertDialogTitle>Add {plural(chosen.length, 'person', 'people')} to Email prospects?</AlertDialogTitle>
             <AlertDialogDescription>
               {deepVerify
                 ? 'Each email is checked first, twice: by our own check, then by a deeper check of the mailbox (1 credit each, unless it was checked already). Only real emails are added, so your mailboxes do not bounce.'
                 : 'Each email is checked first by our own check: written right, the company takes mail, and not a throw-away address. Only emails that pass are added.'}
-              {' '}Anybody who is a lead already is not added again.
+              {' '}Anybody added already is not added again. They go to Prospects on the Email page, not to CRM leads.
             </AlertDialogDescription>
           </AlertDialogHeader>
           {deepVerify && (
@@ -417,7 +420,7 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
             </label>
           )}
           <div className="space-y-1.5">
-            <Label htmlFor="pdl-category">Category for these leads (optional)</Label>
+            <Label htmlFor="pdl-category">Category for these people (optional)</Label>
             <Input
               id="pdl-category" list="pdl-categories" autoComplete="off" maxLength={CATEGORY_MAX}
               placeholder="For example Dentists, London" value={category} onChange={(e) => setCategory(e.target.value)}
@@ -426,7 +429,7 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
           </div>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void add()}>Add leads</AlertDialogAction>
+            <AlertDialogAction onClick={() => void add()}>Add to prospects</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

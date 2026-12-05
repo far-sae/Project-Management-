@@ -1,4 +1,5 @@
 import { withoutFailedChecks } from '@/lib/email/emailCheck';
+import { onlyKind, withProspectColumn } from "./prospectColumn";
 import Papa from "papaparse";
 import { supabase } from "./config";
 import { logger } from "@/lib/logger";
@@ -1218,27 +1219,30 @@ export const contactsForCampaign = async (
   /** Told how many leads were left out because their email failed the check. */
   onLeftOut?: (count: number) => void,
 ): Promise<Recipient[]> => {
-  let query = supabase
-    .from("crm_contacts")
-    // `select("*")` rather than a column list, and no embed, both deliberately.
-    //
-    // Naming `pain_point`/`group_id` or embedding `email_groups` makes this
-    // query fail outright on a database that has not run migration 162 — the
-    // whole read, not just those fields — and the user gets a raw PostgREST
-    // error and a permanently empty recipient picker. Every other read in this
-    // file is tolerant of an un-migrated database on purpose; this one has to
-    // be as well, because it is on the path to sending anything at all.
-    //
-    // The group's angle is fetched separately below, where its own failure
-    // costs only the angle.
-    .select("*")
-    .eq("organization_id", orgId)
-    .not("email", "is", null);
-  if (workspaceId !== null) {
-    query = query.eq("workspace_id", workspaceId);
-  }
-
-  const { data, error } = await query;
+  // The Email page's prospects only, not the CRM's leads (migration 235;
+  // everybody until it is run).
+  const { data, error } = await withProspectColumn((useColumn) => {
+    let query = supabase
+      .from("crm_contacts")
+      // `select("*")` rather than a column list, and no embed, both deliberately.
+      //
+      // Naming `pain_point`/`group_id` or embedding `email_groups` makes this
+      // query fail outright on a database that has not run migration 162 — the
+      // whole read, not just those fields — and the user gets a raw PostgREST
+      // error and a permanently empty recipient picker. Every other read in this
+      // file is tolerant of an un-migrated database on purpose; this one has to
+      // be as well, because it is on the path to sending anything at all.
+      //
+      // The group's angle is fetched separately below, where its own failure
+      // costs only the angle.
+      .select("*")
+      .eq("organization_id", orgId)
+      .not("email", "is", null);
+    if (workspaceId !== null) {
+      query = query.eq("workspace_id", workspaceId);
+    }
+    return onlyKind(query, "prospects", useColumn);
+  });
 
   if (error) {
     logger.error("Failed to load CRM contacts for campaign:", error);

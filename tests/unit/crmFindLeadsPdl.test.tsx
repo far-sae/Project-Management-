@@ -1,7 +1,9 @@
 // Find leads with People Data Labs: many filters, a search that says what it
 // costs before it runs (one credit for each person shown), the people with
 // their details, emails checked with MillionVerifier, and only real emails
-// added as leads, with where they came from.
+// added, with where they came from. They are added to the Email page's
+// prospects, not to the CRM's leads (migration 235); "already added" looks at
+// both, so nobody is paid for or added twice.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -10,6 +12,8 @@ import type { ProspectSearch, RevealedPerson } from '../../api/_prospect/shared/
 
 const h = vi.hoisted(() => ({
   leads: { items: [] as Array<{ id: string; email?: string | null; customFields: Record<string, string> }>, loading: false, error: null, refresh: vi.fn() },
+  /** Which people the page asked useCrmContacts for. */
+  kinds: [] as unknown[],
   prospectSetup: vi.fn(),
   searchPdl: vi.fn(),
   verifyProspectEmails: vi.fn(),
@@ -23,7 +27,7 @@ const h = vi.hoisted(() => ({
 vi.mock('sonner', () => ({ toast: h.toast }));
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: { userId: 'u1' } }) }));
 vi.mock('@/context/OrganizationContext', () => ({ useOrganization: () => ({ isAdmin: true, isOwner: true, organization: { organizationId: 'org-1' } }) }));
-vi.mock('@/hooks/useCrmHub', () => ({ useCrmContacts: () => h.leads, useWorkspaceForCreate: () => 'ws-1' }));
+vi.mock('@/hooks/useCrmHub', () => ({ useCrmContacts: (kind?: unknown) => { h.kinds.push(kind); return h.leads; }, useWorkspaceForCreate: () => 'ws-1' }));
 vi.mock('@/services/prospects/client', () => ({
   prospectSetup: h.prospectSetup, searchPdl: h.searchPdl, verifyProspectEmails: h.verifyProspectEmails,
   searchProspects: vi.fn(), revealProspects: vi.fn(), prospectPhones: vi.fn(),
@@ -66,6 +70,7 @@ const row = (name: string) => screen.getByText(name).closest('tr') as HTMLElemen
 beforeEach(() => {
   for (const fn of [h.prospectSetup, h.searchPdl, h.verifyProspectEmails, h.listLeadEmails, h.createContact, h.ensureCompaniesByName, h.downloadCSV, h.toast.success, h.toast.error, h.toast.warning, h.leads.refresh]) fn.mockReset();
   h.leads.items = [];
+  h.kinds.length = 0;
   h.prospectSetup.mockResolvedValue({ configured: true, ready: true, problem: null, source: 'pdl', verify: true, deepVerify: true });
   h.searchPdl.mockResolvedValue(PAGE);
   h.listLeadEmails.mockResolvedValue([]);
@@ -81,6 +86,7 @@ describe('the filters, with People Data Labs', () => {
   it('offer job areas, experience, skills, schools, a recent job change, company names, mobile and LinkedIn, and no hiring or revenue', async () => {
     await show();
     expect(screen.getByText(/Search for the people you want to reach/)).toBeTruthy();
+    expect(screen.getByText(/add them to your Email prospects/)).toBeTruthy();
     // The page does not say whose service finds the people.
     expect(document.body.textContent).not.toMatch(/People Data Labs|MillionVerifier/);
     expect(screen.getByRole('group', { name: 'Job area' })).toBeTruthy();
@@ -106,6 +112,10 @@ describe('a search', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog.textContent).toContain('This search shows up to 25 people. Each person shown is paid for with your credits');
+    expect(dialog.textContent).toContain('People already added to this workspace are left out');
+    // Leads and prospects alike, so nobody is paid for twice.
+    expect(h.kinds.length).toBeGreaterThan(0);
+    expect(h.kinds.every((kind) => kind === 'all')).toBe(true);
     expect(h.searchPdl).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Search' }));
     await screen.findByRole('table');
@@ -145,7 +155,7 @@ describe('a search', () => {
   });
 });
 
-describe('checking emails and adding leads', () => {
+describe('checking emails and adding people to Email prospects', () => {
   it('checks the chosen emails and shows what each one is', async () => {
     await show();
     await runSearch();
@@ -161,37 +171,39 @@ describe('checking emails and adding leads', () => {
     await show();
     await runSearch();
     tick('Priya Nair'); tick('Tom Nair'); tick('Dana Nair');
-    fireEvent.click(screen.getByRole('button', { name: /Add 3 to leads/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Add 3 to Email prospects/ }));
     const dialog = await screen.findByRole('alertdialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Add leads' }));
+    expect(within(dialog).getByText('Add 3 people to Email prospects?')).toBeTruthy();
+    expect(dialog.textContent).toContain('They go to Prospects on the Email page, not to CRM leads.');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add to prospects' }));
     await waitFor(() => expect(h.toast.success).toHaveBeenCalled());
     expect(h.createContact).toHaveBeenCalledTimes(1);
     expect(h.createContact).toHaveBeenCalledWith(expect.objectContaining({
       // The lead says it came from the lead search; only the "Found" line keeps the real source (privacy law).
-      email: 'priya@harbour.example', phone: '+447700900123', source: 'Lead search',
+      email: 'priya@harbour.example', phone: '+447700900123', source: 'Lead search', isProspect: true,
       customFields: expect.objectContaining({ 'PDL ID': 'p1', 'Email check': 'valid', Found: expect.stringMatching(/^People Data Labs, \d{4}-\d{2}-\d{2}$/) }),
     }), 'u1');
-    expect(h.toast.success).toHaveBeenCalledWith('Added 1 lead. 2 were left out: their email is not safe to write to.');
+    expect(h.toast.success).toHaveBeenCalledWith('Added 1 person to Email prospects. 2 were left out: their email is not safe to write to.');
   });
 
   it('can also add catch-all emails, marked as such', async () => {
     await show();
     await runSearch();
     tick('Priya Nair'); tick('Dana Nair');
-    fireEvent.click(screen.getByRole('button', { name: /Add 2 to leads/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Add 2 to Email prospects/ }));
     const dialog = await screen.findByRole('alertdialog');
     fireEvent.click(within(dialog).getByLabelText(/Also add catch-all emails/));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Add leads' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add to prospects' }));
     await waitFor(() => expect(h.createContact).toHaveBeenCalledTimes(2));
     expect(h.createContact).toHaveBeenLastCalledWith(expect.objectContaining({ email: 'dana@harbour.example', customFields: expect.objectContaining({ 'Email check': 'catch_all' }) }), 'u1');
   });
 
-  it('marks people who are leads already, and does not let them be added', async () => {
+  it('marks people who are added already (a lead or a prospect), and does not let them be added', async () => {
     h.leads.items = [{ id: 'l1', email: 'tom@harbour.example', customFields: {} }, { id: 'l2', email: null, customFields: { 'PDL ID': 'p3' } }];
     await show();
     await runSearch();
-    expect(within(row('Tom Nair')).getByText('Already a lead')).toBeTruthy();
-    expect(within(row('Dana Nair')).getByText('Already a lead')).toBeTruthy();
+    expect(within(row('Tom Nair')).getByText('Already added')).toBeTruthy();
+    expect(within(row('Dana Nair')).getByText('Already added')).toBeTruthy();
     expect(screen.queryByRole('checkbox', { name: 'Choose Tom Nair' })).toBeNull();
   });
 
@@ -204,14 +216,14 @@ describe('checking emails and adding leads', () => {
     expect(within(screen.getByRole('region', { name: 'Lead source' })).getByText('Emails checked before adding')).toBeTruthy();
     await runSearch();
     tick('Priya Nair'); tick('Tom Nair');
-    fireEvent.click(screen.getByRole('button', { name: /Add 2 to leads/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Add 2 to Email prospects/ }));
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog.textContent).toContain('checked first by our own check');
     // Catch-all is something only MillionVerifier can tell.
     expect(within(dialog).queryByLabelText(/Also add catch-all emails/)).toBeNull();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Add leads' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add to prospects' }));
     await waitFor(() => expect(h.createContact).toHaveBeenCalledTimes(1));
-    expect(h.createContact).toHaveBeenCalledWith(expect.objectContaining({ email: 'priya@harbour.example', customFields: expect.objectContaining({ 'Email check': 'domain_ok' }) }), 'u1');
+    expect(h.createContact).toHaveBeenCalledWith(expect.objectContaining({ email: 'priya@harbour.example', isProspect: true, customFields: expect.objectContaining({ 'Email check': 'domain_ok' }) }), 'u1');
   });
 
   it('shows our own check as Domain OK', async () => {

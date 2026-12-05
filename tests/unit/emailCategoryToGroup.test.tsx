@@ -1,5 +1,6 @@
-// Email, Groups: a whole category of leads is put in a group with one press,
-// so a bulk email can be written to it.
+// Email, Groups: a whole category of prospects is put in a group with one
+// press, so a bulk email can be written to it. Only the Email page's
+// prospects: the CRM's leads are not part of it (migration 235).
 import React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -32,39 +33,39 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe('a category of leads into a group', () => {
-  it('lists the categories of the workspace with how many leads each has', async () => {
+describe('a category of prospects into a group', () => {
+  it('lists the categories of the prospects of the workspace with how many each has', async () => {
     show();
-    const dialog = await screen.findByRole('dialog', { name: 'Add a category of leads to “Agencies”' });
+    const dialog = await screen.findByRole('dialog', { name: 'Add a category of prospects to “Agencies”' });
     await waitFor(() => expect(within(dialog).getAllByRole('radio')).toHaveLength(2));
-    expect(h.leadCategoryCounts).toHaveBeenCalledWith('org-1', 'ws-1');
+    expect(h.leadCategoryCounts).toHaveBeenCalledWith('org-1', 'ws-1', 'prospects');
     expect(dialog.textContent).toContain('Dentists');
-    expect(dialog.textContent).toContain('12 leads');
-    expect(dialog.textContent).toContain('1 lead');
+    expect(dialog.textContent).toContain('12 prospects');
+    expect(dialog.textContent).toContain('1 prospect');
     expect((within(dialog).getByRole('button', { name: 'Add to the group' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('puts every lead of the chosen category in the group, however the category was typed', async () => {
+  it('puts every prospect of the chosen category in the group, however the category was typed', async () => {
     show();
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(await within(dialog).findByRole('radio', { name: /Dentists/ }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add to the group' }));
-    await waitFor(() => expect(h.putCategoryInGroup).toHaveBeenCalledWith('org-1', 'ws-1', ['Dentists', ' Dentists '], 'g1'));
-    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('12 leads of “Dentists” are now in “Agencies”.'));
+    await waitFor(() => expect(h.putCategoryInGroup).toHaveBeenCalledWith('org-1', 'ws-1', ['Dentists', ' Dentists '], 'g1', 'prospects'));
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('12 prospects of “Dentists” are now in “Agencies”.'));
     expect(onDone).toHaveBeenCalled();
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it('says a lead can be in one group, so it leaves the group it was in', async () => {
+  it('says a prospect can be in one group, so it leaves the group it was in', async () => {
     show();
     const dialog = await screen.findByRole('dialog');
-    expect(dialog.textContent).toMatch(/A lead is in one group at a time/);
+    expect(dialog.textContent).toMatch(/A prospect is in one group at a time/);
   });
 
   it('says where categories are made when the workspace has none', async () => {
     h.leadCategoryCounts.mockResolvedValue([]);
     show();
-    expect(await screen.findByText(/No lead has a category yet/)).toBeTruthy();
+    expect(await screen.findByText(/No prospect has a category yet/)).toBeTruthy();
   });
 
   it('keeps the window open and says so when it could not be done', async () => {
