@@ -56,6 +56,10 @@
 --   232_phone_numbers.sql
 --   233_email_bounce_refund.sql
 --   234_credit_usage.sql
+--   235_email_prospects.sql
+--   236_crm_email_replies.sql
+--   237_prospect_triggers.sql
+--   238_social_performance.sql
 -- ============================================================================
 
 -- ▼▼▼ 188_crm_calls.sql ▼▼▼
@@ -6602,3 +6606,624 @@ grant execute on function public.my_credit_usage(integer) to authenticated, serv
 notify pgrst, 'reload schema';
 
 -- ▲▲▲ 234_credit_usage.sql ▲▲▲
+
+-- ▼▼▼ 235_email_prospects.sql ▼▼▼
+
+-- 235_email_prospects.sql
+-- Prospects live on the Email page; leads live in the CRM.
+--
+-- Everybody is still a row of crm_contacts. A new column says which side a
+-- person is on:
+--   * is_prospect = true:  a prospect. Shown on the Email page (Prospects tab,
+--     campaign and sequence audiences) and nowhere in the CRM. People found
+--     with Find leads, and people added on the Email page, start here.
+--   * is_prospect = false: a CRM lead (the default). Shown in the CRM, and not
+--     on the Email page. "Move to CRM" on a prospect sets it to false.
+-- The duplicate checks ("already added") still look at both, so nobody is
+-- added twice.
+--
+-- People who are there already: the first time this runs, a person found with
+-- Find leads (source "Lead search", or the older "People Data Labs" and
+-- "Apollo") becomes a prospect only when nobody has worked on them in the CRM:
+--   * no deal, follow-up, note or call;
+--   * nothing on their timeline but being added and campaign emails sent to
+--     them (or bounced). A reply, a call, a note or a meeting keeps them a lead;
+--   * stage still "lead" or "subscriber", and status still "new".
+-- Everybody else stays a CRM lead. A person with a deal is never moved.
+--
+-- Safe to run more than once: the people above are only moved the first time,
+-- when the column is added. Running it again changes nothing, so nobody who
+-- was moved to the CRM by hand comes back as a prospect.
+-- It changes nothing when the CRM's leads table has not been made yet.
+
+set search_path = public;
+
+do $do$
+declare
+  v_sql text;
+begin
+  if to_regclass('public.crm_contacts') is null then
+    raise notice 'The CRM leads are not there yet: nothing was changed.';
+    return;
+  end if;
+
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'crm_contacts' and column_name = 'is_prospect'
+  ) then
+    raise notice 'Prospects are set up already: nobody was moved.';
+  else
+    alter table public.crm_contacts add column is_prospect boolean not null default false;
+
+    v_sql := $sql$
+      update public.crm_contacts c
+      set is_prospect = true
+      where c.source in ('Lead search', 'People Data Labs', 'Apollo')
+        and c.lifecycle_stage::text in ('lead', 'subscriber')
+        and coalesce(c.lead_status::text, 'new') = 'new'
+    $sql$;
+
+    if to_regclass('public.crm_deals') is not null then
+      v_sql := v_sql || ' and not exists (select 1 from public.crm_deals d where d.contact_id = c.id)';
+    end if;
+    if to_regclass('public.crm_tasks') is not null then
+      v_sql := v_sql || ' and not exists (select 1 from public.crm_tasks t where t.contact_id = c.id)';
+    end if;
+    if to_regclass('public.crm_notes') is not null then
+      v_sql := v_sql || ' and not exists (select 1 from public.crm_notes n where n.contact_id = c.id)';
+    end if;
+    if to_regclass('public.crm_calls') is not null then
+      v_sql := v_sql || ' and not exists (select 1 from public.crm_calls k where k.contact_id = c.id)';
+    end if;
+    if to_regclass('public.crm_activities') is not null then
+      -- Being added, and campaign emails sent or bounced, are not work in the CRM.
+      v_sql := v_sql || $sql$
+        and not exists (
+          select 1 from public.crm_activities a
+          where a.contact_id = c.id
+            and a.type::text <> 'contact_created'
+            and not (
+              a.type::text = 'email'
+              and coalesce(a.metadata ->> 'source', '') = 'email'
+              and coalesce(a.metadata ->> 'direction', '') in ('out', 'bounce')
+            )
+        )
+      $sql$;
+    end if;
+
+    execute v_sql;
+  end if;
+
+  -- The CRM lists leads and the Email page lists prospects, one workspace at a time.
+  create index if not exists idx_crm_contacts_prospect
+    on public.crm_contacts (organization_id, workspace_id, is_prospect);
+end
+$do$;
+
+-- ▲▲▲ 235_email_prospects.sql ▲▲▲
+
+-- ▼▼▼ 236_crm_email_replies.sql ▼▼▼
+
+-- 236_crm_email_replies.sql
+-- CRM: answers to an email written on a lead's page show in the CRM inbox,
+-- and on the lead's timeline, and no longer mix with the Email area's replies.
+--
+-- The owner asked for the two inboxes to be kept apart. The Email area's inbox
+-- keeps the answers to campaigns and sequences (email_messages, 157 and 217),
+-- exactly as before. An email written on a lead's page in the CRM was never
+-- recorded anywhere a reply could be matched to, so its answer was lost in the
+-- mailbox. Now:
+--
+--   crm_lead_emails     one email sent from a lead's page whose answer can be
+--                       recorded: it asked for the answer (Reply-To) in a
+--                       mailbox of the Email area whose inbox the app reads.
+--                       Who it went to, the subject and the words, when it
+--                       went out and when it was first answered.
+--   crm_email_replies   one answer to such an email: who wrote, in which
+--                       mailbox it was seen, its subject and its words. This
+--                       is what the CRM inbox lists.
+--   record_crm_reply()  how the mail worker records one answer. It finds the
+--                       newest lead email to that address, keeps the first
+--                       answer only, writes it down, puts a line on the lead's
+--                       timeline ("Replied to ...", with the first words), moves
+--                       a lead that was still new to Connected, and stops any
+--                       sequence still writing to that person, as every reply
+--                       does.
+--
+-- Which inbox an answer goes to is decided by the mail worker: the one whose
+-- email to that person went out last (worker/lib/inboxCycle.ts).
+--
+-- Who can read it: the members of the organisation, narrowed the same way as
+-- the lead's timeline when a workspace shows each person only their own leads
+-- (198). Nobody writes to it from a browser.
+--
+-- Erasing a lead removes its emails and answers with it.
+--
+-- Safe to run more than once. It changes nothing while the CRM (144) or the
+-- Email area's mailboxes (152, 157) are not there yet.
+
+set search_path = public;
+
+do $do$
+begin
+  if to_regclass('public.crm_contacts') is null
+     or to_regclass('public.crm_activities') is null
+     or to_regclass('public.email_accounts') is null then
+    raise notice 'The CRM or the email tables are not there yet: run the CRM and email files first, then this file again.';
+    return;
+  end if;
+
+  execute $q$
+    create table if not exists public.crm_lead_emails (
+      id uuid primary key default gen_random_uuid(),
+      organization_id uuid not null references public.organizations(organization_id) on delete cascade,
+      workspace_id uuid not null references public.workspaces(workspace_id) on delete cascade,
+      contact_id uuid not null references public.crm_contacts(id) on delete cascade,
+      -- The person who wrote it.
+      user_id uuid references auth.users(id) on delete set null,
+      to_email text not null check (char_length(to_email) <= 320),
+      subject text not null default '' check (char_length(subject) <= 500),
+      body_text text not null default '' check (char_length(body_text) <= 20000),
+      -- The mailbox the answer was asked to go to.
+      reply_to text check (reply_to is null or char_length(reply_to) <= 320),
+      sent_at timestamptz not null default now(),
+      replied_at timestamptz,
+      created_at timestamptz not null default now()
+    )
+  $q$;
+  execute 'create index if not exists idx_crm_lead_emails_org_sent on public.crm_lead_emails(organization_id, sent_at desc)';
+  execute 'create index if not exists idx_crm_lead_emails_contact on public.crm_lead_emails(contact_id)';
+
+  execute $q$
+    create table if not exists public.crm_email_replies (
+      id uuid primary key default gen_random_uuid(),
+      organization_id uuid not null references public.organizations(organization_id) on delete cascade,
+      workspace_id uuid not null references public.workspaces(workspace_id) on delete cascade,
+      contact_id uuid not null references public.crm_contacts(id) on delete cascade,
+      lead_email_id uuid not null references public.crm_lead_emails(id) on delete cascade,
+      -- The mailbox it was seen in. Kept when that mailbox is removed.
+      account_id uuid references public.email_accounts(id) on delete set null,
+      address text not null check (char_length(address) <= 320),
+      subject text not null default '' check (char_length(subject) <= 500),
+      body_text text not null default '' check (char_length(body_text) <= 60000),
+      received_at timestamptz not null,
+      created_at timestamptz not null default now(),
+      -- The first answer to a lead email is the one kept: what follows is the same conversation.
+      unique (lead_email_id)
+    )
+  $q$;
+  execute 'create index if not exists idx_crm_email_replies_org on public.crm_email_replies(organization_id, created_at desc)';
+  execute 'create index if not exists idx_crm_email_replies_workspace on public.crm_email_replies(workspace_id, created_at desc)';
+  execute 'create index if not exists idx_crm_email_replies_contact on public.crm_email_replies(contact_id)';
+
+  execute 'alter table public.crm_lead_emails enable row level security';
+  execute 'revoke all on public.crm_lead_emails from public, anon, authenticated';
+  execute 'grant select on public.crm_lead_emails to authenticated';
+  execute 'grant all on public.crm_lead_emails to service_role';
+
+  execute 'alter table public.crm_email_replies enable row level security';
+  execute 'revoke all on public.crm_email_replies from public, anon, authenticated';
+  execute 'grant select on public.crm_email_replies to authenticated';
+  execute 'grant all on public.crm_email_replies to service_role';
+
+  execute 'drop policy if exists crm_lead_emails_read on public.crm_lead_emails';
+  execute $q$
+    create policy crm_lead_emails_read on public.crm_lead_emails for select to authenticated
+      using (public.is_org_member(organization_id))
+  $q$;
+  execute 'drop policy if exists crm_email_replies_read on public.crm_email_replies';
+  execute $q$
+    create policy crm_email_replies_read on public.crm_email_replies for select to authenticated
+      using (public.is_org_member(organization_id))
+  $q$;
+
+  -- "Each person sees only their own leads" (198): these are hidden like the lead's timeline.
+  if to_regprocedure('public.crm_sees_all(uuid, uuid)') is not null then
+    execute 'drop policy if exists crm_lead_emails_own_only on public.crm_lead_emails';
+    execute $q$
+      create policy crm_lead_emails_own_only on public.crm_lead_emails
+        as restrictive for select to authenticated
+        using (
+          public.crm_sees_all(organization_id, workspace_id)
+          or user_id = auth.uid()
+          or exists (select 1 from public.crm_contacts c where c.id = crm_lead_emails.contact_id and c.owner_id = auth.uid())
+        )
+    $q$;
+    execute 'drop policy if exists crm_email_replies_own_only on public.crm_email_replies';
+    execute $q$
+      create policy crm_email_replies_own_only on public.crm_email_replies
+        as restrictive for select to authenticated
+        using (
+          public.crm_sees_all(organization_id, workspace_id)
+          or exists (select 1 from public.crm_contacts c where c.id = crm_email_replies.contact_id and c.owner_id = auth.uid())
+        )
+    $q$;
+  end if;
+end
+$do$;
+
+-- Records one answer to a lead email, seen by the mail worker in mailbox
+-- p_account. Returns the answer's id; null when there is no lead email to
+-- that address in the last thirty days, or it was answered already (a scan
+-- sees the same answer more than once). Raises only for a mailbox that does
+-- not exist, as record_inbox_result() does (157d).
+create or replace function public.record_crm_reply(
+  p_account uuid,
+  p_address text,
+  p_at timestamptz,
+  p_subject text,
+  p_body text
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public, pg_catalog
+as $$
+declare
+  v_org uuid;
+  v_email_id uuid;
+  v_workspace uuid;
+  v_contact uuid;
+  v_subject text;
+  v_reply uuid;
+  v_words text;
+begin
+  if p_account is null or nullif(btrim(coalesce(p_address, '')), '') is null then
+    return null;
+  end if;
+
+  select a.organization_id into v_org from public.email_accounts a where a.id = p_account;
+  if v_org is null then
+    raise exception 'record_crm_reply: unknown account %', p_account;
+  end if;
+
+  -- The newest lead email to that address: an address written to twice is answering the latest.
+  select e.id, e.workspace_id, e.contact_id, e.subject
+    into v_email_id, v_workspace, v_contact, v_subject
+    from public.crm_lead_emails e
+   where e.organization_id = v_org
+     and lower(e.to_email) = lower(btrim(p_address))
+     and e.sent_at > now() - interval '30 days'
+   order by e.sent_at desc limit 1;
+  if v_email_id is null then
+    return null;
+  end if;
+
+  -- The first answer wins, and only the call that makes the change goes on.
+  update public.crm_lead_emails e set replied_at = p_at where e.id = v_email_id and e.replied_at is null;
+  if not found then return null; end if;
+
+  insert into public.crm_email_replies
+    (organization_id, workspace_id, contact_id, lead_email_id, account_id, address, subject, body_text, received_at)
+  values
+    (v_org, v_workspace, v_contact, v_email_id, p_account, lower(btrim(p_address)),
+     left(coalesce(p_subject, ''), 500), left(coalesce(p_body, ''), 60000), p_at)
+  on conflict (lead_email_id) do nothing
+  returning id into v_reply;
+  if v_reply is null then
+    return null;
+  end if;
+
+  -- On the lead's timeline, as a campaign reply is (190). Not marked as the
+  -- system's own, so the CRM agents see a real reply. A failure here never
+  -- loses the answer itself.
+  begin
+    v_subject := coalesce(nullif(btrim(v_subject), ''), 'your email');
+    v_words := left(btrim(coalesce(p_body, '')), 1000);
+    insert into public.crm_activities (organization_id, workspace_id, user_id, type, description, contact_id, metadata)
+    values (
+      v_org, v_workspace, null, 'email',
+      'Replied to “' || v_subject || '”' || case when v_words <> '' then E'\n\n' || v_words else '' end,
+      v_contact,
+      jsonb_build_object('source', 'lead-email', 'direction', 'in', 'leadEmailId', v_email_id::text, 'replyId', v_reply::text)
+    );
+    update public.crm_contacts
+       set lead_status = 'connected'
+     where id = v_contact and lead_status in ('new', 'open', 'attempted_to_contact');
+  exception
+    when others then
+      null;
+  end;
+
+  -- Somebody who wrote back has engaged: no sequence goes on writing to them (159a).
+  if to_regprocedure('public.stop_enrollments_for_address(uuid, text, text)') is not null then
+    begin
+      perform public.stop_enrollments_for_address(v_org, p_address, 'replied');
+    exception
+      when others then
+        null;
+    end;
+  end if;
+
+  return v_reply;
+end;
+$$;
+
+revoke all on function public.record_crm_reply(uuid, text, timestamptz, text, text) from public, anon, authenticated;
+grant execute on function public.record_crm_reply(uuid, text, timestamptz, text, text) to service_role;
+
+-- Tell the API about the new tables straight away.
+notify pgrst, 'reload schema';
+
+-- ▲▲▲ 236_crm_email_replies.sql ▲▲▲
+
+-- ▼▼▼ 237_prospect_triggers.sql ▼▼▼
+
+-- 237_prospect_triggers.sql
+-- A prospect of the Email page starts no CRM automation and no CRM rule.
+--
+-- Prospects (crm_contacts.is_prospect, 235) are people found with Find leads
+-- or added on the Email page. They are not CRM leads, so adding one, or
+-- changing its status, must not start the CRM's AI automation (187) or its
+-- "a lead comes in" rules (201). When a prospect is moved to the CRM
+-- ("Move to CRM", is_prospect true -> false) it is a new lead from that
+-- moment: the automation and the rules for a new lead start then, once.
+--
+-- What changes:
+--   * auto_note_contact (187): no event for a prospect; a "lead_created" event
+--     when a prospect is moved to the CRM.
+--   * crm_rules_on_contact (201): no rules for a prospect; the "lead_created"
+--     rules when a prospect is moved to the CRM.
+--   * Both triggers now also look at other updates of a lead, so they see the
+--     move. Every other update still starts nothing new.
+--
+-- The functions read is_prospect from the row as JSON, so they work before
+-- 235 is run too: without the column everybody is a lead, as before.
+--
+-- Safe to run more than once. It changes nothing while the CRM leads (144),
+-- the automation (187) or the rules (201) are not there yet.
+
+set search_path = public;
+
+do $do$
+begin
+  if to_regclass('public.crm_contacts') is null then
+    raise notice 'The CRM leads are not there yet: nothing was changed.';
+    return;
+  end if;
+
+  -- ── The automation (187) ──────────────────────────────────────────────────
+  if to_regclass('public.auto_events') is not null then
+    execute $fn$
+      create or replace function public.auto_note_contact()
+      returns trigger
+      language plpgsql
+      security definer
+      set search_path = public, pg_temp
+      as $body$
+      declare
+        v_own boolean := false;
+        v_prospect boolean := false;
+        v_moved boolean := false;
+      begin
+        begin
+          if new.workspace_id is null then
+            return null;
+          end if;
+          v_prospect := coalesce((to_jsonb(new) ->> 'is_prospect')::boolean, false);
+          if tg_op = 'UPDATE' then
+            -- Moved from the Email page to the CRM: a new lead from now on.
+            v_moved := coalesce((to_jsonb(old) ->> 'is_prospect')::boolean, false) and not v_prospect;
+            if not v_moved and new.lead_status is not distinct from old.lead_status then
+              return null;
+            end if;
+          end if;
+          -- A prospect is not a CRM lead: the automation leaves it alone.
+          if v_prospect then
+            return null;
+          end if;
+          if not exists (
+            select 1 from public.auto_rules r
+            where r.workspace_id = new.workspace_id and r.enabled
+          ) then
+            return null;
+          end if;
+          if tg_op = 'INSERT' or v_moved then
+            insert into public.auto_events (workspace_id, type, contact_id, payload)
+            values (
+              new.workspace_id, 'lead_created', new.id,
+              jsonb_build_object('source', new.source, 'lifecycle_stage', new.lifecycle_stage::text, 'lead_status', new.lead_status::text)
+            );
+          else
+            with gone as (
+              delete from public.auto_marks m
+              where m.entity_id = new.id and m.expires_at > now()
+              returning 1
+            )
+            select exists (select 1 from gone) into v_own;
+            insert into public.auto_events (workspace_id, type, contact_id, payload, own, processed_at)
+            values (
+              new.workspace_id, 'lead_status_changed', new.id,
+              jsonb_build_object('old', old.lead_status::text, 'new', new.lead_status::text),
+              v_own, case when v_own then now() end
+            );
+          end if;
+        exception
+          when others then
+            null;
+        end;
+        return null;
+      end;
+      $body$
+    $fn$;
+    revoke all on function public.auto_note_contact() from public, anon, authenticated;
+
+    -- Every update, not only a status change: the move to the CRM is an update
+    -- of is_prospect, a column that may not be there yet when this runs.
+    drop trigger if exists auto_crm_contacts on public.crm_contacts;
+    create trigger auto_crm_contacts
+      after insert or update on public.crm_contacts
+      for each row execute function public.auto_note_contact();
+  end if;
+
+  -- ── The rules (201) ───────────────────────────────────────────────────────
+  if to_regclass('public.crm_rules') is not null then
+    execute $fn$
+      create or replace function public.crm_rules_on_contact()
+      returns trigger
+      language plpgsql
+      security definer
+      set search_path = public, pg_catalog
+      as $body$
+      begin
+        begin
+          -- A prospect is not a CRM lead: no "a lead comes in" rule for it.
+          if coalesce((to_jsonb(new) ->> 'is_prospect')::boolean, false) then
+            return new;
+          end if;
+          -- An update is a new lead only when a prospect was moved to the CRM.
+          if tg_op = 'UPDATE' and not coalesce((to_jsonb(old) ->> 'is_prospect')::boolean, false) then
+            return new;
+          end if;
+          perform public.crm_run_rules(
+            'lead_created', new.organization_id, new.workspace_id, new.id, null,
+            btrim(coalesce(new.first_name, '') || ' ' || coalesce(new.last_name, '')), new.owner_id, null, new.source);
+        exception when others then
+          -- A rule must never be the reason a lead is not added.
+          null;
+        end;
+        return new;
+      end;
+      $body$
+    $fn$;
+    revoke all on function public.crm_rules_on_contact() from public, anon, authenticated;
+
+    drop trigger if exists trg_crm_contacts_rules on public.crm_contacts;
+    create trigger trg_crm_contacts_rules
+      after insert or update on public.crm_contacts
+      for each row execute function public.crm_rules_on_contact();
+  end if;
+end
+$do$;
+
+notify pgrst, 'reload schema';
+
+-- ▲▲▲ 237_prospect_triggers.sql ▲▲▲
+
+-- ▼▼▼ 238_social_performance.sql ▼▼▼
+
+-- 238_social_performance.sql
+-- More of each post's numbers, for the Analytics tab of the Social page, and
+-- the numbers read for every connected page (also with the autopilot off).
+--
+--   social_feed_posts      also: impressions, watch time (all views together
+--                          and one view on average, in seconds), new
+--                          followers, the kind of post (reel, short, story,
+--                          video, carousel, image) and the platform's own
+--                          numbers as they came (metrics).
+--   social_feed_snapshots  also: impressions, watch time and new followers of
+--                          each day.
+--   social_accounts        feed_state: how the last read of the account's
+--                          posts went ('ok', 'permission': it must be
+--                          connected again, 'failed'); feed_read_at.
+--   social_feed_reads      one row for each workspace: when its pages were
+--                          read last, and whether a read has it now.
+--   claim_social_feed_reads(limit, due_before, workspace)
+--                          the server takes the workspaces whose numbers are
+--                          due (read before due_before, or never) and marks
+--                          them busy, so two reads never take one workspace.
+--                          With a workspace: only that one ("Refresh
+--                          numbers", at most once every fifteen minutes).
+--
+-- The browser may read social_feed_reads for its own workspaces; only the
+-- server (service key) writes, and only the server may call the function.
+--
+-- Safe to run more than once. It changes nothing when the autopilot's tables
+-- (207) are not there yet.
+
+set search_path = public;
+
+do $do$
+begin
+  if to_regclass('public.social_feed_posts') is null or to_regclass('public.social_feed_snapshots') is null then
+    raise notice 'The autopilot tables (207) are not there yet: nothing was changed. Run 207_social_autopilot.sql first, then this file again.';
+    return;
+  end if;
+
+  execute 'alter table public.social_feed_posts add column if not exists impressions bigint not null default 0';
+  execute 'alter table public.social_feed_posts add column if not exists watch_seconds numeric not null default 0';
+  execute 'alter table public.social_feed_posts add column if not exists avg_watch_seconds numeric not null default 0';
+  execute 'alter table public.social_feed_posts add column if not exists follows bigint not null default 0';
+  execute $q$alter table public.social_feed_posts add column if not exists post_type text not null default ''$q$;
+  execute $q$alter table public.social_feed_posts add column if not exists metrics jsonb not null default '{}'::jsonb$q$;
+  execute 'alter table public.social_feed_posts drop constraint if exists social_feed_posts_post_type_check';
+  execute $q$alter table public.social_feed_posts add constraint social_feed_posts_post_type_check
+    check (post_type in ('', 'reel', 'short', 'story', 'video', 'carousel', 'image'))$q$;
+
+  execute 'alter table public.social_feed_snapshots add column if not exists impressions bigint not null default 0';
+  execute 'alter table public.social_feed_snapshots add column if not exists watch_seconds numeric not null default 0';
+  execute 'alter table public.social_feed_snapshots add column if not exists follows bigint not null default 0';
+
+  execute $q$alter table public.social_accounts add column if not exists feed_state text not null default ''$q$;
+  execute 'alter table public.social_accounts add column if not exists feed_read_at timestamptz';
+  execute 'alter table public.social_accounts drop constraint if exists social_accounts_feed_state_check';
+  execute $q$alter table public.social_accounts add constraint social_accounts_feed_state_check
+    check (feed_state in ('', 'ok', 'permission', 'failed'))$q$;
+
+  execute $q$
+    create table if not exists public.social_feed_reads (
+      workspace_id uuid primary key references public.workspaces(workspace_id) on delete cascade,
+      organization_id uuid not null references public.organizations(organization_id) on delete cascade,
+      read_at timestamptz,
+      busy_since timestamptz,
+      created_at timestamptz not null default now()
+    )
+  $q$;
+  execute 'create index if not exists social_feed_reads_due_idx on public.social_feed_reads(read_at nulls first)';
+
+  execute 'alter table public.social_feed_reads enable row level security';
+  execute 'drop policy if exists social_feed_reads_select on public.social_feed_reads';
+  execute 'create policy social_feed_reads_select on public.social_feed_reads for select to authenticated using (public.can_access_workspace(workspace_id))';
+  execute 'revoke all on public.social_feed_reads from anon';
+  execute 'grant select on public.social_feed_reads to authenticated';
+  execute 'grant all on public.social_feed_reads to service_role';
+end
+$do$;
+
+-- A read that stopped half-way leaves its workspace busy: after ten minutes another may take it.
+create or replace function public.claim_social_feed_reads(p_limit integer, p_due_before timestamptz, p_workspace_id uuid default null)
+returns table (workspace_id uuid, organization_id uuid)
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+#variable_conflict use_column
+declare
+  v_free_after timestamptz := now() - interval '10 minutes';
+begin
+  -- Every workspace with an account that can be read gets its row (or just the one asked for).
+  insert into public.social_feed_reads (workspace_id, organization_id)
+    select distinct a.workspace_id, a.organization_id
+    from public.social_accounts a
+    where a.status <> 'disconnected' and a.credential_ref like 'postforme:%'
+      and (p_workspace_id is null or a.workspace_id = p_workspace_id)
+  on conflict on constraint social_feed_reads_pkey do nothing;
+  if p_workspace_id is not null then
+    insert into public.social_feed_reads (workspace_id, organization_id)
+      select w.workspace_id, w.organization_id from public.workspaces w where w.workspace_id = p_workspace_id
+    on conflict on constraint social_feed_reads_pkey do nothing;
+  end if;
+
+  return query
+    update public.social_feed_reads r
+       set busy_since = now()
+     where r.workspace_id in (
+       select f.workspace_id
+         from public.social_feed_reads f
+        where (p_workspace_id is null or f.workspace_id = p_workspace_id)
+          and (f.read_at is null or f.read_at < p_due_before)
+          and (f.busy_since is null or f.busy_since < v_free_after)
+          and (p_workspace_id is not null or exists (
+                select 1 from public.social_accounts a
+                 where a.workspace_id = f.workspace_id and a.status <> 'disconnected' and a.credential_ref like 'postforme:%'))
+        order by f.read_at nulls first
+        limit greatest(1, least(coalesce(p_limit, 1), 50))
+        for update skip locked)
+    returning r.workspace_id, r.organization_id;
+end;
+$$;
+
+revoke all on function public.claim_social_feed_reads(integer, timestamptz, uuid) from public, anon, authenticated;
+grant execute on function public.claim_social_feed_reads(integer, timestamptz, uuid) to service_role;
+
+-- ▲▲▲ 238_social_performance.sql ▲▲▲

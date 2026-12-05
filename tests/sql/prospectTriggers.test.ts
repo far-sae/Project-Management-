@@ -1,5 +1,5 @@
 // @vitest-environment node
-// A prospect of the Email page starts no CRM automation and no CRM rule (239).
+// A prospect of the Email page starts no CRM automation and no CRM rule (237).
 // Moved to the CRM, it is a new lead: the automation and the rules for a new
 // lead start then, once. Before 235 is run (no is_prospect column) everything
 // works as it did.
@@ -36,8 +36,8 @@ const CRM = (withColumn: boolean) => `
 async function crm(withColumn = true): Promise<PGlite> {
   const db = await openDb();
   await db.exec(CRM(withColumn));
-  await runFile(db, '239_prospect_triggers.sql');
-  await runFile(db, '239_prospect_triggers.sql');
+  await runFile(db, '237_prospect_triggers.sql');
+  await runFile(db, '237_prospect_triggers.sql');
   return db;
 }
 
@@ -54,7 +54,7 @@ const events = async (db: PGlite, id: string): Promise<string[]> =>
 const rules = async (db: PGlite, id: string): Promise<string[]> =>
   (await db.query<{ event: string }>(`select event from rules_asked where contact_id = $1`, [id])).rows.map((r) => r.event);
 
-describe('239: prospects and the CRM triggers', () => {
+describe('237: prospects and the CRM triggers', () => {
   it('a new CRM lead starts the automation and the rules, as before', async () => {
     const db = await crm();
     const sam = await add(db, 'Sam', false);
@@ -112,9 +112,9 @@ describe('239: prospects and the CRM triggers', () => {
 
   it('changes nothing when the CRM, its automation or its rules are not there yet', async () => {
     const db = await openDb();
-    await expect(runFile(db, '239_prospect_triggers.sql')).resolves.toBeDefined();
+    await expect(runFile(db, '237_prospect_triggers.sql')).resolves.toBeDefined();
     await db.exec(`create table public.crm_contacts (id uuid primary key default gen_random_uuid(), organization_id uuid, workspace_id uuid, first_name text)`);
-    await runFile(db, '239_prospect_triggers.sql');
+    await runFile(db, '237_prospect_triggers.sql');
     expect(await one(db, `select count(*)::int from pg_trigger where tgrelid = 'public.crm_contacts'::regclass and not tgisinternal`)).toBe(0);
   });
 });

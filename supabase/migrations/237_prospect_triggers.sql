@@ -1,4 +1,4 @@
--- 239_prospect_triggers.sql
+-- 237_prospect_triggers.sql
 -- A prospect of the Email page starts no CRM automation and no CRM rule.
 --
 -- Prospects (crm_contacts.is_prospect, 235) are people found with Find leads
