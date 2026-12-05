@@ -18,6 +18,7 @@ import {
   listClientAccounts, updateAccountPayment,
 } from '@/services/supabase/crmHub/accounts';
 import { collectionRow, monthKey, monthLabel } from '@/lib/crmCollections';
+import { PAYMENT_METHODS } from '@/lib/signroom/billing';
 import { NewInvoiceDialog, type InvoiceService } from '@/components/signroom/billing/NewInvoiceDialog';
 import { ServiceDialog } from './ServiceDialog';
 import { StatStrip, type StatItem } from '@/components/common/StatStrip';
@@ -64,8 +65,8 @@ interface PaymentForm {
   reference: string;
 }
 
-/** How a payment can have been made. */
-export const PAYMENT_METHODS = ['Bank transfer', 'Card', 'Cash', 'Cheque', 'PayPal', 'Other'];
+/** How a payment can have been made (kept here too for the pages that read it from this tab). */
+export { PAYMENT_METHODS };
 
 type Removing = { kind: 'service'; account: CrmClientAccount } | { kind: 'payment'; payment: CrmAccountPayment };
 

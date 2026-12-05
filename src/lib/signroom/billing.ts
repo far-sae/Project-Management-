@@ -97,6 +97,9 @@ export function linesForServer(lines: LineDraft[], mode: TaxMode): Array<Omit<Li
 // ---------------------------------------------------------------- payment terms
 
 /** The usual payment terms. Choosing one sets the due date from the invoice date. */
+/** How a payment can have been made: the same choices wherever a payment is written down. */
+export const PAYMENT_METHODS = ['Bank transfer', 'Card', 'Cash', 'Cheque', 'PayPal', 'Other'];
+
 export const PAYMENT_TERMS = [
   { id: 'receipt', label: 'Due on receipt' },
   { id: 'net7', label: 'Net 7' },

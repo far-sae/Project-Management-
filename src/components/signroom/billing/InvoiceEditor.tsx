@@ -1,13 +1,13 @@
 // A draft invoice: everything on it can still be changed. Issuing it locks it.
 import React, { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Eye, EyeOff, Loader2, Plus, Send, Trash2 } from 'lucide-react';
+import { Eye, EyeOff, Loader2, Plus, Send, Trash2, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Invoice, ProjectList } from '../../../../api/_signroom/shared/types';
 import { taxByRate, taxWord } from '../../../../api/_signroom/shared/invoiceMath';
 import { useSignroom } from '@/hooks/useSignroom';
 import {
-  BILLING_TYPES, INVOICE_CURRENCIES, PAYMENT_TERMS, billingToday, dueDateFor, emptyLine, errorSentence, formatMinor, lineDrafts,
+  BILLING_TYPES, INVOICE_CURRENCIES, PAYMENT_METHODS, PAYMENT_TERMS, billingToday, dueDateFor, emptyLine, errorSentence, formatMinor, lineDrafts,
   linesForServer, liveTotals, taxModeOf, termOf, type BillingType, type LineDraft, type PaymentTerm, type TaxMode,
 } from '@/lib/signroom/billing';
 import { Button } from '@/components/ui/button';
@@ -72,7 +72,9 @@ export const InvoiceEditor: React.FC<Props> = ({
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
-  const [confirm, setConfirm] = useState<null | 'issue' | 'send'>(null);
+  const [confirm, setConfirm] = useState<null | 'issue' | 'send' | 'paid'>(null);
+  /** How the money arrived, for "Issue as paid". */
+  const [paidMethod, setPaidMethod] = useState('Bank transfer');
 
   // The company's billing plans. A draft can count towards one that is active and in the invoice's currency.
   // The server calls a plan a "client project", so the link travels as `projectId`.
@@ -192,6 +194,28 @@ export const InvoiceEditor: React.FC<Props> = ({
     }
   };
 
+  /**
+   * The money has arrived already: issue the invoice with one payment of its
+   * whole total, dated today, so its receipt is made at once. One call: the
+   * server issues and records the payment together, or does neither.
+   */
+  const issuePaid = async () => {
+    setBusy(true);
+    try {
+      const issued = await post('issue', {
+        revision: invoice.revision,
+        createReceipt: true,
+        payment: { amount: (invoice.totalMinor / 100).toFixed(2), paidOn: billingToday(), method: paidMethod, reference: '', confirmed: true },
+      });
+      toast.success(issuedMessage(issued));
+      onChange(issued);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   /** Save, then issue, then email: three calls, stopping at the first that fails. */
   const saveIssueSend = async () => {
     setBusy(true);
@@ -213,7 +237,8 @@ export const InvoiceEditor: React.FC<Props> = ({
   };
 
   const paymentUnconfirmed = withPayment && !received;
-  const canIssue = !busy && !dirty && invoice.totalMinor > 0 && !paymentUnconfirmed;
+  const canIssuePaid = !busy && !dirty && invoice.totalMinor > 0;
+  const canIssue = canIssuePaid && !paymentUnconfirmed;
   const canSend = !busy && Boolean(customerEmail) && Boolean(delivery?.ready) && !paymentUnconfirmed;
   const canPreview = !busy && !dirty && invoice.lines.length > 0;
 
@@ -538,6 +563,13 @@ export const InvoiceEditor: React.FC<Props> = ({
           <Button type="button" variant="outline" disabled={!canIssue} onClick={() => setConfirm('issue')}>
             Issue invoice
           </Button>
+          <Button
+            type="button" variant="outline" disabled={!canIssuePaid}
+            title="The money has arrived already: issue the invoice and make its receipt"
+            onClick={() => { setPaidMethod('Bank transfer'); setConfirm('paid'); }}
+          >
+            <Wallet aria-hidden /> Issue as paid
+          </Button>
           <Button type="button" disabled={!canSend} onClick={() => setConfirm('send')}>
             <Send aria-hidden /> Save, issue and send
           </Button>
@@ -576,21 +608,35 @@ export const InvoiceEditor: React.FC<Props> = ({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {confirm === 'send' ? `Issue and send ${invoice.number}?` : `Issue ${invoice.number}?`}
+              {confirm === 'send' ? `Issue and send ${invoice.number}?` : confirm === 'paid' ? `Issue ${invoice.number} as paid?` : `Issue ${invoice.number}?`}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {confirm === 'send'
                 ? `Your changes are saved, the invoice is locked, and it is emailed to ${customerEmail}.`
                 : 'The invoice is locked: its amounts, customer details and look cannot be edited afterwards.'}
-              {withPayment
-                ? ' The payment you entered is recorded and its receipt created.'
-                : ' No receipt is made now. Create it when the money has arrived.'}
+              {confirm === 'paid'
+                ? ` A payment of ${formatMinor(invoice.totalMinor, invoice.currency)}, dated today, is recorded and its receipt created. Only do this when the money has arrived.`
+                : withPayment
+                  ? ' The payment you entered is recorded and its receipt created.'
+                  : ' No receipt is made now. Create it when the money has arrived.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {confirm === 'paid' && (
+            <div className={FIELD}>
+              <Label htmlFor={`${id}-paid-method`}>Payment method</Label>
+              <select
+                id={`${id}-paid-method`}
+                className="h-11 w-full rounded-md border border-input bg-background px-2 text-sm md:h-9"
+                value={paidMethod} onChange={(e) => setPaidMethod(e.target.value)}
+              >
+                {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
+              </select>
+            </div>
+          )}
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void (confirm === 'send' ? saveIssueSend() : issue())}>
-              {confirm === 'send' ? 'Issue and send' : 'Issue invoice'}
+            <AlertDialogAction onClick={() => void (confirm === 'send' ? saveIssueSend() : confirm === 'paid' ? issuePaid() : issue())}>
+              {confirm === 'send' ? 'Issue and send' : confirm === 'paid' ? 'Issue as paid' : 'Issue invoice'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

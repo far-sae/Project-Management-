@@ -231,6 +231,55 @@ describe('Draft invoice', () => {
     expect(await screen.findByText('INV-0001-R01')).toBeTruthy();
   });
 
+  it('issues as paid in one step: asks first, then records the whole total as paid today', async () => {
+    serve(savedDraft(), { issue: () => issued({ status: 'Paid', payments: [payment({ amountMinor: 1800, paidOn: '2026-11-19', method: 'Cash', reference: '' })] }) });
+    await open();
+    press('Issue as paid');
+    const confirm = within(screen.getByRole('alertdialog', { name: 'Issue INV-0001 as paid?' }));
+    expect(confirm.getByText(/cannot be edited afterwards/)).toBeTruthy();
+    expect(confirm.getByText(/£18\.00/)).toBeTruthy();
+    expect(paths()).toEqual([]);
+    fireEvent.change(confirm.getByLabelText('Payment method'), { target: { value: 'Cash' } });
+    fireEvent.click(confirm.getByRole('button', { name: 'Issue as paid' }));
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Invoice issued and receipt created.'));
+    expect(paths()).toEqual(['billing/i1/issue']);
+    expect(bodyOf('billing/i1/issue')).toEqual({
+      revision: 2,
+      createReceipt: true,
+      payment: { amount: '18.00', paidOn: '2026-11-19', method: 'Cash', reference: '', confirmed: true },
+    });
+    expect(await screen.findByText('INV-0001-R01')).toBeTruthy();
+    expect(within(screen.getByRole('heading', { level: 1 })).getByText('Paid')).toBeTruthy();
+  });
+
+  it('issues nothing when issuing as paid is cancelled', async () => {
+    serve(savedDraft(), { issue: () => issued() });
+    await open();
+    press('Issue as paid');
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(paths()).toEqual([]);
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeTruthy();
+  });
+
+  it('waits for unsaved changes to be saved before issuing as paid', async () => {
+    serve(savedDraft());
+    await open();
+    expect((screen.getByRole('button', { name: 'Issue as paid' }) as HTMLButtonElement).disabled).toBe(false);
+    type('Description for item 1', 'Design and build');
+    expect((screen.getByRole('button', { name: 'Issue as paid' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('keeps the draft and says why when issuing as paid is refused', async () => {
+    serve(savedDraft(), { issue: () => { throw new Error('Save a non-zero invoice draft before issuing it.'); } });
+    await open();
+    press('Issue as paid');
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Issue as paid' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Save a non-zero invoice draft before issuing it.', undefined));
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeTruthy();
+  });
+
   it('saves, issues and sends in that order', async () => {
     serve(invoice(), {
       save: () => savedDraft(),
