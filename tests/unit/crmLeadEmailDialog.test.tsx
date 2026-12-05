@@ -35,7 +35,8 @@ describe('an email to a lead', () => {
     expect(dialog.textContent).toContain('To elena@northwind.example');
     expect(dialog.textContent).toContain('sent from your connected mailbox');
     // Where the answer will show: the CRM's own inbox, not the Email area's.
-    expect(dialog.textContent).toContain('Their answer shows in the CRM inbox and on this lead’s timeline.');
+    // Honest before sending: the server only knows afterwards whether the answer can be caught.
+    expect(dialog.textContent).toContain('If your team’s mailbox is connected on the Email page, their answer shows in the CRM inbox and on this lead’s timeline.');
     expect(dialog.textContent).not.toContain('arrives in your mailbox');
     expect((within(dialog).getByRole('button', { name: 'Send email' }) as HTMLButtonElement).disabled).toBe(true);
   });

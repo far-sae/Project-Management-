@@ -28,6 +28,7 @@ describe("migration 236", () => {
     expect((flat.match(/create policy (\w+)/g) ?? []).length).toBe((flat.match(/drop policy if exists (\w+)/g) ?? []).length);
     expect(flat).toContain("to_regclass('public.crm_contacts') is null");
     expect(flat).toContain("to_regclass('public.email_accounts') is null");
+    expect(flat).toContain("to_regprocedure('public.can_access_crm_scope(uuid, uuid)') is null");
     expect(flat).toContain("notify pgrst, 'reload schema'");
   });
 
@@ -39,7 +40,9 @@ describe("migration 236", () => {
       expect(flat).toContain(`grant select on public.${table} to authenticated`);
       expect(flat).toContain(`grant all on public.${table} to service_role`);
     }
-    expect(flat).toContain("using (public.is_org_member(organization_id))");
+    // Like every other CRM table (165): only people who can open that workspace.
+    expect(flat).toContain("using (public.can_access_crm_scope(organization_id, workspace_id))");
+    expect(flat).not.toContain("is_org_member");
     // A workspace that shows each person only their own leads (198) hides these too.
     expect(flat).toContain("as restrictive for select to authenticated");
     expect(flat).toContain("public.crm_sees_all(organization_id, workspace_id)");
