@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { orgRoleOf } from "../_signroom/context.js";
 import { StoreError } from "../_signroom/errors.js";
-import { withProspectColumn } from "../_lib/prospectColumn.js";
+import { EMAIL_AUDIENCE, withProspectColumn } from "../_lib/prospectColumn.js";
 import type { Action, Connection, ConnectionStore } from "./http.js";
 import type { AuthCode, McpAuthStore } from "./oauth.js";
 import type { Campaign, CampaignStatus, Contact, EmailStore, Mailbox, OutboxRow } from "./tools.js";
@@ -232,8 +232,8 @@ export function supabaseStore(sb: SupabaseClient): McpAuthStore & ConnectionStor
         for (let from = 0; out.length < f.limit; from += PAGE) {
           const answer = await withProspectColumn((useColumn) => {
             let q = sb.from("crm_contacts").select("*").eq("organization_id", organizationId).eq("workspace_id", workspaceId);
-            // The Email page's prospects, not the CRM's leads (migration 235; everybody until it is run).
-            if (useColumn) q = q.eq("is_prospect", true);
+            // The Email page's prospects and members of its groups, not the CRM's leads (migration 235; everybody until it is run).
+            if (useColumn) q = q.or(EMAIL_AUDIENCE);
             if (ids) q = q.in("id", ids);
             // Chosen one by one, a lead without an address is still found, so the person can be told.
             else q = q.not("email", "is", null).neq("email", "");
@@ -255,7 +255,7 @@ export function supabaseStore(sb: SupabaseClient): McpAuthStore & ConnectionStor
       const { count, error } = await withProspectColumn((useColumn) => {
         let q = sb.from("crm_contacts").select("id", { count: "exact", head: true }).eq("organization_id", organizationId).eq("workspace_id", workspaceId).not("email", "is", null).neq("email", "");
         // Prospects only, as above.
-        if (useColumn) q = q.eq("is_prospect", true);
+        if (useColumn) q = q.or(EMAIL_AUDIENCE);
         if (f.groupId) q = q.eq("group_id", f.groupId);
         if (f.ownerId) q = q.eq("owner_id", f.ownerId);
         return q;

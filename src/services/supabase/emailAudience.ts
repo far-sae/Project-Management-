@@ -20,7 +20,7 @@
 
 import { supabase } from "./config";
 import { logger } from "@/lib/logger";
-import { onlyKind, withProspectColumn } from "./prospectColumn";
+import { emailAudience, withProspectColumn } from "./prospectColumn";
 import type {
   EmailGroup,
   EmailProspect,
@@ -244,7 +244,7 @@ export const listProspects = async (
       .select("*")
       .eq("organization_id", orgId);
     if (workspaceId !== null) query = query.eq("workspace_id", workspaceId);
-    return onlyKind(query, "prospects", useColumn).order("created_at", { ascending: false });
+    return emailAudience(query, useColumn).order("created_at", { ascending: false });
   });
 
   if (error) {
@@ -326,11 +326,12 @@ export const saveProspect = async (input: {
 
   const upsert = (values: Record<string, unknown>) =>
     supabase.from("crm_contacts").upsert(values, { onConflict: "id" });
-  // Somebody added here is a prospect of the Email page, not a CRM lead. An
-  // edit leaves that as it is.
+  // Somebody added here is a prospect of the Email page, not a CRM lead, and
+  // says it came from here. An edit leaves both as they are.
+  const added = { ...row, source: "Email page" };
   const { error } = input.id
     ? await upsert(row)
-    : await withProspectColumn((useColumn) => upsert(useColumn ? { ...row, is_prospect: true } : row));
+    : await withProspectColumn((useColumn) => upsert(useColumn ? { ...added, is_prospect: true } : added));
 
   if (error) {
     logger.error("Failed to save a prospect:", error);
@@ -367,7 +368,8 @@ export const assignGroup = async (ids: string[], groupId: string | null): Promis
  */
 export const moveProspectsToCrm = async (ids: string[]): Promise<void> => {
   if (ids.length === 0) return;
-  const { error } = await supabase.from("crm_contacts").update({ is_prospect: false }).in("id", ids);
+  // Out of its email group too, so it leaves the Email page (which also shows group members).
+  const { error } = await supabase.from("crm_contacts").update({ is_prospect: false, group_id: null }).in("id", ids);
   if (error) {
     logger.error("Failed to move prospects to the CRM:", error);
     throw error;

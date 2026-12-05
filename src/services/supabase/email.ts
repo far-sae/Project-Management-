@@ -1,5 +1,5 @@
 import { withoutFailedChecks } from '@/lib/email/emailCheck';
-import { onlyKind, withProspectColumn } from "./prospectColumn";
+import { emailAudience, withProspectColumn } from "./prospectColumn";
 import Papa from "papaparse";
 import { supabase } from "./config";
 import { logger } from "@/lib/logger";
@@ -1219,8 +1219,8 @@ export const contactsForCampaign = async (
   /** Told how many leads were left out because their email failed the check. */
   onLeftOut?: (count: number) => void,
 ): Promise<Recipient[]> => {
-  // The Email page's prospects only, not the CRM's leads (migration 235;
-  // everybody until it is run).
+  // The Email page's prospects (and members of its groups), not the CRM's
+  // leads (migration 235; everybody until it is run).
   const { data, error } = await withProspectColumn((useColumn) => {
     let query = supabase
       .from("crm_contacts")
@@ -1241,7 +1241,7 @@ export const contactsForCampaign = async (
     if (workspaceId !== null) {
       query = query.eq("workspace_id", workspaceId);
     }
-    return onlyKind(query, "prospects", useColumn);
+    return emailAudience(query, useColumn);
   });
 
   if (error) {

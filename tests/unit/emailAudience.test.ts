@@ -37,6 +37,8 @@ function builderFor(table: string) {
       return builder;
     },
     not: () => builder,
+    // The Email page's people (prospects and group members): every row here is one.
+    or: () => builder,
     insert: (row: Record<string, unknown>) => {
       writes.push({ table, op: "insert", row });
       (tables[table] ??= []).push(row);

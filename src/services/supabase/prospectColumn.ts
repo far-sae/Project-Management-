@@ -27,6 +27,20 @@ export function onlyKind<T>(q: T, kind: PersonKind, useColumn = true): T {
   return (q as unknown as { eq(col: string, v: boolean): T }).eq('is_prospect', kind === 'prospects');
 }
 
+/**
+ * Who the Email page writes to: its prospects, and anybody in one of its email
+ * groups. A CRM lead that was put in a group before prospects were kept apart
+ * stays reachable through that group. ("Move to CRM" takes a prospect out of
+ * its group, so it leaves the Email page.)
+ */
+export const EMAIL_AUDIENCE = 'is_prospect.eq.true,group_id.not.is.null';
+
+/** Narrows a crm_contacts read to the Email page's people. `useColumn` false leaves it as it was before 235. */
+export function emailAudience<T>(q: T, useColumn = true): T {
+  if (!useColumn) return q;
+  return (q as unknown as { or(filters: string): T }).or(EMAIL_AUDIENCE);
+}
+
 type Answer = { error: unknown };
 
 /**
