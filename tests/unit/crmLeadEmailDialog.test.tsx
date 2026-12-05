@@ -42,6 +42,7 @@ describe('an email to a lead', () => {
     type('Subject', '  Your website ');
     type('Message', 'Hello Elena,\n\nHere is the plan.\n');
     fireEvent.click(screen.getByRole('button', { name: 'Send email' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, send it' }));
     await waitFor(() => expect(h.call).toHaveBeenCalledTimes(1));
     expect(h.clientFor).toHaveBeenCalledWith('ws-1');
     // The lead is named by its id: the address is the server's to read.
@@ -65,9 +66,33 @@ describe('an email to a lead', () => {
     type('Subject', 'Hi');
     type('Message', 'Hello.');
     fireEvent.click(screen.getByRole('button', { name: 'Send email' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, send it' }));
     await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith('This person asked not to get emails from you, so the email was not sent.'));
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
     expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('Hello.');
     expect(onSent).not.toHaveBeenCalled();
+  });
+
+  it('asks first: Send email shows who it goes to and the subject, and sends nothing yet', () => {
+    show();
+    type('Subject', 'Your website');
+    type('Message', 'Hello.');
+    fireEvent.click(screen.getByRole('button', { name: 'Send email' }));
+    const check = screen.getByRole('alertdialog', { name: 'Send this email?' });
+    expect(check.textContent).toContain('Elena Rossi');
+    expect(check.textContent).toContain('elena@northwind.example');
+    expect(check.textContent).toContain('Your website');
+    expect(h.call).not.toHaveBeenCalled();
+  });
+
+  it('goes back to the email, with what was written, when not sure yet', () => {
+    show();
+    type('Subject', 'Your website');
+    type('Message', 'Hello.');
+    fireEvent.click(screen.getByRole('button', { name: 'Send email' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the email' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('Hello.');
+    expect(h.call).not.toHaveBeenCalled();
   });
 });

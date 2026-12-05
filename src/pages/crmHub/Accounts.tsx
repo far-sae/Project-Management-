@@ -12,6 +12,9 @@ import { StatusPill, type StatusTone } from '@/components/common/StatusPill';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Label } from '@/components/ui/label';
 import { useAuth } from '@/context/AuthContext';
 import { useCrmCurrency } from '@/context/CrmCurrencyContext';
@@ -74,6 +77,8 @@ export const CrmAccountsPage: React.FC = () => {
   const { client: documents } = useSignroom();
   const { invoices, reload: reloadInvoices } = useInvoices();
   const [sending, setSending] = useState<string | null>(null);
+  /** The invoice waiting for "Yes, send it": an email goes out only after the check. */
+  const [askSend, setAskSend] = useState<{ id: string; number: string; label: string } | null>(null);
   const workspaceId = selected?.workspaceId ?? '';
   const organizationId = organization?.organizationId ?? '';
 
@@ -173,7 +178,7 @@ export const CrmAccountsPage: React.FC = () => {
         </Link>
         <InvoiceStatus invoice={made} today={billingToday()} />
         {canSend && (
-          <Button variant="outline" size="sm" disabled={sending !== null} onClick={() => void sendInvoice(made.id, made.number)} aria-label={`Send invoice ${made.number} to the client`}>
+          <Button variant="outline" size="sm" disabled={sending !== null} onClick={() => setAskSend({ id: made.id, number: made.number, label })} aria-label={`Send invoice ${made.number} to the client`}>
             {sending === made.id ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}{made.sentAt ? 'Send again' : 'Send'}
           </Button>
         )}
@@ -448,6 +453,29 @@ export const CrmAccountsPage: React.FC = () => {
       {invoicing && (
         <NewInvoiceDialog open companyId={invoicing.companyId} service={invoicing.service} onOpenChange={(open) => { if (!open) setInvoicing(null); }} />
       )}
+
+      <AlertDialog open={askSend !== null} onOpenChange={(open) => { if (!open) setAskSend(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Send invoice {askSend?.number}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              It is emailed to the client of {askSend?.label}. It cannot be taken back once it is sent.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                const chosen = askSend;
+                setAskSend(null);
+                if (chosen) void sendInvoice(chosen.id, chosen.number);
+              }}
+            >
+              <Send aria-hidden />Yes, send it
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <RecordPayment
         row={paying} month={payingMonth ?? month} clientName={paying ? clientOf(paying.account).name : ''} money={paying ? moneyOf(paying.account) : (amount: number) => formatCurrency(amount, companyCurrency)}

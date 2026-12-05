@@ -32,14 +32,17 @@ export const LeadEmailDialog: React.FC<Props> = ({ open, onOpenChange, workspace
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
+  /** The check before sending: who it goes to and the subject, with "Yes, send it". Nothing goes out without it. */
+  const [checking, setChecking] = useState(false);
 
   // A fresh email each time it opens for another lead. Closing by mistake does not lose what was typed.
-  useEffect(() => { setSubject(''); setBody(''); }, [lead.id]);
+  useEffect(() => { setSubject(''); setBody(''); setChecking(false); }, [lead.id]);
 
   const ready = Boolean(subject.trim() && body.trim()) && body.length <= BODY_MAX;
 
   const send = async () => {
     if (!ready) return;
+    setChecking(false);
     setBusy(true);
     try {
       const sent = await sendLeadEmail(workspaceId, lead.id, { subject: subject.trim(), body: body.trim() });
@@ -67,24 +70,40 @@ export const LeadEmailDialog: React.FC<Props> = ({ open, onOpenChange, workspace
         <div className="space-y-3">
           <div className="space-y-1.5">
             <Label htmlFor={`${id}-subject`}>Subject</Label>
-            <Input id={`${id}-subject`} maxLength={SUBJECT_MAX} value={subject} disabled={busy} onChange={(e) => setSubject(e.target.value)} />
+            <Input id={`${id}-subject`} maxLength={SUBJECT_MAX} value={subject} disabled={busy || checking} onChange={(e) => setSubject(e.target.value)} />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor={`${id}-body`}>Message</Label>
             <Textarea
-              id={`${id}-body`} rows={10} value={body} disabled={busy} onChange={(e) => setBody(e.target.value)}
+              id={`${id}-body`} rows={10} value={body} disabled={busy || checking} onChange={(e) => setBody(e.target.value)}
               className="min-h-[14rem] resize-y" placeholder={`Hello ${lead.name.split(' ')[0] || ''},`}
             />
             {body.length > BODY_MAX && <p role="alert" className="text-xs text-destructive">This is too long for one email. Shorten it a little.</p>}
           </div>
           <p className="text-xs text-muted-foreground">Their answer arrives in your mailbox, like any other email.</p>
         </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>Cancel</Button>
-          <Button disabled={busy || !ready} onClick={() => void send()}>
-            {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}Send email
-          </Button>
-        </DialogFooter>
+        {checking ? (
+          <div role="alertdialog" aria-labelledby={`${id}-check`} className="space-y-3 rounded-lg border border-primary/40 bg-primary/5 p-3">
+            <div className="space-y-1">
+              <h3 id={`${id}-check`} className="text-sm font-semibold text-foreground">Send this email?</h3>
+              <p className="text-sm text-muted-foreground">
+                To <span className="font-medium text-foreground">{lead.name}</span> ({lead.email}), with the subject
+                {' '}<span className="font-medium text-foreground">“{subject.trim()}”</span>. It cannot be taken back once it is sent.
+              </p>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button variant="outline" onClick={() => setChecking(false)}>Back to the email</Button>
+              <Button autoFocus onClick={() => void send()}><Send aria-hidden />Yes, send it</Button>
+            </div>
+          </div>
+        ) : (
+          <DialogFooter>
+            <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>Cancel</Button>
+            <Button disabled={busy || !ready} onClick={() => setChecking(true)}>
+              {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}Send email
+            </Button>
+          </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   );

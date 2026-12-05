@@ -354,6 +354,10 @@ describe('billing and invoices, joined', () => {
     withInvoices([made()]);
     await show();
     fireEvent.click(await within(rowOf('Elena Rossi, Digital marketing')).findByRole('button', { name: 'Send invoice INV-0007 to the client' }));
+    // It asks first, and nothing is sent until the answer is yes.
+    const check = await screen.findByRole('alertdialog', { name: 'Send invoice INV-0007?' });
+    expect(h.call).not.toHaveBeenCalledWith('billing/inv-7/send', {});
+    fireEvent.click(within(check).getByRole('button', { name: 'Yes, send it' }));
     await waitFor(() => expect(h.call).toHaveBeenCalledWith('billing/inv-7/send', {}));
     await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Invoice INV-0007 was sent.'));
   });
@@ -373,6 +377,15 @@ describe('billing and invoices, joined', () => {
     expect(within(rowOf('Elena Rossi, Digital marketing')).getByRole('button', { name: 'Create an invoice for Elena Rossi, Digital marketing' })).toBeTruthy();
   });
 
+  it('sends nothing when the check is answered with Cancel', async () => {
+    withInvoices([made()]);
+    await show();
+    fireEvent.click(await within(rowOf('Elena Rossi, Digital marketing')).findByRole('button', { name: 'Send invoice INV-0007 to the client' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(h.call).not.toHaveBeenCalledWith('billing/inv-7/send', {});
+  });
+
   it('says it in plain words when the invoice could not be sent', async () => {
     h.call.mockImplementation(async (path: string) => {
       if (path === 'billing') return [made()];
@@ -380,6 +393,7 @@ describe('billing and invoices, joined', () => {
     });
     await show();
     fireEvent.click(await within(rowOf('Elena Rossi, Digital marketing')).findByRole('button', { name: 'Send invoice INV-0007 to the client' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, send it' }));
     await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith('This invoice has no customer email address.'));
   });
 });
