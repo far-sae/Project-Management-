@@ -93,13 +93,22 @@ export const EditorDocumentStep: React.FC<EditorDocumentStepProps> = ({
             <Button type="button" variant="outline" disabled={busy} onClick={onWriteInstead}>Write instead</Button>
           </div>
         ) : (
-          // On a wide screen the writing page is on the left from the top, and the blanks and the preview are beside it.
-          // On a narrow one the blanks come first, then the page, then the preview.
+          // On a wide screen the writing page is on the left, and the blanks and the preview are one column beside it,
+          // one under the other, so no space opens between them. On a narrow one the blanks come first, then the page,
+          // then the preview (the column is "contents" there, so its two parts take their own places).
           <div className={workspaceId ? 'grid items-start gap-5 xl:grid-cols-2' : 'flex flex-col gap-3'}>
-          <div className="min-w-0 xl:col-start-2 xl:row-start-1 empty:hidden">
-            <BlanksPanel content={draft.content} onFill={onText} disabled={busy} />
+          <div
+            data-testid="agreement-side"
+            className="contents xl:sticky xl:top-4 xl:col-start-2 xl:row-start-1 xl:flex xl:max-h-[calc(100vh-2rem)] xl:min-w-0 xl:flex-col xl:gap-5 xl:overflow-y-auto"
+          >
+            <div className="order-1 min-w-0 empty:hidden xl:order-none">
+              <BlanksPanel content={draft.content} onFill={onText} disabled={busy} />
+            </div>
+            {workspaceId && (
+              <AgreementLivePreview workspaceId={workspaceId} agreementId={draft.id} title={draft.title} content={draft.content} className="order-3 min-w-0 xl:order-none" />
+            )}
           </div>
-          <div className="flex min-w-0 flex-col gap-2 xl:col-start-1 xl:row-span-2 xl:row-start-1" data-testid="agreement-writing">
+          <div className="order-2 flex min-w-0 flex-col gap-2 xl:order-none xl:col-start-1 xl:row-start-1" data-testid="agreement-writing">
             {aiWritten && (
               <Notice icon={<TriangleAlert />} className="text-foreground">
                 <span className="font-medium">This text was written by AI.</span>{' '}
@@ -126,9 +135,6 @@ export const EditorDocumentStep: React.FC<EditorDocumentStepProps> = ({
               </Button>
             </div>
           </div>
-          {workspaceId && (
-            <AgreementLivePreview workspaceId={workspaceId} agreementId={draft.id} title={draft.title} content={draft.content} className="min-w-0 xl:sticky xl:top-4 xl:col-start-2 xl:row-start-2" />
-          )}
           </div>
         )}
 
