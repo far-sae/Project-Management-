@@ -533,7 +533,7 @@ describe('Issued invoice', () => {
     expect(screen.queryByRole('button', { name: 'More actions for INV-0001' })).toBeNull();
   });
 
-  it('sends the invoice, and a receipt, to the customer', async () => {
+  it('sends the invoice, and a receipt, to the customer, each only after asking', async () => {
     const paid = issued({ status: 'Part paid', payments: [payment()] });
     serve(paid, {
       send: () => ({ ...paid, sentAt: '2026-11-19T12:00:00Z' }),
@@ -543,12 +543,31 @@ describe('Issued invoice', () => {
     expect(screen.getByText(/sent from invoices@example.com/)).toBeTruthy();
     expect(screen.getByText(/Not sent yet\./)).toBeTruthy();
     press('Send invoice');
+    const check = within(await screen.findByRole('alertdialog', { name: 'Send invoice INV-0001?' }));
+    expect(check.getByText(/elena@northwind\.example/)).toBeTruthy();
+    expect(paths()).toEqual([]);
+    fireEvent.click(check.getByRole('button', { name: 'Yes, send it' }));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Email sent to elena@northwind.example.'));
     expect(bodyOf('billing/i1/send')).toEqual({});
     expect(await screen.findByRole('button', { name: 'Send invoice again' })).toBeTruthy();
 
     press('Send receipt INV-0001-R01');
+    const again = within(await screen.findByRole('alertdialog', { name: 'Send receipt INV-0001-R01?' }));
+    expect(paths()).toEqual(['billing/i1/send']);
+    fireEvent.click(again.getByRole('button', { name: 'Yes, send it' }));
     await waitFor(() => expect(bodyOf('billing/i1/send-receipt')).toEqual({ paymentId: 'p1' }));
+  });
+
+  it('sends nothing from the invoice when the question is answered with Cancel', async () => {
+    serve(issued({ status: 'Part paid', payments: [payment()] }));
+    await open();
+    press('Send invoice');
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    press('Send receipt INV-0001-R01');
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(paths()).toEqual([]);
   });
 
   it('previews and downloads the invoice and receipt PDFs', async () => {

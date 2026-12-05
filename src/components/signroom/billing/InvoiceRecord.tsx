@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { DeliveryLog } from '../DeliveryLog';
 import { copyInvoice } from './copyInvoice';
+import { SendCheck } from './InvoiceActions';
 import { PdfDialog, PdfFrame } from './PdfFrame';
 import { RecordPaymentDialog, type PaymentInput } from './RecordPaymentDialog';
 import { Card, HEAD_ROW, ROW, TD, TD_DATE, TD_MONEY, TH, TH_RIGHT, savePdf } from './shared';
@@ -47,6 +48,8 @@ export const InvoiceRecord: React.FC<Props> = ({ invoice, delivery, startWithPay
   const [paying, setPaying] = useState(false);
   const [confirmVoid, setConfirmVoid] = useState(false);
   const [receipt, setReceipt] = useState<Payment | null>(null);
+  /** The email waiting for "Yes, send it": the invoice, or one of its receipts. Nothing goes out before the answer. */
+  const [asking, setAsking] = useState<{ payment: Payment | null } | null>(null);
 
   const today = billingToday();
   const owed = balance(invoice);
@@ -140,7 +143,7 @@ export const InvoiceRecord: React.FC<Props> = ({ invoice, delivery, startWithPay
       <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-4">
         <div className="flex flex-wrap items-center gap-2">
           {!voided && (
-            <Button onClick={() => void send()} disabled={busy || !email}>
+            <Button onClick={() => setAsking({ payment: null })} disabled={busy || !email}>
               {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}
               {invoice.sentAt ? 'Send invoice again' : 'Send invoice'}
             </Button>
@@ -320,7 +323,7 @@ export const InvoiceRecord: React.FC<Props> = ({ invoice, delivery, startWithPay
                         </Button>
                         <Button
                           size="sm" variant="outline" disabled={busy || !email}
-                          onClick={() => void sendReceipt(p)}
+                          onClick={() => setAsking({ payment: p })}
                           aria-label={`Send receipt ${p.receiptNumber}`}
                         >
                           Send receipt
@@ -369,6 +372,18 @@ export const InvoiceRecord: React.FC<Props> = ({ invoice, delivery, startWithPay
         sourceKey={receipt?.id ?? ''}
         title={receipt ? `Receipt ${receipt.receiptNumber}` : 'Receipt'}
         filename={`${receipt?.receiptNumber ?? 'receipt'}.pdf`}
+      />
+
+      <SendCheck
+        open={asking !== null}
+        onOpenChange={(open) => { if (!open) setAsking(null); }}
+        title={asking?.payment ? `Send receipt ${asking.payment.receiptNumber}?` : `Send invoice ${invoice.number}?`}
+        to={email}
+        onYes={() => {
+          const chosen = asking;
+          setAsking(null);
+          if (chosen) void (chosen.payment ? sendReceipt(chosen.payment) : send());
+        }}
       />
 
       <AlertDialog open={confirmVoid} onOpenChange={setConfirmVoid}>

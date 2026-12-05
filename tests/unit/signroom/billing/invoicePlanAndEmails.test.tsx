@@ -278,6 +278,7 @@ describe('Emails sent for an invoice', () => {
     await open();
     expect(await screen.findByText('No emails have been sent yet.')).toBeTruthy();
     press('Send invoice');
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Send invoice INV-0001?' })).getByRole('button', { name: 'Yes, send it' }));
     expect(await screen.findByText('Invoice INV-0001 from Sam Studio')).toBeTruthy();
     expect(sr.call.mock.calls.filter((c) => c[0] === 'billing/i1/deliveries')).toHaveLength(2);
   });
