@@ -6622,14 +6622,26 @@ notify pgrst, 'reload schema';
 -- The duplicate checks ("already added") still look at both, so nobody is
 -- added twice.
 --
--- People who are there already: the first time this runs, a person found with
--- Find leads (source "Lead search", or the older "People Data Labs" and
--- "Apollo") becomes a prospect only when nobody has worked on them in the CRM:
+-- People who are there already: the first time this runs, these become
+-- prospects:
+--   * people found with Find leads (source "Lead search", or the older
+--     "People Data Labs" and "Apollo");
+--   * people of the Email page. It never wrote a source, so: no source, and
+--     in an email group, or with a pain point (only the Email page writes
+--     those), or added there (no owner, and no "added" line on a timeline,
+--     which the CRM writes for everybody it adds);
+-- but only when nobody has worked on them in the CRM:
 --   * no deal, follow-up, note or call;
 --   * nothing on their timeline but being added and campaign emails sent to
 --     them (or bounced). A reply, a call, a note or a meeting keeps them a lead;
 --   * stage still "lead" or "subscriber", and status still "new".
 -- Everybody else stays a CRM lead. A person with a deal is never moved.
+--
+-- Nobody loses an email: a campaign already made, and a sequence somebody is
+-- in, keep their own list of addresses. A CRM lead that stays a lead but is
+-- in an email group stays in that group on the Email page (the Email page
+-- shows prospects and the members of its groups), so new campaigns to the
+-- group still reach them.
 --
 -- Safe to run more than once: the people above are only moved the first time,
 -- when the column is added. Running it again changes nothing, so nobody who
@@ -6641,6 +6653,7 @@ set search_path = public;
 do $do$
 declare
   v_sql text;
+  v_added_in_crm text := '';
 begin
   if to_regclass('public.crm_contacts') is null then
     raise notice 'The CRM leads are not there yet: nothing was changed.';
@@ -6655,10 +6668,28 @@ begin
   else
     alter table public.crm_contacts add column is_prospect boolean not null default false;
 
+    if to_regclass('public.crm_activities') is not null then
+      v_added_in_crm := $sql$
+        or exists (select 1 from public.crm_activities x where x.contact_id = c.id and x.type::text = 'contact_created')
+      $sql$;
+    end if;
+
+    -- Columns that may not be there on an older database are read from the
+    -- row as JSON, which is null when the column is missing.
     v_sql := $sql$
       update public.crm_contacts c
       set is_prospect = true
-      where c.source in ('Lead search', 'People Data Labs', 'Apollo')
+      where (
+          c.source in ('Lead search', 'People Data Labs', 'Apollo', 'Email page')
+          or (
+            coalesce(btrim(c.source), '') = ''
+            and (
+              coalesce(to_jsonb(c) ->> 'group_id', '') <> ''
+              or coalesce(btrim(to_jsonb(c) ->> 'pain_point'), '') <> ''
+              or not (coalesce(to_jsonb(c) ->> 'owner_id', '') <> '' $sql$ || v_added_in_crm || $sql$)
+            )
+          )
+        )
         and c.lifecycle_stage::text in ('lead', 'subscriber')
         and coalesce(c.lead_status::text, 'new') = 'new'
     $sql$;
@@ -6733,14 +6764,16 @@ $do$;
 -- Which inbox an answer goes to is decided by the mail worker: the one whose
 -- email to that person went out last (worker/lib/inboxCycle.ts).
 --
--- Who can read it: the members of the organisation, narrowed the same way as
--- the lead's timeline when a workspace shows each person only their own leads
--- (198). Nobody writes to it from a browser.
+-- Who can read it: the people who can open that workspace's CRM, the same
+-- rule as every other CRM table (can_access_crm_scope, 165), narrowed the same
+-- way as the lead's timeline when a workspace shows each person only their own
+-- leads (198). Another member of the organisation without access to the
+-- workspace reads nothing. Nobody writes to it from a browser.
 --
 -- Erasing a lead removes its emails and answers with it.
 --
--- Safe to run more than once. It changes nothing while the CRM (144) or the
--- Email area's mailboxes (152, 157) are not there yet.
+-- Safe to run more than once. It changes nothing while the CRM (144, 165) or
+-- the Email area's mailboxes (152, 157) are not there yet.
 
 set search_path = public;
 
@@ -6748,7 +6781,8 @@ do $do$
 begin
   if to_regclass('public.crm_contacts') is null
      or to_regclass('public.crm_activities') is null
-     or to_regclass('public.email_accounts') is null then
+     or to_regclass('public.email_accounts') is null
+     or to_regprocedure('public.can_access_crm_scope(uuid, uuid)') is null then
     raise notice 'The CRM or the email tables are not there yet: run the CRM and email files first, then this file again.';
     return;
   end if;
@@ -6809,12 +6843,12 @@ begin
   execute 'drop policy if exists crm_lead_emails_read on public.crm_lead_emails';
   execute $q$
     create policy crm_lead_emails_read on public.crm_lead_emails for select to authenticated
-      using (public.is_org_member(organization_id))
+      using (public.can_access_crm_scope(organization_id, workspace_id))
   $q$;
   execute 'drop policy if exists crm_email_replies_read on public.crm_email_replies';
   execute $q$
     create policy crm_email_replies_read on public.crm_email_replies for select to authenticated
-      using (public.is_org_member(organization_id))
+      using (public.can_access_crm_scope(organization_id, workspace_id))
   $q$;
 
   -- "Each person sees only their own leads" (198): these are hidden like the lead's timeline.
