@@ -18,11 +18,19 @@
  * would end there. So (unless switched off) the person who picks up hears who
  * is calling and presses any key. Only then are the two connected, and only
  * then does the call count as answered.
+ *
+ * The app rings too: while call-backs are on, every step also rings the
+ * browsers of the team's people who may take the call (the owner, admins and
+ * those given all calls; a person given only their own calls for their own
+ * lead). They ring together with each phone in turn, and alone when nobody's
+ * phone is on the list. A browser has no voicemail, so answering there takes
+ * the call at once, as that person.
  */
 import { FREE, type Credits } from "../_credits/credits.js";
 import { callAction, startedMinutes } from "../_credits/shared/actions.js";
 import type { Call } from "./store.js";
-import type { CallCountry } from "./shared/numbers.js";
+import { formatNumber, type CallCountry } from "./shared/numbers.js";
+import { identityOf } from "./token.js";
 import { MAX_CALL_SECONDS, callbackUrl, emptyTwiml, hangupTwiml, xml } from "./twiml.js";
 
 export type ForwardPerson = { name: string; number: string };
@@ -39,6 +47,11 @@ export const RING_MAX = 60;
  * phone in India rang for about three and then stopped.
  */
 export const ABROAD_SECONDS = 10;
+/**
+ * The least time the app alone is rung, when nobody's phone is on the list:
+ * a browser in a tab at the back needs a moment to be noticed.
+ */
+export const APP_RING_SECONDS = 25;
 
 /** The country code of a number in international form, as far as it tells our numbers (+1, +44) from others. */
 const zoneOf = (number: string): string => (number.startsWith("+1") ? "+1" : number.startsWith("+44") ? "+44" : number.slice(0, 3));
@@ -74,8 +87,8 @@ export function readForwarding(input: Record<string, unknown>): { value: Forward
   if (raw.length > PEOPLE_MAX) problem = problem ?? `At most ${PEOPLE_MAX} people can take call-backs.`;
   const seconds = Math.round(Number(input.ringSeconds));
   const ringSeconds = Number.isFinite(seconds) ? Math.min(RING_MAX, Math.max(RING_MIN, seconds)) : DEFAULT_FORWARDING.ringSeconds;
+  // With nobody's phone on the list, the app alone rings.
   const enabled = input.enabled === true;
-  if (enabled && people.length === 0) problem = problem ?? "Add at least one person with a phone number before switching call-backs on.";
   return { value: { enabled, people, ringSeconds, screen: input.screen !== false }, problem };
 }
 
@@ -88,7 +101,7 @@ export function forwardingOf(row: Record<string, unknown> | null): Forwarding {
   }).filter((p) => p.number).slice(0, PEOPLE_MAX);
   const seconds = Math.round(Number(row.ring_seconds));
   return {
-    enabled: row.enabled === true && people.length > 0, people,
+    enabled: row.enabled === true, people,
     ringSeconds: Number.isFinite(seconds) ? Math.min(RING_MAX, Math.max(RING_MIN, seconds)) : DEFAULT_FORWARDING.ringSeconds,
     screen: row.screen !== false,
   };
@@ -101,19 +114,39 @@ const HEAD = '<?xml version="1.0" encoding="UTF-8"?>';
 export const RECORDED_NOTICE = "This call may be recorded.";
 export const NOBODY_FREE = "Thank you for calling. Nobody can take your call right now. We will call you back.";
 
-/** Ring one person. The caller keeps hearing ringing until somebody has taken the call. */
-export function ringTwiml(a: { base: string; callId: string; index: number; person: ForwardPerson; callerId: string; seconds: number; screen: boolean; notice: boolean }): string {
+/** A browser to ring: whose it is, and what its window shows (the caller's name, or "" and their number). */
+export type AppRing = { userIds: string[]; who: string; from: string };
+
+/**
+ * Ring one person's phone and the team's browsers, all at once (the first to
+ * answer takes the call). No phone: the browsers alone. The caller keeps
+ * hearing ringing until somebody has taken the call.
+ */
+export function ringTwiml(a: { base: string; callId: string; index: number; person: ForwardPerson | null; callerId: string; seconds: number; screen: boolean; notice: boolean; app?: AppRing }): string {
   const at = `&i=${a.index}`;
+  const apps = a.app?.userIds ?? [];
+  const timeout = a.person ? dialSeconds(a.seconds, a.person.number, a.callerId) : Math.max(a.seconds, APP_RING_SECONDS);
+  const phone = !a.person ? ""
+    : a.screen
+      ? `<Number url="${xml(callbackUrl(a.base, "screen", a.callId, at))}" method="POST">${xml(a.person.number)}</Number>`
+      : `<Number>${xml(a.person.number)}</Number>`;
+  // A browser has no voicemail: answering takes the call, and the provider asks "take" who did.
+  const browsers = apps.map((userId) =>
+    `<Client url="${xml(callbackUrl(a.base, "take", a.callId, `${at}&u=${encodeURIComponent(userId)}`))}" method="POST">` +
+    `<Identity>${xml(identityOf(userId))}</Identity>` +
+    `<Parameter name="callId" value="${xml(a.callId)}"/>` +
+    `<Parameter name="who" value="${xml(a.app?.who ?? "")}"/>` +
+    `<Parameter name="from" value="${xml(a.app?.from ?? "")}"/>` +
+    "</Client>").join("");
   return (
     HEAD +
     "<Response>" +
     (a.notice ? `<Say>${xml(RECORDED_NOTICE)}</Say>` : "") +
-    `<Dial callerId="${xml(a.callerId)}" answerOnBridge="true" timeout="${dialSeconds(a.seconds, a.person.number, a.callerId)}" timeLimit="${MAX_CALL_SECONDS}"` +
+    `<Dial callerId="${xml(a.callerId)}" answerOnBridge="true" timeout="${timeout}" timeLimit="${MAX_CALL_SECONDS}"` +
     ` record="record-from-answer-dual" recordingStatusCallback="${xml(callbackUrl(a.base, "recording", a.callId))}" recordingStatusCallbackEvent="completed"` +
     ` action="${xml(callbackUrl(a.base, "next", a.callId, at))}" method="POST">` +
-    (a.screen
-      ? `<Number url="${xml(callbackUrl(a.base, "screen", a.callId, at))}" method="POST">${xml(a.person.number)}</Number>`
-      : `<Number>${xml(a.person.number)}</Number>`) +
+    phone +
+    browsers +
     "</Dial>" +
     "</Response>"
   );
@@ -141,8 +174,14 @@ export function screenTwiml(a: { base: string; callId: string; index: number; wh
 
 // ── The provider's requests ──────────────────────────────────────────────
 
-export const INBOUND_WEBHOOKS = ["incoming", "next", "screen", "accept"] as const;
+export const INBOUND_WEBHOOKS = ["incoming", "next", "screen", "accept", "take"] as const;
 export type InboundWebhook = (typeof INBOUND_WEBHOOKS)[number];
+
+/**
+ * A person of the team the app may ring: "all" takes every call-back (the
+ * owner, admins, a person given all calls), "own" only those filed under them.
+ */
+export type AppPerson = { userId: string; name: string; reach: "all" | "own" };
 
 export type IncomingCall = Pick<Call, "organizationId" | "workspaceId" | "userId" | "contactId" | "companyId" | "fromNumber" | "toNumber" | "country"> & { callSid: string | null };
 
@@ -165,6 +204,8 @@ export interface InboundStore {
   nameOf(call: Pick<Call, "contactId" | "companyId">): Promise<string>;
   /** A notice in the bell of each person. */
   notify(userIds: string[], title: string, message: string, link: string): Promise<void>;
+  /** The people of the organisation who may call, with their names. Absent on an older store: no browser is rung. */
+  appPeople?(organizationId: string): Promise<AppPerson[]>;
 }
 
 export type InboundDeps = {
@@ -176,6 +217,8 @@ export type InboundDeps = {
   writeEntry: (call: Call) => Promise<void>;
   /** The team's credits: the minutes of an answered call-back are charged to them. Nothing is charged when left out. */
   credits?: Credits;
+  /** Whether this organisation may call at all (the site's list of organisations): only then is the app rung. No browser when left out. */
+  inApp?: (organizationId: string) => boolean;
 };
 
 export type InboundRequest = { what: InboundWebhook; base: string; query: Record<string, string>; params: Record<string, string> };
@@ -209,6 +252,25 @@ async function missed(d: InboundDeps, call: Call): Promise<string> {
     /* the call is logged; a notice that could not be written is not worth failing for */
   }
   return hangupTwiml(NOBODY_FREE);
+}
+
+/** The people whose browsers may take this call. Nobody when the team may not call, or they cannot be read. */
+async function appTakers(d: InboundDeps, call: Pick<Call, "organizationId" | "userId">): Promise<AppPerson[]> {
+  if (!d.store.appPeople || !d.inApp?.(call.organizationId)) return [];
+  try {
+    const people = await d.store.appPeople(call.organizationId);
+    return people.filter((p) => p.reach === "all" || p.userId === call.userId);
+  } catch {
+    return [];
+  }
+}
+
+/** What the browsers ring with for this call: who, and the window's words. Undefined when there are none. */
+async function appRing(d: InboundDeps, call: Call): Promise<AppRing | undefined> {
+  const takers = await appTakers(d, call);
+  if (takers.length === 0) return undefined;
+  const who = await d.store.nameOf(call).catch(() => "");
+  return { userIds: takers.map((p) => p.userId), who, from: formatNumber(call.fromNumber) };
 }
 
 /** Answers one request of the provider about a call that came in. The caller has already checked the signature. */
@@ -247,12 +309,16 @@ export async function inboundWebhook(d: InboundDeps, r: InboundRequest): Promise
         call = null;
       }
     }
-    if (!forwarding.enabled || forwarding.people.length === 0) return call ? missed(d, call) : hangupTwiml(NOBODY_FREE);
+    if (!forwarding.enabled) return call ? missed(d, call) : hangupTwiml(NOBODY_FREE);
     // Without a row there is nothing for the later steps to hold on to: the first person is rung, with no second try.
     if (!call) {
+      if (forwarding.people.length === 0) return hangupTwiml(NOBODY_FREE);
       return `${HEAD}<Response><Dial callerId="${xml(ours.number)}" answerOnBridge="true" timeout="${dialSeconds(forwarding.ringSeconds, forwarding.people[0].number, ours.number)}" timeLimit="${MAX_CALL_SECONDS}"><Number>${xml(forwarding.people[0].number)}</Number></Dial></Response>`;
     }
-    return ringTwiml({ base: r.base, callId: call.id, index: 0, person: forwarding.people[0], callerId: ours.number, seconds: forwarding.ringSeconds, screen: forwarding.screen, notice: true });
+    const app = await appRing(d, call);
+    // Nobody's phone on the list and nobody in the app: nobody to ring.
+    if (forwarding.people.length === 0 && !app) return missed(d, call);
+    return ringTwiml({ base: r.base, callId: call.id, index: 0, person: forwarding.people[0] ?? null, callerId: ours.number, seconds: forwarding.ringSeconds, screen: forwarding.screen, notice: true, app });
   }
 
   const call = UUID.test(r.query.call ?? "") ? await d.store.getCall(r.query.call) : null;
@@ -265,6 +331,15 @@ export async function inboundWebhook(d: InboundDeps, r: InboundRequest): Promise
     return screenTwiml({ base: r.base, callId: call.id, index, who: (await d.store.nameOf(call)) || "a customer" });
   }
 
+  if (r.what === "take") {
+    // A browser answered. The first answer takes the call; a person who may no longer take it is put down.
+    const now = (await d.store.getCall(call.id)) ?? call;
+    const taker = now.answeredBy ? undefined : (await appTakers(d, now)).find((p) => p.userId === r.query.u);
+    if (!taker) return hangupTwiml();
+    await d.store.patchCall(call.id, { status: "completed", answeredBy: taker.name || "Team" });
+    return emptyTwiml();
+  }
+
   if (r.what === "accept") {
     // A key was pressed: this person takes the call. An empty answer lets the two be connected.
     await d.store.patchCall(call.id, { status: "completed", answeredBy: person?.name ?? "Team" });
@@ -275,18 +350,23 @@ export async function inboundWebhook(d: InboundDeps, r: InboundRequest): Promise
   const again = (await d.store.getCall(call.id)) ?? call;
   const answered = forwarding.screen ? Boolean(again.answeredBy) : ["completed", "answered"].includes(r.params.DialCallStatus);
   if (answered) {
+    // Read before the name is filled in below. Whoever answered set it already: a browser always ("take"),
+    // a phone only when it is screened ("accept"). So without screening a name means the app; with it, a
+    // name other than this step's person does (the same name is taken to be their phone).
+    const inApp = Boolean(again.answeredBy) && (!person || !forwarding.screen || again.answeredBy !== person.name);
     const seconds = Math.max(0, Math.round(Number(r.params.DialCallDuration) || 0));
     const saved = (await d.store.patchCall(call.id, {
       status: "completed", seconds, endedAt: d.now().toISOString(), ...(again.answeredBy ? {} : { answeredBy: person?.name ?? "Team" }),
     })) ?? again;
     await d.writeEntry(saved).catch(() => undefined);
     // The minutes, at the price of where the phone that took the call is (the leg we pay the most for).
+    // Taken in the app, there is no phone to pay for: the home price, as for a call to our own number's country.
     // A call that comes in is never refused for credits: a lead is not turned away. It is settled afterwards.
     const minutes = startedMinutes(seconds);
     if (minutes > 0) {
       await (d.credits ?? FREE).settle({
         organizationId: saved.organizationId, workspaceId: saved.workspaceId, userId: saved.userId,
-        action: callAction(person?.number ?? ""), units: minutes, ref: `call:${saved.id}`,
+        action: callAction(inApp ? saved.toNumber : person?.number ?? ""), units: minutes, ref: `call:${saved.id}`,
       });
     }
     return hangupTwiml();
@@ -295,7 +375,8 @@ export async function inboundWebhook(d: InboundDeps, r: InboundRequest): Promise
   if (CALLER_GONE.includes(r.params.CallStatus)) return missed(d, again);
   const next = forwarding.people[index + 1];
   if (forwarding.enabled && next) {
-    return ringTwiml({ base: r.base, callId: call.id, index: index + 1, person: next, callerId: call.toNumber, seconds: forwarding.ringSeconds, screen: forwarding.screen, notice: false });
+    // The app keeps ringing alongside each phone in turn.
+    return ringTwiml({ base: r.base, callId: call.id, index: index + 1, person: next, callerId: call.toNumber, seconds: forwarding.ringSeconds, screen: forwarding.screen, notice: false, app: await appRing(d, again) });
   }
   return missed(d, again);
 }

@@ -82,10 +82,14 @@ describe('who takes call-backs', () => {
     expect(looksInternational('0044 7700 900123')).toBe(false);
   });
 
-  it('cannot be switched on with nobody to ring', async () => {
+  it("says the app rings too, and can be switched on with nobody's phone: then only the app rings", async () => {
     await open();
+    expect(screen.getByRole('dialog').textContent).toContain('TaskCalendar rings too');
     fireEvent.click(screen.getByRole('checkbox', { name: /Take call-backs/ }));
-    expect(screen.getByRole('alert').textContent).toBe('Add at least one person before switching call-backs on.');
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.saveCallBacks.mock.calls[0]?.[1]).toMatchObject({ enabled: true, people: [] }));
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Saved. Calls to your number now ring in TaskCalendar.'));
   });
 
   it('keeps the change of ring time and the key press', async () => {

@@ -8,7 +8,7 @@
 import { publicMessage } from '@/lib/publicError';
 import { supabase } from '@/services/supabase/config';
 import type {
-  CallBackPerson, CallBackSettings, CallList, CallResult, EndCallInput, NumberAddress, NumberSearch, NumbersOverview, PersonCalls, StartCallInput, StartedCall, VoiceSetup,
+  CallBackPerson, CallBackSettings, CallList, CallResult, EndCallInput, LinePass, NumberAddress, NumberSearch, NumbersOverview, PersonCalls, StartCallInput, StartedCall, VoiceSetup,
 } from '../../../api/_voice/shared/types';
 
 const BASE = '/api/voice/';
@@ -88,6 +88,9 @@ export function forgetVoiceSetup(): void {
 }
 
 export const startCall = (input: StartCallInput): Promise<StartedCall> => json<StartedCall>('calls', input);
+
+/** The pass this browser waits for call-backs with, for the person's own team. Refused for anybody who may not call. */
+export const linePass = (organizationId: string): Promise<LinePass> => json<LinePass>(`line?organizationId=${encodeURIComponent(organizationId)}`);
 
 /** Why a call ended, as the phone provider reported it (nobody answered, busy, refused). */
 export const callResult = (id: string): Promise<CallResult> => json<CallResult>(`calls/${id}/result`);

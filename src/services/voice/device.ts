@@ -37,6 +37,10 @@ const isSettingsProblem = (err: unknown): boolean =>
 export const lineProblem = (err: unknown): string =>
   isSettingsProblem(err) ? SETTINGS_MESSAGE : isMicrophoneProblem(err) ? MICROPHONE_MESSAGE : LINE_FAILED_MESSAGE;
 
+/** Calls this tab is placing right now. While there is one, a call-back does not ring here. */
+let openLines = 0;
+export const lineBusy = (): boolean => openLines > 0;
+
 /**
  * Places the call the server prepared (`callId`) with its short-lived `token`.
  * `on` is told when the other phone rings, when it is answered, and once when
@@ -57,6 +61,7 @@ export async function openLine(
   // The library's own console lines are for building the app, not for the live site.
   const device = new Device(token, { closeProtection: true, logLevel: import.meta.env.PROD ? 'silent' : 'error' });
   let over = false;
+  openLines += 1;
   /** Stops our own ringing tone, when it is playing. */
   let quiet: (() => void) | null = null;
   const stopRinging = () => {
@@ -66,6 +71,7 @@ export async function openLine(
   const finish = (problem?: string) => {
     if (over) return;
     over = true;
+    openLines = Math.max(0, openLines - 1);
     stopRinging();
     try {
       device.destroy();
