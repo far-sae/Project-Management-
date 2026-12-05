@@ -22,6 +22,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { copyInvoice } from '@/components/signroom/billing/copyInvoice';
+import { InvoiceActions, SendCheck } from '@/components/signroom/billing/InvoiceActions';
 import { NewInvoiceDialog } from '@/components/signroom/billing/NewInvoiceDialog';
 import { NewReceiptDialog } from '@/components/signroom/billing/NewReceiptDialog';
 import { PdfDialog } from '@/components/signroom/billing/PdfFrame';
@@ -51,6 +52,8 @@ export const InvoicesPage: React.FC = () => {
   const [receipting, setReceipting] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [sending, setSending] = useState<string | null>(null);
+  /** The receipt waiting for "Yes, send it": an email goes out only after the check. */
+  const [askReceipt, setAskReceipt] = useState<{ invoice: Invoice; paymentId: string; number: string } | null>(null);
   /** The invoice whose PDF is being fetched, and the one being copied. */
   const [downloading, setDownloading] = useState<string | null>(null);
   const [copying, setCopying] = useState<string | null>(null);
@@ -104,10 +107,11 @@ export const InvoicesPage: React.FC = () => {
   const filtering = Boolean(query.trim() || from || to || companyFilter) || status !== 'All';
   const clearFilters = () => { setQuery(''); setFrom(''); setTo(''); setStatus('All'); setCompanyFilter(''); };
 
-  const send = async (invoice: Invoice, paymentId?: string) => {
-    setSending(paymentId ?? invoice.id);
+  /** Emails one receipt. Asked first: see askReceipt. */
+  const sendReceipt = async (invoice: Invoice, paymentId: string) => {
+    setSending(paymentId);
     try {
-      await client.call<Invoice>(`billing/${invoice.id}/${paymentId ? 'send-receipt' : 'send'}`, paymentId ? { paymentId } : {});
+      await client.call<Invoice>(`billing/${invoice.id}/send-receipt`, { paymentId });
       toast.success(`Email sent to ${invoice.customer?.email || clientsById.get(invoice.clientId)?.email || 'the customer'}.`);
       await reload();
     } catch (err) {
@@ -329,7 +333,6 @@ export const InvoicesPage: React.FC = () => {
                       </thead>
                       <tbody>
                         {visible.map((i) => {
-                          const issued = i.status !== 'Draft' && i.status !== 'Voided';
                           return (
                             <tr key={i.id} className={`${ROW} hover:bg-muted/40`}>
                               <td className={TD}>
@@ -348,49 +351,40 @@ export const InvoicesPage: React.FC = () => {
                               </td>
                               <td className={TD_DATE}>{i.sentAt ? shortDate(i.sentAt) : 'Not sent'}</td>
                               <td className="whitespace-nowrap px-3 py-1.5 text-right">
-                                {/* The PDF with one press. A draft without lines has nothing to print yet. */}
-                                <Button
-                                  size="sm" variant="outline" className="mr-1"
-                                  aria-label={`Download the PDF of ${i.number}`}
-                                  title={i.status === 'Draft' && i.lines.length === 0 ? 'Add a line to this draft first' : i.status === 'Draft' ? 'Download this draft as a PDF' : 'Download the PDF'}
-                                  disabled={downloading === i.id || (i.status === 'Draft' && i.lines.length === 0)}
-                                  onClick={() => void downloadInvoice(i)}
-                                >
-                                  {downloading === i.id ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />} PDF
-                                </Button>
-                                <DropdownMenu>
-                                  <DropdownMenuTrigger asChild>
-                                    <Button size="icon" variant="ghost" aria-label={`More actions for ${i.number}`}>
-                                      {sending === i.id || copying === i.id ? <Loader2 className="animate-spin" /> : <MoreHorizontal />}
-                                    </Button>
-                                  </DropdownMenuTrigger>
-                                  <DropdownMenuContent align="end">
-                                    <DropdownMenuItem asChild>
-                                      <Link to={`/crm/invoices/${i.id}`}>{i.status === 'Draft' ? 'Edit draft' : 'Open invoice'}</Link>
-                                    </DropdownMenuItem>
-                                    {(i.status !== 'Draft' || i.lines.length > 0) && (
-                                      <DropdownMenuItem onClick={() => setPreview(invoicePdf(i))}>Preview PDF</DropdownMenuItem>
-                                    )}
-                                    {i.lines.length > 0 && (
-                                      <DropdownMenuItem disabled={copying !== null} onClick={() => void copy(i)}>
-                                        New invoice from this one
+                                <span className="inline-flex items-center justify-end gap-1">
+                                  {/* Pay, send or carry on editing, from the row: only what fits its status. */}
+                                  <InvoiceActions invoice={i} download={false} onChanged={() => void reload()} />
+                                  {/* The PDF with one press. A draft without lines has nothing to print yet. */}
+                                  <Button
+                                    size="sm" variant="outline"
+                                    aria-label={`Download the PDF of ${i.number}`}
+                                    title={i.status === 'Draft' && i.lines.length === 0 ? 'Add a line to this draft first' : i.status === 'Draft' ? 'Download this draft as a PDF' : 'Download the PDF'}
+                                    disabled={downloading === i.id || (i.status === 'Draft' && i.lines.length === 0)}
+                                    onClick={() => void downloadInvoice(i)}
+                                  >
+                                    {downloading === i.id ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />} PDF
+                                  </Button>
+                                  <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                      <Button size="icon" variant="ghost" aria-label={`More actions for ${i.number}`}>
+                                        {copying === i.id ? <Loader2 className="animate-spin" /> : <MoreHorizontal />}
+                                      </Button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent align="end">
+                                      <DropdownMenuItem asChild>
+                                        <Link to={`/crm/invoices/${i.id}`}>{i.status === 'Draft' ? 'Edit draft' : 'Open invoice'}</Link>
                                       </DropdownMenuItem>
-                                    )}
-                                    {issued && (
-                                      <>
-                                        <DropdownMenuSeparator />
-                                        <DropdownMenuItem disabled={sending !== null} onClick={() => void send(i)}>
-                                          {i.sentAt ? 'Send invoice again' : 'Send invoice'}
+                                      {(i.status !== 'Draft' || i.lines.length > 0) && (
+                                        <DropdownMenuItem onClick={() => setPreview(invoicePdf(i))}>Preview PDF</DropdownMenuItem>
+                                      )}
+                                      {i.lines.length > 0 && (
+                                        <DropdownMenuItem disabled={copying !== null} onClick={() => void copy(i)}>
+                                          New invoice from this one
                                         </DropdownMenuItem>
-                                        {balance(i) > 0 && (
-                                          <DropdownMenuItem onClick={() => navigate(`/crm/invoices/${i.id}?payment=new`)}>
-                                            Create a receipt
-                                          </DropdownMenuItem>
-                                        )}
-                                      </>
-                                    )}
-                                  </DropdownMenuContent>
-                                </DropdownMenu>
+                                      )}
+                                    </DropdownMenuContent>
+                                  </DropdownMenu>
+                                </span>
                               </td>
                             </tr>
                           );
@@ -455,7 +449,9 @@ export const InvoicesPage: React.FC = () => {
                                     </DropdownMenuItem>
                                     <DropdownMenuItem onClick={() => void download(path, `${p.receiptNumber}.pdf`)}>Download PDF</DropdownMenuItem>
                                     <DropdownMenuSeparator />
-                                    <DropdownMenuItem disabled={sending !== null} onClick={() => void send(i, p.id)}>Send receipt</DropdownMenuItem>
+                                    <DropdownMenuItem disabled={sending !== null} onClick={() => setAskReceipt({ invoice: i, paymentId: p.id, number: p.receiptNumber })}>
+                                      Send receipt
+                                    </DropdownMenuItem>
                                   </DropdownMenuContent>
                                 </DropdownMenu>
                               </td>
@@ -479,6 +475,14 @@ export const InvoicesPage: React.FC = () => {
         invoices={invoices}
         nameOf={nameOf}
         onNewInvoice={() => setCreating(true)}
+      />
+
+      <SendCheck
+        open={askReceipt !== null}
+        onOpenChange={(open) => { if (!open) setAskReceipt(null); }}
+        title={`Send receipt ${askReceipt?.number ?? ''}?`}
+        to={askReceipt ? askReceipt.invoice.customer?.email || clientsById.get(askReceipt.invoice.clientId)?.email || 'the customer' : ''}
+        onYes={() => { const chosen = askReceipt; setAskReceipt(null); if (chosen) void sendReceipt(chosen.invoice, chosen.paymentId); }}
       />
 
       <PdfDialog

@@ -171,14 +171,52 @@ describe('Invoices list', () => {
     expect(screen.getByText('INV-0004-R01')).toBeTruthy();
   });
 
-  it('sends an issued invoice from its row', async () => {
+  it('sends an issued invoice from its row, after asking', async () => {
     serve();
     open();
     await waitFor(() => row('INV-0002'));
-    fireEvent.keyDown(screen.getByRole('button', { name: 'More actions for INV-0002' }), { key: 'Enter' });
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Send invoice' }));
+    fireEvent.click(within(row('INV-0002')).getByRole('button', { name: 'Send invoice INV-0002' }));
+    const check = within(await screen.findByRole('alertdialog', { name: 'Send invoice INV-0002?' }));
+    expect(sr.call).not.toHaveBeenCalledWith('billing/b/send', {});
+    fireEvent.click(check.getByRole('button', { name: 'Yes, send it' }));
     await waitFor(() => expect(sr.call).toHaveBeenCalledWith('billing/b/send', {}));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Email sent to elena@northwind.example.'));
+  });
+
+  it('offers on each row only what fits its status', async () => {
+    serve();
+    open();
+    await waitFor(() => row('INV-0002'));
+    const draft = within(row('INV-0001'));
+    expect(draft.getByRole('link', { name: 'Continue editing INV-0001' }).getAttribute('href')).toBe('/crm/invoices/a');
+    expect(draft.queryByRole('button', { name: /Record payment|Send invoice/ })).toBeNull();
+    expect(within(row('INV-0003')).getByRole('button', { name: 'Record payment for INV-0003' })).toBeTruthy();
+    // Paid: it can still be sent, but no more money is owed on it.
+    expect(within(row('INV-0004')).queryByRole('button', { name: /Record payment/ })).toBeNull();
+    expect(within(row('INV-0004')).getByRole('button', { name: 'Send invoice INV-0004' })).toBeTruthy();
+    const voided = within(row('INV-0005'));
+    expect(voided.queryByRole('button', { name: /Record payment|Send invoice/ })).toBeNull();
+  });
+
+  it('asks before a receipt is emailed from the receipts tab', async () => {
+    serve();
+    sr.call.mockImplementation(async (path: string) => {
+      if (path === 'billing') return all;
+      if (path === 'clients') return [northwind, harbour];
+      if (path === 'billing/c/send-receipt') return all[2];
+      throw new Error(`unexpected ${path}`);
+    });
+    open();
+    await waitFor(() => row('INV-0002'));
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /Receipts 2/ }));
+    await screen.findByText('INV-0003-R01');
+    fireEvent.keyDown(screen.getByRole('button', { name: 'More actions for INV-0003-R01' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Send receipt' }));
+    const check = within(await screen.findByRole('alertdialog', { name: 'Send receipt INV-0003-R01?' }));
+    expect(sr.call).not.toHaveBeenCalledWith('billing/c/send-receipt', { paymentId: 'p1' });
+    fireEvent.click(check.getByRole('button', { name: 'Yes, send it' }));
+    await waitFor(() => expect(sr.call).toHaveBeenCalledWith('billing/c/send-receipt', { paymentId: 'p1' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Email sent to sam@harbour.example.'));
   });
 
   it('says so when there are no invoices yet, and opens the start dialog', async () => {
@@ -269,13 +307,23 @@ describe('making a receipt from the list', () => {
     expect((within(screen.getByRole('dialog', { name: 'New receipt' })).getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it('calls it a receipt in an invoice’s own menu too', async () => {
+  it('records a payment from an invoice’s row, without opening the invoice', async () => {
     serve();
+    const base = sr.call.getMockImplementation()!;
+    sr.call.mockImplementation(async (path: string, body?: unknown) =>
+      (path === 'billing/b/payment' ? { ...all[1]!, status: 'Paid' } : base(path, body)));
     openRouted();
     await screen.findByRole('link', { name: 'INV-0002' });
-    fireEvent.keyDown(screen.getByRole('button', { name: 'More actions for INV-0002' }), { key: 'Enter' });
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Create a receipt' }));
-    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/crm/invoices/b?payment=new'));
+    fireEvent.click(within(row('INV-0002')).getByRole('button', { name: 'Record payment for INV-0002' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Create a receipt' }));
+    fireEvent.click(dialog.getByRole('checkbox', { name: 'I confirm this payment has actually been received.' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Record payment and create receipt' }));
+    await waitFor(() => expect(sr.call).toHaveBeenCalledWith('billing/b/payment', {
+      revision: 3, amount: '18.00', paidOn: '2026-11-19', method: 'Bank transfer', reference: '',
+    }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Payment recorded and receipt created.'));
+    // Still on the list.
+    expect(screen.queryByTestId('where')).toBeNull();
   });
 });
 
