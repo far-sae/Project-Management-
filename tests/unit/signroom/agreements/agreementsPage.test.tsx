@@ -21,6 +21,11 @@ vi.mock('@/hooks/useSignroom', () => ({ useSignroom: () => sr.state }));
 vi.mock('@/hooks/useCrmHub', () => ({ useCrmCompanies: () => crm.companies, useCrmDeals: () => crm.deals }));
 vi.mock('@/services/supabase/config', () => ({ supabase: {} }));
 vi.mock('sonner', () => ({ toast }));
+const dl = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock('@/components/signroom/agreements/files', async (original) => ({
+  ...(await original<typeof import('@/components/signroom/agreements/files')>()),
+  downloadAgreementPdf: dl,
+}));
 vi.mock('@/components/signroom/PdfViewer', () => ({
   default: ({ agreement: a }: { agreement?: { id: string; kind: string } }) => <div data-testid="pdf">{a?.id}:{a?.kind}</div>,
 }));
@@ -201,6 +206,23 @@ describe('AgreementsPage', () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Document updated.'));
     expect(sr.call).toHaveBeenCalledWith('agreements/a4/restore', {});
     expect(screen.queryByRole('link', { name: 'Thrown away draft' })).toBeNull();
+  });
+
+  it('downloads from the table: the signed PDF of a completed agreement, the PDF of a draft that has one', async () => {
+    dl.mockClear();
+    renderPage();
+    const menuOf = async (title: string) => {
+      const row = (await screen.findByRole('link', { name: title })).closest('tr') as HTMLElement;
+      fireEvent.keyDown(within(row).getByRole('button', { name: /More actions/ }), { key: 'Enter' });
+    };
+    await menuOf('Completed contract');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Download signed PDF' }));
+    await waitFor(() => expect(dl).toHaveBeenCalledWith(sr.state.client, 'a3', 'final'));
+    // A draft whose PDF is made: the PDF as it is.
+    await menuOf('NDA for Northwind Studio');
+    expect(screen.queryByRole('menuitem', { name: 'Download signed PDF' })).toBeNull();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Download PDF' }));
+    await waitFor(() => expect(dl).toHaveBeenCalledWith(sr.state.client, 'a1', 'source'));
   });
 
   it('moves a document to Trash only after confirming', async () => {

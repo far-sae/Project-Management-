@@ -13,7 +13,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import type { Agreement, AgreementSummary } from '../../../../api/_signroom/shared/types';
-import { messageOf } from './files';
+import { downloadAgreementPdf, messageOf } from './files';
 import { DeleteAgreementDialog } from './DeleteAgreement';
 
 export const TRASH_BLOCKED_NOTE =
@@ -55,6 +55,14 @@ export const AgreementRowActions: React.FC<AgreementRowActionsProps> = ({ agreem
     }
   };
 
+  const save = async (kind: 'final' | 'source') => {
+    try {
+      await downloadAgreementPdf(client, a.id, kind);
+    } catch (e) {
+      toast.error(messageOf(e));
+    }
+  };
+
   const trashable = canTrash(a);
 
   return (
@@ -70,6 +78,12 @@ export const AgreementRowActions: React.FC<AgreementRowActionsProps> = ({ agreem
           <DropdownMenuItem asChild>
             <Link to={agreementPath(a)}>{a.status === 'Draft' && !a.trashedAt ? 'Continue editing' : 'Open agreement'}</Link>
           </DropdownMenuItem>
+          {/* The signed copy once everyone signed; before that, the PDF as it was sent or prepared. */}
+          {a.status === 'Completed' ? (
+            <DropdownMenuItem onClick={() => void save('final')}>Download signed PDF</DropdownMenuItem>
+          ) : a.documentHash ? (
+            <DropdownMenuItem onClick={() => void save('source')}>Download PDF</DropdownMenuItem>
+          ) : null}
           <DropdownMenuSeparator />
           {a.trashedAt ? (
             <DropdownMenuItem onClick={() => void run('restore')}>Restore</DropdownMenuItem>

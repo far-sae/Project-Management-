@@ -94,6 +94,11 @@ vi.mock('@/components/crmHub/LeadMeetings', () => ({
   ),
 }));
 
+// The agreements card has its own tests; here only which company it is given.
+vi.mock('@/components/signroom/agreements/AgreementsPanel', () => ({
+  AgreementsPanel: (props: { companyId?: string }) => <div data-testid="lead-agreements">{props.companyId}</div>,
+}));
+
 vi.mock('@/components/crmHub/ConvertLeadDialog', () => ({
   ConvertLeadDialog: ({ open, lead }: { open: boolean; lead: { firstName: string } }) =>
     (open ? <div data-testid="convert-dialog">Converting {lead.firstName}</div> : null),
@@ -450,6 +455,18 @@ describe('lead page', () => {
     fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(state.updateContact).toHaveBeenCalledTimes(1));
     expect(state.updateContact.mock.calls[0][1]).toMatchObject({ category: null });
+  });
+
+  it('shows the agreements of the lead’s company under the lead', async () => {
+    await renderPage();
+    expect(screen.getByTestId('lead-agreements').textContent).toBe('co-1');
+  });
+
+  it('says how to start an agreement when the lead has no company yet', async () => {
+    state.lead = { ...makeLead('lead', 'connected'), companyId: null };
+    await renderPage();
+    expect(screen.queryByTestId('lead-agreements')).toBeNull();
+    expect(screen.getByText(/Put this lead in a company to start an agreement/)).toBeTruthy();
   });
 
   it('shows the single step pill instead of the two raw fields', async () => {

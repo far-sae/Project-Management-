@@ -13,6 +13,7 @@ import {
   getContact, updateContact, deleteContact, listLeadCategories,
 } from '@/services/supabase/crmHub/contacts';
 import { CompanyFormDialog } from '@/components/crmHub/CompanyFormDialog';
+import { AgreementsPanel } from '@/components/signroom/agreements/AgreementsPanel';
 import { CATEGORY_MAX } from '@/lib/crmCategories';
 import { listActivities, logActivity } from '@/services/supabase/crmHub/activities';
 import { listNotes } from '@/services/supabase/crmHub/notes';
@@ -890,6 +891,17 @@ export const CrmContactDetailPage: React.FC = () => {
                 </div>
               )}
             </Section>
+
+            {/* The lead's agreements: those of its company. A lead with no company has none yet. */}
+            {contact.companyId ? (
+              <AgreementsPanel companyId={contact.companyId} />
+            ) : (
+              <Section title="Agreements">
+                <p className="px-4 py-6 text-sm text-muted-foreground">
+                  Put this lead in a company to start an agreement. Use Edit to choose a company or make a new one.
+                </p>
+              </Section>
+            )}
           </div>
 
           {/* SIDE: details and tags. First on phones, so the lead can be called or emailed at once. */}
