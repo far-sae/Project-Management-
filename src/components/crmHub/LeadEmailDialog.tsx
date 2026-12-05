@@ -1,6 +1,8 @@
 // Write an email to a lead without leaving the lead's page. It is sent from
 // the workspace's own mailbox to the lead's address, and shows on the lead's
-// timeline with the words that were sent.
+// timeline with the words that were sent. Its answer shows in the CRM inbox
+// and on the timeline when the server could ask for it in a mailbox the app
+// reads (`tracked`); otherwise it goes to the person's own mailbox.
 import React, { useEffect, useId, useState } from 'react';
 import { Loader2, Send } from 'lucide-react';
 import { toast } from 'sonner';
@@ -23,9 +25,12 @@ interface Props {
 export const SUBJECT_MAX = 200;
 export const BODY_MAX = 20000;
 
+/** What the server answers: who it went to, and whether the answer will show in the CRM inbox. */
+export type LeadEmailSent = { sentTo: string; tracked?: boolean };
+
 /** Emails one lead. The server reads the lead's address itself; only the subject and the words go along. */
-export const sendLeadEmail = (workspaceId: string, leadId: string, input: { subject: string; body: string }): Promise<{ sentTo: string }> =>
-  automationClient(workspaceId).call<{ sentTo: string }>(`leads/${encodeURIComponent(leadId)}/email`, input);
+export const sendLeadEmail = (workspaceId: string, leadId: string, input: { subject: string; body: string }): Promise<LeadEmailSent> =>
+  automationClient(workspaceId).call<LeadEmailSent>(`leads/${encodeURIComponent(leadId)}/email`, input);
 
 export const LeadEmailDialog: React.FC<Props> = ({ open, onOpenChange, workspaceId, lead, onSent }) => {
   const id = useId();
@@ -46,7 +51,8 @@ export const LeadEmailDialog: React.FC<Props> = ({ open, onOpenChange, workspace
     setBusy(true);
     try {
       const sent = await sendLeadEmail(workspaceId, lead.id, { subject: subject.trim(), body: body.trim() });
-      toast.success(`Email sent to ${sent.sentTo}.`);
+      if (sent.tracked === false) toast.success(`Email sent to ${sent.sentTo}.`, { description: 'Their answer will go to your own mailbox, not the CRM inbox.' });
+      else toast.success(`Email sent to ${sent.sentTo}.`);
       setSubject('');
       setBody('');
       onOpenChange(false);
@@ -80,7 +86,7 @@ export const LeadEmailDialog: React.FC<Props> = ({ open, onOpenChange, workspace
             />
             {body.length > BODY_MAX && <p role="alert" className="text-xs text-destructive">This is too long for one email. Shorten it a little.</p>}
           </div>
-          <p className="text-xs text-muted-foreground">Their answer arrives in your mailbox, like any other email.</p>
+          <p className="text-xs text-muted-foreground">Their answer shows in the CRM inbox and on this lead&rsquo;s timeline.</p>
         </div>
         {checking ? (
           <div role="alertdialog" aria-labelledby={`${id}-check`} className="space-y-3 rounded-lg border border-primary/40 bg-primary/5 p-3">

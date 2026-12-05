@@ -66,6 +66,12 @@ export type Mail = {
   participantId?: string;
   /** The job sending it; recorded on the delivery row so a held job can mark that row failed. */
   jobId?: string;
+  /**
+   * Where the answer should go, instead of the workspace's own reply-to: an
+   * email to a lead asks for its answer in a mailbox the app reads, so the
+   * answer can be shown in the CRM (api/_automation/leadEmail.ts).
+   */
+  replyTo?: string;
 };
 
 /**
@@ -193,7 +199,7 @@ async function viaProvider(d: MailDeps, ws: Workspace, mail: Mail, conn: EmailOA
       conn.provider,
       accessToken,
       { name: senderName(ws), address: conn.email },
-      { to: mail.to, subject: mail.subject, text: mail.text, replyTo: ws.replyTo || conn.email },
+      { to: mail.to, subject: mail.subject, text: mail.text, replyTo: mail.replyTo || ws.replyTo || conn.email },
       deliveryId,
     );
   } catch (e) {
@@ -215,6 +221,7 @@ async function viaMailbox(d: MailDeps, ws: Workspace, mail: Mail, row: MailboxRo
       text: mail.text,
       html: htmlOf(mail.text),
       attachments: [],
+      ...(mail.replyTo ? { replyTo: mail.replyTo } : {}),
     });
   } catch (e) {
     console.error("[signroom-mail] mailbox send failed", scrubForLog(e, password, row.username));
@@ -242,7 +249,7 @@ async function viaResend(d: MailDeps, ws: Workspace, mail: Mail, from: string, d
       body: JSON.stringify({
         from: `"${senderName(ws)} via ${PRODUCT_NAME}" <${from}>`,
         to: [mail.to],
-        ...(ws.replyTo ? { reply_to: ws.replyTo } : {}),
+        ...(mail.replyTo || ws.replyTo ? { reply_to: mail.replyTo || ws.replyTo } : {}),
         subject: mail.subject,
         text: mail.text,
         html: htmlOf(mail.text),

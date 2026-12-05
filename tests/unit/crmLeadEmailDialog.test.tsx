@@ -24,7 +24,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
   for (const fn of [h.call, h.clientFor, h.toast.success, h.toast.error, onOpenChange, onSent]) fn.mockReset();
-  h.call.mockResolvedValue({ sentTo: 'elena@northwind.example' });
+  h.call.mockResolvedValue({ sentTo: 'elena@northwind.example', tracked: true });
 });
 afterEach(cleanup);
 
@@ -34,6 +34,9 @@ describe('an email to a lead', () => {
     const dialog = screen.getByRole('dialog', { name: 'Email Elena Rossi' });
     expect(dialog.textContent).toContain('To elena@northwind.example');
     expect(dialog.textContent).toContain('sent from your connected mailbox');
+    // Where the answer will show: the CRM's own inbox, not the Email area's.
+    expect(dialog.textContent).toContain('Their answer shows in the CRM inbox and on this lead’s timeline.');
+    expect(dialog.textContent).not.toContain('arrives in your mailbox');
     expect((within(dialog).getByRole('button', { name: 'Send email' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -50,6 +53,18 @@ describe('an email to a lead', () => {
     await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Email sent to elena@northwind.example.'));
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(onSent).toHaveBeenCalled();
+  });
+
+  it('says where the answer goes when it cannot be shown in the CRM inbox', async () => {
+    h.call.mockResolvedValue({ sentTo: 'elena@northwind.example', tracked: false });
+    show();
+    type('Subject', 'Your website');
+    type('Message', 'Hello.');
+    fireEvent.click(screen.getByRole('button', { name: 'Send email' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, send it' }));
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Email sent to elena@northwind.example.', {
+      description: 'Their answer will go to your own mailbox, not the CRM inbox.',
+    }));
   });
 
   it('needs both a subject and a message', () => {

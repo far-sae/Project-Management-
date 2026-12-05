@@ -45,6 +45,8 @@ export type OutgoingMail = {
   text: string;
   html: string;
   attachments: { filename: string; content: Buffer; contentType: "application/pdf" }[];
+  /** Where an answer should go, when not to the sender's own address. */
+  replyTo?: string;
 };
 export type Transport = { verify(): Promise<void>; send(mail: OutgoingMail): Promise<void>; close(): void };
 export type TransportFactory = (c: MailboxConnection) => Transport;
@@ -141,7 +143,7 @@ export function makeTransportFactory(
     };
     return {
       verify: () => run(() => mailer.verify()),
-      send: (m) => run(() => mailer.sendMail({ from: m.from, to: m.to, subject: m.subject, text: m.text, html: m.html, attachments: m.attachments })),
+      send: (m) => run(() => mailer.sendMail({ from: m.from, to: m.to, ...(m.replyTo ? { replyTo: m.replyTo } : {}), subject: m.subject, text: m.text, html: m.html, attachments: m.attachments })),
       close: () => {
         end();
         try {

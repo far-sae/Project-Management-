@@ -262,6 +262,19 @@ export type StoredMeeting = {
 
 export type NewActivity = { type: string; description: string; contactId: string | null; companyId: string | null; dealId: string | null; metadata: Record<string, unknown>; /** The person who logged it; none for an agent. */ userId?: string | null };
 
+/** An email sent from a lead's page whose answer can be recorded (crm_lead_emails, migration 236). */
+export type NewLeadEmail = {
+  organizationId: string;
+  workspaceId: string;
+  contactId: string;
+  userId: string;
+  toEmail: string;
+  subject: string;
+  body: string;
+  /** The mailbox the answer was asked to go to: one whose inbox the mail worker reads. */
+  replyTo: string;
+  sentAt: string;
+};
 export type NewFollowUp = { ownerId: string | null; contactId: string; companyId: string | null; dealId: string | null; title: string; description: string; dueDate: string };
 
 export type BoardColumn = { id: string; title: string; color: string; order: number };
@@ -399,6 +412,16 @@ export interface AutoStore {
   countEmails(workspaceId: string, contactId: string): Promise<number>;
   /** True when this address has unsubscribed from the organisation's email (or bounced, or complained). */
   emailSuppressed(organizationId: string, address: string): Promise<boolean>;
+  /**
+   * Where the answer to an email from a lead's page should go so that it can
+   * be shown in the CRM: the address of a mailbox of the Email area whose
+   * inbox the mail worker reads, this workspace's own first, else one of the
+   * whole organisation (never another workspace's). Null when there is none,
+   * or while answers cannot be recorded yet (migration 236 not run). Never throws.
+   */
+  replyMailbox(organizationId: string, workspaceId: string): Promise<string | null>;
+  /** Keeps a sent lead email so its answer can be matched (crm_lead_emails). */
+  recordLeadEmail(e: NewLeadEmail): Promise<void>;
 
   // ── events ──
   /** Unprocessed events that are not the server's own and that nobody holds, oldest first. */

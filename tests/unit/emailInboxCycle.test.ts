@@ -90,6 +90,12 @@ interface Fixtures {
   sentReadErrors?: number;
   /** True when the read of email_account_secrets answers with an error. */
   secretReadError?: boolean;
+  /** Lead emails sent from the CRM (crm_lead_emails, migration 236). */
+  leadEmails?: Row[];
+  /** How the read of crm_lead_emails fails: the table is not there yet (236 not run), or anything else. */
+  leadEmailReadError?: 'missing' | 'other';
+  /** How many leading record_crm_reply calls answer with an error instead. */
+  leadReplyErrors?: number;
 }
 
 interface RpcCall {
@@ -107,6 +113,7 @@ function makeDb(fx: Fixtures) {
     email_accounts: fx.mailboxes ?? [],
     email_account_secrets: fx.secrets ?? [],
     email_messages: fx.messages ?? [],
+    crm_lead_emails: fx.leadEmails ?? [],
   };
 
   const rpcCalls: RpcCall[] = [];
@@ -123,6 +130,12 @@ function makeDb(fx: Fixtures) {
     // Which page of which read failed matters here, so the failure is decided
     // when from() is called rather than when the builder is awaited.
     const failed = table === 'email_messages' && sentReads <= (fx.sentReadErrors ?? 0);
+    const leadReadError =
+      table !== 'crm_lead_emails' || !fx.leadEmailReadError
+        ? null
+        : fx.leadEmailReadError === 'missing'
+          ? { code: 'PGRST205', message: "Could not find the table 'public.crm_lead_emails' in the schema cache" }
+          : { code: '57014', message: 'canceling statement due to statement timeout' };
     const filters: Array<(r: Row) => boolean> = [];
     let range: [number, number] | null = null;
     const rows = () => {
@@ -173,15 +186,23 @@ function makeDb(fx: Fixtures) {
         Promise.resolve(
           failed
             ? { data: null, error: { message: 'could not read email_messages' } }
-            : { data: rows(), error: null },
+            : leadReadError
+              ? { data: null, error: leadReadError }
+              : { data: rows(), error: null },
         ).then(ok, bad),
     };
     return builder;
   };
 
   let recordCalls = 0;
+  let leadReplyCalls = 0;
   const rpc = async (name: string, args: Record<string, unknown>) => {
     rpcCalls.push({ name, args });
+    if (name === 'record_crm_reply') {
+      leadReplyCalls += 1;
+      if (leadReplyCalls <= (fx.leadReplyErrors ?? 0)) return { data: null, error: { message: 'could not record the lead reply' } };
+      return { data: 'crm-reply-1', error: null };
+    }
     if (name === 'record_inbox_result') {
       recordCalls += 1;
       if (recordCalls <= (fx.recordErrors ?? 0)) {
@@ -201,6 +222,7 @@ function makeDb(fx: Fixtures) {
     names: () => rpcCalls.map((c) => c.name),
     results: () => rpcCalls.filter((c) => c.name === 'record_inbox_result'),
     touches: () => rpcCalls.filter((c) => c.name === 'touch_inbox_scan'),
+    leadReplies: () => rpcCalls.filter((c) => c.name === 'record_crm_reply'),
   };
 }
 
@@ -989,5 +1011,203 @@ describe('runInboxCycle — the words of a reply', () => {
     const result = await runInboxCycle(h.deps);
     expect(result.replies).toBe(1);
     expect(h.bodies).not.toHaveBeenCalled();
+  });
+});
+
+describe('runInboxCycle — answers to an email sent from a lead\'s page in the CRM', () => {
+  /** A row of crm_lead_emails as the cycle reads it. */
+  const leadEmail = (to: string, over: Row = {}): Row => ({
+    id: `lead-email-${to}`,
+    organization_id: 'org-1',
+    to_email: to,
+    sent_at: '2026-09-19T09:00:00Z',
+    replied_at: null,
+    ...over,
+  });
+
+  it('records the answer as the CRM\'s, with its words, and not as a campaign reply', async () => {
+    const h = makeDeps(
+      { mailboxes: [mailboxRow()], secrets: [secretRow()], leadEmails: [leadEmail('elena@northwind.example')] },
+      {
+        envelopes: [envelope({ from: 'Elena Rossi <Elena@Northwind.example>', uid: 51, subject: 'Re: Your website' })],
+        bodies: { 51: 'Hi Sam,\n\nYes, Tuesday works.\n\nElena' },
+      },
+    );
+    const result = await runInboxCycle(h.deps);
+
+    expect(h.results()).toHaveLength(0);
+    expect(h.texts()).toHaveLength(0);
+    expect(h.leadReplies().map((c) => c.args)).toEqual([
+      {
+        p_account: 'mbx-1',
+        p_address: 'elena@northwind.example',
+        p_at: REPLY_AT.toISOString(),
+        p_subject: 'Re: Your website',
+        p_body: 'Hi Sam,\n\nYes, Tuesday works.\n\nElena',
+      },
+    ]);
+    expect(h.bodies.mock.calls[0][1]).toEqual([51]);
+    expect(result.replies).toBe(1);
+    expect(result.errors).toEqual([]);
+    expect(h.touches().at(-1)?.args.p_status).toBe('active');
+  });
+
+  it('leaves the answer to the campaign, exactly as before, when the campaign email went out after the lead email', async () => {
+    const h = makeDeps(
+      {
+        mailboxes: [mailboxRow()],
+        secrets: [secretRow()],
+        messages: [sentRow('elena@northwind.example', { sent_at: '2026-09-19T10:00:00Z' })],
+        leadEmails: [leadEmail('elena@northwind.example', { sent_at: '2026-09-18T08:00:00Z' })],
+      },
+      { envelopes: [envelope({ from: 'elena@northwind.example', uid: 52 })], bodies: { 52: 'Thanks' } },
+    );
+    const result = await runInboxCycle(h.deps);
+
+    expect(h.leadReplies()).toHaveLength(0);
+    expect(h.results().map((c) => c.args.p_address)).toEqual(['elena@northwind.example']);
+    expect(h.texts()).toHaveLength(1);
+    expect(result.replies).toBe(1);
+  });
+
+  it('gives the answer to the lead email when that went out after the campaign email', async () => {
+    const h = makeDeps(
+      {
+        mailboxes: [mailboxRow()],
+        secrets: [secretRow()],
+        messages: [sentRow('elena@northwind.example', { sent_at: '2026-09-10T10:00:00Z' })],
+        leadEmails: [leadEmail('elena@northwind.example', { sent_at: '2026-09-19T09:00:00Z' })],
+      },
+      { envelopes: [envelope({ from: 'elena@northwind.example', uid: 53 })] },
+    );
+    await runInboxCycle(h.deps);
+
+    expect(h.results()).toHaveLength(0);
+    expect(h.leadReplies()).toHaveLength(1);
+  });
+
+  it('does not give the lead email an answer that came in before it was sent', async () => {
+    const h = makeDeps(
+      {
+        mailboxes: [mailboxRow()],
+        secrets: [secretRow()],
+        messages: [sentRow('elena@northwind.example', { sent_at: '2026-09-10T10:00:00Z' })],
+        // Sent half an hour after the answer came in: the answer is to the campaign.
+        leadEmails: [leadEmail('elena@northwind.example', { sent_at: '2026-09-19T11:30:00Z' })],
+      },
+      { envelopes: [envelope({ from: 'elena@northwind.example', at: new Date('2026-09-19T11:00:00Z') })] },
+    );
+    await runInboxCycle(h.deps);
+
+    expect(h.leadReplies()).toHaveLength(0);
+    expect(h.results()).toHaveLength(1);
+
+    const only = makeDeps(
+      { mailboxes: [mailboxRow()], secrets: [secretRow()], leadEmails: [leadEmail('elena@northwind.example', { sent_at: '2026-09-19T11:30:00Z' })] },
+      { envelopes: [envelope({ from: 'elena@northwind.example', at: new Date('2026-09-19T11:00:00Z') })] },
+    );
+    await runInboxCycle(only.deps);
+    expect(only.leadReplies()).toHaveLength(0);
+    expect(only.results()).toHaveLength(0);
+  });
+
+  it('records an answer once: a lead email already answered is not recorded or read again', async () => {
+    const h = makeDeps(
+      {
+        mailboxes: [mailboxRow()],
+        secrets: [secretRow()],
+        leadEmails: [leadEmail('elena@northwind.example', { replied_at: '2026-09-19T11:55:00Z' })],
+      },
+      { envelopes: [envelope({ from: 'elena@northwind.example', uid: 54 })], bodies: { 54: 'again' } },
+    );
+    const result = await runInboxCycle(h.deps);
+
+    expect(h.leadReplies()).toHaveLength(0);
+    expect(h.bodies).not.toHaveBeenCalled();
+    expect(result.replies).toBe(0);
+    expect(h.touches().at(-1)?.args.p_status).toBe('active');
+  });
+
+  it('records no automatic answer to a lead email anywhere', async () => {
+    const h = makeDeps(
+      { mailboxes: [mailboxRow()], secrets: [secretRow()], leadEmails: [leadEmail('elena@northwind.example')] },
+      { envelopes: [envelope({ from: 'elena@northwind.example', uid: 55, headers: { 'auto-submitted': 'auto-replied' } })] },
+    );
+    await runInboxCycle(h.deps);
+
+    expect(h.leadReplies()).toHaveLength(0);
+    expect(h.results()).toHaveLength(0);
+    expect(h.bodies).not.toHaveBeenCalled();
+  });
+
+  it('works exactly as before on a database without the lead email table yet', async () => {
+    const h = makeDeps(
+      { mailboxes: [mailboxRow()], secrets: [secretRow()], messages: [sentRow('ada@acme.com')], leadEmailReadError: 'missing' },
+      { envelopes: [envelope()] },
+    );
+    const result = await runInboxCycle(h.deps);
+
+    expect(h.results()).toHaveLength(1);
+    expect(h.leadReplies()).toHaveLength(0);
+    expect(result.errors).toEqual([]);
+    expect(h.touches().at(-1)?.args.p_status).toBe('active');
+  });
+
+  it('holds the window when the lead emails could not be read, and reads it again next time', async () => {
+    const h = makeDeps(
+      { mailboxes: [mailboxRow()], secrets: [secretRow()], messages: [sentRow('ada@acme.com')], leadEmailReadError: 'other' },
+      { envelopes: [envelope()] },
+    );
+    const result = await runInboxCycle(h.deps);
+
+    expect(h.touches().at(-1)?.args.p_status).toBe('incomplete');
+    expect(result.errors.join(' ')).toContain('the lead emails sent from the CRM could not be read');
+  });
+
+  it('holds the window when the answer could not be recorded', async () => {
+    const h = makeDeps(
+      { mailboxes: [mailboxRow()], secrets: [secretRow()], leadEmails: [leadEmail('elena@northwind.example')], leadReplyErrors: 1 },
+      { envelopes: [envelope({ from: 'elena@northwind.example', uid: 56 })] },
+    );
+    const result = await runInboxCycle(h.deps);
+
+    expect(h.leadReplies()).toHaveLength(1);
+    expect(result.replies).toBe(0);
+    expect(h.touches().at(-1)?.args.p_status).toBe('incomplete');
+    expect(result.errors.join(' ')).toContain('an answer to a lead email could not be recorded');
+  });
+
+  it('still records the answer, without its words, when they cannot be read', async () => {
+    const h = makeDeps(
+      { mailboxes: [mailboxRow()], secrets: [secretRow()], leadEmails: [leadEmail('elena@northwind.example')] },
+      { envelopes: [envelope({ from: 'elena@northwind.example', uid: 57, subject: 'Re: Your website' })], bodies: async () => { throw new Error('IMAP went away'); } },
+    );
+    const result = await runInboxCycle(h.deps);
+
+    expect(h.leadReplies()).toHaveLength(1);
+    expect(h.leadReplies()[0].args).toMatchObject({ p_subject: 'Re: Your website', p_body: '' });
+    expect(result.replies).toBe(1);
+    expect(h.touches().at(-1)?.args.p_status).toBe('active');
+  });
+
+  it('reads the words of campaign and lead email answers in one short session', async () => {
+    const h = makeDeps(
+      {
+        mailboxes: [mailboxRow()],
+        secrets: [secretRow()],
+        messages: [sentRow('ada@acme.com')],
+        leadEmails: [leadEmail('elena@northwind.example')],
+      },
+      {
+        envelopes: [envelope({ uid: 41 }), envelope({ from: 'elena@northwind.example', uid: 58 })],
+        bodies: { 41: 'Ada here', 58: 'Elena here' },
+      },
+    );
+    await runInboxCycle(h.deps);
+
+    expect(h.bodies).toHaveBeenCalledTimes(1);
+    expect([...h.bodies.mock.calls[0][1]].sort()).toEqual([41, 58]);
+    expect(h.texts().map((c) => c.args.p_body)).toEqual(['Ada here']);
+    expect(h.leadReplies().map((c) => c.args.p_body)).toEqual(['Elena here']);
   });
 });

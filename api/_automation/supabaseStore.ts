@@ -666,6 +666,44 @@ export function supabaseStore(sb: SupabaseClient): AutoStore {
       return !got.error && Array.isArray(got.data) && got.data.length > 0;
     },
 
+    async replyMailbox(organizationId, workspaceId) {
+      try {
+        // An answer can only be recorded once its table is there (migration 236): before that, mail goes as it always did.
+        const kept = await sb.from("crm_lead_emails").select("id").limit(1);
+        if (kept.error) return null;
+        const got = await sb
+          .from("email_accounts")
+          .select("from_email, workspace_id, imap_host, imap_status, created_at")
+          .eq("organization_id", organizationId)
+          .not("imap_host", "is", null);
+        if (got.error || !Array.isArray(got.data)) return null;
+        const rank = (r: Row) => (r.workspace_id === workspaceId ? 0 : 2) + (r.imap_status === "error" ? 1 : 0);
+        const usable = (got.data as Row[])
+          .filter((r) => String(r.imap_host ?? "").trim() !== "" && String(r.from_email ?? "").includes("@"))
+          // This workspace's own mailbox, or one of the whole organisation: never another workspace's.
+          .filter((r) => r.workspace_id === workspaceId || r.workspace_id === null)
+          .sort((x, y) => rank(x) - rank(y) || String(x.created_at ?? "").localeCompare(String(y.created_at ?? "")));
+        return usable.length > 0 ? String(usable[0].from_email).trim().toLowerCase() : null;
+      } catch {
+        return null;
+      }
+    },
+
+    async recordLeadEmail(e) {
+      const r = await sb.from("crm_lead_emails").insert({
+        organization_id: e.organizationId,
+        workspace_id: e.workspaceId,
+        contact_id: e.contactId,
+        user_id: e.userId,
+        to_email: e.toEmail.trim().toLowerCase(),
+        subject: e.subject,
+        body_text: e.body,
+        reply_to: e.replyTo,
+        sent_at: e.sentAt,
+      });
+      if (r.error) throw new StoreError(r.error.message);
+    },
+
     // ── events ──
     async listOpenEvents(now, limit, workspaceId) {
       let q = sb.from("auto_events").select("*").is("processed_at", null).eq("own", false).lt("locked_until", now);
