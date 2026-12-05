@@ -106,6 +106,11 @@ export interface CrmContact {
   category: string | null;
   /** Arbitrary user-defined columns captured during CSV import. */
   customFields: Record<string, string>;
+  /**
+   * A prospect of the Email page rather than a CRM lead (migration 235).
+   * False for everybody until that is run.
+   */
+  isProspect?: boolean;
   lastContactedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -228,9 +233,11 @@ export interface CreateContactInput {
   notes?: string | null;
   category?: string | null;
   customFields?: Record<string, string> | null;
+  /** Add the person as a prospect of the Email page, not as a CRM lead (Find leads does). */
+  isProspect?: boolean;
 }
 
-export type UpdateContactInput = Partial<Omit<CreateContactInput, 'organizationId'>> & {
+export type UpdateContactInput = Partial<Omit<CreateContactInput, 'organizationId' | 'isProspect'>> & {
   /** Who looks after this lead. */
   ownerId?: string | null;
 };

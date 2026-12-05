@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AutoSearch, AutoStore, CompanySeed, NewLead } from "./auto.js";
 import { APOLLO_ID_FIELD, PDL_ID_FIELD, companyKeyOf } from "./shared/lead.js";
+import { withProspectColumn } from "../_lib/prospectColumn.js";
 
 /**
  * The database behind finding leads by itself, with the service role: the run
@@ -42,6 +43,7 @@ export function supabaseAutoStore(sb: SupabaseClient): AutoStore {
       }));
     },
 
+    // Everybody of the workspace, CRM leads and Email prospects alike, so nobody is paid for twice.
     async knownLeads(organizationId, workspaceId) {
       const apolloIds = new Set<string>();
       const emails = new Set<string>();
@@ -110,11 +112,13 @@ export function supabaseAutoStore(sb: SupabaseClient): AutoStore {
     },
 
     async insertLead(lead: NewLead) {
-      const { error } = await sb.from("crm_contacts").insert({
+      const row = {
         organization_id: lead.organizationId, workspace_id: lead.workspaceId, owner_id: lead.ownerId, company_id: lead.companyId,
         first_name: lead.firstName, last_name: lead.lastName, email: lead.email, phone: lead.phone, job_title: lead.jobTitle,
         lifecycle_stage: "lead", lead_status: "new", source: lead.source, category: lead.category || null, custom_fields: lead.customFields,
-      });
+      };
+      // A prospect of the Email page, not a CRM lead (migration 235; as before until it is run).
+      const { error } = await withProspectColumn((useColumn) => sb.from("crm_contacts").insert(useColumn ? { ...row, is_prospect: true } : row));
       if (error) throw new Error("a lead could not be added");
     },
 

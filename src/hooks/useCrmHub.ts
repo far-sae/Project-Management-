@@ -11,6 +11,7 @@ import { listActivities } from '@/services/supabase/crmHub/activities';
 import { listTags, listContactTagsMap } from '@/services/supabase/crmHub/tags';
 import { useSelectedWorkspace } from '@/hooks/useSelectedWorkspace';
 import { concreteCrmWorkspaceId } from '@/lib/crmWorkspace';
+import type { PersonKind } from '@/services/supabase/prospectColumn';
 import type { CrmActivity, CrmCompany, CrmContact, CrmDeal, CrmDealStage, CrmTag, CrmTask } from '@/types/crmHub';
 
 interface UseListResult<T> {
@@ -106,34 +107,39 @@ export const useCrmCompanies = (): UseListResult<CrmCompany> => {
   return { items, loading, error, refresh };
 };
 
-export const useCrmContacts = (): UseListResult<CrmContact> => {
+/**
+ * The people of the workspace: the CRM's leads, unless told otherwise. The
+ * Email page's prospects are left out of the CRM (migration 235); Find leads
+ * asks for 'all', so nobody is found and paid for twice.
+ */
+export const useCrmContacts = (kind: PersonKind = 'leads'): UseListResult<CrmContact> => {
   const orgId = useOrgId();
   const workspaceId = useCrmWorkspaceId();
   const [items, setItems] = useState<CrmContact[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const read = useFirstRead(`${orgId}|${workspaceId}`);
+  const read = useFirstRead(`${orgId}|${workspaceId}|${kind}`);
 
   const refresh = useCallback(async () => {
     if (!orgId || !workspaceId) { setItems([]); return; }
     if (read.firstRead()) setLoading(true);
     setError(null);
     try {
-      setItems(await listContacts(orgId, { workspaceId }));
+      setItems(await listContacts(orgId, { workspaceId, kind }));
     } catch (e) {
       setError(publicMessage(e, 'Failed to load contacts'));
     } finally {
       read.wasRead();
       setLoading(false);
     }
-  }, [orgId, workspaceId, read]);
+  }, [orgId, workspaceId, kind, read]);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
   useEffect(() => {
     if (!orgId) return;
     const channel = supabase
-      .channel(`crm-contacts-${orgId}`)
+      .channel(`crm-contacts-${kind}-${orgId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_contacts', filter: `organization_id=eq.${orgId}` }, () => void refresh())
       .subscribe();
     return () => { channel.unsubscribe(); };

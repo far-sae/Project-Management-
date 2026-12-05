@@ -258,7 +258,7 @@ describe("the daily search", () => {
       email: "p1@harbour.example", source: PDL_SOURCE, category: "Dentists", phone: "+447700900123",
       customFields: { [PDL_ID_FIELD]: "p1", [EMAIL_CHECK_FIELD]: "valid", [EMAIL_CHECKED_FIELD]: "2026-11-29" },
     });
-    expect(r.finished[0]!.note).toBe("Added 1 new lead. 2 people were found. 1 email failed the check and was left out.");
+    expect(r.finished[0]!.note).toBe("Added 1 new prospect. 2 people were found. 1 email failed the check and was left out.");
     // What a lead says of where it came from: "Lead search". The real source is kept on the
     // "Found" line only, so that the first email to that person can say where their details came from.
     expect(PDL_SOURCE).toBe("Lead search");

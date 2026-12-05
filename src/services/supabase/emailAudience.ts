@@ -20,6 +20,7 @@
 
 import { supabase } from "./config";
 import { logger } from "@/lib/logger";
+import { onlyKind, withProspectColumn } from "./prospectColumn";
 import type {
   EmailGroup,
   EmailProspect,
@@ -60,6 +61,8 @@ interface ProspectRow {
   job_title: string | null;
   pain_point?: string | null;
   group_id?: string | null;
+  /** Migration 235. Absent until it is run. */
+  is_prospect?: boolean | null;
   last_contacted_at: string | null;
   created_at: string;
 }
@@ -217,7 +220,9 @@ export const deleteTemplate = async (id: string): Promise<void> => {
 /* -------------------------------------------------------------- prospects */
 
 /**
- * The people this organization can write to, with their suppression state.
+ * The people this organization can write to, with their suppression state:
+ * the prospects of the Email page, not the CRM's leads (migration 235;
+ * everybody until it is run).
  *
  * Two reads rather than a join, deliberately: `email_suppressions` is keyed by
  * address and `crm_contacts` by id, and PostgREST cannot express that join
@@ -228,18 +233,19 @@ export const listProspects = async (
   orgId: string,
   workspaceId: string | null = null,
 ): Promise<EmailProspect[]> => {
-  let query = supabase
-    .from("crm_contacts")
-    // `select("*")` rather than a column list, for the same reason
-    // contactsForCampaign does it: naming `pain_point` or `group_id` makes the
-    // WHOLE read fail on a database that has not run migration 162, so the
-    // screen shows nothing rather than showing the contacts it could have.
-    // An absent column simply does not come back, and the mapper defaults it.
-    .select("*")
-    .eq("organization_id", orgId);
-  if (workspaceId !== null) query = query.eq("workspace_id", workspaceId);
-
-  const { data, error } = await query.order("created_at", { ascending: false });
+  const { data, error } = await withProspectColumn((useColumn) => {
+    let query = supabase
+      .from("crm_contacts")
+      // `select("*")` rather than a column list, for the same reason
+      // contactsForCampaign does it: naming `pain_point` or `group_id` makes the
+      // WHOLE read fail on a database that has not run migration 162, so the
+      // screen shows nothing rather than showing the contacts it could have.
+      // An absent column simply does not come back, and the mapper defaults it.
+      .select("*")
+      .eq("organization_id", orgId);
+    if (workspaceId !== null) query = query.eq("workspace_id", workspaceId);
+    return onlyKind(query, "prospects", useColumn).order("created_at", { ascending: false });
+  });
 
   if (error) {
     logger.error("Failed to list prospects:", error);
@@ -280,6 +286,7 @@ export const listProspects = async (
     suppressedReason: row.email
       ? (suppressed.get(row.email.trim().toLowerCase()) ?? null)
       : null,
+    isProspect: row.is_prospect === true,
     lastContactedAt: row.last_contacted_at ? new Date(row.last_contacted_at) : null,
     createdAt: new Date(row.created_at),
   }));
@@ -317,7 +324,13 @@ export const saveProspect = async (input: {
     group_id: input.groupId,
   };
 
-  const { error } = await supabase.from("crm_contacts").upsert(row, { onConflict: "id" });
+  const upsert = (values: Record<string, unknown>) =>
+    supabase.from("crm_contacts").upsert(values, { onConflict: "id" });
+  // Somebody added here is a prospect of the Email page, not a CRM lead. An
+  // edit leaves that as it is.
+  const { error } = input.id
+    ? await upsert(row)
+    : await withProspectColumn((useColumn) => upsert(useColumn ? { ...row, is_prospect: true } : row));
 
   if (error) {
     logger.error("Failed to save a prospect:", error);
@@ -343,6 +356,20 @@ export const assignGroup = async (ids: string[], groupId: string | null): Promis
 
   if (error) {
     logger.error("Failed to assign prospects to a group:", error);
+    throw error;
+  }
+};
+
+/**
+ * Makes prospects into CRM leads: they leave the Email page's list and show in
+ * the CRM. Needs migration 235; the Prospects tab offers it only once that is
+ * run.
+ */
+export const moveProspectsToCrm = async (ids: string[]): Promise<void> => {
+  if (ids.length === 0) return;
+  const { error } = await supabase.from("crm_contacts").update({ is_prospect: false }).in("id", ids);
+  if (error) {
+    logger.error("Failed to move prospects to the CRM:", error);
     throw error;
   }
 };

@@ -13,7 +13,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
 } from '@/components/ui/dialog';
 import {
-  Loader2, RefreshCw, Plus, Save, Search, Users, Check, Pencil, Trash2, FolderInput,
+  Loader2, RefreshCw, Plus, Save, Search, Users, Check, Pencil, Trash2, FolderInput, UserCheck,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { loadFailureMessage } from '@/lib/email/schemaErrors';
@@ -21,7 +21,7 @@ import { LoadFailure } from './LoadFailure';
 import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
 import {
-  listProspects, listGroups, saveProspect, assignGroup, deleteProspect,
+  listProspects, listGroups, saveProspect, assignGroup, deleteProspect, moveProspectsToCrm,
 } from '@/services/supabase/emailAudience';
 import type { EmailGroup, EmailProspect, SuppressionReason } from '@/lib/email/types';
 
@@ -123,6 +123,8 @@ export const ProspectsTab: React.FC<ProspectsTabProps> = ({ orgId, workspaceId }
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  /** The people being moved to the CRM right now. */
+  const [moving, setMoving] = useState<Set<string>>(new Set());
 
   const load = useCallback(async (silent = false) => {
     if (!orgId) { setProspects([]); setGroups([]); setLoading(false); return; }
@@ -175,6 +177,9 @@ export const ProspectsTab: React.FC<ProspectsTabProps> = ({ orgId, workspaceId }
     [filtered, selectedIds],
   );
   const allVisibleSelected = filtered.length > 0 && visibleSelected.length === filtered.length;
+  // Only a real prospect can be moved: before migration 235 everybody shows
+  // here, CRM leads too, and there is nothing to move them from.
+  const movableSelected = visibleSelected.filter((p) => p.isProspect);
 
   const toggleRow = (id: string) => {
     setSelectedIds((prev) => {
@@ -261,6 +266,24 @@ export const ProspectsTab: React.FC<ProspectsTabProps> = ({ orgId, workspaceId }
     }
   };
 
+  /** Makes prospects into CRM leads. They leave this list: the Email page shows prospects only. */
+  const handleMoveToCrm = async (people: EmailProspect[]) => {
+    const ids = people.filter((p) => p.isProspect).map((p) => p.id);
+    if (ids.length === 0) return;
+    setMoving(new Set(ids));
+    try {
+      await moveProspectsToCrm(ids);
+      const gone = new Set(ids);
+      setProspects((prev) => prev.filter((x) => !gone.has(x.id)));
+      setSelectedIds((prev) => new Set([...prev].filter((id) => !gone.has(id))));
+      toast.success('Moved to CRM leads');
+    } catch (err) {
+      toast.error(publicMessage(err, 'Could not move to CRM leads. Please try again.'));
+    } finally {
+      setMoving(new Set());
+    }
+  };
+
   const handleDelete = async (p: EmailProspect) => {
     const name = fullName(p) || p.email || 'this prospect';
     // Said plainly because it is the part people get wrong: deleting the
@@ -311,8 +334,8 @@ export const ProspectsTab: React.FC<ProspectsTabProps> = ({ orgId, workspaceId }
           <div>
             <CardTitle>Prospects</CardTitle>
             <p className="text-sm text-muted-foreground">
-              The people you write to. Anyone on the suppression list is shown here too — they
-              simply will not be mailed.
+              The people you write to: those you add here and those from Find leads. Anyone on the
+              suppression list is shown here too — they simply will not be mailed.
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -370,6 +393,12 @@ export const ProspectsTab: React.FC<ProspectsTabProps> = ({ orgId, workspaceId }
                 {assigning ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <FolderInput className="w-4 h-4 mr-2" />}
                 Assign to group
               </Button>
+              {movableSelected.length > 0 && (
+                <Button size="sm" variant="outline" onClick={() => handleMoveToCrm(movableSelected)} disabled={assigning || moving.size > 0}>
+                  {moving.size > 0 ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <UserCheck className="w-4 h-4 mr-2" />}
+                  Move to CRM
+                </Button>
+              )}
               <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())} disabled={assigning}>
                 Clear
               </Button>
@@ -469,6 +498,20 @@ export const ProspectsTab: React.FC<ProspectsTabProps> = ({ orgId, workspaceId }
                         {p.lastContactedAt ? format(p.lastContactedAt, 'MMM d, yyyy') : 'Never'}
                       </p>
                       <div className="flex items-center gap-1 shrink-0">
+                        {p.isProspect && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Move ${fullName(p) || p.email || 'prospect'} to CRM`}
+                            title="Move to CRM leads"
+                            disabled={moving.has(p.id)}
+                            onClick={() => handleMoveToCrm([p])}
+                          >
+                            {moving.has(p.id)
+                              ? <Loader2 className="w-4 h-4 animate-spin" />
+                              : <UserCheck className="w-4 h-4" />}
+                          </Button>
+                        )}
                         <Button
                           variant="ghost"
                           size="icon"

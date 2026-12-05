@@ -181,7 +181,7 @@ export const SavedSearches: React.FC<Props> = ({ organizationId, workspaceId, cu
             />
             <span className="min-w-0">
               <span className="inline-flex items-center gap-1 font-medium"><Zap className="h-3.5 w-3.5 text-primary" aria-hidden />Find new people by itself every day</span>
-              <span className="block text-xs text-muted-foreground">Once a day this search is run for you, and the new people it finds are added as leads.</span>
+              <span className="block text-xs text-muted-foreground">Once a day this search is run for you, and the new people it finds are added to your Email prospects.</span>
             </span>
           </label>
 
@@ -197,7 +197,7 @@ export const SavedSearches: React.FC<Props> = ({ organizationId, workspaceId, cu
             <label className="flex flex-col gap-1 text-xs text-muted-foreground">
               Category for them
               <Input
-                aria-label="Category for the new leads" maxLength={80} placeholder="For example Dentists" value={categoryText} disabled={busy}
+                aria-label="Category for the new people" maxLength={80} placeholder="For example Dentists" value={categoryText} disabled={busy}
                 onChange={(e) => setCategoryText(e.target.value)}
                 onBlur={() => { if (categoryText.trim() !== open.autoCategory) void saveAuto({ autoCategory: categoryText }); }}
               />
@@ -211,7 +211,7 @@ export const SavedSearches: React.FC<Props> = ({ organizationId, workspaceId, cu
                 until you switch it off.
               </p>
               <p className="text-xs text-muted-foreground">
-                1 credit for each new person found. Each email is checked and only real ones are added. Nobody who is a lead already is paid for.
+                1 credit for each new person found. Each email is checked and only real ones are added. Nobody added already is paid for.
               </p>
               <div className="flex gap-2">
                 <Button type="button" size="sm" disabled={busy} onClick={() => void saveAuto({ autoEnabled: true, autoDailyLimit: limitNow, autoCategory: categoryText }, `“${open.name}” now finds leads by itself, up to ${limitNow} a day.`)}>

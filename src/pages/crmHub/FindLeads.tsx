@@ -11,7 +11,8 @@ import type { ProspectSetup } from '../../../api/_prospect/shared/types';
 
 /**
  * Find leads: search People Data Labs for the people you want to reach, check
- * their emails are real, and add them to the CRM as leads. Each person a search
+ * their emails are real, and add them to the Email page as prospects (not to
+ * the CRM's leads; "Move to CRM" there makes one a lead). Each person a search
  * shows uses one People Data Labs credit, so the page says the most a search
  * can cost and asks first. For the organisation's owner and admins.
  */
@@ -45,7 +46,7 @@ export const CrmFindLeadsPage: React.FC<{
       <div className="flex w-full flex-col gap-6 px-4 py-6 lg:px-6">
         <PageHeader
           title="Find leads"
-          description="Search for the people you want to reach, check their emails are real, then add them as leads. Use the filters, or say who you want in plain words and let the AI fill them in. Each person shown is paid for with your credits."
+          description="Search for the people you want to reach, check their emails are real, then add them to your Email prospects. Use the filters, or say who you want in plain words and let the AI fill them in. Each person shown is paid for with your credits."
         />
         {children}
       </div>
@@ -59,7 +60,7 @@ export const CrmFindLeadsPage: React.FC<{
   );
 
   if (!isAdmin) return shell(notice('Only the owner and admins can find leads.'));
-  if (!workspaceId) return shell(notice('Pick a workspace in the sidebar first. The leads you add go into that workspace.'));
+  if (!workspaceId) return shell(notice('Pick a workspace in the sidebar first. The people you add go into that workspace.'));
   if (setupError) return shell(notice(<span role="alert">{setupError}</span>));
   if (!setup) {
     return shell(

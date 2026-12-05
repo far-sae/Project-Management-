@@ -64,8 +64,9 @@ beforeEach(() => {
 
 describe("a prospect keeps its group and its pain point", () => {
   it("writes both, and reads both back", async () => {
+    // A new prospect (no id): it is written as one (is_prospect, migration
+    // 235), so the Prospects list reads it back.
     await saveProspect({
-      id: "p1",
       organizationId: "org-1",
       firstName: "Ada",
       lastName: "Lovelace",
@@ -104,6 +105,7 @@ describe("suppression is read, never written onto the contact", () => {
         job_title: null,
         pain_point: null,
         group_id: null,
+        is_prospect: true,
         last_contacted_at: null,
         created_at: "2026-09-19T09:00:00Z",
       },

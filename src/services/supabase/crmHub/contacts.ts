@@ -9,6 +9,7 @@ import type {
 import { tryLogActivity } from './activities';
 import { applyWorkspaceFilter } from './workspaceFilter';
 import { allRows } from './allRows';
+import { isProspectColumnMissing, onlyKind, withProspectColumn, type PersonKind } from '../prospectColumn';
 
 interface ContactRow {
   id: string;
@@ -27,6 +28,8 @@ interface ContactRow {
   notes: string | null;
   category: string | null;
   custom_fields: Record<string, string> | null;
+  /** Migration 235. Absent until it is run. */
+  is_prospect?: boolean | null;
   last_contacted_at: string | null;
   created_at: string;
   updated_at: string;
@@ -49,16 +52,23 @@ const mapContact = (r: ContactRow): CrmContact => ({
   notes: r.notes,
   category: r.category ?? null,
   customFields: r.custom_fields ?? {},
+  isProspect: r.is_prospect === true,
   lastContactedAt: r.last_contacted_at ? new Date(r.last_contacted_at) : null,
   createdAt: new Date(r.created_at),
   updatedAt: new Date(r.updated_at),
 });
 
+/**
+ * The people of an organisation (or one workspace). The CRM's leads by
+ * default; `kind` 'prospects' for the Email page's prospects, 'all' for both
+ * (the duplicate checks). Everybody while the database has no prospects
+ * column yet.
+ */
 export const listContacts = async (
   organizationId: string,
-  opts: { companyId?: string; workspaceId?: string | null } = {},
+  opts: { companyId?: string; workspaceId?: string | null; kind?: PersonKind } = {},
 ): Promise<CrmContact[]> => {
-  const rows = await allRows<ContactRow>((from, to) => {
+  const read = (useColumn: boolean) => allRows<ContactRow>((from, to) => {
     let q = supabase
       .from('crm_contacts')
       .select('*')
@@ -66,8 +76,16 @@ export const listContacts = async (
       .order('first_name', { ascending: true })
       .order('id', { ascending: true });
     if (opts.companyId) q = q.eq('company_id', opts.companyId);
+    q = onlyKind(q, opts.kind ?? 'leads', useColumn);
     return applyWorkspaceFilter(q, opts.workspaceId).range(from, to);
   });
+  let rows: ContactRow[];
+  try {
+    rows = await read(true);
+  } catch (error) {
+    if (!isProspectColumnMissing(error)) throw error;
+    rows = await read(false);
+  }
   return rows.map(mapContact);
 };
 
@@ -78,27 +96,28 @@ export const getContact = async (id: string): Promise<CrmContact | null> => {
 };
 
 export const createContact = async (input: CreateContactInput, ownerId: string | null): Promise<CrmContact> => {
-  const { data, error } = await supabase
-    .from('crm_contacts')
-    .insert({
-      organization_id: input.organizationId,
-      workspace_id: input.workspaceId ?? null,
-      owner_id: ownerId,
-      company_id: input.companyId ?? null,
-      first_name: input.firstName,
-      last_name: input.lastName ?? null,
-      email: input.email ?? null,
-      phone: input.phone ?? null,
-      job_title: input.jobTitle ?? null,
-      lifecycle_stage: input.lifecycleStage ?? 'lead',
-      lead_status: input.leadStatus ?? 'new',
-      source: input.source ?? null,
-      notes: input.notes ?? null,
-      category: input.category?.trim() || null,
-      custom_fields: input.customFields ?? {},
-    })
-    .select()
-    .single();
+  const row = {
+    organization_id: input.organizationId,
+    workspace_id: input.workspaceId ?? null,
+    owner_id: ownerId,
+    company_id: input.companyId ?? null,
+    first_name: input.firstName,
+    last_name: input.lastName ?? null,
+    email: input.email ?? null,
+    phone: input.phone ?? null,
+    job_title: input.jobTitle ?? null,
+    lifecycle_stage: input.lifecycleStage ?? 'lead',
+    lead_status: input.leadStatus ?? 'new',
+    source: input.source ?? null,
+    notes: input.notes ?? null,
+    category: input.category?.trim() || null,
+    custom_fields: input.customFields ?? {},
+  };
+  const insert = (values: Record<string, unknown>) => supabase.from('crm_contacts').insert(values).select().single();
+  // Named only for a prospect: a lead is what the column's default says.
+  const { data, error } = input.isProspect
+    ? await withProspectColumn((useColumn) => insert(useColumn ? { ...row, is_prospect: true } : row))
+    : await insert(row);
   if (error) throw error;
   const contact = mapContact(data);
   tryLogActivity(
@@ -154,8 +173,9 @@ export const deleteContact = async (id: string): Promise<void> => {
 const EMAIL_PAGE = 1000;
 
 /**
- * Every email address the leads of a workspace already have, for the
- * duplicate check of an import. Read page by page, so a long list is not cut
+ * Every email address the people of a workspace already have (CRM leads and
+ * Email prospects alike), for the duplicate check of an import or of Find
+ * leads: nobody is added twice, whichever side they are on. Read page by page, so a long list is not cut
  * off at the first thousand.
  */
 export const listLeadEmails = async (organizationId: string, workspaceId?: string | null): Promise<string[]> => {
@@ -178,15 +198,18 @@ export const listLeadEmails = async (organizationId: string, workspaceId?: strin
 export const listLeadCategories = async (
   organizationId: string,
   workspaceId?: string | null,
+  kind: PersonKind = 'leads',
 ): Promise<string[]> => {
-  let q = supabase
-    .from('crm_contacts')
-    .select('category')
-    .eq('organization_id', organizationId)
-    .not('category', 'is', null);
-  // Each workspace has its own categories.
-  if (workspaceId) q = q.eq('workspace_id', workspaceId);
-  const { data, error } = await q;
+  const { data, error } = await withProspectColumn((useColumn) => {
+    let q = supabase
+      .from('crm_contacts')
+      .select('category')
+      .eq('organization_id', organizationId)
+      .not('category', 'is', null);
+    // Each workspace has its own categories.
+    if (workspaceId) q = q.eq('workspace_id', workspaceId);
+    return onlyKind(q, kind, useColumn);
+  });
   if (error) throw error;
   const set = new Set<string>();
   for (const row of data ?? []) {
@@ -207,16 +230,19 @@ export const setLeadCategory = async (
   workspaceId: string | null | undefined,
   spellings: string[],
   to: string | null,
+  kind: PersonKind = 'leads',
 ): Promise<number> => {
   if (spellings.length === 0) return 0;
-  let q = supabase
-    .from('crm_contacts')
-    .update({ category: to }, { count: 'exact' })
-    .eq('organization_id', organizationId)
-    .in('category', spellings);
-  // Each workspace has its own categories.
-  if (workspaceId) q = q.eq('workspace_id', workspaceId);
-  const { error, count } = await q;
+  const { error, count } = await withProspectColumn((useColumn) => {
+    let q = supabase
+      .from('crm_contacts')
+      .update({ category: to }, { count: 'exact' })
+      .eq('organization_id', organizationId)
+      .in('category', spellings);
+    // Each workspace has its own categories.
+    if (workspaceId) q = q.eq('workspace_id', workspaceId);
+    return onlyKind(q, kind, useColumn);
+  });
   if (error) throw error;
   return count ?? 0;
 };
@@ -229,10 +255,16 @@ export interface LeadCategory {
 }
 
 /** The categories of a workspace's leads, A to Z, with how many leads are in each. */
-export const leadCategoryCounts = async (organizationId: string, workspaceId: string | null | undefined): Promise<LeadCategory[]> => {
-  let q = supabase.from('crm_contacts').select('category').eq('organization_id', organizationId).not('category', 'is', null).limit(20000);
-  if (workspaceId) q = q.eq('workspace_id', workspaceId);
-  const { data, error } = await q;
+export const leadCategoryCounts = async (
+  organizationId: string,
+  workspaceId: string | null | undefined,
+  kind: PersonKind = 'leads',
+): Promise<LeadCategory[]> => {
+  const { data, error } = await withProspectColumn((useColumn) => {
+    let q = supabase.from('crm_contacts').select('category').eq('organization_id', organizationId).not('category', 'is', null).limit(20000);
+    if (workspaceId) q = q.eq('workspace_id', workspaceId);
+    return onlyKind(q, kind, useColumn);
+  });
   if (error) throw error;
   const found = new Map<string, { count: number; spellings: Set<string> }>();
   for (const row of (data ?? []) as Array<{ category: string | null }>) {
@@ -258,11 +290,14 @@ export const putCategoryInGroup = async (
   workspaceId: string | null | undefined,
   spellings: string[],
   groupId: string,
+  kind: PersonKind = 'leads',
 ): Promise<number> => {
   if (spellings.length === 0) return 0;
-  let q = supabase.from('crm_contacts').update({ group_id: groupId }, { count: 'exact' }).eq('organization_id', organizationId).in('category', spellings);
-  if (workspaceId) q = q.eq('workspace_id', workspaceId);
-  const { error, count } = await q;
+  const { error, count } = await withProspectColumn((useColumn) => {
+    let q = supabase.from('crm_contacts').update({ group_id: groupId }, { count: 'exact' }).eq('organization_id', organizationId).in('category', spellings);
+    if (workspaceId) q = q.eq('workspace_id', workspaceId);
+    return onlyKind(q, kind, useColumn);
+  });
   if (error) throw error;
   return count ?? 0;
 };

@@ -1,9 +1,9 @@
-// Email, Groups: put a whole category of leads in a group, in one go.
+// Email, Groups: put a whole category of prospects in a group, in one go.
 //
-// A category is how leads are sorted in the CRM (and how a batch from Find
-// leads is kept together). A group is who a bulk email is written to. This
-// window joins the two: choose a category, and every lead that carries it is
-// put in the group.
+// A category is how a batch from Find leads is kept together. A group is who a
+// bulk email is written to. This window joins the two: choose a category, and
+// every prospect that carries it is put in the group. Only the Email page's
+// prospects: the CRM's leads are not touched (migration 235).
 import React, { useEffect, useId, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -18,11 +18,11 @@ interface Props {
   organizationId: string;
   workspaceId: string | null;
   group: { id: string; name: string } | null;
-  /** Called after leads were moved, so the list can count its groups again. */
+  /** Called after prospects were moved, so the list can count its groups again. */
   onDone: () => void;
 }
 
-const leads = (count: number): string => `${count} ${count === 1 ? 'lead' : 'leads'}`;
+const prospects = (count: number): string => `${count} ${count === 1 ? 'prospect' : 'prospects'}`;
 
 export const CategoryToGroupDialog: React.FC<Props> = ({ open, onOpenChange, organizationId, workspaceId, group, onDone }) => {
   const id = useId();
@@ -35,7 +35,7 @@ export const CategoryToGroupDialog: React.FC<Props> = ({ open, onOpenChange, org
     let alive = true;
     setCategories(null);
     setChosen('');
-    leadCategoryCounts(organizationId, workspaceId)
+    leadCategoryCounts(organizationId, workspaceId, 'prospects')
       .then((found) => { if (alive) setCategories(found); })
       .catch(() => {
         if (!alive) return;
@@ -51,12 +51,12 @@ export const CategoryToGroupDialog: React.FC<Props> = ({ open, onOpenChange, org
     if (!picked || !group) return;
     setBusy(true);
     try {
-      const moved = await putCategoryInGroup(organizationId, workspaceId, picked.spellings, group.id);
-      toast.success(`${leads(moved)} of “${picked.name}” ${moved === 1 ? 'is' : 'are'} now in “${group.name}”.`);
+      const moved = await putCategoryInGroup(organizationId, workspaceId, picked.spellings, group.id, 'prospects');
+      toast.success(`${prospects(moved)} of “${picked.name}” ${moved === 1 ? 'is' : 'are'} now in “${group.name}”.`);
       onDone();
       onOpenChange(false);
     } catch (error) {
-      toast.error(publicMessage(error, 'The leads could not be put in the group. Please try again.'));
+      toast.error(publicMessage(error, 'The prospects could not be put in the group. Please try again.'));
     } finally {
       setBusy(false);
     }
@@ -66,16 +66,16 @@ export const CategoryToGroupDialog: React.FC<Props> = ({ open, onOpenChange, org
     <Dialog open={open} onOpenChange={(next) => { if (!next && !busy) onOpenChange(false); }}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Add a category of leads to “{group?.name ?? ''}”</DialogTitle>
+          <DialogTitle>Add a category of prospects to “{group?.name ?? ''}”</DialogTitle>
           <DialogDescription>
-            Every lead of the category is put in this group, ready for a bulk email. A lead is in one group at a time, so it leaves the group it was in.
+            Every prospect of the category is put in this group, ready for a bulk email. A prospect is in one group at a time, so it leaves the group it was in.
           </DialogDescription>
         </DialogHeader>
         {categories === null ? (
           <div className="py-8 text-center"><Loader2 className="mx-auto h-5 w-5 animate-spin text-muted-foreground" aria-label="Loading categories" /></div>
         ) : categories.length === 0 ? (
           <p className="rounded-md border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">
-            No lead has a category yet. Give leads a category on the Leads page (tick them, then press Category), or when you add people from Find leads.
+            No prospect has a category yet. Give them one when you add people from Find leads.
           </p>
         ) : (
           <fieldset className="max-h-72 space-y-1 overflow-y-auto" disabled={busy}>
@@ -87,7 +87,7 @@ export const CategoryToGroupDialog: React.FC<Props> = ({ open, onOpenChange, org
                   checked={chosen === category.name} onChange={() => setChosen(category.name)}
                 />
                 <span className="min-w-0 flex-1 truncate font-medium text-foreground">{category.name}</span>
-                <span className="shrink-0 tabular-nums text-muted-foreground">{leads(category.count)}</span>
+                <span className="shrink-0 tabular-nums text-muted-foreground">{prospects(category.count)}</span>
               </label>
             ))}
           </fieldset>
