@@ -17,10 +17,11 @@ const auth = vi.hoisted(() => ({ user: { userId: 'u1', email: 'sam@example.com',
 const crm = vi.hoisted(() => ({
   companies: { items: [] as unknown[], loading: false, error: null, refresh: async () => {} },
   deals: { items: [] as unknown[], loading: false, error: null, refresh: async () => {} },
+  contacts: { items: [] as unknown[], loading: false, error: null, refresh: async () => {} },
 }));
 
 vi.mock('@/hooks/useSignroom', () => ({ useSignroom: () => sr.state }));
-vi.mock('@/hooks/useCrmHub', () => ({ useCrmCompanies: () => crm.companies, useCrmDeals: () => crm.deals }));
+vi.mock('@/hooks/useCrmHub', () => ({ useCrmCompanies: () => crm.companies, useCrmDeals: () => crm.deals, useCrmContacts: () => crm.contacts }));
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => auth }));
 vi.mock('@/services/supabase/config', () => ({ supabase: { storage } }));
 vi.mock('sonner', () => ({ toast }));
@@ -239,6 +240,38 @@ describe('the document step', () => {
 });
 
 describe('the recipients step', () => {
+  const leads = [
+    { id: 'c1', firstName: 'Priya', lastName: 'Nair', email: 'priya@harbour.example', lifecycleStage: 'customer' },
+    { id: 'c2', firstName: 'Tom', lastName: 'Okafor', email: 'tom@fieldway.example', lifecycleStage: 'lead' },
+    { id: 'c3', firstName: 'No', lastName: 'Email', email: null, lifecycleStage: 'lead' },
+  ];
+
+  it('adds an existing lead or client from the CRM, searched by name or email', async () => {
+    crm.contacts.items = leads;
+    stored = agreement({ participants: [person('p1', 'Elena Rossi', 'elena@northwind.example')], fields: [] });
+    renderEditor('recipients');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add from the CRM' }));
+    const list = await screen.findByRole('listbox', { name: 'Leads and clients' });
+    // Only people with an email address can be sent the link to sign.
+    expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      expect.stringContaining('Priya Nair'), expect.stringContaining('Tom Okafor'),
+    ]);
+    expect(within(list).getAllByRole('option')[0].textContent).toContain('Client');
+    fireEvent.change(screen.getByLabelText('Search leads and clients'), { target: { value: 'fieldway' } });
+    fireEvent.click(within(list).getByRole('option', { name: /Tom Okafor/ }));
+    expect(screen.getAllByLabelText('Full name').map((i) => (i as HTMLInputElement).value)).toEqual(['Elena Rossi', 'Tom Okafor']);
+    expect(screen.getAllByLabelText('Email address').map((i) => (i as HTMLInputElement).value)).toEqual(['elena@northwind.example', 'tom@fieldway.example']);
+  });
+
+  it('fills the empty first row instead of adding another', async () => {
+    crm.contacts.items = leads;
+    stored = agreement({ participants: [person('p1', '', '')], fields: [] });
+    renderEditor('recipients');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add from the CRM' }));
+    fireEvent.click(within(await screen.findByRole('listbox', { name: 'Leads and clients' })).getByRole('option', { name: /Priya Nair/ }));
+    expect(screen.getAllByLabelText('Full name').map((i) => (i as HTMLInputElement).value)).toEqual(['Priya Nair']);
+  });
+
   it('moves on from the document step and lists the recipients', async () => {
     renderEditor();
     fireEvent.click(await screen.findByRole('button', { name: /Save and continue/ }));

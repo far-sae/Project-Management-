@@ -1,5 +1,7 @@
-import React, { useId } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import React, { useId, useMemo, useState } from 'react';
+import { Plus, Trash2, Users } from 'lucide-react';
+import { useCrmContacts } from '@/hooks/useCrmHub';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -32,6 +34,23 @@ export const EditorRecipientsStep: React.FC<EditorRecipientsStepProps> = ({ draf
   /** Fields belong to signers: a recipient who leaves, or turns into a copy, loses theirs. */
   const withoutFieldsOf = (participantId: string) => draft.fields.filter((f) => f.participantId !== participantId);
 
+  const [picking, setPicking] = useState(false);
+
+  /** A lead or client from the CRM: fills the first empty row, or is added as a new signer. */
+  const addFromCrm = (person: { name: string; email: string }) => {
+    setPicking(false);
+    const empty = people.find((p) => !p.name.trim() && !p.email.trim());
+    if (empty) {
+      patch(empty.id, person);
+      return;
+    }
+    if (people.length >= MAX_RECIPIENTS) {
+      toast.error('Use at most 12 recipients.');
+      return;
+    }
+    update({ participants: [...people, { id: newId(), ...person, role: 'signer', order: people.length + 1, progress: 'waiting', version: 0 }] });
+  };
+
   const add = (myself = false) => {
     if (people.length >= MAX_RECIPIENTS) {
       toast.error('Use at most 12 recipients.');
@@ -51,7 +70,7 @@ export const EditorRecipientsStep: React.FC<EditorRecipientsStepProps> = ({ draf
   };
 
   return (
-    <Card title="Who needs to sign?" note="Add company and internal signers. Copy recipients receive completion access only.">
+    <Card title="Who needs to sign?" note="The client signs. Add them, or pick them from the CRM. Copy recipients receive completion access only.">
       <div className="flex flex-col gap-4 p-4">
         {people.length === 0 ? (
           <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">
@@ -105,6 +124,15 @@ export const EditorRecipientsStep: React.FC<EditorRecipientsStepProps> = ({ draf
 
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" variant="outline" onClick={() => add()}><Plus aria-hidden /> Add recipient</Button>
+          <Popover open={picking} onOpenChange={setPicking}>
+            <PopoverTrigger asChild>
+              <Button type="button" variant="outline"><Users aria-hidden /> Add from the CRM</Button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-80 p-0">
+              {/* Mounted only while open: the CRM list is read when it is needed. */}
+              {picking && <CrmPeoplePicker onPick={addFromCrm} taken={people.map((p) => p.email.trim().toLowerCase())} />}
+            </PopoverContent>
+          </Popover>
         </div>
 
         <div className="flex flex-col gap-1 rounded-lg border border-border px-3 py-2">
@@ -146,3 +174,62 @@ export const EditorRecipientsStep: React.FC<EditorRecipientsStepProps> = ({ draf
 };
 
 export default EditorRecipientsStep;
+
+const CLIENT_STAGES = new Set(['customer', 'evangelist']);
+
+/** The CRM's leads and clients that have an email address, to search and pick from. */
+const CrmPeoplePicker: React.FC<{ onPick: (person: { name: string; email: string }) => void; taken: string[] }> = ({ onPick, taken }) => {
+  const id = useId();
+  const { items, loading } = useCrmContacts();
+  const [search, setSearch] = useState('');
+  const people = useMemo(() => {
+    const words = search.trim().toLowerCase();
+    return items
+      .filter((c) => c.email?.trim())
+      .map((c) => ({
+        id: c.id,
+        name: [c.firstName, c.lastName].filter(Boolean).join(' ').trim() || c.email!.trim(),
+        email: c.email!.trim(),
+        client: CLIENT_STAGES.has(c.lifecycleStage),
+      }))
+      .filter((p) => !words || `${p.name} ${p.email}`.toLowerCase().includes(words))
+      .slice(0, 50);
+  }, [items, search]);
+
+  return (
+    <div className="flex flex-col">
+      <div className="border-b border-border p-2">
+        <Input
+          autoFocus value={search} onChange={(e) => setSearch(e.target.value)}
+          aria-label="Search leads and clients" placeholder="Search by name or email"
+        />
+      </div>
+      <ul role="listbox" aria-label="Leads and clients" id={`${id}-list`} className="max-h-72 overflow-y-auto p-1">
+        {people.map((p) => {
+          const already = taken.includes(p.email.toLowerCase());
+          return (
+            <li
+              key={p.id} role="option" aria-selected={false} aria-disabled={already} tabIndex={already ? -1 : 0}
+              onClick={() => { if (!already) onPick({ name: p.name, email: p.email }); }}
+              onKeyDown={(e) => { if (!already && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onPick({ name: p.name, email: p.email }); } }}
+              className={already
+                ? 'flex cursor-default items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm opacity-50'
+                : 'flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-none'}
+            >
+              <span className="min-w-0">
+                <span className="block truncate font-medium text-foreground">{p.name}</span>
+                <span className="block truncate text-xs text-muted-foreground">{p.email}</span>
+              </span>
+              <span className="shrink-0 text-xs text-muted-foreground">{already ? 'Added' : p.client ? 'Client' : 'Lead'}</span>
+            </li>
+          );
+        })}
+        {people.length === 0 && (
+          <li className="px-2 py-6 text-center text-sm text-muted-foreground">
+            {loading ? 'Loading…' : search.trim() ? 'Nobody matches.' : 'No leads or clients with an email address yet.'}
+          </li>
+        )}
+      </ul>
+    </div>
+  );
+};
