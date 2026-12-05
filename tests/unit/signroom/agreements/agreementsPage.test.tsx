@@ -102,6 +102,12 @@ describe('AgreementsPage', () => {
     expect(screen.getByRole('link', { name: /Templates/ }).getAttribute('href')).toBe('/crm/templates');
   });
 
+  it('links to the design of the documents (logo, letterhead, colours) from the header, as Invoices does', async () => {
+    renderPage();
+    await screen.findByRole('link', { name: 'NDA for Northwind Studio' });
+    expect(screen.getByRole('link', { name: 'Logo and look' }).getAttribute('href')).toBe('/crm/document-settings');
+  });
+
   it('lists active agreements with status, company, deal and progress', async () => {
     renderPage();
     await screen.findByRole('link', { name: 'NDA for Northwind Studio' });
