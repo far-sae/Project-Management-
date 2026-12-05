@@ -32,11 +32,14 @@ import { addAccountPayment, listAccountPayments, listClientAccounts } from '@/se
 import { PAYMENT_METHODS } from '@/components/crmHub/ClientAccountsTab';
 import { ServiceDialog, type ServiceClient } from '@/components/crmHub/ServiceDialog';
 import { NewInvoiceDialog, type InvoiceService } from '@/components/signroom/billing/NewInvoiceDialog';
+import { canTakePayment } from '@/components/signroom/billing/InvoiceActions';
 import { InvoiceStatus } from '@/components/signroom/billing/shared';
 import { useInvoices } from '@/components/signroom/billing/useBilling';
 import { useSignroom } from '@/hooks/useSignroom';
 import { billingToday, errorSentence, invoiceForService } from '@/lib/signroom/billing';
 import type { CrmAccountPayment, CrmClientAccount } from '@/types/crmHub';
+import { balance } from '../../../api/_signroom/shared/invoiceMath';
+import type { Invoice } from '../../../api/_signroom/shared/types';
 
 const SELECT = 'h-11 md:h-8 rounded-md border border-input bg-background px-2 text-sm';
 const HEAD = 'h-10 border-b border-border bg-surface-2 text-xs text-muted-foreground';
@@ -77,8 +80,8 @@ export const CrmAccountsPage: React.FC = () => {
   const { client: documents } = useSignroom();
   const { invoices, reload: reloadInvoices } = useInvoices();
   const [sending, setSending] = useState<string | null>(null);
-  /** The invoice waiting for "Yes, send it": an email goes out only after the check. */
-  const [askSend, setAskSend] = useState<{ id: string; number: string; label: string } | null>(null);
+  /** The invoice (or one of its receipts) waiting for "Yes, send it": an email goes out only after the check. */
+  const [askSend, setAskSend] = useState<{ id: string; number: string; label: string; paymentId?: string } | null>(null);
   const workspaceId = selected?.workspaceId ?? '';
   const organizationId = organization?.organizationId ?? '';
 
@@ -146,15 +149,16 @@ export const CrmAccountsPage: React.FC = () => {
     [invoices, month],
   );
 
-  /** Emails an issued invoice to the client, from the row. */
-  const sendInvoice = async (id: string, number: string) => {
-    setSending(id);
+  /** Emails an issued invoice to the client, or one of its receipts, from the row. */
+  const sendInvoice = async (id: string, number: string, paymentId?: string) => {
+    setSending(paymentId ?? id);
     try {
-      await documents.call(`billing/${id}/send`, {});
-      toast.success(`Invoice ${number} was sent.`);
+      if (paymentId) await documents.call(`billing/${id}/send-receipt`, { paymentId });
+      else await documents.call(`billing/${id}/send`, {});
+      toast.success(paymentId ? `Receipt ${number} was sent.` : `Invoice ${number} was sent.`);
       await reloadInvoices();
     } catch (error) {
-      toast.error(errorSentence(error, 'The invoice could not be sent. Please try again.'));
+      toast.error(errorSentence(error, paymentId ? 'The receipt could not be sent. Please try again.' : 'The invoice could not be sent. Please try again.'));
     } finally {
       setSending(null);
     }
@@ -182,9 +186,30 @@ export const CrmAccountsPage: React.FC = () => {
             {sending === made.id ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}{made.sentAt ? 'Send again' : 'Send'}
           </Button>
         )}
+        {/* Each payment on it has its own receipt, to send from here too. */}
+        {made.payments.map((p) => (
+          <Button
+            key={p.id} variant="outline" size="sm" disabled={sending !== null}
+            onClick={() => setAskSend({ id: made.id, number: p.receiptNumber, label, paymentId: p.id })}
+            aria-label={`Send receipt ${p.receiptNumber} to the client`}
+          >
+            {sending === p.id ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}
+            {made.payments.length > 1 ? `Send receipt ${p.receiptNumber.slice(made.number.length + 1)}` : 'Send receipt'}
+          </Button>
+        ))}
       </span>
     );
   };
+
+  /**
+   * The issued invoice a payment from the payment window is recorded on: the one made for the
+   * service's month (one-time: its newest), while money is still owed on it. Recording it there makes the receipt.
+   */
+  const payingInvoice = useMemo(() => {
+    if (!paying) return undefined;
+    const made = invoiceForService(invoices, paying.account.id, paying.account.billingType === 'monthly' ? payingMonth ?? month : null);
+    return made && canTakePayment(made) ? made : undefined;
+  }, [paying, payingMonth, month, invoices]);
 
   const rows = useMemo(() => accounts.map((account) => collectionRow(account, payments, month)), [accounts, payments, month]);
   const totals = useMemo(() => collectionsTotals(rows), [rows]);
@@ -457,7 +482,7 @@ export const CrmAccountsPage: React.FC = () => {
       <AlertDialog open={askSend !== null} onOpenChange={(open) => { if (!open) setAskSend(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Send invoice {askSend?.number}?</AlertDialogTitle>
+            <AlertDialogTitle>Send {askSend?.paymentId ? 'receipt' : 'invoice'} {askSend?.number}?</AlertDialogTitle>
             <AlertDialogDescription>
               It is emailed to the client of {askSend?.label}. It cannot be taken back once it is sent.
             </AlertDialogDescription>
@@ -468,7 +493,7 @@ export const CrmAccountsPage: React.FC = () => {
               onClick={() => {
                 const chosen = askSend;
                 setAskSend(null);
-                if (chosen) void sendInvoice(chosen.id, chosen.number);
+                if (chosen) void sendInvoice(chosen.id, chosen.number, chosen.paymentId);
               }}
             >
               <Send aria-hidden />Yes, send it
@@ -479,9 +504,20 @@ export const CrmAccountsPage: React.FC = () => {
 
       <RecordPayment
         row={paying} month={payingMonth ?? month} clientName={paying ? clientOf(paying.account).name : ''} money={paying ? moneyOf(paying.account) : (amount: number) => formatCurrency(amount, companyCurrency)}
+        invoice={payingInvoice}
         onOpenChange={(open) => { if (!open) { setPaying(null); setPayingMonth(null); } }}
         onSave={async (input) => {
           if (!paying) return;
+          if (payingInvoice) {
+            // On the invoice: the server makes the receipt, and the database writes the payment on the service too.
+            await documents.call(`billing/${payingInvoice.id}/payment`, {
+              revision: payingInvoice.revision, amount: input.amount.toFixed(2), paidOn: input.paidOn,
+              method: input.method ?? '', reference: input.reference ?? '',
+            });
+            toast.success('Payment recorded and receipt created.');
+            await Promise.all([reloadInvoices(), load(true)]);
+            return;
+          }
           await addAccountPayment({ accountId: paying.account.id, organizationId, workspaceId, createdBy: user?.userId, ...input });
           toast.success('Payment recorded');
           await load(true);
@@ -498,9 +534,11 @@ const RecordPayment: React.FC<{
   month: string;
   clientName: string;
   money: (value: number) => string;
+  /** The issued invoice the payment is recorded on, when there is one with money owed. */
+  invoice?: Invoice;
   onOpenChange: (open: boolean) => void;
   onSave: (input: PaymentInput) => Promise<void>;
-}> = ({ row, month, clientName, money, onOpenChange, onSave }) => {
+}> = ({ row, month, clientName, money, invoice, onOpenChange, onSave }) => {
   const [amount, setAmount] = useState('');
   const [paidOn, setPaidOn] = useState(today());
   const [billingMonth, setBillingMonth] = useState(month);
@@ -513,13 +551,13 @@ const RecordPayment: React.FC<{
   // Starts from what is owed for the month on screen, each time another service is opened.
   useEffect(() => {
     if (!row) return;
-    setAmount(row.monthUnpaid > 0 ? String(row.monthUnpaid) : row.collect > 0 ? String(row.collect) : '');
+    setAmount(invoice ? (balance(invoice) / 100).toFixed(2) : row.monthUnpaid > 0 ? String(row.monthUnpaid) : row.collect > 0 ? String(row.collect) : '');
     setPaidOn(today());
     setBillingMonth(month);
     setMethod('');
     setReference('');
     setNotes('');
-  }, [id, month]);
+  }, [id, month, invoice?.id]);
 
   if (!row) return null;
   const ready = Number(amount) > 0 && paidOn !== '';
@@ -550,6 +588,7 @@ const RecordPayment: React.FC<{
             {clientName}, {row.account.serviceName}. {row.collect > 0 ? `${money(row.collect)} is still to collect.` : 'Nothing is owed right now.'}
           </DialogDescription>
         </DialogHeader>
+        {invoice && <p className="text-sm text-muted-foreground">This is recorded on invoice {invoice.number}, so its receipt is made.</p>}
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
             <Label htmlFor="rp-amount">Amount</Label>
@@ -559,10 +598,12 @@ const RecordPayment: React.FC<{
             <Label htmlFor="rp-date">Payment date</Label>
             <Input id="rp-date" type="date" value={paidOn} onChange={(e) => setPaidOn(e.target.value)} />
           </div>
-          <div>
-            <Label htmlFor="rp-month">Pays for the month</Label>
-            <Input id="rp-month" type="month" value={billingMonth} onChange={(e) => setBillingMonth(e.target.value)} />
-          </div>
+          {!invoice && (
+            <div>
+              <Label htmlFor="rp-month">Pays for the month</Label>
+              <Input id="rp-month" type="month" value={billingMonth} onChange={(e) => setBillingMonth(e.target.value)} />
+            </div>
+          )}
           <div>
             <Label htmlFor="rp-method">Method</Label>
             <select id="rp-method" className="h-11 w-full rounded-md border border-input bg-background px-2 text-sm md:h-9" value={method} onChange={(e) => setMethod(e.target.value)}>
@@ -574,10 +615,12 @@ const RecordPayment: React.FC<{
             <Label htmlFor="rp-reference">Reference</Label>
             <Input id="rp-reference" maxLength={80} placeholder="Receipt or bank reference" value={reference} onChange={(e) => setReference(e.target.value)} />
           </div>
-          <div className="sm:col-span-2">
-            <Label htmlFor="rp-notes">Notes</Label>
-            <Input id="rp-notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
-          </div>
+          {!invoice && (
+            <div className="sm:col-span-2">
+              <Label htmlFor="rp-notes">Notes</Label>
+              <Input id="rp-notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
+            </div>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>Cancel</Button>

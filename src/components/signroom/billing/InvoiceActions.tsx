@@ -53,6 +53,54 @@ export const canTakePayment = (invoice: Invoice): boolean =>
 export const canSendInvoice = (invoice: Invoice): boolean =>
   invoice.status !== 'Draft' && invoice.status !== 'Voided' && Boolean(invoiceEmail(invoice));
 
+/**
+ * "Send invoice" for an issued invoice that has somebody to email it to:
+ * asks first, then emails it. Nothing is shown for any other invoice.
+ */
+export const SendInvoiceButton: React.FC<{
+  invoice: Invoice;
+  onChanged: () => void;
+  /** "Send invoice" rather than the short "Send". */
+  long?: boolean;
+  disabled?: boolean;
+}> = ({ invoice, onChanged, long, disabled }) => {
+  const { client } = useSignroom();
+  const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const email = invoiceEmail(invoice);
+  if (!canSendInvoice(invoice)) return null;
+
+  const send = async () => {
+    setBusy(true);
+    try {
+      await client.call<Invoice>(`billing/${invoice.id}/send`, {});
+      toast.success(`Email sent to ${email}.`);
+      onChanged();
+    } catch (error) {
+      toast.error(errorSentence(error, 'The email could not be sent. Please try again.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const again = Boolean(invoice.sentAt);
+  return (
+    <>
+      <Button size="sm" variant="outline" disabled={busy || disabled} onClick={() => setAsking(true)} aria-label={`Send invoice ${invoice.number}`}>
+        {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}
+        {long ? (again ? 'Send invoice again' : 'Send invoice') : again ? 'Send again' : 'Send'}
+      </Button>
+      <SendCheck
+        open={asking}
+        onOpenChange={setAsking}
+        title={`Send invoice ${invoice.number}?`}
+        to={email}
+        onYes={() => { setAsking(false); void send(); }}
+      />
+    </>
+  );
+};
+
 interface ActionsProps {
   invoice: Invoice;
   /** After a payment or an email: read the list again. */
@@ -66,9 +114,7 @@ export const InvoiceActions: React.FC<ActionsProps> = ({ invoice, onChanged, dow
   const { client } = useSignroom();
   const [busy, setBusy] = useState(false);
   const [paying, setPaying] = useState(false);
-  const [asking, setAsking] = useState(false);
   const [fetching, setFetching] = useState(false);
-  const email = invoiceEmail(invoice);
 
   if (invoice.status === 'Draft') {
     return (
@@ -94,19 +140,6 @@ export const InvoiceActions: React.FC<ActionsProps> = ({ invoice, onChanged, dow
     }
   };
 
-  const send = async () => {
-    setBusy(true);
-    try {
-      await client.call<Invoice>(`billing/${invoice.id}/send`, {});
-      toast.success(`Email sent to ${email}.`);
-      onChanged();
-    } catch (error) {
-      toast.error(errorSentence(error, 'The email could not be sent. Please try again.'));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const downloadPdf = async () => {
     setFetching(true);
     try {
@@ -125,12 +158,7 @@ export const InvoiceActions: React.FC<ActionsProps> = ({ invoice, onChanged, dow
           <Wallet aria-hidden />Record payment
         </Button>
       )}
-      {canSendInvoice(invoice) && (
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => setAsking(true)} aria-label={`Send invoice ${invoice.number}`}>
-          {busy && !paying ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}
-          {invoice.sentAt ? 'Send again' : 'Send'}
-        </Button>
-      )}
+      <SendInvoiceButton invoice={invoice} onChanged={onChanged} disabled={busy} />
       {download && (
         <Button size="sm" variant="outline" disabled={fetching} onClick={() => void downloadPdf()} aria-label={`Download the PDF of ${invoice.number}`}>
           {fetching ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />}Download PDF
@@ -143,13 +171,6 @@ export const InvoiceActions: React.FC<ActionsProps> = ({ invoice, onChanged, dow
         invoice={invoice}
         busy={busy}
         onRecord={(payment) => void record(payment)}
-      />
-      <SendCheck
-        open={asking}
-        onOpenChange={setAsking}
-        title={`Send invoice ${invoice.number}?`}
-        to={email}
-        onYes={() => { setAsking(false); void send(); }}
       />
     </div>
   );

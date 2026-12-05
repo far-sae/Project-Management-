@@ -386,6 +386,49 @@ describe('billing and invoices, joined', () => {
     expect(h.call).not.toHaveBeenCalledWith('billing/inv-7/send', {});
   });
 
+  it('sends a receipt of the invoice to the client from the row, after asking', async () => {
+    const receipt = { id: 'r1', receiptNumber: 'INV-0007-R01', amountMinor: 50000, paidOn: '2026-11-03', method: 'Card', reference: '', receiptHash: 'h', recordedAt: '2026-11-03T10:00:00Z' };
+    withInvoices([made({ status: 'Paid', payments: [receipt] })]);
+    await show();
+    fireEvent.click(await within(rowOf('Elena Rossi, Digital marketing')).findByRole('button', { name: 'Send receipt INV-0007-R01 to the client' }));
+    const check = await screen.findByRole('alertdialog', { name: 'Send receipt INV-0007-R01?' });
+    expect(h.call).not.toHaveBeenCalledWith('billing/inv-7/send-receipt', { paymentId: 'r1' });
+    fireEvent.click(within(check).getByRole('button', { name: 'Yes, send it' }));
+    await waitFor(() => expect(h.call).toHaveBeenCalledWith('billing/inv-7/send-receipt', { paymentId: 'r1' }));
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Receipt INV-0007-R01 was sent.'));
+  });
+
+  it('records a payment on the month’s invoice while money is owed on it, so a receipt is made', async () => {
+    withInvoices([made({ revision: 3 })]);
+    await show();
+    await within(rowOf('Elena Rossi, Digital marketing')).findByRole('link', { name: /INV-0007/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Record a payment for Elena Rossi, Digital marketing' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Record a payment' }));
+    expect(dialog.getByText(/recorded on invoice INV-0007, so its receipt is made/)).toBeTruthy();
+    expect((dialog.getByLabelText('Amount') as HTMLInputElement).value).toBe('500.00');
+    expect(dialog.queryByLabelText('Pays for the month')).toBeNull();
+    fireEvent.change(dialog.getByLabelText('Payment date'), { target: { value: '2026-11-06' } });
+    fireEvent.change(dialog.getByLabelText('Method'), { target: { value: 'Card' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save payment' }));
+    await waitFor(() => expect(h.call).toHaveBeenCalledWith('billing/inv-7/payment', {
+      revision: 3, amount: '500.00', paidOn: '2026-11-06', method: 'Card', reference: '',
+    }));
+    expect(h.addAccountPayment).not.toHaveBeenCalled();
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Payment recorded and receipt created.'));
+  });
+
+  it('records a payment on the service as before when the month’s invoice is paid already', async () => {
+    withInvoices([made({ status: 'Paid', payments: [{ id: 'r1', receiptNumber: 'INV-0007-R01', amountMinor: 50000, paidOn: '2026-11-03' }] })]);
+    await show();
+    await within(rowOf('Elena Rossi, Digital marketing')).findByRole('link', { name: /INV-0007/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Record a payment for Elena Rossi, Digital marketing' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Record a payment' }));
+    expect(dialog.queryByText(/recorded on invoice/)).toBeNull();
+    fireEvent.click(dialog.getByRole('button', { name: 'Save payment' }));
+    await waitFor(() => expect(h.addAccountPayment).toHaveBeenCalledTimes(1));
+    expect(h.call).not.toHaveBeenCalledWith('billing/inv-7/payment', expect.anything());
+  });
+
   it('says it in plain words when the invoice could not be sent', async () => {
     h.call.mockImplementation(async (path: string) => {
       if (path === 'billing') return [made()];

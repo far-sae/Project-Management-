@@ -3,6 +3,7 @@
 // day can be looked at, and every service and payment can be changed or removed.
 import { publicMessage } from '@/lib/publicError';
 import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { CreditCard, FileText, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
@@ -18,7 +19,13 @@ import {
   listClientAccounts, updateAccountPayment,
 } from '@/services/supabase/crmHub/accounts';
 import { collectionRow, monthKey, monthLabel } from '@/lib/crmCollections';
-import { PAYMENT_METHODS } from '@/lib/signroom/billing';
+import { PAYMENT_METHODS, billingToday, invoiceForService } from '@/lib/signroom/billing';
+import { balance } from '../../../api/_signroom/shared/invoiceMath';
+import type { Invoice } from '../../../api/_signroom/shared/types';
+import { useSignroom } from '@/hooks/useSignroom';
+import { ReceiptList, SendInvoiceButton, canTakePayment } from '@/components/signroom/billing/InvoiceActions';
+import { InvoiceStatus } from '@/components/signroom/billing/shared';
+import { useInvoices } from '@/components/signroom/billing/useBilling';
 import { NewInvoiceDialog, type InvoiceService } from '@/components/signroom/billing/NewInvoiceDialog';
 import { ServiceDialog } from './ServiceDialog';
 import { StatStrip, type StatItem } from '@/components/common/StatStrip';
@@ -63,6 +70,12 @@ interface PaymentForm {
   billingMonth: string;
   method: string;
   reference: string;
+  /**
+   * The issued invoice the payment is recorded on, when the service's month
+   * (or, one-time, its newest invoice) still has money owed: recording it
+   * there makes the receipt, and the database writes it on the service too.
+   */
+  invoice?: Invoice;
 }
 
 /** How a payment can have been made (kept here too for the pages that read it from this tab). */
@@ -95,6 +108,15 @@ export const ClientAccountsTab: React.FC<Props> = ({ organizationId, workspaceId
   const [removing, setRemoving] = useState<Removing | null>(null);
   /** The service an invoice is being made for. */
   const [invoicing, setInvoicing] = useState<InvoiceService | null>(null);
+  // The invoices made for the lead's company: each service shows the one made for it.
+  const { client: documents } = useSignroom();
+  const { invoices, reload: reloadInvoices } = useInvoices({ companyId: companyId ?? undefined });
+
+  /** The month a monthly fee is looked at: the month chosen, or this month while the whole year is shown. */
+  const shownMonth = period.month === null ? monthKey(new Date()) : `${period.year}-${String(period.month + 1).padStart(2, '0')}`;
+  /** The invoice made for a service: for the month shown, or (one-time) its newest. */
+  const invoiceOf = (account: CrmClientAccount): Invoice | null =>
+    invoiceForService(invoices, account.id, account.billingType === 'monthly' ? shownMonth : null);
 
   /**
    * Opens the New invoice window for one service. A monthly fee is billed for
@@ -106,10 +128,9 @@ export const ClientAccountsTab: React.FC<Props> = ({ organizationId, workspaceId
       toast.error('Give this lead a company first (press Edit at the top). An invoice is made out to a company.');
       return;
     }
-    const month = period.month === null ? monthKey(new Date()) : `${period.year}-${String(period.month + 1).padStart(2, '0')}`;
-    const owed = collectionRow(account, payments, month);
+    const owed = collectionRow(account, payments, shownMonth);
     setInvoicing(account.billingType === 'monthly'
-      ? { accountId: account.id, name: account.serviceName, amount: account.agreedAmount, billingMonth: month, monthly: true, currency: currencyOf(account) }
+      ? { accountId: account.id, name: account.serviceName, amount: account.agreedAmount, billingMonth: shownMonth, monthly: true, currency: currencyOf(account) }
       : { accountId: account.id, name: account.serviceName, amount: owed.collect > 0 ? owed.collect : account.agreedAmount, billingMonth: null, monthly: false, currency: currencyOf(account) });
   };
 
@@ -193,6 +214,20 @@ export const ClientAccountsTab: React.FC<Props> = ({ organizationId, workspaceId
   const paymentReady = Boolean(paying && Number(paying.amount) > 0 && paying.paidOn);
   const savePayment = () => {
     if (!paying || !paymentReady) return;
+    const target = paying.id ? undefined : paying.invoice;
+    if (target) {
+      // On the invoice: the server makes the receipt, and the payment shows on the service from there.
+      void run(
+        async () => {
+          await documents.call<Invoice>(`billing/${target.id}/payment`, {
+            revision: target.revision, amount: Number(paying.amount).toFixed(2), paidOn: paying.paidOn, method: paying.method, reference: paying.reference.trim(),
+          });
+          await reloadInvoices();
+        },
+        'Payment recorded and receipt created.', 'Could not record payment', () => setPaying(null),
+      );
+      return;
+    }
     const was = payments.find((payment) => payment.id === paying.id);
     const fields = {
       paidOn: paying.paidOn, amount: Number(paying.amount), notes: paying.notes.trim() || null,
@@ -291,6 +326,7 @@ export const ClientAccountsTab: React.FC<Props> = ({ organizationId, workspaceId
             const code = currencyOf(account);
             // Everything in this box is this one service's money, in its own currency.
             const money = (amount: number) => formatCurrency(amount, code);
+            const made = invoiceOf(account);
             const shown = paymentsOf(account)
               .filter((payment) => paymentInPeriod(payment.paidOn, period))
               .sort((a, b) => b.paidOn.localeCompare(a.paidOn));
@@ -307,7 +343,14 @@ export const ClientAccountsTab: React.FC<Props> = ({ organizationId, workspaceId
                     </StatusPill>
                     <Button
                       size="sm" variant="outline"
-                      onClick={() => setPaying({ id: null, accountId: account.id, amount: '', paidOn: today(), notes: '', billingMonth: '', method: '', reference: '' })}
+                      onClick={() => {
+                        const made = invoiceOf(account);
+                        const onInvoice = made && canTakePayment(made) ? made : undefined;
+                        setPaying({
+                          id: null, accountId: account.id, amount: onInvoice ? (balance(onInvoice) / 100).toFixed(2) : '',
+                          paidOn: today(), notes: '', billingMonth: '', method: '', reference: '', invoice: onInvoice,
+                        });
+                      }}
                     >
                       Add payment
                     </Button>
@@ -328,6 +371,25 @@ export const ClientAccountsTab: React.FC<Props> = ({ organizationId, workspaceId
                     </Button>
                   </div>
                 </div>
+
+                {made && (
+                  <div
+                    role="group" aria-label={`Invoice for ${account.serviceName}`}
+                    className="flex flex-col gap-2 border-b border-border px-4 py-2.5"
+                  >
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                      <span className="text-xs text-muted-foreground">
+                        {account.billingType === 'monthly' ? `Invoice for ${monthLabel(shownMonth)}` : 'Invoice'}
+                      </span>
+                      <Link to={`/crm/invoices/${made.id}`} className="font-medium tabular-nums text-foreground hover:underline">{made.number}</Link>
+                      <InvoiceStatus invoice={made} today={billingToday()} />
+                      <span className="ml-auto">
+                        <SendInvoiceButton invoice={made} long onChanged={() => void reloadInvoices()} />
+                      </span>
+                    </div>
+                    <ReceiptList invoice={made} onChanged={() => void reloadInvoices()} />
+                  </div>
+                )}
 
                 {/* The year, month by month. Press a month to see only that month. */}
                 <div className="grid grid-cols-3 gap-2 px-4 py-3 sm:grid-cols-6 xl:grid-cols-12">
@@ -431,6 +493,11 @@ export const ClientAccountsTab: React.FC<Props> = ({ organizationId, workspaceId
           <DialogHeader><DialogTitle>{paying?.id ? 'Edit payment' : 'Record payment'}</DialogTitle></DialogHeader>
           {paying && (
             <div className="space-y-3">
+              {paying.invoice && !paying.id && (
+                <p className="text-sm text-muted-foreground">
+                  This is recorded on invoice {paying.invoice.number}, so its receipt is made.
+                </p>
+              )}
               <Field label="Amount">
                 {(id) => (
                   <Input
@@ -442,10 +509,14 @@ export const ClientAccountsTab: React.FC<Props> = ({ organizationId, workspaceId
               <Field label="Payment date">
                 {(id) => <Input id={id} type="date" value={paying.paidOn} onChange={(e) => setPaying({ ...paying, paidOn: e.target.value })} />}
               </Field>
-              <Field label="Pays for the month">
-                {(id) => <Input id={id} type="month" value={paying.billingMonth} onChange={(e) => setPaying({ ...paying, billingMonth: e.target.value })} />}
-              </Field>
-              <p className="-mt-2 text-xs text-muted-foreground">Leave empty when it pays for the month it arrived in.</p>
+              {!(paying.invoice && !paying.id) && (
+                <>
+                  <Field label="Pays for the month">
+                    {(id) => <Input id={id} type="month" value={paying.billingMonth} onChange={(e) => setPaying({ ...paying, billingMonth: e.target.value })} />}
+                  </Field>
+                  <p className="-mt-2 text-xs text-muted-foreground">Leave empty when it pays for the month it arrived in.</p>
+                </>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Method">
                   {(id) => (
@@ -462,9 +533,11 @@ export const ClientAccountsTab: React.FC<Props> = ({ organizationId, workspaceId
                   {(id) => <Input id={id} maxLength={80} placeholder="Receipt or bank reference" value={paying.reference} onChange={(e) => setPaying({ ...paying, reference: e.target.value })} />}
                 </Field>
               </div>
-              <Field label="Notes">
-                {(id) => <Textarea id={id} value={paying.notes} onChange={(e) => setPaying({ ...paying, notes: e.target.value })} />}
-              </Field>
+              {!(paying.invoice && !paying.id) && (
+                <Field label="Notes">
+                  {(id) => <Textarea id={id} value={paying.notes} onChange={(e) => setPaying({ ...paying, notes: e.target.value })} />}
+                </Field>
+              )}
             </div>
           )}
           <DialogFooter>

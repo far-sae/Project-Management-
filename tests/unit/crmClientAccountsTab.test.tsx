@@ -3,7 +3,10 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import type { Invoice } from '../../api/_signroom/shared/types';
 import type { CrmAccountPayment, CrmClientAccount } from '@/types/crmHub';
+import { invoice as draftInvoice, issued, payment as receiptPayment } from './signroom/billing/fixtures';
 
 const h = vi.hoisted(() => ({
   listClientAccounts: vi.fn(),
@@ -16,8 +19,14 @@ const h = vi.hoisted(() => ({
   deleteAccountPayment: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn() },
 }));
+// The documents server: the invoices made for this lead's services, and sending them.
+const docs = vi.hoisted(() => {
+  const call = vi.fn();
+  return { call, state: { client: { call, pdf: vi.fn(), upload: vi.fn() }, workspaceId: 'ws-1' as string | null } };
+});
 
 vi.mock('sonner', () => ({ toast: h.toast }));
+vi.mock('@/hooks/useSignroom', () => ({ useSignroom: () => docs.state }));
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: { userId: 'u1' } }) }));
 vi.mock('@/context/CrmCurrencyContext', () => ({
   useCrmCurrency: () => ({ code: 'GBP', format: (n: number) => `£${n.toLocaleString('en-GB')}` }),
@@ -49,10 +58,11 @@ const payment = (id: string, paidOn: string, amount: number, over: Partial<CrmAc
 const state = {
   accounts: [] as CrmClientAccount[],
   payments: [] as CrmAccountPayment[],
+  invoices: [] as Invoice[],
 };
 
-const show = async () => {
-  render(<ClientAccountsTab organizationId="org-1" workspaceId="ws-1" contactId="lead-1" />);
+const show = async (companyId?: string) => {
+  render(<MemoryRouter><ClientAccountsTab organizationId="org-1" workspaceId="ws-1" contactId="lead-1" companyId={companyId} /></MemoryRouter>);
   await waitFor(() => expect(screen.queryByLabelText('Loading accounts')).toBeNull());
 };
 /** The amount under one label of the totals at the top. */
@@ -78,6 +88,12 @@ beforeEach(() => {
     payment('p3', '2026-05-02', 100),
     payment('p0', '2025-12-01', 999),
   ];
+  state.invoices = [];
+  docs.call.mockReset();
+  docs.call.mockImplementation(async (path: string) => {
+    if (path === 'billing' || path === 'billing?companyId=co-1') return state.invoices;
+    throw new Error(`unexpected ${path}`);
+  });
   h.listClientAccounts.mockImplementation(async () => state.accounts);
   h.listAccountPayments.mockImplementation(async () => state.payments);
   for (const fn of [h.updateClientAccount, h.deleteClientAccount, h.updateAccountPayment, h.deleteAccountPayment, h.addAccountPayment, h.createClientAccount]) {
@@ -291,5 +307,87 @@ describe('a service in another currency', () => {
     expect(total('Agreed')).toContain('£1,200 + $2,400');
     expect(total('Paid')).toContain('£100 + $50');
     expect(total('Outstanding')).toContain('£1,100 + $2,350');
+  });
+});
+
+describe('the invoice and receipts of a service', () => {
+  /** The £100 invoice made for Website care for June 2026, the month shown when the whole year is. */
+  const june = (over: Partial<Invoice> = {}): Invoice => issued({
+    id: 'inv-7', number: 'INV-0007', accountId: 'a1', billingMonth: '2026-06', issueDate: '2026-06-01',
+    totalMinor: 10000, subtotalMinor: 10000, taxMinor: 0, ...over,
+  });
+  const strip = () => within(screen.getByRole('group', { name: 'Invoice for Website care' }));
+
+  it('shows the invoice made for the month, and sends it only after asking', async () => {
+    state.invoices = [june()];
+    docs.call.mockImplementation(async (path: string) => {
+      if (path === 'billing?companyId=co-1') return state.invoices;
+      if (path === 'billing/inv-7/send') return june({ sentAt: '2026-06-15T10:00:00Z' });
+      throw new Error(`unexpected ${path}`);
+    });
+    await show('co-1');
+    expect(strip().getByRole('link', { name: 'INV-0007' }).getAttribute('href')).toBe('/crm/invoices/inv-7');
+    fireEvent.click(strip().getByRole('button', { name: 'Send invoice INV-0007' }));
+    const check = within(await screen.findByRole('alertdialog', { name: 'Send invoice INV-0007?' }));
+    expect(docs.call).not.toHaveBeenCalledWith('billing/inv-7/send', {});
+    fireEvent.click(check.getByRole('button', { name: 'Yes, send it' }));
+    await waitFor(() => expect(docs.call).toHaveBeenCalledWith('billing/inv-7/send', {}));
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Email sent to elena@northwind.example.'));
+  });
+
+  it('sends a receipt of the invoice only after asking', async () => {
+    state.invoices = [june({ status: 'Paid', payments: [receiptPayment({ id: 'r1', amountMinor: 10000, receiptNumber: 'INV-0007-R01' })] })];
+    docs.call.mockImplementation(async (path: string) => {
+      if (path === 'billing?companyId=co-1') return state.invoices;
+      if (path === 'billing/inv-7/send-receipt') return state.invoices[0];
+      throw new Error(`unexpected ${path}`);
+    });
+    await show('co-1');
+    fireEvent.click(strip().getByRole('button', { name: 'Send receipt INV-0007-R01' }));
+    const check = within(await screen.findByRole('alertdialog', { name: 'Send receipt INV-0007-R01?' }));
+    expect(docs.call).not.toHaveBeenCalledWith('billing/inv-7/send-receipt', { paymentId: 'r1' });
+    fireEvent.click(check.getByRole('button', { name: 'Yes, send it' }));
+    await waitFor(() => expect(docs.call).toHaveBeenCalledWith('billing/inv-7/send-receipt', { paymentId: 'r1' }));
+  });
+
+  it('offers no sending for a draft, and shows nothing for a month with no invoice', async () => {
+    state.invoices = [draftInvoice({ id: 'inv-8', number: 'INV-0008', accountId: 'a1', billingMonth: '2026-06' })];
+    await show('co-1');
+    expect(strip().getByRole('link', { name: 'INV-0008' })).toBeTruthy();
+    expect(strip().queryByRole('button', { name: /Send/ })).toBeNull();
+    await choose('Month', 'May');
+    expect(screen.queryByRole('group', { name: 'Invoice for Website care' })).toBeNull();
+  });
+
+  it('records “Add payment” on the month’s invoice while money is owed on it, so a receipt is made', async () => {
+    state.invoices = [june()];
+    docs.call.mockImplementation(async (path: string) => {
+      if (path === 'billing?companyId=co-1') return state.invoices;
+      if (path === 'billing/inv-7/payment') return june({ status: 'Paid' });
+      throw new Error(`unexpected ${path}`);
+    });
+    await show('co-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Add payment' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Record payment' }));
+    expect(dialog.getByText(/recorded on invoice INV-0007, so its receipt is made/)).toBeTruthy();
+    expect((dialog.getByLabelText('Amount') as HTMLInputElement).value).toBe('100.00');
+    fireEvent.click(dialog.getByRole('button', { name: 'Save payment' }));
+    await waitFor(() => expect(docs.call).toHaveBeenCalledWith('billing/inv-7/payment', {
+      revision: 3, amount: '100.00', paidOn: '2026-06-15', method: '', reference: '',
+    }));
+    expect(h.addAccountPayment).not.toHaveBeenCalled();
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Payment recorded and receipt created.'));
+  });
+
+  it('keeps today’s “Add payment” when the month’s invoice is paid already', async () => {
+    state.invoices = [june({ status: 'Paid', payments: [receiptPayment({ id: 'r1', amountMinor: 10000 })] })];
+    await show('co-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Add payment' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Record payment' }));
+    expect(dialog.queryByText(/recorded on invoice/)).toBeNull();
+    fireEvent.change(dialog.getByLabelText('Amount'), { target: { value: '40' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save payment' }));
+    await waitFor(() => expect(h.addAccountPayment).toHaveBeenCalledWith(expect.objectContaining({ accountId: 'a1', amount: 40 })));
+    expect(docs.call).not.toHaveBeenCalledWith('billing/inv-7/payment', expect.anything());
   });
 });
