@@ -4,7 +4,7 @@
 // for them, and says where, so the fields can be placed by themselves.
 import { describe, expect, it } from "vitest";
 import { authoredPdf } from "../../../../api/_signroom/agreementPdf";
-import { clientFields, hasClientSlots } from "../../../../api/_signroom/shared/clientSigning";
+import { clientFields, clientSigner, hasClientSlots } from "../../../../api/_signroom/shared/clientSigning";
 import type { Branding, PageInfo } from "../../../../api/_signroom/shared/types";
 
 async function textOfPage(bytes: Uint8Array, n: number): Promise<string> {
@@ -89,5 +89,24 @@ describe("clientFields", () => {
   it("knows when a PDF has no kept places (an uploaded PDF)", () => {
     expect(hasClientSlots(pages)).toBe(true);
     expect(hasClientSlots([{ width: 595, height: 842 }])).toBe(false);
+  });
+});
+
+describe("clientSigner", () => {
+  const p = (id: string, email: string, order: number, role: "signer" | "copy" = "signer") =>
+    ({ id, name: id, email, role, order, progress: "waiting" as const, version: 0 });
+
+  it("is the signer with the client's own email address, wherever they are in the list", () => {
+    expect(clientSigner([p("me", "sam@studio.example", 1), p("cl", "elena@northwind.example", 2)], { clientEmail: "Elena@Northwind.example", senderEmail: "sam@studio.example" })?.id).toBe("cl");
+  });
+
+  it("otherwise the first signer in order who is not the sender, never a copy recipient", () => {
+    const people = [p("copy", "dana@northwind.example", 1, "copy"), p("cl", "priya@harbour.example", 3), p("me", "sam@studio.example", 2)];
+    expect(clientSigner(people, { senderEmail: "sam@studio.example" })?.id).toBe("cl");
+  });
+
+  it("is the first signer when the sender is the only one, and nobody when there is no signer", () => {
+    expect(clientSigner([p("me", "sam@studio.example", 1)], { senderEmail: "sam@studio.example" })?.id).toBe("me");
+    expect(clientSigner([p("copy", "dana@northwind.example", 1, "copy")], {})).toBeUndefined();
   });
 });

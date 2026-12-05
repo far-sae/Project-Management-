@@ -281,6 +281,17 @@ describe('the recipients step', () => {
     expect((screen.getByLabelText('Email address') as HTMLInputElement).value).toBe('elena@northwind.example');
   });
 
+  it('takes the sender off an old sign-first draft when the box is unticked', async () => {
+    stored = agreement({
+      senderFirst: true, sequential: true, fields: [],
+      participants: [person('me', 'Sam', 'sam@example.com', { order: 1 }), person('p1', 'Elena Rossi', 'elena@northwind.example', { order: 2 })],
+    });
+    renderEditor('recipients');
+    fireEvent.click(await screen.findByRole('checkbox', { name: /I sign first/ }));
+    expect(screen.getAllByLabelText('Full name').map((i) => (i as HTMLInputElement).value)).toEqual(['Elena Rossi']);
+    expect(screen.queryByRole('checkbox', { name: /I sign first/ })).toBeNull();
+  });
+
   it('does not offer the sender a signature: only the client signs', async () => {
     renderEditor('recipients');
     await screen.findAllByLabelText('Full name');
@@ -360,6 +371,19 @@ describe('the fields step', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Place the client’s initials and signature' }));
     expect(screen.getAllByText(/Elena Rossi · Page \d · Required/)).toHaveLength(3);
     expect(screen.queryByText(/Sam · Page/)).toBeNull();
+  });
+
+  it('gives the client’s places to the client, not to the sender listed first on an old draft', async () => {
+    const initials = { kind: 'initials' as const, x: 0.7, y: 0.9, width: 0.15, height: 0.03 };
+    stored = agreement({
+      fields: [],
+      participants: [person('me', 'Sam', 'sam@example.com', { order: 1 }), person('p1', 'Elena Rossi', 'elena@northwind.example', { order: 2 })],
+      pages: [{ width: 595, height: 842, slots: [{ kind: 'signature', x: 0.2, y: 0.5, width: 0.4, height: 0.05 }, initials] }],
+    });
+    renderEditor('fields');
+    fireEvent.click(await screen.findByRole('button', { name: 'Place the client’s initials and signature' }));
+    expect(screen.getAllByText(/Elena Rossi · Page \d · Required/)).toHaveLength(2);
+    expect(screen.queryByText(/^Sam · Page/)).toBeNull();
   });
 
   it('sends the person back to the document when there is no PDF yet', async () => {

@@ -132,6 +132,17 @@ describe("prepare", () => {
     ]);
   }, 30000);
 
+  it("gives the client's places to the client even when an old draft lists the sender first", async () => {
+    const { store, client } = await setup();
+    let a = await createAgreement(store, owner, { clientId: client.id, type: "NDA" });
+    const theClient = a.participants[0];
+    const sender = { id: randomUUID(), name: "Sender", email: owner.email, role: "signer" as const, order: 1, progress: "waiting" as const, version: 0 };
+    a = await save(store, a, { content: SR_CONTENT, participants: [sender, { ...theClient, order: 2 }] });
+    const p = await prepareAgreement(store, owner, a.id, { revision: a.revision });
+    expect(p.fields.length).toBeGreaterThan(0);
+    expect(new Set(p.fields.map((f) => f.participantId))).toEqual(new Set([theClient.id]));
+  }, 30000);
+
   it("a stale revision is 409 The draft changed. Reload it.", async () => {
     const { store, client } = await setup();
     let a = await createAgreement(store, owner, { clientId: client.id, type: "NDA" });

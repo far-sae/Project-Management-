@@ -14,7 +14,7 @@ import {
 import PdfViewer from '@/components/signroom/PdfViewer';
 import { FIELD_TYPES, type Agreement, type Field, type FieldKind } from '../../../../api/_signroom/shared/types';
 import { Card, CheckRow } from './Card';
-import { clientFields, hasClientSlots } from '../../../../api/_signroom/shared/clientSigning';
+import { clientFields, clientSigner, hasClientSlots } from '../../../../api/_signroom/shared/clientSigning';
 import { newId } from './EditorRecipientsStep';
 
 const kindIcon = (kind: FieldKind) =>
@@ -35,6 +35,8 @@ interface EditorFieldsStepProps {
   update: (patch: Partial<Agreement>) => void;
   /** Go back to the document step (no PDF yet) or to recipients (no signer yet). */
   onGoTo: (step: 'document' | 'recipients') => void;
+  /** The signed-in sender: never given the client's places. */
+  me?: { email: string };
 }
 
 /**
@@ -42,7 +44,7 @@ interface EditorFieldsStepProps {
  * click or tap the page; drag a field to move it and its corner to resize it.
  * Everything can also be done from the buttons, the list and the inspector.
  */
-export const EditorFieldsStep: React.FC<EditorFieldsStepProps> = ({ draft, update, onGoTo }) => {
+export const EditorFieldsStep: React.FC<EditorFieldsStepProps> = ({ draft, update, onGoTo, me }) => {
   const id = useId();
   const [kind, setKind] = useState<FieldKind>('signature');
   const [chosenRecipient, setChosenRecipient] = useState('');
@@ -79,7 +81,10 @@ export const EditorFieldsStep: React.FC<EditorFieldsStepProps> = ({ draft, updat
             disabled={!draft.documentHash || signerIds.length === 0}
             onClick={() => update(hasClientSlots(draft.pages)
               // Only the client signs: initials on every page, name, signature and date on the last, in the places the PDF kept.
-              ? { fields: [...draft.fields.filter((f) => f.participantId !== signerIds[0]), ...clientFields(draft.pages, signerIds[0], newId)] }
+              ? (() => {
+                const client = clientSigner(draft.participants, { senderEmail: me?.email })?.id ?? signerIds[0];
+                return { fields: [...draft.fields.filter((f) => f.participantId !== client), ...clientFields(draft.pages, client, newId)] };
+              })()
               : { fields: [...draft.fields, ...signatureForEachSigner(draft.participants, draft.pages.length, newId)] })}
           >
             {hasClientSlots(draft.pages) ? 'Place the client’s initials and signature' : 'Add signature for each signer'}

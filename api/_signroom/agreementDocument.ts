@@ -10,7 +10,7 @@ import { checkPdf, looksLikePdf } from "./upload.js";
 import { scanPdf } from "./virusScan.js";
 import { minutes, refuseVerdict, spend as realSpend, userLimitKey } from "./host/rateLimit.js";
 import { showBlanks } from "./shared/agreementMarkup.js";
-import { clientFields } from "./shared/clientSigning.js";
+import { clientFields, clientSigner } from "./shared/clientSigning.js";
 import { randomUUID } from "node:crypto";
 
 type Body = Record<string, unknown>;
@@ -25,7 +25,8 @@ export async function prepareAgreement(store: Store, user: SignedInUser, id: str
   const result = await authoredPdf(a.title, a.content, brand, (w, h) => store.getBlob(w, h));
   const hash = await store.putBlob(a.workspaceId, result.bytes);
   // Only the client signs: their initials and signature go in the places the PDF kept, for the first signer.
-  const client = [...a.participants].filter((p) => p.role === "signer").sort((x, y) => x.order - y.order)[0];
+  const record = await store.getClient(a.workspaceId, a.clientId);
+  const client = clientSigner(a.participants, { clientEmail: record?.email, senderEmail: user.email });
   const fields = client ? clientFields(result.pages, client.id, randomUUID) : [];
   const out = await writeAgreement(
     store,

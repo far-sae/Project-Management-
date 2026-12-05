@@ -36,6 +36,14 @@ export const EditorRecipientsStep: React.FC<EditorRecipientsStepProps> = ({ draf
 
   const [picking, setPicking] = useState(false);
 
+  /** An old "I sign first" draft, switched off: the sender leaves the list with their fields, and the rest move up. */
+  const stopSigningFirst = () => {
+    const mine = me.email.trim().toLowerCase();
+    const kept = people.filter((p) => p.email.trim().toLowerCase() !== mine).map((p, i) => ({ ...p, order: i + 1 }));
+    const keptIds = new Set(kept.map((p) => p.id));
+    update({ senderFirst: false, participants: kept, fields: draft.fields.filter((f) => keptIds.has(f.participantId)) });
+  };
+
   /** A lead or client from the CRM: fills the first empty row, or is added as a new signer. */
   const addFromCrm = (person: { name: string; email: string }) => {
     setPicking(false);
@@ -138,7 +146,7 @@ export const EditorRecipientsStep: React.FC<EditorRecipientsStepProps> = ({ draf
         <div className="flex flex-col gap-1 rounded-lg border border-border px-3 py-2">
           {/* Only the client signs. An older draft that was set to "I sign first" can still be switched off here. */}
           {draft.senderFirst && (
-            <CheckRow checked onChange={(checked) => { if (!checked) update({ senderFirst: false }); }}>
+            <CheckRow checked onChange={(checked) => { if (!checked) stopSigningFirst(); }}>
               I sign first, then choose when to send to the other company
               <span className="block text-xs text-muted-foreground">Untick this: only the client signs.</span>
             </CheckRow>

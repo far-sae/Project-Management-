@@ -378,7 +378,7 @@ const DraftEditor: React.FC<{
         ) : step === 1 ? (
           <EditorRecipientsStep draft={draft} me={me} update={update} />
         ) : step === 2 ? (
-          <EditorFieldsStep draft={draft} update={update} onGoTo={goToKey} />
+          <EditorFieldsStep draft={draft} update={update} onGoTo={goToKey} me={me} />
         ) : (
           <EditorReviewStep
             draft={draft}
