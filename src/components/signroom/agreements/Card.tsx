@@ -12,7 +12,7 @@ export const Card: React.FC<{
 }> = ({ title, note, action, className, children }) => {
   const headingId = useId();
   return (
-    <section className={cn('overflow-hidden rounded-lg border border-border bg-card', className)} aria-labelledby={headingId}>
+    <section className={cn('overflow-clip rounded-lg border border-border bg-card', className)} aria-labelledby={headingId}>
       <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border px-4 py-2">
         <div className="min-w-0">
           <h2 id={headingId} className="text-sm font-semibold text-foreground">{title}</h2>

@@ -613,3 +613,10 @@
 .react-flow__viewport {
   cursor: inherit;
 }
+
+/* The signed-in app (AppLayout) fills the screen; only its page area scrolls. */
+html.app-shell,
+html.app-shell body {
+  height: 100%;
+  overflow: hidden;
+}

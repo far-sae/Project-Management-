@@ -1,4 +1,4 @@
-import React, { Suspense } from 'react';
+import React, { Suspense, useEffect } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { Loader2Icon } from 'lucide-react';
 import { Sidebar } from '@/components/sidebar/Sidebar';
@@ -41,6 +41,13 @@ const usePendingInviteRedirect = (): string | null => {
 // sidebar or a project's header. Nothing clocks anybody out for them.
 export const AppLayout: React.FC = () => {
   const inviteRedirect = usePendingInviteRedirect();
+  // While the app is open the page behind it never scrolls (index.css, html.app-shell):
+  // nothing outside the frame can push it up and leave an empty space under it.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.add('app-shell');
+    return () => root.classList.remove('app-shell');
+  }, []);
   if (inviteRedirect) {
     return <Navigate to={inviteRedirect} replace />;
   }
@@ -49,9 +56,11 @@ export const AppLayout: React.FC = () => {
     // No ready-made workspace: a new organisation names its first one before anything else.
     <FirstWorkspaceGate>
     <ProjectChromeProvider>
-      {/* h-screen + overflow-hidden pins the shell to the viewport so the
-            sidebar stays fixed and only the routed content (<main>) scrolls. */}
-        <div className="flex h-screen bg-background pt-12 md:pt-0 overflow-hidden">
+      {/* h-screen + overflow-clip pins the shell to the viewport so the
+            sidebar stays fixed and only the routed content (<main>) scrolls.
+            "clip", not "hidden": a hidden box can still be scrolled by the browser
+            (to show a focused field), which pushed the whole app up. */}
+        <div className="flex h-screen bg-background pt-12 md:pt-0 overflow-clip">
           <Sidebar />
           <main className="flex-1 min-w-0 h-full overflow-y-auto">
             <Suspense
