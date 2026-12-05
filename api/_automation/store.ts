@@ -212,6 +212,8 @@ export type Lead = {
   source: string;
   notes: string;
   created: string;
+  /** A prospect of the Email page, not a CRM lead (migration 235): the automation leaves it alone. */
+  isProspect?: boolean;
 };
 
 export type Company = { id: string; name: string; website: string; industry: string; city: string; country: string; companySize: string; notes: string };

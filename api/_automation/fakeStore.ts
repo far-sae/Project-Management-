@@ -169,6 +169,7 @@ export function fakeStore(): FakeAutoStore {
       source: l.source ?? "",
       notes: l.notes ?? "",
       created: l.created ?? now(),
+      ...(l.isProspect ? { isProspect: true } : {}),
     };
     leads.set(lead.id, lead);
     return lead;
