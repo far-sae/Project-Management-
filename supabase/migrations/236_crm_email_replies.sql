@@ -27,14 +27,16 @@
 -- Which inbox an answer goes to is decided by the mail worker: the one whose
 -- email to that person went out last (worker/lib/inboxCycle.ts).
 --
--- Who can read it: the members of the organisation, narrowed the same way as
--- the lead's timeline when a workspace shows each person only their own leads
--- (198). Nobody writes to it from a browser.
+-- Who can read it: the people who can open that workspace's CRM, the same
+-- rule as every other CRM table (can_access_crm_scope, 165), narrowed the same
+-- way as the lead's timeline when a workspace shows each person only their own
+-- leads (198). Another member of the organisation without access to the
+-- workspace reads nothing. Nobody writes to it from a browser.
 --
 -- Erasing a lead removes its emails and answers with it.
 --
--- Safe to run more than once. It changes nothing while the CRM (144) or the
--- Email area's mailboxes (152, 157) are not there yet.
+-- Safe to run more than once. It changes nothing while the CRM (144, 165) or
+-- the Email area's mailboxes (152, 157) are not there yet.
 
 set search_path = public;
 
@@ -42,7 +44,8 @@ do $do$
 begin
   if to_regclass('public.crm_contacts') is null
      or to_regclass('public.crm_activities') is null
-     or to_regclass('public.email_accounts') is null then
+     or to_regclass('public.email_accounts') is null
+     or to_regprocedure('public.can_access_crm_scope(uuid, uuid)') is null then
     raise notice 'The CRM or the email tables are not there yet: run the CRM and email files first, then this file again.';
     return;
   end if;
@@ -103,12 +106,12 @@ begin
   execute 'drop policy if exists crm_lead_emails_read on public.crm_lead_emails';
   execute $q$
     create policy crm_lead_emails_read on public.crm_lead_emails for select to authenticated
-      using (public.is_org_member(organization_id))
+      using (public.can_access_crm_scope(organization_id, workspace_id))
   $q$;
   execute 'drop policy if exists crm_email_replies_read on public.crm_email_replies';
   execute $q$
     create policy crm_email_replies_read on public.crm_email_replies for select to authenticated
-      using (public.is_org_member(organization_id))
+      using (public.can_access_crm_scope(organization_id, workspace_id))
   $q$;
 
   -- "Each person sees only their own leads" (198): these are hidden like the lead's timeline.

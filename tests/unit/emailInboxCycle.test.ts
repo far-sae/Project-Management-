@@ -1111,6 +1111,30 @@ describe('runInboxCycle — answers to an email sent from a lead\'s page in the 
     expect(only.results()).toHaveLength(0);
   });
 
+  it('files a campaign answer and a later lead email answer, seen in the same window, each in its own place', async () => {
+    const h = makeDeps(
+      {
+        mailboxes: [mailboxRow()],
+        secrets: [secretRow()],
+        messages: [sentRow('elena@northwind.example', { sent_at: '2026-09-10T10:00:00Z' })],
+        leadEmails: [leadEmail('elena@northwind.example', { sent_at: '2026-09-19T09:00:00Z' })],
+      },
+      {
+        envelopes: [
+          envelope({ from: 'elena@northwind.example', uid: 60, subject: 'Re: Autumn offer', at: new Date('2026-09-19T08:00:00Z') }),
+          envelope({ from: 'elena@northwind.example', uid: 61, subject: 'Re: Your website', at: REPLY_AT }),
+        ],
+        bodies: { 60: 'About the offer', 61: 'About the website' },
+      },
+    );
+    const result = await runInboxCycle(h.deps);
+
+    expect(h.results().map((c) => c.args.p_at)).toEqual(['2026-09-19T08:00:00.000Z']);
+    expect(h.texts().map((c) => c.args.p_body)).toEqual(['About the offer']);
+    expect(h.leadReplies().map((c) => [c.args.p_at, c.args.p_subject, c.args.p_body])).toEqual([[REPLY_AT.toISOString(), 'Re: Your website', 'About the website']]);
+    expect(result.replies).toBe(2);
+  });
+
   it('records an answer once: a lead email already answered is not recorded or read again', async () => {
     const h = makeDeps(
       {

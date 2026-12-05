@@ -554,28 +554,36 @@ async function scanMailbox(
 
     // A person answers whatever we sent them last: a campaign or sequence
     // email (email_messages), or an email written on their lead page in the
-    // CRM (crm_lead_emails). Both are matched here; which one the answer
-    // belongs to is decided per address below, and the two are recorded in
+    // CRM (crm_lead_emails). Each MESSAGE is filed before matching, not each
+    // address after it: matchReplies keeps one message per address, so a
+    // campaign answer and a later answer to a newer lead email, seen in the
+    // same window, would otherwise collapse into one. The two are recorded in
     // different places so the Email inbox and the CRM inbox never mix.
-    const humanMatchSet = [...sentTo.addresses, ...sentTo.leadEmails.keys()];
+    const toLeadEmail: InboxEnvelope[] = [];
+    const toCampaign: InboxEnvelope[] = [];
+    for (const message of humans) {
+      const address = normalizeAddress(message.from);
+      const answersLead = answersLeadEmail(message.at, sentTo.leadEmails.get(address), sentTo.latestAt.get(address));
+      (answersLead ? toLeadEmail : toCampaign).push(message);
+    }
+    const leadAddresses = [...sentTo.leadEmails.keys()];
 
-    // The message of each reply, to go back for its words once it is recorded.
-    const replyEnvelope = new Map(matchReplyEnvelopes(humans, humanMatchSet).map((m) => [m.address, m.envelope]));
     const newReplies: Array<{ address: string; uid: number; subject: string }> = [];
     const leadReplies: LeadReply[] = [];
 
-    for (const reply of matchReplies(humans, humanMatchSet)) {
-      const lead = sentTo.leadEmails.get(reply.address);
-      const campaignAt = sentTo.latestAt.get(reply.address);
-      if (answersLeadEmail(reply.at, lead, campaignAt)) {
-        // Already answered, already recorded: the same overlap rule as below.
-        if (lead?.replied) continue;
-        const found = replyEnvelope.get(reply.address);
-        leadReplies.push({ address: reply.address, at: reply.at, uid: typeof found?.uid === 'number' ? found.uid : null, subject: found?.subject ?? '' });
-        continue;
-      }
-      // Only ever sent a lead email, and this came in before it went out: not an answer to anything of ours.
-      if (campaignAt === undefined) continue;
+    // The first answer to each lead email; the SQL keeps only the first one too.
+    const leadEnvelope = new Map(matchReplyEnvelopes(toLeadEmail, leadAddresses).map((m) => [m.address, m.envelope]));
+    for (const reply of matchReplies(toLeadEmail, leadAddresses)) {
+      // Already answered, already recorded: the same overlap rule as below.
+      if (sentTo.leadEmails.get(reply.address)?.replied) continue;
+      const found = leadEnvelope.get(reply.address);
+      leadReplies.push({ address: reply.address, at: reply.at, uid: typeof found?.uid === 'number' ? found.uid : null, subject: found?.subject ?? '' });
+    }
+
+    // The message of each reply, to go back for its words once it is recorded.
+    const replyEnvelope = new Map(matchReplyEnvelopes(toCampaign, sentTo.addresses).map((m) => [m.address, m.envelope]));
+
+    for (const reply of matchReplies(toCampaign, sentTo.addresses)) {
       // Already answered, already recorded. The overlap between windows means
       // this scan sees the same reply the last one did, and every pass used to
       // write another email_inbox_events row for it — at least one duplicate

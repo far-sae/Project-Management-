@@ -86,7 +86,9 @@ export const LeadEmailDialog: React.FC<Props> = ({ open, onOpenChange, workspace
             />
             {body.length > BODY_MAX && <p role="alert" className="text-xs text-destructive">This is too long for one email. Shorten it a little.</p>}
           </div>
-          <p className="text-xs text-muted-foreground">Their answer shows in the CRM inbox and on this lead&rsquo;s timeline.</p>
+          <p className="text-xs text-muted-foreground">
+            If your team&rsquo;s mailbox is connected on the Email page, their answer shows in the CRM inbox and on this lead&rsquo;s timeline.
+          </p>
         </div>
         {checking ? (
           <div role="alertdialog" aria-labelledby={`${id}-check`} className="space-y-3 rounded-lg border border-primary/40 bg-primary/5 p-3">
