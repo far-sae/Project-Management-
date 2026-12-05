@@ -39,7 +39,7 @@ describe('the audience taken from the CRM', () => {
       { id: 'c3', first_name: 'Dana', last_name: null, email: 'dana@harbour.example', custom_fields: {} },
     ];
     const chain: Record<string, unknown> = {};
-    for (const m of ['select', 'eq', 'not', 'in', 'order']) chain[m] = () => chain;
+    for (const m of ['select', 'eq', 'not', 'in', 'or', 'order']) chain[m] = () => chain;
     chain.then = (ok: (v: unknown) => unknown) => Promise.resolve({ data: rows, error: null }).then(ok);
     vi.doMock('@/services/supabase/config', () => ({ supabase: { from: () => chain } }));
     const { contactsForCampaign } = await import('@/services/supabase/email');
