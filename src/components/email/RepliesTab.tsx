@@ -6,22 +6,49 @@ import { Loader2, RefreshCw, Reply } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { StatusPill } from '@/components/common/StatusPill';
 import { listReplies } from '@/services/supabase/emailReplies';
+import { listLeadEmailReplies } from '@/services/supabase/crmHub/leadEmailReplies';
 import { realReplies, type ReplyRow } from '@/lib/email/replies';
+import { LeadReplyDialog } from '@/components/crmHub/LeadReplyDialog';
 import { FullEmailDialog } from './FullEmailDialog';
 
 /**
- * Everyone who answered an email, newest first: the work list after a
- * campaign. A reply opens in full, with the email of ours that it answers
- * (FullEmailDialog). The words are kept for replies seen since migration 217;
- * for an older one the window says which mailbox to read it in.
+ * Everyone who answered an email, newest first. Two lists that never mix:
+ *
+ *   * 'campaigns' (the Email area): answers to campaigns and sequences. A reply
+ *     opens in full with the email of ours that it answers (FullEmailDialog).
+ *     The words are kept for replies seen since migration 217; for an older one
+ *     the window says which mailbox to read it in.
+ *   * 'crm' (the CRM inbox): answers to the emails written on a lead's page
+ *     (migration 236), opened in LeadReplyDialog.
  */
+
+export type RepliesSource = 'campaigns' | 'crm';
 
 interface Props {
   orgId: string;
   workspaceId: string | null;
+  /** Which answers to list. The Email area's (campaigns and sequences) when left out. */
+  source?: RepliesSource;
 }
 
-export const RepliesTab: React.FC<Props> = ({ orgId, workspaceId }) => {
+const WORDS: Record<RepliesSource, { title: string; about: string; none: string; noneHow: string }> = {
+  campaigns: {
+    title: 'Replies from every mailbox',
+    about:
+      'People who answered your campaigns and sequences, newest first: open one to read what they wrote, with the email of yours that they answered. Answers to emails written on a lead’s page are in the CRM inbox.',
+    none: 'No replies yet.',
+    noneHow: 'A reply shows here when a mailbox with its inbox connected sees an answer to an email it sent. Connect the inbox on the Accounts tab if you have not.',
+  },
+  crm: {
+    title: 'Answers to your lead emails',
+    about: 'People who answered an email you wrote on their lead page, newest first: open one to read what they wrote, with your email.',
+    none: 'No answers yet.',
+    noneHow: 'When a lead answers an email you wrote on their page, the answer shows here and on their timeline.',
+  },
+};
+
+export const RepliesTab: React.FC<Props> = ({ orgId, workspaceId, source = 'campaigns' }) => {
+  const words = WORDS[source];
   const [rows, setRows] = useState<ReplyRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [problem, setProblem] = useState('');
@@ -33,13 +60,13 @@ export const RepliesTab: React.FC<Props> = ({ orgId, workspaceId }) => {
     setLoading(true);
     setProblem('');
     try {
-      setRows(await listReplies(orgId, workspaceId));
+      setRows(await (source === 'crm' ? listLeadEmailReplies(orgId, workspaceId) : listReplies(orgId, workspaceId)));
     } catch (err) {
       setProblem(publicMessage(err, 'The replies could not be loaded.'));
     } finally {
       setLoading(false);
     }
-  }, [orgId, workspaceId]);
+  }, [orgId, workspaceId, source]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -49,11 +76,8 @@ export const RepliesTab: React.FC<Props> = ({ orgId, workspaceId }) => {
     <section className="overflow-hidden rounded-lg border border-border bg-background">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-foreground">Replies from every mailbox</h2>
-          <p className="mt-1 text-pretty text-xs text-muted-foreground">
-            People who answered your campaigns and sequences, newest first: open one to read what they wrote, with the
-            email of yours that they answered.
-          </p>
+          <h2 className="text-sm font-semibold text-foreground">{words.title}</h2>
+          <p className="mt-1 text-pretty text-xs text-muted-foreground">{words.about}</p>
         </div>
         <Button size="sm" variant="outline" onClick={() => void load()} disabled={loading}>
           {loading ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
@@ -68,11 +92,8 @@ export const RepliesTab: React.FC<Props> = ({ orgId, workspaceId }) => {
       ) : rows.length === 0 ? (
         <div className="flex flex-col items-center gap-1 px-4 py-12 text-center">
           <Reply className="mb-1 h-5 w-5 text-muted-foreground" aria-hidden />
-          <p className="text-sm font-medium">No replies yet.</p>
-          <p className="max-w-md text-xs text-muted-foreground">
-            A reply shows here when a mailbox with its inbox connected sees an answer to an email it sent. Connect the
-            inbox on the Accounts tab if you have not.
-          </p>
+          <p className="text-sm font-medium">{words.none}</p>
+          <p className="max-w-md text-xs text-muted-foreground">{words.noneHow}</p>
         </div>
       ) : (
         <>
@@ -119,13 +140,17 @@ export const RepliesTab: React.FC<Props> = ({ orgId, workspaceId }) => {
         </>
       )}
 
-      <FullEmailDialog
-        open={reading !== null}
-        onOpenChange={(open) => { if (!open) setReading(null); }}
-        messageId={reading?.messageId ?? null}
-        replyEventId={reading?.id ?? null}
-        reply={reading ? { who: reading.who, address: reading.address, at: reading.at, mailbox: reading.mailbox } : undefined}
-      />
+      {source === 'crm' ? (
+        <LeadReplyDialog open={reading !== null} onOpenChange={(open) => { if (!open) setReading(null); }} reply={reading} />
+      ) : (
+        <FullEmailDialog
+          open={reading !== null}
+          onOpenChange={(open) => { if (!open) setReading(null); }}
+          messageId={reading?.messageId ?? null}
+          replyEventId={reading?.id ?? null}
+          reply={reading ? { who: reading.who, address: reading.address, at: reading.at, mailbox: reading.mailbox } : undefined}
+        />
+      )}
     </section>
   );
 };

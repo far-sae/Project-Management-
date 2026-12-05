@@ -9,6 +9,7 @@ import type {
   Deal,
   Lead,
   NewActivity,
+  NewLeadEmail,
   NewFollowUp,
   NewNotification,
   NewProject,
@@ -63,6 +64,10 @@ export type FakeAutoStore = AutoStore & {
   /** A person (the app, an import) adds a lead: the contact trigger fires. */
   /** The address unsubscribes from the organisation's email. */
   leadUnsubscribes(organizationId: string, address: string): void;
+  /** A mailbox of the Email area whose inbox the app reads; workspaceId null is one of the whole organisation. */
+  seedReadMailbox(m: { organizationId: string; workspaceId: string | null; address: string }): void;
+  /** The lead emails kept so their answers can be matched. */
+  leadEmails(): NewLeadEmail[];
   personAddsLead(l: Partial<Lead> & { workspaceId: string }): Lead;
   personSetsLeadStatus(workspaceId: string, contactId: string, status: Lead["leadStatus"]): void;
   /** A person deletes a lead (or changes a field of it, with `patch`). */
@@ -126,6 +131,8 @@ export function fakeStore(): FakeAutoStore {
   /** CRM follow-ups a person added (the reminders read these); not the ones an agent creates. */
   const crmFollowUps: SeededFollowUp[] = [];
   const failing = new Map<string, string>();
+  const readMailboxes: Array<{ organizationId: string; workspaceId: string | null; address: string }> = [];
+  const leadEmails: NewLeadEmail[] = [];
 
   const fail = (method: string) => {
     const message = failing.get(method);
@@ -240,6 +247,10 @@ export function fakeStore(): FakeAutoStore {
     leadUnsubscribes(organizationId, address) {
       suppressed.add(`${organizationId}|${address.trim().toLowerCase()}`);
     },
+    seedReadMailbox(m) {
+      readMailboxes.push({ ...m });
+    },
+    leadEmails: () => leadEmails.map(clone),
     personAddsLead(l) {
       const lead = makeLead(l);
       emit(lead.workspaceId, "lead_created", lead.id, null, { source: lead.source || null, lifecycle_stage: lead.lifecycleStage, lead_status: lead.leadStatus });
@@ -603,6 +614,16 @@ export function fakeStore(): FakeAutoStore {
 
     async emailSuppressed(organizationId, address) {
       return suppressed.has(`${organizationId}|${address.trim().toLowerCase()}`);
+    },
+
+    async replyMailbox(organizationId, workspaceId) {
+      const mine = readMailboxes.filter((m) => m.organizationId === organizationId);
+      return (mine.find((m) => m.workspaceId === workspaceId) ?? mine.find((m) => m.workspaceId === null))?.address ?? null;
+    },
+
+    async recordLeadEmail(e) {
+      fail("recordLeadEmail");
+      leadEmails.push(clone(e));
     },
 
     // ── events ──

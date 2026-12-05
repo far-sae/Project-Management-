@@ -138,7 +138,42 @@ interface SentAddresses {
    * was not, and it is the table support reads.
    */
   alreadyReplied: Set<string>;
+  /**
+   * Normalised address → when the newest campaign or sequence email to it went
+   * out (ms). What a lead email's send time is weighed against: an answer goes
+   * to whichever of the two was sent last.
+   */
+  latestAt: Map<string, number>;
+  /**
+   * The lead emails sent from a lead's page in the CRM (crm_lead_emails,
+   * migration 236): normalised address → the newest one's send time and
+   * whether it was already answered. Empty on a database without that table.
+   */
+  leadEmails: Map<string, LeadEmailSent>;
   ok: boolean;
+}
+
+interface LeadEmailSent {
+  at: number;
+  replied: boolean;
+}
+
+/**
+ * How long before a lead email's recorded send time an answer may still be
+ * counted as an answer to it: the two clocks (the server that wrote sent_at,
+ * the mail server that dated the reply) are not the same clock.
+ */
+const LEAD_EMAIL_CLOCK_SLACK_MS = 5 * 60 * 1000;
+
+/**
+ * True when an answer from this address is an answer to the lead email sent
+ * from the CRM rather than to a campaign or sequence email: the lead email is
+ * the newer of the two, and the answer did not arrive before it went out.
+ */
+export function answersLeadEmail(replyAt: Date, lead: LeadEmailSent | undefined, campaignAt: number | undefined): boolean {
+  if (!lead) return false;
+  if (replyAt.getTime() < lead.at - LEAD_EMAIL_CLOCK_SLACK_MS) return false;
+  return campaignAt === undefined || lead.at > campaignAt;
 }
 
 interface MailboxRow {
@@ -232,8 +267,10 @@ export async function runInboxCycle(deps: InboxDeps): Promise<InboxResult> {
     const cached = sentByOrg.get(organizationId);
     if (cached) return cached;
     const read = await readSentAddresses(deps, note, organizationId, now);
-    if (read.ok) sentByOrg.set(organizationId, read);
-    return read;
+    const leads = await readLeadEmails(deps, note, organizationId, now);
+    const both: SentAddresses = { ...read, leadEmails: leads.sent, ok: read.ok && leads.ok };
+    if (both.ok) sentByOrg.set(organizationId, both);
+    return both;
   };
 
   for (const row of mailboxes.rows) {
@@ -515,11 +552,30 @@ async function scanMailbox(
       (isAutoReply(envelope.headers) ? machines : humans).push(envelope);
     }
 
-    // The message of each reply, to go back for its words once it is recorded.
-    const replyEnvelope = new Map(matchReplyEnvelopes(humans, sentTo.addresses).map((m) => [m.address, m.envelope]));
-    const newReplies: Array<{ address: string; uid: number; subject: string }> = [];
+    // A person answers whatever we sent them last: a campaign or sequence
+    // email (email_messages), or an email written on their lead page in the
+    // CRM (crm_lead_emails). Both are matched here; which one the answer
+    // belongs to is decided per address below, and the two are recorded in
+    // different places so the Email inbox and the CRM inbox never mix.
+    const humanMatchSet = [...sentTo.addresses, ...sentTo.leadEmails.keys()];
 
-    for (const reply of matchReplies(humans, sentTo.addresses)) {
+    // The message of each reply, to go back for its words once it is recorded.
+    const replyEnvelope = new Map(matchReplyEnvelopes(humans, humanMatchSet).map((m) => [m.address, m.envelope]));
+    const newReplies: Array<{ address: string; uid: number; subject: string }> = [];
+    const leadReplies: LeadReply[] = [];
+
+    for (const reply of matchReplies(humans, humanMatchSet)) {
+      const lead = sentTo.leadEmails.get(reply.address);
+      const campaignAt = sentTo.latestAt.get(reply.address);
+      if (answersLeadEmail(reply.at, lead, campaignAt)) {
+        // Already answered, already recorded: the same overlap rule as below.
+        if (lead?.replied) continue;
+        const found = replyEnvelope.get(reply.address);
+        leadReplies.push({ address: reply.address, at: reply.at, uid: typeof found?.uid === 'number' ? found.uid : null, subject: found?.subject ?? '' });
+        continue;
+      }
+      // Only ever sent a lead email, and this came in before it went out: not an answer to anything of ours.
+      if (campaignAt === undefined) continue;
       // Already answered, already recorded. The overlap between windows means
       // this scan sees the same reply the last one did, and every pass used to
       // write another email_inbox_events row for it — at least one duplicate
@@ -535,11 +591,27 @@ async function scanMailbox(
       } else incomplete = true;
     }
 
-    // The words of the replies just recorded. Only those: mail from anybody
-    // this organisation did not write to is never opened, and neither is an
+    // The words of the replies just recorded, and of the new answers to lead
+    // emails, in one short session. Only those: mail from anybody this
+    // organisation did not write to is never opened, and neither is an
     // automatic answer. A failure here loses the text and nothing else: the
     // reply itself is recorded, so the window is done and is not read again.
-    if (deps.bodies && newReplies.length > 0) await keepReplyTexts(deps, note, row, cfg, newReplies, who);
+    const uids = [...newReplies.map((r) => r.uid), ...leadReplies.flatMap((r) => (r.uid === null ? [] : [r.uid]))];
+    const texts = deps.bodies && uids.length > 0 ? await readReplyTexts(deps, note, cfg, uids, who) : null;
+    if (texts && newReplies.length > 0) await keepReplyTexts(deps, note, row, newReplies, texts, who);
+
+    // An answer to a lead email: recorded for the CRM, with its words, and put
+    // on the lead's timeline (record_crm_reply, migration 236). Never through
+    // record_inbox_result, so it is not counted as a campaign reply and does
+    // not show in the Email area's inbox.
+    for (const reply of leadReplies) {
+      const body = reply.uid !== null ? (texts?.get(reply.uid) ?? '').trim() : '';
+      if (await recordLeadReply(deps, note, row, reply, body, who)) result.replies += 1;
+      else incomplete = true;
+    }
+
+    // Automatic answers are matched against campaign and sequence emails only,
+    // exactly as before: an out-of-office is nothing the CRM inbox shows.
 
     // Matched through the same gate a reply gets: an out-of-office from
     // somebody this organisation never wrote to is not an event about us, and
@@ -692,6 +764,8 @@ async function readSentAddresses(
    * to the same person cannot overwrite the answer.
    */
   const latest = new Map<string, boolean>();
+  /** Normalised address → the newest send time seen for it (ms), the first row of each, as above. */
+  const latestAt = new Map<string, number>();
   let offset = 0;
 
   for (let page = 0; page < MAX_PAGES; page++) {
@@ -702,7 +776,7 @@ async function readSentAddresses(
       .from('email_messages')
       // replied_at comes back with the address it belongs to, which is what
       // makes the duplicate-event check free: the read has to happen anyway.
-      .select('id, to_email, replied_at')
+      .select('id, to_email, replied_at, sent_at')
       .eq('organization_id', organizationId)
       .gte('sent_at', floor)
       .order('sent_at', { ascending: false })
@@ -713,18 +787,22 @@ async function readSentAddresses(
         `organisation ${organizationId}`,
         `the recently sent addresses could not be read: ${res.error.message}`,
       );
-      return { addresses: [...addresses], alreadyReplied: repliedSet(latest), ok: false };
+      return { addresses: [...addresses], alreadyReplied: repliedSet(latest), latestAt, leadEmails: new Map(), ok: false };
     }
 
     const batch = (res.data ?? []) as unknown as Array<{
       to_email: string | null;
       replied_at: string | null;
+      sent_at?: string | null;
     }>;
     for (const sent of batch) {
       if (!sent.to_email) continue;
       addresses.add(sent.to_email);
       const key = normalizeAddress(sent.to_email);
-      if (key !== '' && !latest.has(key)) latest.set(key, sent.replied_at != null);
+      if (key !== '' && !latest.has(key)) {
+        latest.set(key, sent.replied_at != null);
+        latestAt.set(key, Date.parse(sent.sent_at ?? '') || 0);
+      }
     }
     if (batch.length === 0) break;
     offset += batch.length;
@@ -748,7 +826,67 @@ async function readSentAddresses(
     }
   }
 
-  return { addresses: [...addresses], alreadyReplied: repliedSet(latest), ok: true };
+  return { addresses: [...addresses], alreadyReplied: repliedSet(latest), latestAt, leadEmails: new Map(), ok: true };
+}
+
+/**
+ * True when a read failed only because the table is not there: a database
+ * where migration 236 has not been run yet. That is not a fault to report on
+ * every pass; the cycle then works exactly as it did before.
+ */
+function isMissingTable(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  if (error.code === '42P01' || error.code === 'PGRST205') return true;
+  return /crm_lead_emails/.test(error.message ?? '') && /does not exist|could not find/i.test(error.message ?? '');
+}
+
+/**
+ * The lead emails this organisation sent from lead pages in the CRM in the
+ * same thirty days, newest first per address: what an answer is weighed
+ * against before it is filed as a campaign reply. Paged and bounded exactly
+ * like readSentAddresses, for the same reasons.
+ *
+ * A database without the table (migration 236 not run) is "no lead emails"
+ * and nothing else. Any other failure is `ok: false`: the window is held and
+ * read again, so an answer to a lead email is never filed as a campaign reply
+ * on a transient error.
+ */
+async function readLeadEmails(
+  deps: InboxDeps,
+  note: Note,
+  organizationId: string,
+  now: Date,
+): Promise<{ sent: Map<string, LeadEmailSent>; ok: boolean }> {
+  const floor = new Date(now.getTime() - SENT_LOOKBACK_MS).toISOString();
+  const sent = new Map<string, LeadEmailSent>();
+  let offset = 0;
+
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const res = await deps.db
+      .from('crm_lead_emails')
+      .select('id, to_email, sent_at, replied_at')
+      .eq('organization_id', organizationId)
+      .gte('sent_at', floor)
+      .order('sent_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(offset, offset + PAGE_SIZE - 1);
+    if (res.error) {
+      if (isMissingTable(res.error as { code?: string; message?: string })) return { sent: new Map(), ok: true };
+      note(`organisation ${organizationId}`, `the lead emails sent from the CRM could not be read: ${res.error.message}`);
+      return { sent, ok: false };
+    }
+
+    const batch = (res.data ?? []) as unknown as Array<{ to_email: string | null; sent_at: string | null; replied_at: string | null }>;
+    for (const row of batch) {
+      const key = normalizeAddress(row.to_email ?? '');
+      if (key === '' || sent.has(key)) continue;
+      sent.set(key, { at: Date.parse(row.sent_at ?? '') || 0, replied: row.replied_at != null });
+    }
+    if (batch.length === 0) break;
+    offset += batch.length;
+  }
+
+  return { sent, ok: true };
 }
 
 /** The addresses whose most recent message already carries a reply time. */
@@ -808,26 +946,77 @@ async function record(
   return false;
 }
 
+/** An answer to a lead email sent from the CRM, found in this scan and not yet recorded. */
+interface LeadReply {
+  address: string;
+  at: Date;
+  /** Its place in the mailbox, or null when the scan did not tell it (its words then cannot be read). */
+  uid: number | null;
+  subject: string;
+}
+
 /**
- * Reads the words of the replies this scan recorded, and keeps each with its
- * reply (save_reply_text, migration 217). Never throws, and never holds the
- * scan back: the text is an extra, the reply is already counted.
+ * The words of a few messages, in one short session. Null when they could not
+ * be read: said once, and nothing else changes.
+ */
+async function readReplyTexts(
+  deps: InboxDeps,
+  note: Note,
+  cfg: ImapConfig,
+  uids: number[],
+  who: string,
+): Promise<Map<number, string> | null> {
+  try {
+    return await (deps.bodies as NonNullable<InboxDeps['bodies']>)(cfg, uids);
+  } catch (err) {
+    note(who, `the text of a reply could not be read: ${short(err)}`);
+    return null;
+  }
+}
+
+/**
+ * Records one answer to a lead email (record_crm_reply, migration 236): the
+ * answer with its subject and words for the CRM inbox, and a line on the
+ * lead's timeline. Returns whether the call reached the database; a null
+ * answer (the lead email was answered already) is not a failure.
+ */
+async function recordLeadReply(
+  deps: InboxDeps,
+  note: Note,
+  row: MailboxRow,
+  reply: LeadReply,
+  body: string,
+  who: string,
+): Promise<boolean> {
+  try {
+    const { error } = await deps.db.rpc('record_crm_reply', {
+      p_account: row.id,
+      p_address: reply.address,
+      p_at: reply.at.toISOString(),
+      p_subject: reply.subject.slice(0, 500),
+      p_body: body,
+    });
+    if (!error) return true;
+    note(who, `an answer to a lead email could not be recorded: ${error.message}`);
+  } catch (err) {
+    note(who, `an answer to a lead email could not be recorded: ${short(err)}`);
+  }
+  return false;
+}
+
+/**
+ * Keeps the words of the replies this scan recorded, each with its reply
+ * (save_reply_text, migration 217). Never throws, and never holds the scan
+ * back: the text is an extra, the reply is already counted.
  */
 async function keepReplyTexts(
   deps: InboxDeps,
   note: Note,
   row: MailboxRow,
-  cfg: ImapConfig,
   replies: Array<{ address: string; uid: number; subject: string }>,
+  texts: Map<number, string>,
   who: string,
 ): Promise<void> {
-  let texts: Map<number, string>;
-  try {
-    texts = await (deps.bodies as NonNullable<InboxDeps['bodies']>)(cfg, replies.map((r) => r.uid));
-  } catch (err) {
-    note(who, `the text of a reply could not be read: ${short(err)}`);
-    return;
-  }
   for (const reply of replies) {
     const body = (texts.get(reply.uid) ?? '').trim();
     if (!body) continue;

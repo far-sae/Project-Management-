@@ -1,9 +1,10 @@
-// The CRM's Inbox: what the people who were emailed wrote back, from every
-// mailbox connected to the workspace, in one list. It is the same list as
-// Email's own (RepliesTab), so an answer reads the same in both places.
+// The CRM's Inbox: what leads wrote back to the emails written on their lead
+// page (migration 236). Each answer is on the lead's timeline too. Answers to
+// campaigns and sequences are the Email area's own list and never show here:
+// the two inboxes are kept apart (RepliesTab, source "crm").
 //
-// It is not the whole of each mailbox: the app reads only the answers to
-// emails it sent itself, never a person's other mail.
+// It is not the whole of a mailbox: the app reads only the answers to emails
+// it sent itself, never a person's other mail.
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { Mail } from 'lucide-react';
@@ -24,10 +25,10 @@ export const CrmInboxPage: React.FC = () => {
       <div className="flex w-full flex-col gap-6 px-4 py-6 lg:px-6">
         <PageHeader
           title="Inbox"
-          description="What people wrote back to your emails, from every mailbox connected to this workspace. Open one to read it in full. Other mail in those mailboxes is not read."
+          description="What leads wrote back to the emails you write on a lead's page. Each answer is on the lead's timeline too. Answers to campaigns and sequences are in Email."
           actions={<Button asChild variant="outline"><Link to="/email?tab=replies"><Mail aria-hidden />Open Email</Link></Button>}
         />
-        <RepliesTab orgId={orgId} workspaceId={workspaceId} />
+        <RepliesTab orgId={orgId} workspaceId={workspaceId} source="crm" />
       </div>
     </main>
   );
