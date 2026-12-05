@@ -1,10 +1,12 @@
-// A compact card for the CRM company and deal pages: that company's or deal's invoices.
+// A compact card for the CRM company, deal and lead pages: that company's or deal's invoices.
+// Each one can be paid, sent and downloaded from here, and its receipts are listed under it.
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { balance } from '../../../../api/_signroom/shared/invoiceMath';
 import { billingToday, formatMinor, shortDate } from '@/lib/signroom/billing';
 import { Button } from '@/components/ui/button';
+import { InvoiceActions, ReceiptList } from './InvoiceActions';
 import { NewInvoiceDialog } from './NewInvoiceDialog';
 import { Card, InvoiceStatus, PickWorkspace } from './shared';
 import { useInvoices } from './useBilling';
@@ -20,7 +22,7 @@ export interface InvoicesPanelProps {
 const SHORT_LIST = 5;
 
 export const InvoicesPanel: React.FC<InvoicesPanelProps> = ({ companyId, dealId }) => {
-  const { invoices, loading, error, workspaceId } = useInvoices({ companyId, dealId });
+  const { invoices, loading, error, workspaceId, reload } = useInvoices({ companyId, dealId });
   const [showAll, setShowAll] = useState(false);
   const [creating, setCreating] = useState(false);
   const today = billingToday();
@@ -53,24 +55,28 @@ export const InvoicesPanel: React.FC<InvoicesPanelProps> = ({ companyId, dealId 
             {shown.map((i) => {
               const owed = balance(i);
               return (
-                <li key={i.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border/60 px-4 py-2.5 last:border-0">
-                  <div className="flex min-w-0 flex-col gap-1">
-                    <Link to={`/crm/invoices/${i.id}`} className="truncate text-sm font-medium tabular-nums text-foreground hover:underline">
-                      {i.number}
-                    </Link>
-                    <span className="text-xs tabular-nums text-muted-foreground">
-                      {i.status === 'Draft' ? `Dated ${shortDate(i.issueDate)}` : `Due ${shortDate(i.dueDate)}`}
-                    </span>
+                <li key={i.id} className="flex flex-col gap-2 border-b border-border/60 px-4 py-2.5 last:border-0">
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                    <div className="flex min-w-0 flex-col gap-1">
+                      <Link to={`/crm/invoices/${i.id}`} className="truncate text-sm font-medium tabular-nums text-foreground hover:underline">
+                        {i.number}
+                      </Link>
+                      <span className="text-xs tabular-nums text-muted-foreground">
+                        {i.status === 'Draft' ? `Dated ${shortDate(i.issueDate)}` : `Due ${shortDate(i.dueDate)}`}
+                      </span>
+                    </div>
+                    <div className="flex flex-col items-end gap-1">
+                      <span className="text-sm font-medium tabular-nums text-foreground">{formatMinor(i.totalMinor, i.currency)}</span>
+                      <span className="flex flex-wrap items-center justify-end gap-1.5">
+                        {owed > 0 && owed !== i.totalMinor && i.status !== 'Voided' && (
+                          <span className="text-xs tabular-nums text-muted-foreground">{formatMinor(owed, i.currency)} outstanding</span>
+                        )}
+                        <InvoiceStatus invoice={i} today={today} />
+                      </span>
+                    </div>
                   </div>
-                  <div className="flex flex-col items-end gap-1">
-                    <span className="text-sm font-medium tabular-nums text-foreground">{formatMinor(i.totalMinor, i.currency)}</span>
-                    <span className="flex flex-wrap items-center justify-end gap-1.5">
-                      {owed > 0 && owed !== i.totalMinor && i.status !== 'Voided' && (
-                        <span className="text-xs tabular-nums text-muted-foreground">{formatMinor(owed, i.currency)} outstanding</span>
-                      )}
-                      <InvoiceStatus invoice={i} today={today} />
-                    </span>
-                  </div>
+                  <InvoiceActions invoice={i} onChanged={() => void reload()} />
+                  <ReceiptList invoice={i} onChanged={() => void reload()} />
                 </li>
               );
             })}
