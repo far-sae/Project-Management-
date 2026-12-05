@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { claudeClient } from '../_automation/ai';
 import { mayManageSocial } from '../_social/access';
 import { pilotHandler } from '../_social/autopilot/router';
-import { supabasePilotStore } from '../_social/autopilot/supabaseStore';
+import { supabaseNumbersStore, supabasePilotStore } from '../_social/autopilot/supabaseStore';
 
 /**
  * Sends the social posts that are due (see _social/worker.ts).
@@ -129,6 +129,8 @@ const autopilot = (req: VercelRequest, res: VercelResponse, route: string) => {
   return pilotHandler({
     engine: { fetch, env: process.env, now: () => Date.now(), uuid: () => randomUUID(), claude: claudeClient(process.env.ANTHROPIC_API_KEY), credits: creditsOf(db) },
     store: supabasePilotStore(db),
+    // The numbers of every connected page, for the Analytics tab: read on the timer and by "Refresh numbers".
+    numbers: supabaseNumbersStore(db),
     isWorker,
     userOf: async (request) => {
       const bearer = bearerOf(request);

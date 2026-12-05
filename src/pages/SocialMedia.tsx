@@ -13,6 +13,8 @@ import { ConnectAccounts } from '@/components/social/ConnectAccounts';
 import { PostsTable } from '@/components/social/PostsTable';
 import { SocialCalendar } from '@/components/social/SocialCalendar';
 import { SocialAnalytics } from '@/components/social/SocialAnalytics';
+import type { PerformanceData } from '@/components/social/SocialPerformance';
+import { REFRESH_FAILED_MESSAGE, listSocialPerformance, refreshSocialNumbers } from '@/services/supabase/socialPerformance';
 import { Autopilot } from '@/components/social/Autopilot';
 import type { PostFilters } from '@/lib/socialPosts';
 import { CONNECT_FAILED, SERVICE_CONNECTED, SERVICE_NOT_CONNECTED, connectReturnMessage, readConnectReturn, readServiceReturn } from '@/lib/socialConnect';
@@ -38,6 +40,8 @@ const POSTS_VIEW_KEY = 'social.postsView';
 const readPostsView = (): PostsView => {
   try { return window.localStorage.getItem(POSTS_VIEW_KEY) === 'cards' ? 'cards' : 'table'; } catch { return 'table'; }
 };
+/** How far back the daily records of the pages are loaded for Analytics. */
+const RECORD_DAYS = 120;
 const PROVIDERS: SocialProvider[] = ['linkedin', 'facebook', 'instagram', 'x', 'youtube', 'tiktok', 'other'];
 
 export const SocialMedia: React.FC = () => {
@@ -103,6 +107,30 @@ export const SocialMedia: React.FC = () => {
     finally { setLoading(false); }
   }, [orgId, workspaceId]);
   useEffect(() => { void load(); }, [load]);
+
+  // The numbers of the pages (Analytics), loaded when that tab is opened.
+  const [performance, setPerformance] = useState<PerformanceData | null>(null);
+  const [performanceFailed, setPerformanceFailed] = useState(false);
+  const loadPerformance = useCallback(async () => {
+    if (!workspaceId) return;
+    setPerformanceFailed(false);
+    try { setPerformance(await listSocialPerformance(workspaceId, new Date(Date.now() - RECORD_DAYS * 86_400_000))); }
+    catch { setPerformanceFailed(true); }
+  }, [workspaceId]);
+  useEffect(() => { setPerformance(null); }, [workspaceId]);
+  useEffect(() => { if (tab === 'analytics') void loadPerformance(); }, [tab, loadPerformance]);
+  const refreshNumbers = async () => {
+    try {
+      const result = await refreshSocialNumbers(workspaceId);
+      if (result.accounts === 0) toast.error('There is no connected account to read yet. Connect one on the Accounts tab.');
+      else if (result.read === 0 && result.reconnect.length > 0) toast.error('Connect your accounts again on the Accounts tab so their numbers can be read.');
+      else if (result.read === 0) toast.error('The numbers could not be read just now. Please try again later.');
+      else toast.success('The numbers are up to date.');
+      await Promise.all([loadPerformance(), load(true)]);
+    } catch (error) {
+      toast.error(publicMessage(error, REFRESH_FAILED_MESSAGE));
+    }
+  };
 
   // Back from a log-in through the posting service: bring the account into the
   // list, say how it went, and take the note out of the address.
@@ -225,7 +253,10 @@ export const SocialMedia: React.FC = () => {
         <ConnectedAccounts organizationId={orgId} workspaceId={workspaceId} accounts={accounts} canManage={canManage} onChanged={() => void load(true)} />
       </TabsContent>
       <TabsContent value="analytics">
-        <SocialAnalytics content={content} accounts={accounts} metrics={metrics} />
+        <SocialAnalytics
+          content={content} accounts={accounts} metrics={metrics}
+          performance={performance} performanceFailed={performanceFailed} onRefreshNumbers={canManage ? refreshNumbers : undefined}
+        />
       </TabsContent>
       <TabsContent value="autopilot">
         <Autopilot

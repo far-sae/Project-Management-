@@ -1,0 +1,138 @@
+// The top of the Analytics tab: how the posts on the workspace's pages did,
+// with the reels and short videos on their own, as a person reads it.
+import React from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { SocialAccount } from '@/types/social';
+import type { PerfPost, PerfSnapshot } from '@/lib/socialPerformance';
+import { watchTime, percent } from '@/lib/socialPerformance';
+import { SocialAnalytics } from '@/components/social/SocialAnalytics';
+
+const NOW = new Date('2026-11-23T15:30:00');
+const account = (id: string, provider: SocialAccount['provider'], displayName: string, over: Partial<SocialAccount> = {}): SocialAccount => ({
+  id, organizationId: 'org', workspaceId: 'ws', provider, displayName, externalAccountId: 'ext', status: 'connected', lastError: null, createdAt: new Date('2026-11-01'), ...over,
+});
+const ACCOUNTS = [account('ig', 'instagram', 'Harbour Dental'), account('tt', 'tiktok', 'harbourdental')];
+
+const perf = (id: string, over: Partial<PerfPost> = {}): PerfPost => ({
+  id, accountId: 'ig', platform: 'instagram', url: `https://www.instagram.com/reel/${id}`, caption: `Post ${id}`, postType: 'reel',
+  postedAt: new Date('2026-11-10T18:00:00'), views: 0, reach: 0, likes: 0, comments: 0, shares: 0, saves: 0, impressions: 0, watchSeconds: 0, avgWatchSeconds: 0, follows: 0,
+  measuredAt: new Date('2026-11-23T12:30:00'), ...over,
+});
+const POSTS: PerfPost[] = [
+  perf('r1', { caption: 'Three brushing mistakes', views: 4000, reach: 3000, likes: 200, comments: 20, shares: 30, saves: 50, watchSeconds: 24_000, avgWatchSeconds: 6, follows: 5, postedAt: new Date('2026-11-17T18:00:00') }),
+  perf('r2', { caption: 'Meet Sam', views: 1000, reach: 800, likes: 40, comments: 4, shares: 2, saves: 4, watchSeconds: 4000, avgWatchSeconds: 4, postedAt: new Date('2026-11-12T09:00:00') }),
+  perf('t1', { platform: 'tiktok', accountId: 'tt', postType: 'short', caption: 'Before and after', url: 'https://www.tiktok.com/@harbourdental/video/1', views: 600, likes: 30, comments: 3, shares: 6, saves: 1, postedAt: new Date('2026-11-03T18:00:00') }),
+  perf('r3', { caption: 'Opening hours', views: 90, reach: 80, likes: 2, postedAt: new Date('2026-11-05T12:00:00') }),
+  perf('c1', { postType: 'carousel', url: 'https://www.instagram.com/p/c1', reach: 700, likes: 60, comments: 10, saves: 30, postedAt: new Date('2026-11-11T12:00:00') }),
+];
+const SNAPS: PerfSnapshot[] = [
+  { postId: 'r1', day: '2026-11-17', views: 1000, reach: 800 },
+  { postId: 'r1', day: '2026-11-18', views: 3000, reach: 2400 },
+];
+
+afterEach(cleanup);
+
+const show = (over: Partial<React.ComponentProps<typeof SocialAnalytics>> = {}) => render(
+  <SocialAnalytics content={[]} accounts={ACCOUNTS} metrics={[]} now={() => NOW} performance={{ posts: POSTS, snapshots: SNAPS }} {...over} />,
+);
+const part = (name: string) => screen.getByRole('region', { name });
+const figureIn = (region: HTMLElement, label: string) => within(region).getByText(label, { selector: 'dt' }).parentElement?.querySelector('dd')?.textContent;
+
+describe('how the posts did', () => {
+  it('sits on top, with the totals of the chosen days', () => {
+    show();
+    const top = part('How your posts did');
+    expect(top.compareDocumentPosition(screen.getByText('Posted', { selector: 'dt' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(figureIn(top, 'Total views')).toBe('5,690');
+    expect(figureIn(top, 'Total reach')).toBe('4,580');
+    expect(figureIn(top, 'Engagement')).toBe('492');
+    expect(figureIn(top, 'Saved')).toBe('85');
+    expect(figureIn(top, 'Shared')).toBe('38');
+    expect(figureIn(top, 'New followers')).toBe('5');
+    expect(figureIn(top, 'Engagement rate')).toMatch(/%$/);
+    expect(within(top).getByText(/Brought up to date 3 hours ago/)).toBeTruthy();
+  });
+
+  it('shows the reels and short videos on their own: best, weakest, watch time and links', () => {
+    show();
+    const reels = part('Reels and short videos');
+    expect(figureIn(reels, 'Reels posted')).toBe('4');
+    expect(figureIn(reels, 'Reel views')).toBe('5,690');
+    expect(figureIn(reels, 'Views per reel')).toBe('1,423');
+    expect(figureIn(reels, 'Average watch time')).toBe('5.6 s');
+    const best = within(within(reels).getByRole('list', { name: 'Best reels' })).getAllByRole('listitem');
+    expect(best[0].textContent).toContain('Three brushing mistakes');
+    expect(best[0].textContent).toContain('4,000 views');
+    expect(best[0].textContent).toContain('6 s watched on average');
+    expect(within(best[0]).getByRole('link').getAttribute('href')).toBe('https://www.instagram.com/reel/r1');
+    expect(within(best[0]).getByRole('link').getAttribute('rel')).toContain('noopener');
+    const weakest = within(within(reels).getByRole('list', { name: 'Weakest reels' })).getAllByRole('listitem');
+    expect(weakest.map((w) => w.textContent)).toEqual([expect.stringContaining('Opening hours')]);
+  });
+
+  it('compares the kinds of post, and charts views over time and the best days and hours', () => {
+    show();
+    const kinds = part('By kind of post');
+    const cells = (name: string) => within(within(kinds).getByRole('row', { name })).getAllByRole('cell').map((c) => c.textContent);
+    expect(cells('Reels and short videos')[0]).toBe('4');
+    expect(cells('Carousels')).toEqual(['1', '700', '100', expect.stringMatching(/%$/)]);
+    const overTime = within(screen.getByRole('list', { name: 'Views over time' })).getAllByRole('listitem');
+    expect(overTime).toHaveLength(30);
+    expect(overTime.map((b) => b.getAttribute('aria-label'))).toContain('18 Nov: 2,000 views');
+    expect(screen.getByRole('heading', { name: /Best days\s*·\s*Tue/ })).toBeTruthy();
+    expect(within(screen.getByRole('list', { name: 'Best times' })).getAllByRole('listitem')).toHaveLength(24);
+  });
+
+  it('follows the platform that is chosen', () => {
+    show();
+    fireEvent.change(screen.getByLabelText('Platform'), { target: { value: 'tiktok' } });
+    expect(figureIn(part('How your posts did'), 'Total views')).toBe('600');
+    expect(figureIn(part('Reels and short videos'), 'Reels posted')).toBe('1');
+  });
+
+  it('says plainly when there is nothing yet, or nothing in these days', () => {
+    show({ performance: { posts: [], snapshots: [] } });
+    expect(screen.getByText(/No numbers from your pages yet/)).toBeTruthy();
+    cleanup();
+    show();
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-11-21T00:00' } });
+    expect(screen.getByText("None of your pages' posts went out in these days. Choose other dates.")).toBeTruthy();
+    cleanup();
+    show({ performance: { posts: [perf('i1', { postType: 'image', reach: 50, url: 'https://www.instagram.com/p/i1' })], snapshots: [] } });
+    expect(within(part('Reels and short videos')).getByText('No reels or short videos went out in these days.')).toBeTruthy();
+    expect(screen.getByText(/Views over time show once your pages have been read on two days/)).toBeTruthy();
+  });
+
+  it('says calmly which accounts must be connected again, and when the numbers could not be loaded', () => {
+    show({ accounts: [account('ig', 'instagram', 'Harbour Dental', { feedState: 'permission' }), account('tt', 'tiktok', 'harbourdental')] });
+    expect(screen.getByText('To see the numbers of Harbour Dental, connect it again on the Accounts tab.')).toBeTruthy();
+    cleanup();
+    show({ performance: null, performanceFailed: true });
+    expect(screen.getByText('The numbers of your pages could not be loaded just now. Please try again later.')).toBeTruthy();
+  });
+
+  it('has a Refresh numbers button for the people who may use it', async () => {
+    const onRefreshNumbers = vi.fn(async () => {});
+    show({ onRefreshNumbers });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh numbers' }));
+    expect(onRefreshNumbers).toHaveBeenCalledTimes(1);
+    expect((screen.getByRole('button', { name: /Refreshing/ }) as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh numbers' })).toBeTruthy());
+    cleanup();
+    show();
+    expect(screen.queryByRole('button', { name: 'Refresh numbers' })).toBeNull();
+  });
+});
+
+describe('how time and shares are written', () => {
+  it('writes watch time the way people say it', () => {
+    expect(watchTime(5.6)).toBe('5.6 s');
+    expect(watchTime(42)).toBe('42 s');
+    expect(watchTime(125)).toBe('2 min 5 s');
+    expect(watchTime(12_000)).toBe('3 h 20 min');
+    expect(watchTime(0)).toBe('—');
+    expect(percent(4.26)).toBe('4.3%');
+    expect(percent(null)).toBe('—');
+  });
+});

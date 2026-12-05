@@ -8,6 +8,8 @@ import { centsOf } from "../../_automation/cost.js";
 import { CREDIT_CENTS, DEFAULT_SETTINGS, SETTING_LIMITS, cleanCustom, cleanDays, cleanTimes, type AutopilotMode, type AutopilotSettings, type MediaFormat, type PostIdea, type VoiceChoice } from "../shared/autopilot.js";
 import { serviceIdOf } from "../service.js";
 import type { StudyPost } from "./brain.js";
+import type { FeedItem } from "./feed.js";
+import type { FeedOwner, FeedState, NumbersStore } from "./numbers.js";
 import { BUSY_FOR_MS, type JobRow, type PilotGroup, type PilotRow, type PilotStore } from "./engine.js";
 
 type Row = Record<string, unknown>;
@@ -68,6 +70,18 @@ export function sameFeedPost(kept: string, item: { url: string; platform_post_id
   const id = item.platform_post_id;
   return kept === item.url || kept === id || (id.length >= 6 && kept.includes(id));
 }
+
+/** The numbers beyond the six, as the columns of migration 238 keep them. */
+export const performanceOf = (i: FeedItem): Record<string, unknown> => ({
+  impressions: i.impressions, watch_seconds: i.watchSeconds, avg_watch_seconds: i.avgWatchSeconds, follows: i.follows, post_type: i.postType,
+});
+
+/** True when the database does not have the columns of migration 238 yet: the write is then made again without them. */
+export const isPerformanceMissing = (error: unknown): boolean => {
+  const e = error as { code?: string; message?: string } | null;
+  const msg = e?.message ?? "";
+  return Boolean(e) && (e?.code === "PGRST204" || e?.code === "42703" || /column/i.test(msg)) && /impressions|watch_seconds|follows|post_type|metrics|feed_state|feed_read_at/.test(msg);
+};
 
 const fail = (what: string, error: { code?: string } | null): void => {
   if (error) {
@@ -161,20 +175,35 @@ export function supabasePilotStore(db: SupabaseClient): PilotStore {
     async saveFeed(row, accountId, platform, items, now) {
       if (items.length === 0) return;
       const at = now.toISOString();
-      const { data, error } = await db.from("social_feed_posts").upsert(items.map((i) => ({
+      const base = (i: FeedItem) => ({
         organization_id: row.organizationId, workspace_id: row.workspaceId, account_id: accountId, platform,
         platform_post_id: i.platformPostId, url: i.url, caption: i.caption, kind: i.kind, posted_at: i.postedAt,
         views: i.views, likes: i.likes, comments: i.comments, shares: i.shares, saves: i.saves, reach: i.reach, measured_at: at,
-      })), { onConflict: "account_id,platform_post_id" }).select("id, platform_post_id, url, content_id, views, likes, comments, shares, saves, reach");
-      fail("feed", error);
-      const kept = (data ?? []) as Row[];
+      });
+      const KEPT = "id, platform_post_id, url, content_id, views, likes, comments, shares, saves, reach";
+      let full = true;
+      let posts = await db.from("social_feed_posts").upsert(items.map((i) => ({ ...base(i), ...performanceOf(i), metrics: i.metrics })), { onConflict: "account_id,platform_post_id" })
+        .select(`${KEPT}, impressions, watch_seconds, follows`);
+      if (isPerformanceMissing(posts.error)) {
+        // Before 238: the six numbers only.
+        full = false;
+        posts = await db.from("social_feed_posts").upsert(items.map(base), { onConflict: "account_id,platform_post_id" }).select(KEPT);
+      }
+      fail("feed", posts.error);
+      const kept = (posts.data ?? []) as Row[];
       if (kept.length === 0) return;
 
       // The record: one row for each post and day. A second read on the same day replaces the first.
-      const snap = await db.from("social_feed_snapshots").upsert(kept.map((p) => ({
+      const snapshot = (p: Row) => ({
         feed_post_id: p.id, taken_on: at.slice(0, 10), workspace_id: row.workspaceId,
         views: num(p.views), likes: num(p.likes), comments: num(p.comments), shares: num(p.shares), saves: num(p.saves), reach: num(p.reach),
-      })), { onConflict: "feed_post_id,taken_on" });
+        ...(full ? { impressions: num(p.impressions), watch_seconds: num(p.watch_seconds), follows: num(p.follows) } : {}),
+      });
+      let snap = await db.from("social_feed_snapshots").upsert(kept.map(snapshot), { onConflict: "feed_post_id,taken_on" });
+      if (full && isPerformanceMissing(snap.error)) {
+        full = false;
+        snap = await db.from("social_feed_snapshots").upsert(kept.map(snapshot), { onConflict: "feed_post_id,taken_on" });
+      }
       fail("snapshots", snap.error);
 
       // Our own posts among them: tie each to its post here, so its numbers show next to it.
@@ -297,6 +326,38 @@ export function supabasePilotStore(db: SupabaseClient): PilotStore {
         throw new Error("file not stored");
       }
       return db.storage.from("social-media").getPublicUrl(path).data.publicUrl;
+    },
+  };
+}
+
+/**
+ * Where the numbers of every connected page are read for the Analytics tab
+ * (numbers.ts). Which workspaces are due is taken by the database
+ * (claim_social_feed_reads, migration 238): before 238 nothing is due, and
+ * the button says the numbers cannot be brought up to date just now.
+ */
+export function supabaseNumbersStore(db: SupabaseClient): NumbersStore {
+  const pilot = supabasePilotStore(db);
+  return {
+    async claimReads(limit, _now, dueBefore, workspaceId) {
+      const { data, error } = await db.rpc("claim_social_feed_reads", { p_limit: limit, p_due_before: dueBefore.toISOString(), p_workspace_id: workspaceId ?? null });
+      fail("claim reads", error);
+      return ((data ?? []) as Row[]).map((r): FeedOwner => ({ workspaceId: text(r.workspace_id), organizationId: text(r.organization_id) })).filter((o) => o.workspaceId && o.organizationId);
+    },
+    async finishRead(workspaceId, readAt) {
+      await db.from("social_feed_reads").update({ busy_since: null, ...(readAt ? { read_at: readAt.toISOString() } : {}) }).eq("workspace_id", workspaceId);
+    },
+    async lastRead(workspaceId) {
+      const { data } = await db.from("social_feed_reads").select("read_at").eq("workspace_id", workspaceId).maybeSingle();
+      const at = timeOrNull((data as Row | null)?.read_at);
+      return at ? new Date(at) : null;
+    },
+    accounts: (workspaceId) => pilot.accounts(workspaceId),
+    saveFeed: (owner: FeedOwner, accountId, platform, items, now) => pilot.saveFeed(owner, accountId, platform, items, now),
+    async markFeed(accountId: string, state: FeedState, at: Date) {
+      // Only a note for the screen: a database without the columns (before 238) is left as it is.
+      const { error } = await db.from("social_accounts").update({ feed_state: state, feed_read_at: at.toISOString() }).eq("id", accountId);
+      if (error && !isPerformanceMissing(error)) console.error("[numbers] an account's state was not kept", error.code ?? "unknown");
     },
   };
 }

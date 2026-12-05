@@ -1,8 +1,12 @@
-// How posting went over a span of days: what was posted and what was not, by
-// platform, over time, on which days and at which hours, and what the posts
-// brought where a platform reported it.
+// How posting went over a span of days. On top, how the posts on the pages
+// did (SocialPerformance): views, reach, engagement, the reels and short
+// videos, the kinds of post. Below, what was posted from here and what was
+// not, by platform, over time, on which days and at which hours, and what the
+// posts brought where a platform reported it.
 import React, { useMemo, useState } from 'react';
 import { StatStrip } from '@/components/common/StatStrip';
+import { Columns } from '@/components/social/Columns';
+import { SocialPerformance, type PerformanceData } from '@/components/social/SocialPerformance';
 import { insights, spanOf } from '@/lib/socialInsights';
 import { QUICK_RANGES, postRows, quickRange, quickRangeOf, type QuickRange } from '@/lib/socialPosts';
 import { cn } from '@/lib/utils';
@@ -14,6 +18,11 @@ interface Props {
   accounts: SocialAccount[];
   metrics: SocialMetric[];
   now?: () => Date;
+  /** The numbers read from the pages. Left out: that part is not shown. Null while loading or when it failed. */
+  performance?: PerformanceData | null;
+  performanceFailed?: boolean;
+  /** Reads the pages' numbers now. Left out: no button (only the people who manage social media have one). */
+  onRefreshNumbers?: () => Promise<void>;
 }
 
 const BOX = 'h-11 md:h-8 rounded-md border border-input bg-background px-2 text-base md:text-sm focus-visible:outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25';
@@ -23,25 +32,7 @@ const CARD_HEAD = 'border-b border-border px-4 py-2.5 text-sm font-semibold';
 const posts = (n: number): string => (n === 1 ? '1 post' : `${n} posts`);
 const hourLabel = (hour: number): string => `${String(hour).padStart(2, '0')}:00`;
 
-/** Upright bars, one for each item. The tallest fills the height; a hover or a screen reader gets the exact count. */
-const Columns: React.FC<{ label: string; items: Array<{ key: string; label: string; value: number; extra?: number; say: string }>; showEvery?: number }> = ({ label, items, showEvery = 1 }) => {
-  const top = Math.max(1, ...items.map((i) => i.value + (i.extra ?? 0)));
-  return (
-    <ol aria-label={label} className="flex h-40 items-end gap-1 px-4 pb-2 pt-4">
-      {items.map((item, i) => (
-        <li key={item.key} aria-label={item.say} title={item.say} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1">
-          <span className="flex w-full flex-1 flex-col justify-end">
-            {(item.extra ?? 0) > 0 && <span className="w-full rounded-t-sm bg-destructive/70" style={{ height: `${((item.extra ?? 0) / top) * 100}%` }} />}
-            <span className={cn('w-full bg-primary', (item.extra ?? 0) > 0 ? '' : 'rounded-t-sm', item.value === 0 && 'bg-transparent')} style={{ height: `${(item.value / top) * 100}%` }} />
-          </span>
-          <span className="h-4 truncate text-[10px] leading-4 text-muted-foreground" aria-hidden>{i % showEvery === 0 ? item.label : ''}</span>
-        </li>
-      ))}
-    </ol>
-  );
-};
-
-export const SocialAnalytics: React.FC<Props> = ({ content, accounts, metrics, now = () => new Date() }) => {
+export const SocialAnalytics: React.FC<Props> = ({ content, accounts, metrics, now = () => new Date(), performance, performanceFailed = false, onRefreshNumbers }) => {
   const [from, setFrom] = useState(() => quickRange('last30', now()).from);
   const [to, setTo] = useState(() => quickRange('last30', now()).to);
   const [platform, setPlatform] = useState('');
@@ -51,6 +42,7 @@ export const SocialAnalytics: React.FC<Props> = ({ content, accounts, metrics, n
   const data = useMemo(() => insights(shown, metrics, spanOf(from, to, now())), [shown, metrics, from, to, now]);
   const platforms = useMemo(() => PLATFORMS.filter((p) => accounts.some((a) => a.provider === p)), [accounts]);
   const span = quickRangeOf(from, to, now());
+  const chosen = useMemo(() => spanOf(from, to, now()), [from, to, now]);
 
   const tried = data.posted + data.failed;
   const busiest = Math.max(1, ...data.byPlatform.map((p) => p.posted + p.failed + p.waiting));
@@ -85,6 +77,11 @@ export const SocialAnalytics: React.FC<Props> = ({ content, accounts, metrics, n
         </div>
       </div>
 
+      {performance !== undefined && (
+        <SocialPerformance data={performance} failed={performanceFailed} accounts={accounts} span={chosen} platform={platform} now={now()} onRefresh={onRefreshNumbers} />
+      )}
+
+      {performance !== undefined && <h3 className="pt-2 text-base font-semibold">What was posted from here</h3>}
       <StatStrip items={[
         { label: 'Posted', value: data.posted, tone: 'success' },
         { label: 'Not posted', value: data.failed, tone: data.failed > 0 ? 'danger' : 'default' },
