@@ -1,9 +1,9 @@
-import { FREE, billOf, newRef, type Credits } from "../_credits/credits.js";
+import { billOf, newRef, type Credits } from "../_credits/credits.js";
 import { AppError } from "../_signroom/errors.js";
 import { hasFilters, readFilters } from "./filters.js";
 import { ASSIST_TEXT_MAX, ASSIST_TOO_SHORT_MESSAGE, draftFilters, type AssistClaude } from "./assist.js";
 import { AI_OFF_MESSAGE } from "../_automation/messages.js";
-import { ORGS_SETTING, PDL_KEY_SETTING, VERIFY_KEY_SETTING, orgMayProspect, type ProspectConfig } from "./config.js";
+import { ORGS_SETTING, PDL_KEY_SETTING, VERIFY_KEY_SETTING, prospectWallet, type EveryTeam, type ProspectConfig } from "./config.js";
 import { systemResolver, type MxResolver } from "./ownCheck.js";
 import { PdlError, pdlSearch } from "./pdl.js";
 import { VerifyError, checkEmails } from "./verify.js";
@@ -44,6 +44,8 @@ export type ProspectDeps = {
   ai?: { claude: AssistClaude | null; spend: (userId: string) => Promise<void> };
   /** The team's credits: each lead that comes back, each address sent to the outside checker and the AI help are charged to them. Nothing is charged when left out. */
   credits?: Credits;
+  /** Every team may find leads once credits are switched on, paying from this wallet. Only the named teams when left out. */
+  everyTeam?: EveryTeam;
 };
 
 /** Who pays for a request: the workspace's organisation, with the person who asked. */
@@ -94,12 +96,13 @@ async function adminOrg(d: ProspectDeps, r: RouteRequest, workspaceId: unknown):
   return organizationId;
 }
 
-/** The settings, once the key is set and this organisation may use it. */
-function readyConfig(d: ProspectDeps, organizationId: string): ProspectConfig {
+/** The settings and the wallet this organisation pays from, once the key is set and the organisation may use it. */
+async function readyConfig(d: ProspectDeps, organizationId: string): Promise<{ config: ProspectConfig; credits: Credits }> {
   const config = d.config();
   if (!config) throw new AppError(NOT_SET_UP_MESSAGE, 503);
-  if (!orgMayProspect(config, organizationId)) throw new AppError(orgNotAllowedMessage(organizationId), 403);
-  return config;
+  const credits = await prospectWallet(config, organizationId, d.credits, d.everyTeam);
+  if (!credits) throw new AppError(orgNotAllowedMessage(organizationId), 403);
+  return { config, credits };
 }
 
 async function setup(d: ProspectDeps, r: RouteRequest): Promise<RouteResult> {
@@ -107,7 +110,7 @@ async function setup(d: ProspectDeps, r: RouteRequest): Promise<RouteResult> {
   const config = d.config();
   const out: ProspectSetup = !config
     ? { configured: false, ready: false, problem: NOT_SET_UP_MESSAGE }
-    : orgMayProspect(config, organizationId)
+    : (await prospectWallet(config, organizationId, d.credits, d.everyTeam))
       ? { configured: true, ready: true, problem: null, source: "pdl", verify: true, deepVerify: Boolean(config.verifyKey) }
       : { configured: true, ready: false, problem: orgNotAllowedMessage(organizationId) };
   return { status: 200, json: out };
@@ -115,8 +118,7 @@ async function setup(d: ProspectDeps, r: RouteRequest): Promise<RouteResult> {
 
 async function search(d: ProspectDeps, r: RouteRequest, now: Date): Promise<RouteResult> {
   const organizationId = await adminOrg(d, r, r.body.workspaceId);
-  const config = readyConfig(d, organizationId);
-  const credits = d.credits ?? FREE;
+  const { config, credits } = await readyConfig(d, organizationId);
   const payer = payerOf(organizationId, r);
   const filters = readFilters(r.body.filters);
   if (!hasFilters(filters)) throw new AppError(NO_FILTER_MESSAGE, 400);
@@ -127,10 +129,22 @@ async function search(d: ProspectDeps, r: RouteRequest, now: Date): Promise<Rout
   const exclude = Array.isArray(r.body.excludeEmails)
     ? r.body.excludeEmails.filter((e): e is string => typeof e === "string" && e.length <= 254).slice(0, EXCLUDE_MAX)
     : [];
-  // Every lead that comes back is paid for at the provider, saved or not: the team must be able to pay for the page it asks for.
-  await credits.check({ ...payer, action: "lead_found", units: size });
-  const result = await pdlSearch(d.fetch, config.key, filters, size, token, now, exclude);
-  if (result.people.length > 0) await credits.settle({ ...payer, action: "lead_found", units: result.people.length, ref: newRef("leads") });
+  // Every lead that comes back is paid for at the provider, saved or not. So the whole page is taken before the
+  // provider is asked: searches sent at the same moment cannot all be let through on the same credits.
+  const held = newRef("leads");
+  await credits.charge({ ...payer, action: "lead_found", units: size, ref: held });
+  let result: Awaited<ReturnType<typeof pdlSearch>>;
+  try {
+    result = await pdlSearch(d.fetch, config.key, filters, size, token, now, exclude);
+  } catch (e) {
+    await credits.refund(held);
+    throw e;
+  }
+  // A whole page: what was taken is the payment. Fewer: it is given back, and the people who came are charged.
+  if (result.people.length < size) {
+    await credits.refund(held);
+    if (result.people.length > 0) await credits.settle({ ...payer, action: "lead_found", units: result.people.length, ref: newRef("leads") });
+  }
   const out: ProspectSearch = {
     source: "pdl", total: result.total, page: 1, perPage: size, people: [], found: result.people, nextToken: result.nextToken, credits: result.credits,
   };
@@ -141,13 +155,13 @@ async function search(d: ProspectDeps, r: RouteRequest, now: Date): Promise<Rout
 async function assist(d: ProspectDeps, r: RouteRequest): Promise<RouteResult> {
   // The same people, and the same organisations, as the search itself.
   const organizationId = await adminOrg(d, r, r.body.workspaceId);
-  readyConfig(d, organizationId);
+  const { credits } = await readyConfig(d, organizationId);
   if (!d.ai) throw new AppError(AI_OFF_MESSAGE, 503);
   const text = typeof r.body.text === "string" ? r.body.text.replace(/\s+/g, " ").trim().slice(0, ASSIST_TEXT_MAX) : "";
   if (text.length < 4) throw new AppError(ASSIST_TOO_SHORT_MESSAGE, 400);
   await d.ai.spend(r.user.id);
   // Short AI writing: charged before the AI is asked, given back when it gave nothing.
-  const bill = billOf(d.credits, "leads-ai");
+  const bill = billOf(credits, "leads-ai");
   await bill.take({ ...payerOf(organizationId, r), action: "ai_short" });
   try {
     const out: ProspectAssist = await draftFilters(d.ai.claude, text);
@@ -161,9 +175,9 @@ async function assist(d: ProspectDeps, r: RouteRequest): Promise<RouteResult> {
 /** Whether emails are real: our own check, then MillionVerifier when set up. At most VERIFY_MAX a request. Nothing is written. */
 async function verify(d: ProspectDeps, r: RouteRequest): Promise<RouteResult> {
   const organizationId = await adminOrg(d, r, r.body.workspaceId);
-  const config = readyConfig(d, organizationId);
+  const { config, credits } = await readyConfig(d, organizationId);
   // Charged for the addresses that go to the outside checker; given back when it could not check them.
-  const bill = billOf(d.credits, "check");
+  const bill = billOf(credits, "check");
   const pay = (addresses: number) => bill.take({ ...payerOf(organizationId, r), action: "email_check", units: addresses });
   const raw = Array.isArray(r.body.emails) ? r.body.emails : [];
   if (raw.length === 0 || raw.length > VERIFY_MAX || !raw.every((e) => typeof e === "string" && e.length <= 254)) throw new AppError(VERIFY_COUNT_MESSAGE, 400);

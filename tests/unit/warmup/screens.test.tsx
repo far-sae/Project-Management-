@@ -22,6 +22,7 @@ vi.mock('@/services/email/warmup', () => ({
 
 import { WarmupPanel } from '@/components/email/WarmupPanel';
 import { WarmupServiceCard } from '@/components/email/WarmupServiceCard';
+import { setInternalsVisible } from '@/lib/publicError';
 import { WarmupLaunchWarning } from '@/components/email/WarmupLaunchWarning';
 
 const box = (over: Partial<WarmupMailbox> = {}): WarmupMailbox => ({
@@ -37,12 +38,14 @@ const panel = (mailbox: WarmupMailbox | undefined, over: Partial<React.Component
 };
 
 beforeEach(() => {
+  // The person who runs the site: the only one who is offered a warm-up service's key.
+  setInternalsVisible(true);
   h.warmupStatus.mockReset();
   h.saveWarmupKey.mockReset();
   h.removeWarmupKey.mockReset();
   h.toast.success.mockClear();
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); setInternalsVisible(true); });
 
 describe('warm-up on a mailbox', () => {
   it('shows a warmed mailbox with its score, its days and how much lands in spam', () => {
@@ -105,6 +108,18 @@ describe('warm-up on a mailbox', () => {
     panel(undefined, { status: status({ linked: false }) });
     expect(screen.getByText(/Add your MailReach or Mailivery key in Settings/)).toBeTruthy();
     expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('says nothing to a customer while no warm-up service is connected: no key of their own is asked for', () => {
+    setInternalsVisible(false);
+    const { container } = render(<WarmupPanel status={status({ linked: false })} mailbox={undefined} isAdmin busy={false} onStart={() => undefined} onPause={() => undefined} />);
+    expect(container.textContent).toBe('');
+  });
+
+  it('still shows a customer the warm-up of a mailbox once a service is connected', () => {
+    setInternalsVisible(false);
+    panel(box());
+    expect(screen.getByText('87')).toBeTruthy();
   });
 
   it('shows what is wrong in place of the figures', () => {
@@ -182,6 +197,30 @@ describe('warm-up service in Email settings', () => {
     render(<WarmupServiceCard orgId="org-1" isAdmin />);
     expect(await screen.findByText('Connected. No mailbox is warming yet: open Accounts and press Start warm-up on a mailbox, or wait until Mailivery knows the address.')).toBeTruthy();
     expect((screen.getByLabelText('Warm-up service') as HTMLSelectElement).value).toBe('mailivery');
+  });
+
+  it('is not shown to a customer whose team has no service: nobody is asked to paste a key of their own', async () => {
+    setInternalsVisible(false);
+    h.warmupStatus.mockResolvedValue(status({ linked: false }));
+    const { container } = render(<WarmupServiceCard orgId="org-1" isAdmin />);
+    await waitFor(() => expect(h.warmupStatus).toHaveBeenCalled());
+    await waitFor(() => expect(container.textContent).toBe(''));
+    expect(screen.queryByLabelText(/API key/)).toBeNull();
+  });
+
+  it('stays for a customer whose team connected a service before: they can still replace the key or disconnect', async () => {
+    setInternalsVisible(false);
+    h.warmupStatus.mockResolvedValue(status({ service: 'mailreach' }));
+    render(<WarmupServiceCard orgId="org-1" isAdmin />);
+    expect(await screen.findByRole('button', { name: 'Disconnect' })).toBeTruthy();
+  });
+
+  it('is not shown to a customer when the service could not be read', async () => {
+    setInternalsVisible(false);
+    h.warmupStatus.mockRejectedValue(new Error('Failed to fetch'));
+    const { container } = render(<WarmupServiceCard orgId="org-1" isAdmin />);
+    await waitFor(() => expect(h.warmupStatus).toHaveBeenCalled());
+    await waitFor(() => expect(container.textContent).toBe(''));
   });
 
   it('is closed to a member, without asking the server', () => {

@@ -1,4 +1,5 @@
 import { publicText } from '@/lib/publicError';
+import { useInternalsVisible } from '@/hooks/useInternalsVisible';
 import React from 'react';
 import { Flame, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -38,7 +39,10 @@ const STATE: Record<WarmupState, { label: string; tone: StatusTone }> = {
 };
 
 export const WarmupPanel: React.FC<WarmupPanelProps> = ({ status, mailbox, isAdmin, busy, onStart, onPause }) => {
+  const runsTheSite = useInternalsVisible();
   if (!status) return null;
+  // No service is connected: only the people who run the site can connect one, so a customer is told nothing about it.
+  if (!status.linked && !runsTheSite) return null;
 
   const pill = mailbox?.ready ? { label: 'Warmed up', tone: 'success' as StatusTone } : STATE[mailbox?.state ?? 'not_connected'];
   const linked = status.linked && !status.problem;

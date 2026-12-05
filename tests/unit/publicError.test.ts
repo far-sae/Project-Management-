@@ -149,8 +149,8 @@ describe('who runs the site', () => {
     expect(canSeeInternals([ME], OTHER, { isOwner: true })).toBe(false);
   });
 
-  it('while nobody is named yet, is the owner of each organisation, so the site can still be set up', () => {
-    expect(canSeeInternals([], OTHER, { isOwner: true })).toBe(true);
+  it('while nobody is named, is nobody: the owner of an organisation is a customer', () => {
+    expect(canSeeInternals([], OTHER, { isOwner: true })).toBe(false);
     expect(canSeeInternals([], OTHER, { isOwner: false })).toBe(false);
   });
 

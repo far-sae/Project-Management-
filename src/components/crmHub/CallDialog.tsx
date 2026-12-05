@@ -10,7 +10,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
-import { SetupHint } from '@/components/common/SetupHint';
+import { OnlyYouMark, SetupHint } from '@/components/common/SetupHint';
 import { cn } from '@/lib/utils';
 import { publicText } from '@/lib/publicError';
 import { callResult, endCall, errorSentence, startCall } from '@/services/voice/client';
@@ -400,8 +400,8 @@ export const CallDialog: React.FC<CallDialogProps> = ({ open, onOpenChange, name
               {answeredAt.current ? `Call ended. ${lasted(seconds)}.` : why?.sentence ?? 'The call was not answered.'}
             </p>
             {!answeredAt.current && why?.detail && (
-              <SetupHint other={null}>
-                <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">{why.detail}</p>
+              <SetupHint other={null} mark={false}>
+                <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"><OnlyYouMark />{why.detail}</p>
               </SetupHint>
             )}
             {/* The line's own "try again" says less than the provider's reason, and trying again would not help. */}

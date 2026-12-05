@@ -10,8 +10,6 @@
  * server and the database, never here.
  */
 
-export const APP_OWNER_SETTING = 'VITE_APP_OWNER_USER_IDS';
-
 /** The user ids in the setting, with commas between them. */
 export function appOwnerIds(setting: string | undefined | null): string[] {
   return (setting ?? '')
@@ -26,17 +24,17 @@ export const APP_OWNERS: string[] = appOwnerIds(import.meta.env?.VITE_APP_OWNER_
 /**
  * Whether this person is shown how the site is set up.
  *
- * With app owners named: they, and nobody else.
- * With none named yet (the site is still being set up, and nobody can be told
- * apart): the owner of each organisation, so the set-up can be finished.
- * Somebody who is not signed in is never shown it.
+ * The app owners, and nobody else. The owner of an organisation is a customer:
+ * while no app owner is named, nobody is shown it. (It used to be every
+ * organisation's owner then; a paying customer who made a team would have read
+ * which database file to run.) Somebody who is not signed in is never shown it.
  */
 export function canSeeInternals(
   appOwners: string[],
   userId: string | null | undefined,
-  role: { isOwner: boolean },
+  // Kept so callers need not change: the role in an organisation decides nothing here.
+  _role?: { isOwner: boolean },
 ): boolean {
   if (!userId) return false;
-  if (appOwners.length === 0) return role.isOwner;
   return appOwners.includes(userId);
 }

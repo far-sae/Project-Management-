@@ -48,6 +48,7 @@ vi.mock('@/services/supabase/social', () => ({
 }));
 
 import { SocialMedia } from '@/pages/SocialMedia';
+import { setInternalsVisible } from '@/lib/publicError';
 
 const account = (id: string, provider: SocialAccount['provider'], displayName: string, over: Partial<SocialAccount> = {}): SocialAccount => ({
   id, organizationId: 'org-1', workspaceId: 'ws-1', provider, displayName, externalAccountId: 'ext', status: 'connected', lastError: null, createdAt: new Date('2026-11-01'), ...over,
@@ -79,7 +80,7 @@ beforeEach(() => {
     ],
   };
 });
-afterEach(() => { cleanup(); who.social = 'manage'; });
+afterEach(() => { cleanup(); who.social = 'manage'; setInternalsVisible(true); });
 
 describe('a person who was given Social media on the Team page', () => {
   const openAccounts = async () => {
@@ -89,6 +90,19 @@ describe('a person who was given Social media on the Team page', () => {
     fireEvent.click(tab);
     return screen.findByRole('list', { name: 'Connected accounts' });
   };
+
+  it('is never asked for a key or a token: a customer connects an account by logging in', async () => {
+    setInternalsVisible(false);
+    await openAccounts();
+    expect(screen.queryByRole('button', { name: 'Add with a key' })).toBeNull();
+    expect(screen.queryByText('Provider access token')).toBeNull();
+  });
+
+  it('the person who runs the site can still add an account with a key', async () => {
+    setInternalsVisible(true);
+    await openAccounts();
+    expect(screen.getByRole('button', { name: 'Add with a key' })).toBeTruthy();
+  });
 
   it('with "posts only" makes posts, but cannot connect or disconnect an account', async () => {
     who.social = 'use';

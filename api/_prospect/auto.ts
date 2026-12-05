@@ -1,8 +1,8 @@
 import { AppError } from "../_signroom/errors.js";
-import { FREE, newRef, type Credits } from "../_credits/credits.js";
+import { CREDITS_UNKNOWN_MESSAGE, newRef, type Credits } from "../_credits/credits.js";
 import { OUT_OF_CREDITS_MESSAGE } from "../_credits/shared/actions.js";
 import { hasFilters, readFilters } from "./filters.js";
-import { orgMayProspect, type ProspectConfig } from "./config.js";
+import { prospectWallet, type EveryTeam, type ProspectConfig } from "./config.js";
 import { systemResolver, type MxResolver } from "./ownCheck.js";
 import { PdlError, pdlSearch } from "./pdl.js";
 import { PDL_SOURCE, companyKeyOf, pdlLeadOf, type ProspectLead } from "./shared/lead.js";
@@ -20,7 +20,7 @@ import { VerifyError, checkEmails } from "./verify.js";
  *  - off unless switched on, for each search;
  *  - at most the search's own number of new people a day, never above 50;
  *  - at most ORG_DAILY_MAX new people a day for a whole organisation;
- *  - only organisations named in LEADS_ALLOWED_ORGS;
+ *  - only organisations named in LEADS_ALLOWED_ORGS, until credits are switched on: then every team, with its own credits;
  *  - nobody who is a lead already is paid for, and a search with nothing to
  *    search by is not run.
  * What a run did is written on the search, in words the owner reads.
@@ -88,6 +88,8 @@ export type AutoDeps = {
   dns?: MxResolver;
   /** The team's credits: each lead that comes back and each address checked outside are charged to them. Nothing is charged when left out. */
   credits?: Credits;
+  /** Every team may find leads once credits are switched on, paying from this wallet. Only the named teams when left out. */
+  everyTeam?: EveryTeam;
 };
 
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
@@ -131,25 +133,31 @@ async function insertAll(d: AutoDeps, search: AutoSearch, leads: ProspectLead[],
  * checked with MillionVerifier when it is set up, and only the real ones are
  * added.
  */
-async function runPdl(d: AutoDeps, config: ProspectConfig, search: AutoSearch, filters: FullProspectFilters, budget: number, known: Known): Promise<{ added: number; note: string }> {
-  const credits = d.credits ?? FREE;
+async function runPdl(d: AutoDeps, config: ProspectConfig, credits: Credits, search: AutoSearch, filters: FullProspectFilters, budget: number, known: Known): Promise<{ added: number; note: string }> {
   const payer = { organizationId: search.organizationId, workspaceId: search.workspaceId, userId: search.createdBy };
-  // A team that cannot pay for even one lead is not searched for today.
+  // The day's number of people is taken before the provider is asked: a team that cannot pay for them is not searched for today.
+  const held = newRef(`leads-auto:${search.id}`);
   try {
-    await credits.check({ ...payer, action: "lead_found", units: 1 });
+    await credits.charge({ ...payer, action: "lead_found", units: budget, ref: held });
   } catch (e) {
     if (e instanceof AppError && e.status === 402) return { added: 0, note: OUT_OF_CREDITS_MESSAGE };
+    if (e instanceof AppError && e.message === CREDITS_UNKNOWN_MESSAGE) return { added: 0, note: "The team's credits could not be checked today. It will try again tomorrow." };
     throw e;
   }
   let result: Awaited<ReturnType<typeof pdlSearch>>;
   try {
     result = await pdlSearch(d.fetch, config.key, filters, budget, null, d.now(), [...known.emails]);
   } catch (e) {
+    await credits.refund(held);
     if (e instanceof PdlError) return { added: 0, note: pdlNote(e) };
     throw e;
   }
-  // Every lead that came back was paid for at the provider, added or not.
-  if (result.people.length > 0) await credits.settle({ ...payer, action: "lead_found", units: result.people.length, ref: newRef(`leads-auto:${search.id}`) });
+  // Every lead that came back was paid for at the provider, added or not. All of them: what was taken is the payment.
+  // Fewer: it is given back, and the people who came are charged.
+  if (result.people.length < budget) {
+    await credits.refund(held);
+    if (result.people.length > 0) await credits.settle({ ...payer, action: "lead_found", units: result.people.length, ref: newRef(`leads-auto:${search.id}`) });
+  }
   const found = count(result.people.length, "person was found", "people were found");
   const fresh = result.people.filter((p) => p.email !== "" && !known.emails.has(p.email.toLowerCase()) && !known.apolloIds.has(p.id));
   if (fresh.length === 0) return { added: 0, note: "Nobody new matched today." };
@@ -181,7 +189,8 @@ async function runPdl(d: AutoDeps, config: ProspectConfig, search: AutoSearch, f
 }
 
 async function runOne(d: AutoDeps, config: ProspectConfig, search: AutoSearch): Promise<{ added: number; note: string }> {
-  if (!orgMayProspect(config, search.organizationId)) return { added: 0, note: "Finding leads is not switched on for this organisation." };
+  const credits = await prospectWallet(config, search.organizationId, d.credits, d.everyTeam);
+  if (!credits) return { added: 0, note: "Finding leads is not switched on for this organisation." };
   const filters = readFilters(search.filters);
   if (!hasFilters(filters)) return { added: 0, note: "This search has nothing to search by. Open it, add a filter and save it again." };
 
@@ -193,7 +202,7 @@ async function runOne(d: AutoDeps, config: ProspectConfig, search: AutoSearch): 
   const read = await d.store.knownLeads(search.organizationId, search.workspaceId);
   // Emails are compared without regard to capitals, however they were typed into the CRM.
   const known = { apolloIds: new Set(read.apolloIds), emails: new Set([...read.emails].map((email) => email.trim().toLowerCase())) };
-  return runPdl(d, config, search, filters, budget, known);
+  return runPdl(d, config, credits, search, filters, budget, known);
 }
 
 /**

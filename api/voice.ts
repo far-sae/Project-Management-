@@ -1,4 +1,4 @@
-import { creditsOf } from "./_credits/credits.js";
+import { creditsEnforced, creditsOf } from "./_credits/credits.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Readable } from "node:stream";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
@@ -15,7 +15,7 @@ import { refuseVerdict, spend, userLimitKey } from "./_signroom/host/rateLimit.j
 import { ASSIST_PER_HOUR, assistLimitMessage } from "./_prospect/assist.js";
 import { runAutoSearches } from "./_prospect/auto.js";
 import { supabaseAutoStore } from "./_prospect/autoStore.js";
-import { readProspectConfig } from "./_prospect/config.js";
+import { readProspectConfig, type EveryTeam } from "./_prospect/config.js";
 import { route as prospectRoute } from "./_prospect/router.js";
 import { route as realRoute, webhook as realWebhook, WEBHOOKS, type RouteRequest, type RouteResult, type VoiceDeps, type Webhook, type WebhookRequest } from "./_voice/router.js";
 import { supabaseStore } from "./_voice/store.js";
@@ -292,6 +292,15 @@ function prospectAi() {
   };
 }
 
+/**
+ * Finding leads for every team, not only the named ones: once credits are
+ * switched on, and then from the strict wallet, so that a team let in because
+ * it pays gets nothing while its wallet cannot be asked.
+ */
+export function everyTeamPays(sb: ReturnType<typeof adminClient> = adminClient()): EveryTeam | undefined {
+  return sb ? { on: () => creditsEnforced(sb), credits: creditsOf(sb, { strict: true }) } : undefined;
+}
+
 export const NUMBER_TRIES_AN_HOUR = { buy: 10, search: 60, address: 5 } as const;
 export const numbersLimitMessage = (minutes: number): string => `Too many tries. Please try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
 
@@ -329,7 +338,7 @@ export default voiceHandler({
   webhook: realWebhook,
   build: buildDeps,
   authToken: () => readConfig().config?.authToken ?? null,
-  prospects: (deps, r) => prospectRoute({ store: deps.store, fetch: deps.fetch, config: () => readProspectConfig(), ai: prospectAi(), credits: deps.credits }, r),
+  prospects: (deps, r) => prospectRoute({ store: deps.store, fetch: deps.fetch, config: () => readProspectConfig(), ai: prospectAi(), credits: deps.credits, everyTeam: everyTeamPays() }, r),
   numbers: async (_deps, r) => {
     const d = numbersDeps();
     return d ? numbersRoute(d, r) : { status: 503, json: { error: UNAVAILABLE_MESSAGE } };
@@ -340,6 +349,6 @@ export default voiceHandler({
   },
   prospectsCron: async () => {
     const sb = adminClient();
-    return sb ? runAutoSearches({ store: supabaseAutoStore(sb), config: () => readProspectConfig(), fetch, now: () => new Date(), credits: creditsOf(sb) }) : null;
+    return sb ? runAutoSearches({ store: supabaseAutoStore(sb), config: () => readProspectConfig(), fetch, now: () => new Date(), credits: creditsOf(sb), everyTeam: everyTeamPays() }) : null;
   },
 });

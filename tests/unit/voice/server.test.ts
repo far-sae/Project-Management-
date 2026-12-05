@@ -31,7 +31,7 @@ import { isUnansweredCallEntry, type CallList, type PersonCalls, type StartedCal
 import type { Call, CallPatch, Target, VoiceStore } from "../../../api/_voice/store";
 import { callToken, identityOf, TOKEN_SECONDS } from "../../../api/_voice/token";
 import { dialTwiml, noticeTwiml, RECORDING_NOTICE, RING_SECONDS } from "../../../api/_voice/twiml";
-import { signedOrigin, voiceHandler, type VoiceHandlerDeps } from "../../../api/voice";
+import { everyTeamPays, signedOrigin, voiceHandler, type VoiceHandlerDeps } from "../../../api/voice";
 
 /**
  * The calling server: who may call, which numbers, what the phone provider is
@@ -1368,5 +1368,33 @@ describe("calling: what a call costs the team", () => {
     const id = await w.startCall();
     await w.hook("done", { DialCallStatus: "completed", DialCallDuration: "60" }, { call: id });
     expect(w.calls.get(id)).toMatchObject({ status: "completed", seconds: 60 });
+  });
+});
+
+describe("finding leads for every team: how the site is wired", () => {
+  const site = (enforce: unknown, spent: { data: unknown; error: unknown }) => {
+    const rpc = vi.fn(async () => spent);
+    const maybeSingle = vi.fn(async () => ({ data: enforce === undefined ? null : { enforce }, error: null }));
+    const from = vi.fn(() => ({ select: () => ({ eq: () => ({ maybeSingle }) }) }));
+    return { sb: { rpc, from } as never, from, rpc };
+  };
+
+  it("is on only while credits are switched on, and is asked from the one switch", async () => {
+    const on = site(true, { data: { ok: true, enforced: true }, error: null });
+    expect(await everyTeamPays(on.sb)!.on()).toBe(true);
+    expect(on.from).toHaveBeenCalledWith("credit_settings");
+    expect(await everyTeamPays(site(false, { data: { ok: true }, error: null }).sb)!.on()).toBe(false);
+    expect(await everyTeamPays(site(undefined, { data: { ok: true }, error: null }).sb)!.on()).toBe(false);
+  });
+
+  it("pays from the wallet that refuses when it cannot be asked", async () => {
+    const down = site(true, { data: null, error: { code: "57014" } });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await expect(everyTeamPays(down.sb)!.credits.charge({ organizationId: ORG, action: "lead_found", units: 10, ref: "leads:x" })).rejects.toMatchObject({ status: 503 });
+    logged.mockRestore();
+  });
+
+  it("is nothing without the database: only the named teams then", () => {
+    expect(everyTeamPays(null)).toBeUndefined();
   });
 });

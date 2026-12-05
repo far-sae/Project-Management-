@@ -53,15 +53,26 @@ function setUp(over: { env?: Record<string, string | undefined>; people?: string
 const FILTERS = { titles: ["Practice Manager"] };
 
 describe("credits for a search by hand", () => {
-  it("looks whether the page asked for could be paid, then charges the leads that really came back", async () => {
+  it("takes the whole page before the provider is asked, then gives it back and charges the leads that really came back", async () => {
     const t = setUp();
+    let takenFirst = false;
+    const real = t.deps.fetch;
+    t.deps.fetch = (async (...a: Parameters<typeof fetch>) => { takenFirst = t.wallet.of("charge").length === 1; return real(...a); }) as typeof fetch;
     expect((await t.ask("search", { workspaceId: WS, filters: FILTERS, perPage: 50 })).status).toBe(200);
-    expect(t.wallet.entries).toEqual([
-      expect.objectContaining({ verb: "check", action: "lead_found", units: 50, organizationId: ORG, workspaceId: WS, userId: OWNER }),
-      expect.objectContaining({ verb: "settle", action: "lead_found", units: 3, organizationId: ORG, workspaceId: WS, userId: OWNER }),
-    ]);
-    const [, settled] = t.wallet.entries;
+    expect(takenFirst).toBe(true);
+    const [held, back, settled] = t.wallet.entries;
+    expect(held).toMatchObject({ verb: "charge", action: "lead_found", units: 50, organizationId: ORG, workspaceId: WS, userId: OWNER });
+    expect(back).toEqual({ verb: "refund", ref: "ref" in held ? held.ref : "" });
+    expect(settled).toMatchObject({ verb: "settle", action: "lead_found", units: 3, organizationId: ORG, workspaceId: WS, userId: OWNER });
+    expect(t.wallet.entries).toHaveLength(3);
     expect("ref" in settled && settled.ref).toMatch(/^leads:/);
+    expect("ref" in settled && settled.ref).not.toBe("ref" in held ? held.ref : "");
+  });
+
+  it("keeps what it took as the payment when the whole page came back", async () => {
+    const t = setUp({ people: ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10"] });
+    expect((await t.ask("search", { workspaceId: WS, filters: FILTERS, perPage: 10 })).status).toBe(200);
+    expect(t.wallet.entries).toEqual([expect.objectContaining({ verb: "charge", action: "lead_found", units: 10 })]);
   });
 
   it("asks the provider for nothing when the team could not pay for the page", async () => {
@@ -71,10 +82,17 @@ describe("credits for a search by hand", () => {
     expect(t.wallet.of("settle")).toEqual([]);
   });
 
-  it("charges nothing when nobody came back, and nothing for a search that was refused first", async () => {
+  it("gives everything back when nobody came back or the provider failed, and takes nothing for a search that was refused first", async () => {
     const none = setUp({ people: [] });
     expect((await none.ask("search", { workspaceId: WS, filters: FILTERS })).status).toBe(200);
     expect(none.wallet.of("settle")).toEqual([]);
+    expect(none.wallet.of("refund")).toHaveLength(1);
+    const down = setUp();
+    down.deps.fetch = (async () => new Response("{}", { status: 500 })) as unknown as typeof fetch;
+    expect((await down.ask("search", { workspaceId: WS, filters: FILTERS })).status).toBe(502);
+    const [held] = down.wallet.of("charge");
+    expect(down.wallet.of("refund")).toEqual([{ verb: "refund", ref: "ref" in held ? held.ref : "" }]);
+    expect(down.wallet.of("settle")).toEqual([]);
     const bad = setUp();
     expect((await bad.ask("search", { workspaceId: WS, filters: {} })).status).toBe(400);
     expect(bad.wallet.entries).toEqual([]);
@@ -175,8 +193,11 @@ describe("credits for the searches that run by themselves", () => {
   it("charges the leads that came back and the addresses checked, to the organisation of the search", async () => {
     const r = run();
     expect(await r.go()).toEqual({ ran: 1, added: 3 });
-    expect(r.t.wallet.entries).toEqual([
-      expect.objectContaining({ verb: "check", action: "lead_found", units: 1, organizationId: ORG, workspaceId: WS, userId: OWNER }),
+    const [held, back] = r.t.wallet.entries;
+    // The day's number of people (5) is taken before the provider is asked; three came back.
+    expect(held).toMatchObject({ verb: "charge", action: "lead_found", units: 5, organizationId: ORG, workspaceId: WS, userId: OWNER });
+    expect(back).toEqual({ verb: "refund", ref: "ref" in held ? held.ref : "" });
+    expect(r.t.wallet.entries.slice(2)).toEqual([
       expect.objectContaining({ verb: "settle", action: "lead_found", units: 3, organizationId: ORG, workspaceId: WS, userId: OWNER }),
       // The leads are paid for by now: their check is settled, never refused.
       expect.objectContaining({ verb: "settle", action: "email_check", units: 3, organizationId: ORG }),
@@ -199,7 +220,13 @@ describe("credits for the searches that run by themselves", () => {
     const settled = r.t.wallet.of("settle");
     expect(settled.map((e) => ("action" in e ? e.action : ""))).toEqual(["lead_found", "email_check"]);
     const check = settled[1];
-    expect(r.t.wallet.of("refund")).toEqual([{ verb: "refund", ref: "ref" in check ? check.ref : "" }]);
+    const [held] = r.t.wallet.of("charge");
+    // Two things came back: what was held for the day's five people (three came, and were charged), and the check.
+    expect(r.t.wallet.of("refund")).toEqual([
+      { verb: "refund", ref: "ref" in held ? held.ref : "" },
+      { verb: "refund", ref: "ref" in check ? check.ref : "" },
+    ]);
+    expect(settled[0]).toMatchObject({ action: "lead_found", units: 3 });
   });
 
   it("charges nothing when nobody came back", async () => {

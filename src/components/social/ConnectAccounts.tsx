@@ -4,7 +4,7 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
-import { SetupHint } from '@/components/common/SetupHint';
+import { OnlyYouMark, SetupHint } from '@/components/common/SetupHint';
 import { Button } from '@/components/ui/button';
 import { CONNECT_BRINGS } from '@/lib/socialConnect';
 import { publicMessage } from '@/lib/publicError';
@@ -133,8 +133,9 @@ export const ConnectAccounts: React.FC<Props> = ({ organizationId, workspaceId, 
         </p>
       )}
       {setup?.callback && (viaService || someOff) && (
-        <SetupHint other={null}>
+        <SetupHint other={null} mark={false}>
           <p className="border-t border-border px-4 py-3 text-xs text-muted-foreground">
+            <OnlyYouMark />
             {viaService
               ? 'After the log-in, people must be sent back to this page. In the posting service’s dashboard, set the project’s redirect URL to: '
               : 'Each platform asks for a return address when you create its app. Give every one this address: '}

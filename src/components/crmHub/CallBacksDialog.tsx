@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { SetupHint } from '@/components/common/SetupHint';
+import { OnlyYouMark, SetupHint } from '@/components/common/SetupHint';
 import { callBacks, errorSentence, saveCallBacks } from '@/services/voice/client';
 import type { CallBackPerson, CallBackSettings } from '../../../api/_voice/shared/types';
 
@@ -154,8 +154,9 @@ export const CallBacksDialog: React.FC<Props> = ({ open, workspaceId, onOpenChan
             {byHand !== null && (
               <div role="status" className="rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning-soft-foreground">
                 <p className="font-medium">Saved, but your phone provider was not told yet.</p>
-                <SetupHint other="Please ask the person who set up calling to finish this step.">
+                <SetupHint other="Please ask the person who set up calling to finish this step." mark={false}>
                   <p className="mt-1">
+                    <OnlyYouMark />
                     In the provider&apos;s console open Phone Numbers, choose your number, and under “A call comes in” choose Webhook, POST, with this address:
                   </p>
                   <code className="mt-1 block break-all rounded bg-background px-2 py-1 text-foreground">{byHand}</code>

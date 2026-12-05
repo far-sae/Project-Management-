@@ -12,7 +12,7 @@ export const HrSetupNotice: React.FC<{ feature: string; onRetry?: () => void }> 
   <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-foreground/20 px-4 py-12 text-center">
     <DatabaseZap className="h-5 w-5 text-muted-foreground" aria-hidden />
     <p className="text-sm font-medium text-foreground">
-      <SetupHint other={`${feature} is not switched on yet`}>{feature} needs a one-time database update</SetupHint>
+      <SetupHint other={`${feature} is not switched on yet`} mark={false}>{feature} needs a one-time database update</SetupHint>
     </p>
     <p className="max-w-xl text-pretty text-sm text-muted-foreground">
       <SetupHint other="Please contact support to switch it on.">

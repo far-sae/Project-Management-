@@ -1,4 +1,5 @@
 import { publicText } from '@/lib/publicError';
+import { useInternalsVisible } from '@/hooks/useInternalsVisible';
 import React, { useCallback, useEffect, useId, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -17,6 +18,11 @@ import { SERVICE_LABEL, WARMUP_SERVICES, type WarmupServiceName, type WarmupStat
  * organisation's own API key. The key goes to the server once, is checked with
  * the service, and is stored encrypted; it is never shown again. One service
  * is connected at a time: connecting the other one replaces it.
+ *
+ * Only the people who run the site are offered it. A customer pays the site,
+ * not a service of their own: they are never asked for a key. A team that
+ * connected a service before this was so keeps the card, to replace its key or
+ * disconnect.
  */
 
 /** Where each service keeps its key, and what else a person should know before they paste it. */
@@ -31,6 +37,7 @@ const WARMUP_OFF = 'Warm-up is not switched on yet. Please contact support.';
 
 export const WarmupServiceCard: React.FC<{ orgId: string; isAdmin: boolean }> = ({ orgId, isAdmin }) => {
   const fieldId = useId();
+  const runsTheSite = useInternalsVisible();
   const [status, setStatus] = useState<WarmupStatus | null>(null);
   const [loading, setLoading] = useState(isAdmin);
   const [apiKey, setApiKey] = useState('');
@@ -93,6 +100,9 @@ export const WarmupServiceCard: React.FC<{ orgId: string; isAdmin: boolean }> = 
   const name = SERVICE_LABEL[service];
   // Typing a key for the other service than the one connected replaces the connection.
   const replacing = connected !== null && connected === service;
+
+  // A customer sees it only when their team has a service connected already.
+  if (!runsTheSite && !status?.linked) return null;
 
   return (
     <Card className="mt-6">

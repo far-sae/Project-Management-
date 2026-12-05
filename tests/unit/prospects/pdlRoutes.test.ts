@@ -3,6 +3,7 @@
 // settings, who may, the routes, and the daily search that runs by itself.
 // Nothing here touches the network: domain lookups are pretend ones too.
 import { describe, expect, it, vi } from "vitest";
+import { fakeCredits } from "../credits/fakeCredits";
 import { AUTO_EVERY_HOURS, ORG_DAILY_MAX, runAutoSearches, type AutoSearch, type AutoStore, type NewLead } from "../../../api/_prospect/auto";
 import { OLD_ORGS_SETTING, ORGS_SETTING, PDL_KEY_SETTING, VERIFY_KEY_SETTING, readProspectConfig } from "../../../api/_prospect/config";
 import type { MxResolver } from "../../../api/_prospect/ownCheck";
@@ -92,6 +93,57 @@ describe("who may find leads", () => {
     expect(t.calls).toHaveLength(0);
   });
 
+  it("is every team once credits are switched on: each team pays with its own, from the wallet that never guesses", async () => {
+    const t = setUp({ env: { [PDL_KEY_SETTING]: "p" } });
+    const usual = fakeCredits();
+    const strict = fakeCredits();
+    t.deps.credits = usual.credits;
+    t.deps.everyTeam = { on: async () => true, credits: strict.credits };
+    expect((await t.ask("GET", "setup", {}, OWNER, { workspaceId: WS })).json).toMatchObject({ configured: true, ready: true, problem: null });
+    expect((await t.ask("POST", "search", { workspaceId: WS, filters: { titles: ["CEO"] }, perPage: 10 })).status).toBe(200);
+    expect(t.calls.length).toBeGreaterThan(0);
+    // The whole page was taken before the provider was asked; two people came back, so the rest was given back.
+    expect(strict.entries[0]).toMatchObject({ verb: "charge", action: "lead_found", units: 10, organizationId: ORG });
+    expect(usual.entries).toEqual([]);
+  });
+
+  it("stays closed to a team that is not named while credits are off, or while that cannot be told: search, AI help and the email check", async () => {
+    for (const on of [async () => false, async () => { throw new Error("database down"); }, async () => "yes" as unknown as boolean]) {
+      const t = setUp({ env: { [PDL_KEY_SETTING]: "p", [VERIFY_KEY_SETTING]: "m" } });
+      const strict = fakeCredits();
+      t.deps.everyTeam = { on, credits: strict.credits };
+      t.deps.ai = { claude: null, spend: async () => undefined };
+      expect((await t.ask("GET", "setup", {}, OWNER, { workspaceId: WS })).json).toMatchObject({ configured: true, ready: false });
+      expect((await t.ask("POST", "search", { workspaceId: WS, filters: { titles: ["CEO"] } })).status).toBe(403);
+      expect((await t.ask("POST", "assist", { workspaceId: WS, text: "dentists in London" })).status).toBe(403);
+      expect((await t.ask("POST", "verify", { workspaceId: WS, emails: ["a@harbour.example"] })).status).toBe(403);
+      expect(t.calls).toHaveLength(0);
+      expect(strict.entries).toEqual([]);
+    }
+  });
+
+  it("gives a team that is let in because it pays nothing it could not pay for: the provider is not asked", async () => {
+    const t = setUp({ env: { [PDL_KEY_SETTING]: "p", [VERIFY_KEY_SETTING]: "m" } });
+    t.deps.everyTeam = { on: async () => true, credits: fakeCredits({ empty: true }).credits };
+    expect((await t.ask("POST", "search", { workspaceId: WS, filters: { titles: ["CEO"] } })).status).toBe(402);
+    expect((await t.ask("POST", "verify", { workspaceId: WS, emails: ["a@harbour.example"] })).status).toBe(402);
+    expect(t.calls).toHaveLength(0);
+  });
+
+  it("does not ask whether credits are on for a team that is named, and charges its usual wallet", async () => {
+    const t = setUp();
+    const on = vi.fn(async () => true);
+    const usual = fakeCredits();
+    const strict = fakeCredits();
+    t.deps.credits = usual.credits;
+    t.deps.everyTeam = { on, credits: strict.credits };
+    expect((await t.ask("GET", "setup", {}, OWNER, { workspaceId: WS })).json).toMatchObject({ ready: true });
+    expect((await t.ask("POST", "search", { workspaceId: WS, filters: { titles: ["CEO"] } })).status).toBe(200);
+    expect(on).not.toHaveBeenCalled();
+    expect(strict.entries).toEqual([]);
+    expect(usual.entries.length).toBeGreaterThan(0);
+  });
+
   it("says what is missing when there is no key", async () => {
     const t = setUp({ env: {} });
     expect((await t.ask("GET", "setup", {}, OWNER, { workspaceId: WS })).json).toEqual({ configured: false, ready: false, problem: NOT_SET_UP_MESSAGE });
@@ -173,7 +225,7 @@ describe("the daily search", () => {
     id: "s1", organizationId: ORG, workspaceId: WS, name: "UK dentists", filters: { titles: ["Practice Manager"], verifiedOnly: true },
     dailyLimit: 5, category: "Dentists", createdBy: OWNER, totalAdded: 0, ...over,
   });
-  function run(over: { env?: Record<string, string | undefined>; searches?: AutoSearch[]; addedToday?: number } = {}) {
+  function run(over: { env?: Record<string, string | undefined>; searches?: AutoSearch[]; addedToday?: number; everyTeam?: ProspectDeps["everyTeam"] } = {}) {
     const t = setUp(over.env ? { env: over.env } : {});
     const leads: NewLead[] = [];
     const finished: Array<{ note: string; added: number }> = [];
@@ -186,7 +238,7 @@ describe("the daily search", () => {
       insertLead: async (lead) => { leads.push(lead); },
       finishRun: async (_id, r) => { finished.push(r); },
     };
-    return { t, leads, finished, asked, go: () => runAutoSearches({ store, config: t.deps.config, fetch: t.deps.fetch, now: () => NOW, dns }) };
+    return { t, leads, finished, asked, go: () => runAutoSearches({ store, config: t.deps.config, fetch: t.deps.fetch, now: () => NOW, dns, everyTeam: over.everyTeam }) };
   }
 
   it("runs the searches that are switched on and have not run for most of a day, one at a time", async () => {
@@ -229,6 +281,20 @@ describe("the daily search", () => {
     await full.go();
     expect(full.leads).toHaveLength(0);
     expect(full.finished[0]!.note).toContain("limit");
+  });
+
+  it("runs for a team that is not named once credits are switched on, paid from the wallet that never guesses", async () => {
+    const strict = fakeCredits();
+    const other = run({ searches: [search({ organizationId: OTHER_ORG })], everyTeam: { on: async () => true, credits: strict.credits } });
+    expect(await other.go()).toEqual({ ran: 1, added: 1 });
+    // The day's number of people is taken before the provider is asked.
+    expect(strict.entries[0]).toMatchObject({ verb: "charge", action: "lead_found", units: 5, organizationId: OTHER_ORG });
+    const closed = run({ searches: [search({ organizationId: OTHER_ORG })], everyTeam: { on: async () => { throw new Error("database down"); }, credits: fakeCredits().credits } });
+    expect(await closed.go()).toEqual({ ran: 1, added: 0 });
+    expect(closed.t.calls).toHaveLength(0);
+    const broke = run({ searches: [search({ organizationId: OTHER_ORG })], everyTeam: { on: async () => true, credits: fakeCredits({ empty: true }).credits } });
+    expect(await broke.go()).toEqual({ ran: 1, added: 0 });
+    expect(broke.t.calls).toHaveLength(0);
   });
 
   it("does nothing while the key is not set", async () => {

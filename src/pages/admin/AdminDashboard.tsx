@@ -3,12 +3,15 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '@/services/supabase/config';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Users, DollarSign, Clock, TrendingUp, Activity, CreditCard, Loader2, BarChart3 } from 'lucide-react';
+import { Users, DollarSign, Clock, TrendingUp, Activity, CreditCard, Loader2, BarChart3, Wrench } from 'lucide-react';
 import { UserAnalytics } from './UserAnalytics';
 import { RevenueMetrics } from './RevenueMetrics';
 import { TrialTracking } from './TrialTracking';
 import PublicAdminStats from '@/components/landing/PublicAdminStats';
 import { toast } from 'sonner';
+import { NobodyRunsTheSite, SetupCheck } from '@/components/crmHub/SetupCheck';
+import { useInternalsVisible } from '@/hooks/useInternalsVisible';
+import { APP_OWNERS } from '@/lib/platform';
 
 interface AdminStats {
   totalUsers: number;
@@ -24,6 +27,8 @@ interface AdminStats {
 export const AdminDashboard: React.FC = () => {
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [loading, setLoading] = useState(true);
+  // How the site is set up: for the people who run it, here and nowhere a customer goes.
+  const showSetup = useInternalsVisible();
 
   useEffect(() => {
     const fetchStats = async () => {
@@ -166,6 +171,8 @@ export const AdminDashboard: React.FC = () => {
           })}
         </div>
 
+        <NobodyRunsTheSite owners={APP_OWNERS} />
+
         <Tabs defaultValue="users" className="space-y-4">
           <TabsList className="bg-card border">
             <TabsTrigger value="users" className="data-[state=active]:bg-orange-50">
@@ -180,12 +187,14 @@ export const AdminDashboard: React.FC = () => {
             <TabsTrigger value="stats" className="data-[state=active]:bg-orange-50">
               <BarChart3 className="w-4 h-4 mr-2" />Service Stats
             </TabsTrigger>
+            {showSetup && <TabsTrigger value="setup" className="data-[state=active]:bg-orange-50"><Wrench className="w-4 h-4 mr-2" />Set-up check</TabsTrigger>}
           </TabsList>
 
           <TabsContent value="users"><UserAnalytics /></TabsContent>
           <TabsContent value="revenue"><RevenueMetrics /></TabsContent>
           <TabsContent value="trials"><TrialTracking /></TabsContent>
           <TabsContent value="stats"><PublicAdminStats /></TabsContent>
+          {showSetup && <TabsContent value="setup"><SetupCheck /></TabsContent>}
         </Tabs>
       </div>
     </div>

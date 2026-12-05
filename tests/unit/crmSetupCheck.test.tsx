@@ -156,27 +156,32 @@ describe('Set-up check', () => {
     expect(row('Phone provider settings').textContent).toContain('TWILIO_NUMBER_UK is not set.');
   });
 
-  it('tells the owner how to keep calling to their own organisation', async () => {
+  it('says every team on the site can call unless the teams that may are named, and how to name them', async () => {
     render(<SetupCheck />);
     await within(row('Phone provider settings')).findByText('Ready');
-    expect(row('Phone provider settings').textContent).toContain('TWILIO_ALLOWED_ORGS');
-    expect(row('Phone provider settings').textContent).toContain('0b000000-0000-4000-8000-000000000001');
+    const text = row('Phone provider settings').textContent ?? '';
+    expect(text).toContain('Every team on the site can call through this one phone account, unless you name the teams that may');
+    expect(text).toContain('TWILIO_ALLOWED_ORGS');
+    expect(text).toContain('0b000000-0000-4000-8000-000000000001');
+    expect(text).not.toContain('Once credits are switched on');
   });
 
-  it('tells the owner how to keep this page and the set-up messages to themselves', async () => {
+  it('says only the people who run the site see this page, and asks for no setting to keep it so', async () => {
     render(<SetupCheck />);
-    const note = await screen.findByText(/The owner of every organisation on the site can see this page/);
-    expect(note.textContent).toContain('VITE_APP_OWNER_USER_IDS');
-    expect(note.textContent).toContain('0c000000-0000-4000-8000-000000000001');
+    await screen.findByText('Phone provider settings');
+    expect(screen.getByText(/Only you see this page\. Customers never see it/)).toBeTruthy();
+    expect(document.body.textContent).not.toContain('VITE_APP_OWNER_USER_IDS');
+    expect(document.body.textContent).not.toContain('The owner of every organisation');
   });
 
-  it('tells the owner the two settings for finding leads, with the value to paste', async () => {
+  it('says the key for finding leads, and who can find leads before and after credits are on', async () => {
     render(<SetupCheck />);
     await screen.findByText('Phone provider settings');
     const text = row('Find leads settings').textContent ?? '';
     expect(text).toContain('PDL_API_KEY');
     expect(text).toContain('LEADS_ALLOWED_ORGS');
     expect(text).toContain('0b000000-0000-4000-8000-000000000001');
+    expect(text).toContain('Once credits are switched on, every team can find leads and pays with its own credits.');
   });
 
   it('says when no phone provider is set at all', async () => {

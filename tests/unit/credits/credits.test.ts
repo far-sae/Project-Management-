@@ -2,7 +2,7 @@
 // What the server uses to charge: one object, four verbs. It never stands in
 // the way when the credits store cannot be reached.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FREE, creditsOf, newRef } from '../../../api/_credits/credits';
+import { CREDITS_UNKNOWN_MESSAGE, FREE, creditsEnforced, creditsOf, newRef } from '../../../api/_credits/credits';
 import { OUT_OF_CREDITS_MESSAGE } from '../../../api/_credits/shared/actions';
 import { AppError } from '../../../api/_signroom/errors';
 
@@ -102,6 +102,72 @@ describe('charging credits from the server', () => {
     const a = newRef('ai');
     expect(a).toMatch(/^ai:[0-9a-f-]{36}$/);
     expect(newRef('ai')).not.toBe(a);
+  });
+});
+
+describe('whether credits are switched on', () => {
+  const settings = (answer: { data: unknown; error: unknown } | (() => never)) => {
+    const maybeSingle = vi.fn(async () => (typeof answer === 'function' ? answer() : answer));
+    const eq = vi.fn(() => ({ maybeSingle }));
+    const select = vi.fn(() => ({ eq }));
+    const from = vi.fn(() => ({ select }));
+    return { sb: { from } as never, from, select, eq };
+  };
+
+  it('reads the one switch, and is on only for a clear yes', async () => {
+    const on = settings({ data: { enforce: true }, error: null });
+    expect(await creditsEnforced(on.sb)).toBe(true);
+    expect(on.from).toHaveBeenCalledWith('credit_settings');
+    expect(on.select).toHaveBeenCalledWith('enforce');
+    expect(on.eq).toHaveBeenCalledWith('id', 1);
+    expect(await creditsEnforced(settings({ data: { enforce: false }, error: null }).sb)).toBe(false);
+    expect(await creditsEnforced(settings({ data: null, error: null }).sb)).toBe(false);
+    expect(await creditsEnforced(settings({ data: { enforce: 'true' }, error: null }).sb)).toBe(false);
+  });
+
+  it('is off when the database does not have it yet or cannot be reached', async () => {
+    expect(await creditsEnforced(settings({ data: null, error: { code: '42P01' } }).sb)).toBe(false);
+    expect(await creditsEnforced(settings(() => { throw new Error('socket hang up'); }).sb)).toBe(false);
+  });
+});
+
+describe('the strict wallet, for a team that is let in only because it pays', () => {
+  const on = { data: { ok: true, charged: 4, owed: 0, balance: 46, enforced: true, repeat: false }, error: null };
+  const strict = (answer: Parameters<typeof fakeSb>[0]) => creditsOf(fakeSb(answer).sb, { strict: true });
+  const c = { organizationId: ORG, action: 'lead_found' as const, units: 10 };
+
+  it('lets a paid action go ahead, and refuses a team that cannot pay with the usual sentence', async () => {
+    await expect(strict(on).charge({ ...c, ref: 'leads:1' })).resolves.toBeUndefined();
+    await expect(strict(on).check(c)).resolves.toBeUndefined();
+    await expect(strict(refused).charge({ ...c, ref: 'leads:2' })).rejects.toMatchObject({ status: 402, message: OUT_OF_CREDITS_MESSAGE });
+  });
+
+  it('refuses when the wallet cannot be asked or does not answer: not knowing is never "it is paid"', async () => {
+    for (const answer of [
+      { data: null, error: { code: '57014' } },
+      { data: null, error: null },
+      { data: { charged: 1 }, error: null },
+      async () => { throw new Error('socket hang up'); },
+    ] as Array<Parameters<typeof fakeSb>[0]>) {
+      await expect(strict(answer).charge({ ...c, ref: 'leads:3' })).rejects.toMatchObject({ status: 503, message: CREDITS_UNKNOWN_MESSAGE });
+      await expect(strict(answer).check(c)).rejects.toMatchObject({ status: 503, message: CREDITS_UNKNOWN_MESSAGE });
+    }
+    expect(CREDITS_UNKNOWN_MESSAGE).toBe('Your credits could not be checked just now. Please try again.');
+  });
+
+  it('refuses when the answer says credits are not switched on after all', async () => {
+    await expect(strict(paid).charge({ ...c, ref: 'leads:4' })).rejects.toMatchObject({ status: 503 });
+    await expect(strict(paid).check(c)).rejects.toMatchObject({ status: 503 });
+  });
+
+  it('still settles and gives back without ever throwing', async () => {
+    const down = async () => { throw new Error('socket hang up'); };
+    await expect(strict(down).settle({ ...c, ref: 'leads:5' })).resolves.toBeUndefined();
+    await expect(strict(down).refund('leads:5')).resolves.toBeUndefined();
+  });
+
+  it('the usual wallet is unchanged: it lets the action go ahead when it cannot be asked', async () => {
+    await expect(creditsOf(fakeSb({ data: null, error: { code: '57014' } }).sb).charge({ ...c, ref: 'leads:6' })).resolves.toBeUndefined();
   });
 });
 

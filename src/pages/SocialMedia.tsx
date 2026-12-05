@@ -1,5 +1,6 @@
 import { publicMessage, publicText } from '@/lib/publicError';
 import { usePartOpen } from '@/hooks/usePartOpen';
+import { useInternalsVisible } from '@/hooks/useInternalsVisible';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, CalendarDays, Check, Clock, Film, ImageIcon, LayoutList, Library, Loader2, Plus, RotateCcw, Rows3, Share2, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
@@ -51,6 +52,7 @@ export const SocialMedia: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [createKind, setCreateKind] = useState<CreateKind>(null);
+  const byKey = useInternalsVisible();
   const [name, setName] = useState('');
   const [provider, setProvider] = useState<SocialProvider>('linkedin'); const [externalId, setExternalId] = useState('');
   const [accessToken, setAccessToken] = useState('');
@@ -218,7 +220,8 @@ export const SocialMedia: React.FC = () => {
       </TabsContent>
       <TabsContent value="accounts" className="space-y-3">
         <ConnectAccounts organizationId={orgId} workspaceId={workspaceId} canConnect={canManage} onChanged={() => void load(true)} onFound={offerFound} />
-        <SectionHeader title="Connected accounts" action="Add with a key" onClick={() => setCreateKind('account')} />
+        {/* A customer connects by logging in, above. A key or token typed by hand is for the people who run the site. */}
+        <SectionHeader title="Connected accounts" action={byKey ? 'Add with a key' : undefined} onClick={() => setCreateKind('account')} />
         <ConnectedAccounts organizationId={orgId} workspaceId={workspaceId} accounts={accounts} canManage={canManage} onChanged={() => void load(true)} />
       </TabsContent>
       <TabsContent value="analytics">
@@ -253,7 +256,7 @@ export const SocialMedia: React.FC = () => {
       userId={user?.userId}
       accounts={accounts}
       onPosted={() => void load(true)}
-      onAddAccount={() => { setTab('accounts'); setCreateKind('account'); }}
+      onAddAccount={() => { setTab('accounts'); if (byKey) setCreateKind('account'); }}
     />
   </main>;
 };
