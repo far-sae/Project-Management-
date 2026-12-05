@@ -14,6 +14,7 @@ import {
 import PdfViewer from '@/components/signroom/PdfViewer';
 import { FIELD_TYPES, type Agreement, type Field, type FieldKind } from '../../../../api/_signroom/shared/types';
 import { Card, CheckRow } from './Card';
+import { clientFields, hasClientSlots } from '../../../../api/_signroom/shared/clientSigning';
 import { newId } from './EditorRecipientsStep';
 
 const kindIcon = (kind: FieldKind) =>
@@ -76,11 +77,12 @@ export const EditorFieldsStep: React.FC<EditorFieldsStepProps> = ({ draft, updat
             type="button"
             variant="outline"
             disabled={!draft.documentHash || signerIds.length === 0}
-            onClick={() => update({
-              fields: [...draft.fields, ...signatureForEachSigner(draft.participants, draft.pages.length, newId)],
-            })}
+            onClick={() => update(hasClientSlots(draft.pages)
+              // Only the client signs: initials on every page, name, signature and date on the last, in the places the PDF kept.
+              ? { fields: [...draft.fields.filter((f) => f.participantId !== signerIds[0]), ...clientFields(draft.pages, signerIds[0], newId)] }
+              : { fields: [...draft.fields, ...signatureForEachSigner(draft.participants, draft.pages.length, newId)] })}
           >
-            Add signature for each signer
+            {hasClientSlots(draft.pages) ? 'Place the client’s initials and signature' : 'Add signature for each signer'}
           </Button>
         )}
       >

@@ -3,7 +3,7 @@ import { AppError } from "./errors.js";
 import { font, drawBranding, type BlobLoader } from "./pdf.js";
 import { PAPER } from "./shared/letterhead.js";
 import { parseInline, parseLine, plainOf, type Align, type Run } from "./shared/agreementMarkup.js";
-import type { Agreement, Branding, PageInfo } from "./shared/types.js";
+import type { Agreement, Branding, PageInfo, SignSlot } from "./shared/types.js";
 
 type Built = { bytes: Uint8Array; pages: PageInfo[] };
 
@@ -55,7 +55,10 @@ export async function authoredPdf(
   const WIDTH = 499;
   const bodySize = branding?.fontSize || 12;
   const top = branding?.design ? PAPER.height - branding.design.headerHeight - 34 : branding ? 695 : 780;
-  const bottom = branding?.design ? branding.design.footerHeight + 16 : 65;
+  // Under the words, at the foot of every page, a place is kept for the client's initials.
+  const base = branding?.design ? branding.design.footerHeight + 16 : 65;
+  const INITIALS_HEIGHT = 22;
+  const bottom = base + INITIALS_HEIGHT + 12;
   let page = pdf.addPage([595.28, 841.89]),
     y = top;
   const add = () => {
@@ -183,7 +186,45 @@ export async function authoredPdf(
     }
     paragraph(await wordsOf(parseInline(block.text)), bodySize, block.align);
   }
+  // Only the client signs: their name, signature and date, kept together on the last page.
+  // When the box does not fit under the words, it starts a new page rather than break in two.
+  const light = rgb(0.72, 0.75, 0.74);
+  const muted = rgb(0.4, 0.45, 0.45);
+  const PW = 595.28;
+  const PH = 841.89;
+  const round = (n: number) => Math.round(n * 10000) / 10000;
+  const slotAt = (kind: SignSlot["kind"], x: number, yBottom: number, w: number, h: number): SignSlot => ({
+    kind, x: round(x / PW), y: round((PH - (yBottom + h)) / PH), width: round(w / PW), height: round(h / PH),
+  });
+  const ROWS: Array<[SignSlot["kind"], string, number, number]> = [
+    ["full_name", "Full name", 230, 22],
+    ["signature", "Signature", 230, 40],
+    ["date_signed", "Date", 150, 22],
+  ];
+  const boxHeight = 12 + 18 + 20 + ROWS.reduce((sum, [, , , h]) => sum + h + 10, 0);
+  if (y - boxHeight < bottom) add();
+  y -= 12;
+  page.drawText("Client signature", { x: LEFT, y, size: 13, font: bold, color: ink });
+  y -= 18;
+  page.drawText("Signed by the client to accept this document.", { x: LEFT, y, size: 10, font: f, color: muted });
+  y -= 20;
+  const lastSlots: SignSlot[] = [];
+  for (const [kind, label, w, h] of ROWS) {
+    const boxBottom = y - h;
+    page.drawText(label, { x: LEFT, y: boxBottom + 7, size: 10, font: f, color: ink });
+    page.drawRectangle({ x: LEFT + 80, y: boxBottom, width: w, height: h, borderWidth: 0.6, borderColor: light });
+    lastSlots.push(slotAt(kind, LEFT + 80, boxBottom, w, h));
+    y -= h + 10;
+  }
   if (pdf.getPageCount() > 100) throw new AppError("The document exceeds the 100-page limit.");
+  const INITIALS_WIDTH = 90;
+  const initialsX = LEFT + WIDTH - INITIALS_WIDTH;
+  const initialsBottom = base + 2;
+  for (const p of pdf.getPages()) {
+    p.drawText("Client initials", { x: initialsX - 70, y: initialsBottom + 7, size: 8, font: f, color: muted });
+    p.drawRectangle({ x: initialsX, y: initialsBottom, width: INITIALS_WIDTH, height: INITIALS_HEIGHT, borderWidth: 0.6, borderColor: light });
+  }
+  const initialsSlot = slotAt("initials", initialsX, initialsBottom, INITIALS_WIDTH, INITIALS_HEIGHT);
   if (!branding?.design)
     pdf.getPages().forEach((p, i) =>
       p.drawText(`${i + 1} / ${pdf.getPageCount()}`, {
@@ -198,7 +239,11 @@ export async function authoredPdf(
   const bytes = await pdf.save();
   return {
     bytes,
-    pages: pdf.getPages().map((p) => ({ width: p.getWidth(), height: p.getHeight() })),
+    pages: pdf.getPages().map((p, i, all) => ({
+      width: p.getWidth(),
+      height: p.getHeight(),
+      slots: i === all.length - 1 ? [...lastSlots, initialsSlot] : [initialsSlot],
+    })),
   };
 }
 

@@ -1,7 +1,6 @@
 import React, { useId } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { meFirst } from '@/lib/signroom/agreementFields';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -106,21 +105,16 @@ export const EditorRecipientsStep: React.FC<EditorRecipientsStepProps> = ({ draf
 
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" variant="outline" onClick={() => add()}><Plus aria-hidden /> Add recipient</Button>
-          <Button type="button" variant="ghost" onClick={() => add(true)}>Add myself as a signer</Button>
         </div>
 
         <div className="flex flex-col gap-1 rounded-lg border border-border px-3 py-2">
-          <CheckRow
-            checked={Boolean(draft.senderFirst)}
-            onChange={(checked) => update(checked
-              ? { senderFirst: true, sequential: true, participants: meFirst(people, me, newId) }
-              : { senderFirst: false })}
-          >
-            I sign first, then choose when to send to the other company
-            <span className="block text-xs text-muted-foreground">
-              Place a signature field for yourself and each other signer. Signing first does not automatically send the document.
-            </span>
-          </CheckRow>
+          {/* Only the client signs. An older draft that was set to "I sign first" can still be switched off here. */}
+          {draft.senderFirst && (
+            <CheckRow checked onChange={(checked) => { if (!checked) update({ senderFirst: false }); }}>
+              I sign first, then choose when to send to the other company
+              <span className="block text-xs text-muted-foreground">Untick this: only the client signs.</span>
+            </CheckRow>
+          )}
           <CheckRow checked={draft.sequential} disabled={Boolean(draft.senderFirst)} onChange={(checked) => update({ sequential: checked })}>
             Sign in order
             <span className="block text-xs text-muted-foreground">

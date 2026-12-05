@@ -248,23 +248,11 @@ describe('the recipients step', () => {
     expect((screen.getByLabelText('Email address') as HTMLInputElement).value).toBe('elena@northwind.example');
   });
 
-  it('adds the sender as a signer from the signed-in account', async () => {
+  it('does not offer the sender a signature: only the client signs', async () => {
     renderEditor('recipients');
-    fireEvent.click(await screen.findByRole('button', { name: 'Add myself as a signer' }));
-    expect(screen.getAllByLabelText('Full name').map((i) => (i as HTMLInputElement).value)).toEqual(['Elena Rossi', 'Sam']);
-    expect(screen.getAllByLabelText('Email address').map((i) => (i as HTMLInputElement).value)).toEqual(['elena@northwind.example', 'sam@example.com']);
-  });
-
-  it('puts the sender first when they sign first, and locks signing in order', async () => {
-    renderEditor('recipients');
-    fireEvent.click(await screen.findByRole('checkbox', { name: /I sign first, then choose when to send to the other company/ }));
-    expect(screen.getAllByLabelText('Full name').map((i) => (i as HTMLInputElement).value)).toEqual(['Sam', 'Elena Rossi']);
-    const inOrder = screen.getByRole('checkbox', { name: /Sign in order/ }) as HTMLInputElement;
-    expect(inOrder.checked).toBe(true);
-    expect(inOrder.disabled).toBe(true);
-    fireEvent.click(button(/Save draft/));
-    await waitFor(() => expect(posted('agreements/a1/save')).toHaveLength(1));
-    expect(posted('agreements/a1/save')[0]).toMatchObject({ senderFirst: true, sequential: true });
+    await screen.findAllByLabelText('Full name');
+    expect(screen.queryByRole('checkbox', { name: /I sign first/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add myself as a signer' })).toBeNull();
   });
 
   it('removing a recipient removes their fields, and the step needs a named signer', async () => {
@@ -323,6 +311,22 @@ describe('the fields step', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add signature for each signer' }));
     expect(screen.getByText(/Elena Rossi · Page 1 · Required/)).toBeTruthy();
     expect(screen.getByText(/Sam · Page 1 · Required/)).toBeTruthy();
+  });
+
+  it('places the client’s initials on every page and their signature on the last, where the PDF kept room', async () => {
+    const initials = { kind: 'initials' as const, x: 0.7, y: 0.9, width: 0.15, height: 0.03 };
+    stored = agreement({
+      fields: [],
+      participants: [person('p1', 'Elena Rossi', 'elena@northwind.example'), person('p2', 'Sam', 'sam@example.com', { order: 2 })],
+      pages: [
+        { width: 595, height: 842, slots: [initials] },
+        { width: 595, height: 842, slots: [{ kind: 'signature', x: 0.2, y: 0.5, width: 0.4, height: 0.05 }, initials] },
+      ],
+    });
+    renderEditor('fields');
+    fireEvent.click(await screen.findByRole('button', { name: 'Place the client’s initials and signature' }));
+    expect(screen.getAllByText(/Elena Rossi · Page \d · Required/)).toHaveLength(3);
+    expect(screen.queryByText(/Sam · Page/)).toBeNull();
   });
 
   it('sends the person back to the document when there is no PDF yet', async () => {

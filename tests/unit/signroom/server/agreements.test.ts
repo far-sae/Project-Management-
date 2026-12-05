@@ -118,6 +118,20 @@ describe("prepare", () => {
     expect(a.branding?.logo).toBe(PNG);
   }, 30000);
 
+  it("places the client's initials on every page and their name, signature and date on the last page, and nothing for anyone else", async () => {
+    const { store, client } = await setup();
+    let a = await createAgreement(store, owner, { clientId: client.id, type: "NDA" });
+    a = await save(store, a, { content: SR_CONTENT });
+    const p = await prepareAgreement(store, owner, a.id, { revision: a.revision });
+    const signer = p.participants.find((x) => x.role === "signer")!;
+    const last = p.pages.length;
+    expect(p.fields.every((f) => f.participantId === signer.id)).toBe(true);
+    expect(p.fields.filter((f) => f.kind === "initials").map((f) => f.page)).toEqual(Array.from({ length: last }, (_, i) => i + 1));
+    expect(p.fields.filter((f) => f.kind !== "initials").map((f) => [f.page, f.kind])).toEqual([
+      [last, "full_name"], [last, "signature"], [last, "date_signed"],
+    ]);
+  }, 30000);
+
   it("a stale revision is 409 The draft changed. Reload it.", async () => {
     const { store, client } = await setup();
     let a = await createAgreement(store, owner, { clientId: client.id, type: "NDA" });
@@ -136,7 +150,11 @@ describe("prepare", () => {
       message: "Replacing the PDF clears field placements. Confirm this first.",
     });
     const p = await prepareAgreement(store, owner, a.id, { revision: a.revision, clearFields: true });
-    expect(p.fields).toEqual([]);
+    // The old fields are gone; only the client's own places on the new PDF are filled in again.
+    const old = new Set(a.fields.map((f) => f.id));
+    expect(p.fields.some((f) => old.has(f.id))).toBe(false);
+    expect(new Set(p.fields.map((f) => f.participantId)).size).toBe(1);
+    expect(p.fields.map((f) => f.kind)).toContain("signature");
   }, 30000);
 });
 

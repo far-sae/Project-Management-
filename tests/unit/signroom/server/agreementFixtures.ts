@@ -123,7 +123,8 @@ export async function madeDraft(
     progress: "waiting" as const,
     version: 0,
   }));
-  a = await save(store, user, a, { participants });
+  // Preparing placed the first client's fields; these signers are new, so their fields are placed below instead.
+  a = await save(store, user, a, { participants, fields: [] });
   const kinds = opts.allFields
     ? (["signature", "initials", "full_name", "company", "title", "date_signed", "text", "checkbox"] as const)
     : (["signature"] as const);

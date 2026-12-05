@@ -306,7 +306,10 @@ export type Field = {
   required: boolean;
 };
 
-export type PageInfo = { width: number; height: number };
+/** A place the PDF kept for the client to fill in: a fraction of the page, measured from the top left. */
+export type SignSlot = { kind: "initials" | "full_name" | "signature" | "date_signed"; x: number; y: number; width: number; height: number };
+/** A page's size, and the places it keeps for the client (only on a PDF written here, not an uploaded one). */
+export type PageInfo = { width: number; height: number; slots?: SignSlot[] };
 
 export type EvidenceEvent = {
   seq: number;

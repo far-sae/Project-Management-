@@ -45,7 +45,7 @@ describe("authoredPdf", () => {
       "# Synthetic agreement\nFirst page text.\n---PAGE BREAK---\n# Second page\nMore text.",
     );
     expect(out.pages).toHaveLength(2);
-    for (const p of out.pages) expect(p).toEqual(A4);
+    for (const p of out.pages) expect(p).toMatchObject(A4);
     expect(out.bytes).toBeInstanceOf(Uint8Array);
     expect(await textOf(out.bytes)).toContain("Second page");
   }, 30000);
