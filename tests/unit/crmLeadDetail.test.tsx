@@ -98,6 +98,10 @@ vi.mock('@/components/crmHub/LeadMeetings', () => ({
 vi.mock('@/components/signroom/agreements/AgreementsPanel', () => ({
   AgreementsPanel: (props: { companyId?: string }) => <div data-testid="lead-agreements">{props.companyId}</div>,
 }));
+// The invoices card has its own tests too; here only which company it is given.
+vi.mock('@/components/signroom/billing/InvoicesPanel', () => ({
+  InvoicesPanel: (props: { companyId?: string }) => <div data-testid="lead-invoices">{props.companyId}</div>,
+}));
 
 vi.mock('@/components/crmHub/ConvertLeadDialog', () => ({
   ConvertLeadDialog: ({ open, lead }: { open: boolean; lead: { firstName: string } }) =>
@@ -467,6 +471,18 @@ describe('lead page', () => {
     await renderPage();
     expect(screen.queryByTestId('lead-agreements')).toBeNull();
     expect(screen.getByText(/Put this lead in a company to start an agreement/)).toBeTruthy();
+  });
+
+  it('shows the invoices and receipts of the lead’s company under the lead', async () => {
+    await renderPage();
+    expect(screen.getByTestId('lead-invoices').textContent).toBe('co-1');
+  });
+
+  it('says how to start an invoice when the lead has no company yet', async () => {
+    state.lead = { ...makeLead('lead', 'connected'), companyId: null };
+    await renderPage();
+    expect(screen.queryByTestId('lead-invoices')).toBeNull();
+    expect(screen.getByText(/Put this lead in a company to send it invoices and receipts/)).toBeTruthy();
   });
 
   it('shows the single step pill instead of the two raw fields', async () => {
