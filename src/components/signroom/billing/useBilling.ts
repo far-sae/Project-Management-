@@ -45,15 +45,17 @@ function useServerList<T>(path: string | null): ListState<T> & { reload: () => P
 }
 
 /** The workspace's invoices, or only one CRM company's or one deal's. */
-export function useInvoices(scope: { companyId?: string; dealId?: string } = {}) {
-  const { companyId, dealId } = scope;
+export function useInvoices(scope: { companyId?: string; dealId?: string; personEmail?: string } = {}) {
+  const { companyId, dealId, personEmail } = scope;
   const path = useMemo(() => {
     const query = new URLSearchParams();
     if (companyId) query.set('companyId', companyId);
     if (dealId) query.set('dealId', dealId);
+    // One person who is not in a company: the invoices made out to them.
+    if (personEmail) query.set('personEmail', personEmail.trim().toLowerCase());
     const text = query.toString();
     return text ? `billing?${text}` : 'billing';
-  }, [companyId, dealId]);
+  }, [companyId, dealId, personEmail]);
   const { items, ...rest } = useServerList<Invoice>(path);
   return { invoices: items, ...rest };
 }

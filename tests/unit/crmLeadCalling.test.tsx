@@ -87,6 +87,8 @@ vi.mock('@/hooks/useProjects', () => {
 });
 vi.mock('@/components/crmHub/ContactTagPicker', () => ({ ContactTagPicker: () => null }));
 vi.mock('@/components/crmHub/ClientAccountsTab', () => ({ ClientAccountsTab: () => null }));
+vi.mock('@/components/signroom/billing/InvoicesPanel', () => ({ InvoicesPanel: () => null }));
+vi.mock('@/components/signroom/agreements/AgreementsPanel', () => ({ AgreementsPanel: () => null }));
 vi.mock('@/components/crmHub/ConvertLeadDialog', () => ({ ConvertLeadDialog: () => null }));
 vi.mock('@/components/automation/LeadAutomationCard', () => ({ LeadAutomationCard: () => null }));
 vi.mock('@/hooks/useCalling', () => ({ useCalling: () => state.calling }));

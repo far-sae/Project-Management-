@@ -1,5 +1,5 @@
 // A draft invoice: everything on it can still be changed. Issuing it locks it.
-import React, { useId, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Eye, EyeOff, Loader2, Plus, Send, Trash2, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
@@ -33,6 +33,8 @@ interface Props {
   invoice: Invoice;
   /** Where the invoice will be emailed. Empty when the company has no email address. */
   customerEmail: string;
+  /** Who the draft is made out to now: its own changed details, else the customer's. Can be changed here. */
+  billTo?: BillTo | null;
   /** The CRM company page, where a missing email address can be added. */
   companyHref: string | null;
   /** The currency a draft with no lines yet starts in. */
@@ -46,14 +48,32 @@ interface Props {
   onReload: () => void;
 }
 
+export type BillTo = { name: string; contactName: string; email: string; billingAddress: string };
+
 const isStale = (error: unknown): boolean => (error as { status?: number } | null)?.status === 409;
 
 export const InvoiceEditor: React.FC<Props> = ({
-  invoice, customerEmail, companyHref, startCurrency, delivery, startWithReceipt, onChange, onReload,
+  invoice, customerEmail: customerEmailGiven, billTo, companyHref, startCurrency, delivery, startWithReceipt, onChange, onReload,
 }) => {
   const id = useId();
   const { client } = useSignroom();
   const savedReceipt = invoice.receiptDraft?.enabled ? invoice.receiptDraft : null;
+
+  // Who the invoice is made out to. Sent with the draft only once it is changed here.
+  const [bill, setBill] = useState<BillTo>(() => billTo ?? { name: '', contactName: '', email: customerEmailGiven, billingAddress: '' });
+  const [billChanged, setBillChanged] = useState(false);
+  // The customer's details can arrive a moment later (brought up to date from the CRM): use them until a change is typed.
+  const billKey = billTo ? JSON.stringify(billTo) : '';
+  useEffect(() => {
+    if (billTo && !billChanged) setBill(billTo);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [billKey]);
+  const editBill = (patch: Partial<BillTo>) => {
+    setBill((old) => ({ ...old, ...patch }));
+    setBillChanged(true);
+    setDirty(true);
+  };
+  const customerEmail = bill.email.trim() || (billChanged ? '' : customerEmailGiven);
 
   const [lines, setLines] = useState<LineDraft[]>(() => lineDrafts(invoice));
   const [taxMode, setTaxMode] = useState<TaxMode>(() => taxModeOf(invoice));
@@ -157,6 +177,7 @@ export const InvoiceEditor: React.FC<Props> = ({
     // so the server keeps whatever link the draft already has.
     projectId: plans.data ? planId : undefined,
     notes,
+    ...(billChanged ? { customer: { name: bill.name.trim(), contactName: bill.contactName.trim(), email: bill.email.trim(), billingAddress: bill.billingAddress.trim() } } : {}),
   });
   const issueBody = (revision: number) => ({
     revision,
@@ -173,6 +194,7 @@ export const InvoiceEditor: React.FC<Props> = ({
     try {
       onChange(await post('save', saveBody()));
       setDirty(false);
+      setBillChanged(false);
       toast.success('Draft saved');
     } catch (error) {
       fail(error);
@@ -317,6 +339,30 @@ export const InvoiceEditor: React.FC<Props> = ({
                 || `This company's billing plans are in ${otherCurrencies.join(' and ')}, so a ${currency} invoice cannot be linked to one.`}
             </p>
           )}
+        </div>
+      </Card>
+
+      <Card title="Bill to">
+        <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2" role="group" aria-label="Bill to">
+          <div className={FIELD}>
+            <Label htmlFor={`${id}-bill-name`}>Name</Label>
+            <Input id={`${id}-bill-name`} required maxLength={150} disabled={busy} value={bill.name} onChange={(e) => editBill({ name: e.target.value })} />
+          </div>
+          <div className={FIELD}>
+            <Label htmlFor={`${id}-bill-email`}>Email</Label>
+            <Input id={`${id}-bill-email`} type="email" required maxLength={254} disabled={busy} value={bill.email} onChange={(e) => editBill({ email: e.target.value })} />
+          </div>
+          <div className={FIELD}>
+            <Label htmlFor={`${id}-bill-contact`}>Contact name (optional)</Label>
+            <Input id={`${id}-bill-contact`} maxLength={150} disabled={busy} value={bill.contactName} onChange={(e) => editBill({ contactName: e.target.value })} />
+          </div>
+          <div className={FIELD}>
+            <Label htmlFor={`${id}-bill-address`}>Address (optional)</Label>
+            <Textarea id={`${id}-bill-address`} rows={2} maxLength={2000} disabled={busy} value={bill.billingAddress} onChange={(e) => editBill({ billingAddress: e.target.value })} />
+          </div>
+          <p className="text-xs text-muted-foreground sm:col-span-2">
+            Only this invoice changes. The details are locked when the invoice is issued.
+          </p>
         </div>
       </Card>
 

@@ -1,4 +1,5 @@
 // Start an invoice: pick the CRM company it is for and, if you like, the deal it bills.
+// Or bill one person who is not in a company: their name and email are typed in.
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
@@ -10,8 +11,10 @@ import { useSignroom } from '@/hooks/useSignroom';
 import { formatCurrency } from '@/lib/crmCurrency';
 import { dealCurrency } from '@/lib/crmDealMoney';
 import { INVOICE_CURRENCIES, dealFirstLine, defaultInvoiceCurrency, emptyLine, errorSentence, linesForServer } from '@/lib/signroom/billing';
-import { clientForCompany } from '@/services/signroom/clients';
+import { clientForCompany, clientForPerson } from '@/services/signroom/clients';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -22,12 +25,16 @@ import {
 import { FIELD, Tick } from './shared';
 
 const NONE = '__none__';
+/** Enough of an email address to try: the server checks it properly. */
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export interface NewInvoiceDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** CRM company to start with (the company page passes its own). */
   companyId?: string;
+  /** One person to bill instead of a company (a lead with no company passes its name and email). */
+  person?: { name: string; email: string };
   /** CRM deal to start with (the deal page passes its own). */
   dealId?: string;
   /** Called with the new draft before the editor opens. */
@@ -80,7 +87,7 @@ export function unusableServiceCurrency(service: InvoiceService | undefined): st
  * Who an invoice is for always comes from the CRM. Creating one makes a draft
  * on the documents server and opens it at /crm/invoices/:id.
  */
-export const NewInvoiceDialog: React.FC<NewInvoiceDialogProps> = ({ open, onOpenChange, companyId, dealId, onCreated, service }) => {
+export const NewInvoiceDialog: React.FC<NewInvoiceDialogProps> = ({ open, onOpenChange, companyId, person, dealId, onCreated, service }) => {
   const id = useId();
   const navigate = useNavigate();
   const { client, workspaceId } = useSignroom();
@@ -88,6 +95,10 @@ export const NewInvoiceDialog: React.FC<NewInvoiceDialogProps> = ({ open, onOpen
   const { items: companies, loading: loadingCompanies } = useCrmCompanies();
   const { items: deals } = useCrmDeals();
 
+  const [billTo, setBillTo] = useState<'company' | 'person'>('company');
+  const [personName, setPersonName] = useState('');
+  const [personEmail, setPersonEmail] = useState('');
+  const [personAddress, setPersonAddress] = useState('');
   const [company, setCompany] = useState('');
   const [deal, setDeal] = useState('');
   const [useDealLine, setUseDealLine] = useState(true);
@@ -99,13 +110,17 @@ export const NewInvoiceDialog: React.FC<NewInvoiceDialogProps> = ({ open, onOpen
   const wasOpen = useRef(false);
   useEffect(() => {
     if (open && !wasOpen.current) {
+      setBillTo(person && !companyId ? 'person' : 'company');
+      setPersonName(person?.name ?? '');
+      setPersonEmail(person?.email ?? '');
+      setPersonAddress('');
       setCompany(companyId ?? '');
       setDeal(dealId ?? '');
       setUseDealLine(true);
       setWithReceipt(false);
     }
     wasOpen.current = open;
-  }, [open, companyId, dealId]);
+  }, [open, companyId, dealId, person]);
 
   // A deal brings its company with it, once the deals have loaded.
   useEffect(() => {
@@ -129,13 +144,21 @@ export const NewInvoiceDialog: React.FC<NewInvoiceDialogProps> = ({ open, onOpen
     if (chosenDeal && chosenDeal.companyId !== next) setDeal('');
   };
 
+  const forPerson = billTo === 'person';
+  const personReady = Boolean(personName.trim()) && EMAIL.test(personEmail.trim());
+  const ready = forPerson ? personReady : Boolean(company);
+
   const create = async () => {
-    if (!workspaceId || !company) return;
+    if (!workspaceId || !ready) return;
     setBusy(true);
     try {
-      const customer = await clientForCompany(client, company);
+      const customer = forPerson
+        ? await clientForPerson(client, { name: personName.trim(), email: personEmail.trim(), billingAddress: personAddress.trim() })
+        : await clientForCompany(client, company);
+      // A deal belongs to a company, so a person's invoice has none.
+      const dealToBill = forPerson ? '' : deal;
       let invoice = await client.call<Invoice>('billing', {
-        clientId: customer.id, ...(deal ? { dealId: deal } : {}),
+        clientId: customer.id, ...(dealToBill ? { dealId: dealToBill } : {}),
         ...(service ? { accountId: service.accountId, ...(service.billingMonth ? { billingMonth: service.billingMonth } : {}) } : {}),
       });
       if (service) {
@@ -156,7 +179,7 @@ export const NewInvoiceDialog: React.FC<NewInvoiceDialogProps> = ({ open, onOpen
         } catch (error) {
           toast.error(`The invoice was created, but its first line could not be added. ${errorSentence(error)}`);
         }
-      } else if (dealStart && useDealLine) {
+      } else if (!forPerson && dealStart && useDealLine) {
         try {
           invoice = await client.call<Invoice>(`billing/${invoice.id}/save`, {
             revision: invoice.revision,
@@ -191,18 +214,52 @@ export const NewInvoiceDialog: React.FC<NewInvoiceDialogProps> = ({ open, onOpen
         <DialogHeader>
           <DialogTitle>New invoice</DialogTitle>
           <DialogDescription>
-            Pick the company to bill. You add the line items next, and nothing is sent until you send it.
+            Pick who to bill: a company, or one person. You add the line items next, and nothing is sent until you send it.
           </DialogDescription>
         </DialogHeader>
 
         {!workspaceId ? (
           <p className="text-sm text-muted-foreground">Pick a workspace in the sidebar first. An invoice always belongs to one workspace.</p>
-        ) : !loadingCompanies && companies.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            There are no companies yet. <Link to="/crm/companies" className="font-medium text-foreground underline underline-offset-4">Add a company</Link> first, then invoice it.
-          </p>
         ) : (
           <div className="flex flex-col gap-4">
+            <fieldset className="flex flex-wrap gap-x-5 gap-y-2" disabled={busy}>
+              <legend className="sr-only">Bill to</legend>
+              <label className="flex items-center gap-2 text-sm text-foreground">
+                <input
+                  type="radio" name={`${id}-bill-to`} className="h-4 w-4 accent-primary"
+                  checked={!forPerson} onChange={() => setBillTo('company')}
+                />
+                A company
+              </label>
+              <label className="flex items-center gap-2 text-sm text-foreground">
+                <input
+                  type="radio" name={`${id}-bill-to`} className="h-4 w-4 accent-primary"
+                  checked={forPerson} onChange={() => setBillTo('person')}
+                />
+                One person (not in a company)
+              </label>
+            </fieldset>
+
+            {forPerson ? (
+              <div className="flex flex-col gap-3">
+                <div className={FIELD}>
+                  <Label htmlFor={`${id}-person-name`}>Name</Label>
+                  <Input id={`${id}-person-name`} maxLength={150} disabled={busy} value={personName} onChange={(e) => setPersonName(e.target.value)} />
+                </div>
+                <div className={FIELD}>
+                  <Label htmlFor={`${id}-person-email`}>Email</Label>
+                  <Input id={`${id}-person-email`} type="email" maxLength={254} disabled={busy} value={personEmail} onChange={(e) => setPersonEmail(e.target.value)} />
+                </div>
+                <div className={FIELD}>
+                  <Label htmlFor={`${id}-person-address`}>Address (optional)</Label>
+                  <Textarea id={`${id}-person-address`} rows={2} maxLength={2000} disabled={busy} value={personAddress} onChange={(e) => setPersonAddress(e.target.value)} />
+                </div>
+              </div>
+            ) : !loadingCompanies && companies.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                There are no companies yet. <Link to="/crm/companies" className="font-medium text-foreground underline underline-offset-4">Add a company</Link>, or bill one person instead.
+              </p>
+            ) : (<>
             <div className={FIELD}>
               <Label htmlFor={`${id}-company`}>Company</Label>
               <Select value={company} onValueChange={chooseCompany} disabled={busy}>
@@ -229,13 +286,15 @@ export const NewInvoiceDialog: React.FC<NewInvoiceDialogProps> = ({ open, onOpen
               )}
             </div>
 
+            </>)}
+
             {service && noPriceIn && (
               <p className="rounded-md border border-border p-3 text-xs text-muted-foreground">
                 Adds “{service.name}” without a price, because invoices can&apos;t be in {noPriceIn}. You set the price and currency next.
               </p>
             )}
 
-            {chosenDeal && dealStart && (
+            {!forPerson && chosenDeal && dealStart && (
               <div className="flex flex-col gap-1.5 rounded-md border border-border p-3">
                 <Tick checked={useDealLine} onChange={setUseDealLine} disabled={busy}>
                   Start the first line from this deal
@@ -280,7 +339,7 @@ export const NewInvoiceDialog: React.FC<NewInvoiceDialogProps> = ({ open, onOpen
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>Cancel</Button>
-          <Button onClick={() => void create()} disabled={busy || !workspaceId || !company}>
+          <Button onClick={() => void create()} disabled={busy || !workspaceId || !ready}>
             {busy && <Loader2 className="animate-spin" aria-hidden />}
             Create invoice
           </Button>

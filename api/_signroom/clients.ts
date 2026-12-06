@@ -77,9 +77,33 @@ export async function clientFromCompany(store: Store, user: SignedInUser, body: 
 }
 
 /**
+ * POST clients/from-person { name, email, billingAddress? }: a customer who is
+ * one person, not a company (an invoice to someone who is not in the CRM's
+ * companies). The workspace's person with the same email is used again, with
+ * the newer name and address; otherwise one is made. Never tied to a company.
+ */
+export async function clientFromPerson(store: Store, user: SignedInUser, body: Body): Promise<Client> {
+  const { workspace } = await currentWorkspace(store, user);
+  const name = text(body.name, 150);
+  if (!name) throw new AppError("Enter the person's name.");
+  const address = email(body.email);
+  const billingAddress = text(body.billingAddress, 2000);
+  const details = { name, contactName: name, email: address, billingAddress };
+  const existing = (await store.listClients(workspace.id, false)).find((c) => !c.crmCompanyId && c.email.toLowerCase() === address);
+  if (!existing) {
+    return store.insertClient({ workspaceId: workspace.id, crmCompanyId: null, ...details, companyNumber: "", notes: "", archived: false });
+  }
+  const same = existing.name === name && existing.contactName === name && (existing.billingAddress ?? "") === billingAddress;
+  // A blank address keeps the one already on record.
+  if (same || (!billingAddress && existing.name === name && existing.contactName === name)) return existing;
+  return store.updateClient(workspace.id, existing.id, billingAddress ? details : { name, contactName: name });
+}
+
+/**
  * The clients routes that remain: the list (the screens need names for
  * existing documents), archive and restore. A client is never typed in or
- * edited here: it is made from a CRM company (clientFromCompany).
+ * edited here: it is made from a CRM company (clientFromCompany) or from a
+ * person's name and email (clientFromPerson).
  */
 export async function clientAction(
   store: Store,

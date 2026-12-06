@@ -13,3 +13,11 @@ import type { SignroomClient } from './client';
 export function clientForCompany(client: SignroomClient, companyId: string): Promise<Client> {
   return client.call<Client>('clients/from-company', { companyId });
 }
+
+/**
+ * A customer who is one person, not a company: made from the name and email
+ * typed in (the same person by email is used again, with the newer name).
+ */
+export function clientForPerson(client: SignroomClient, person: { name: string; email: string; billingAddress?: string }): Promise<Client> {
+  return client.call<Client>('clients/from-person', person);
+}

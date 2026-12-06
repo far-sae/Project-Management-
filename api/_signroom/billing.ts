@@ -67,7 +67,7 @@ export async function billingAction(
   identifier: string | undefined,
   action: string | undefined,
   body: Body,
-  query: { companyId?: string; dealId?: string } = {},
+  query: { companyId?: string; dealId?: string; personEmail?: string } = {},
 ): Promise<Invoice | Invoice[]> {
   const ctx = await currentWorkspace(store, user);
   const { workspace } = ctx;
@@ -152,6 +152,22 @@ export async function billingAction(
         patch.projectId = project.id;
       } else patch.projectId = "";
     }
+    // Who the draft is made out to, when it is changed by hand (name, contact, email, address).
+    // null goes back to the customer's own details; left out keeps what the draft has.
+    if (body.customer === null) patch.customer = null;
+    else if (body.customer !== undefined) {
+      const c = body.customer as Record<string, unknown>;
+      const name = text(c.name, 150);
+      if (!name) throw new AppError("Enter the name the invoice is made out to.");
+      const client = await store.getClient(workspace.id, i.clientId);
+      patch.customer = {
+        name,
+        contactName: text(c.contactName, 150),
+        email: email(c.email),
+        companyNumber: client?.companyNumber ?? "",
+        billingAddress: text(c.billingAddress, 2000),
+      };
+    }
     if (body.receiptDraft !== undefined) {
       if (body.receiptDraft === null) patch.receiptDraft = null;
       else {
@@ -209,7 +225,7 @@ export async function billingAction(
       ...i,
       status: "Issued",
       branding: brandingOf(workspace),
-      customer: customerOf(client),
+      customer: i.customer ?? customerOf(client),
       issuedAt: new Date().toISOString(),
     };
     const invoiceHash = await store.putBlob(workspace.id, await financialPdf(snapshot, undefined, loader(store)));
@@ -313,7 +329,7 @@ export async function billingPreview(store: Store, user: SignedInUser, id: strin
   if (i.status !== "Draft") return artifactBytes(store, i);
   const client = await store.getClient(ctx.workspace.id, i.clientId);
   if (!client) throw new AppError("Client not found.", 404);
-  return financialPdf({ ...i, branding: brandingOf(ctx.workspace), customer: customerOf(client) }, undefined, loader(store));
+  return financialPdf({ ...i, branding: brandingOf(ctx.workspace), customer: i.customer ?? customerOf(client) }, undefined, loader(store));
 }
 
 export async function billingArtifact(store: Store, user: SignedInUser, id: string, paymentId?: string): Promise<Uint8Array> {

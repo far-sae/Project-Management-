@@ -165,7 +165,10 @@ export const InvoiceDetailPage: React.FC = () => {
         <InvoiceEditor
           key={`${invoice.id}-${fetched}`}
           invoice={invoice}
-          customerEmail={customer?.email ?? ''}
+          customerEmail={invoice.customer?.email ?? customer?.email ?? ''}
+          billTo={invoice.customer
+            ? { name: invoice.customer.name, contactName: invoice.customer.contactName, email: invoice.customer.email, billingAddress: invoice.customer.billingAddress ?? '' }
+            : customer ? { name: customer.name, contactName: customer.contactName, email: customer.email, billingAddress: customer.billingAddress ?? '' } : null}
           companyHref={companyHref}
           startCurrency={defaultInvoiceCurrency(customer?.account?.currency, companyCurrency, invoice.currency)}
           delivery={delivery}

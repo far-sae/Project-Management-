@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { leadStepPatch } from '@/lib/crmFlow';
+import { leadName, leadStepPatch } from '@/lib/crmFlow';
 
 const state = vi.hoisted(() => ({
   lead: null as Record<string, unknown> | null,
@@ -100,7 +100,9 @@ vi.mock('@/components/signroom/agreements/AgreementsPanel', () => ({
 }));
 // The invoices card has its own tests too; here only which company it is given.
 vi.mock('@/components/signroom/billing/InvoicesPanel', () => ({
-  InvoicesPanel: (props: { companyId?: string }) => <div data-testid="lead-invoices">{props.companyId}</div>,
+  InvoicesPanel: (props: { companyId?: string; person?: { name: string; email: string } }) => (
+    <div data-testid="lead-invoices">{props.companyId ?? (props.person ? `${props.person.name} <${props.person.email}>` : '')}</div>
+  ),
 }));
 
 vi.mock('@/components/crmHub/ConvertLeadDialog', () => ({
@@ -478,11 +480,17 @@ describe('lead page', () => {
     expect(screen.getByTestId('lead-invoices').textContent).toBe('co-1');
   });
 
-  it('says how to start an invoice when the lead has no company yet', async () => {
+  it('bills a lead with no company as one person, by its own name and email', async () => {
     state.lead = { ...makeLead('lead', 'connected'), companyId: null };
     await renderPage();
+    expect(screen.getByTestId('lead-invoices').textContent).toBe(`${leadName(state.lead)} <${state.lead.email}>`);
+  });
+
+  it('asks for an email first when a lead with no company has none', async () => {
+    state.lead = { ...makeLead('lead', 'connected'), companyId: null, email: '' };
+    await renderPage();
     expect(screen.queryByTestId('lead-invoices')).toBeNull();
-    expect(screen.getByText(/Put this lead in a company to send it invoices and receipts/)).toBeTruthy();
+    expect(screen.getByText(/Add an email address to this lead to send it invoices and receipts/)).toBeTruthy();
   });
 
   it('shows the single step pill instead of the two raw fields', async () => {

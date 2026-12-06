@@ -7,7 +7,7 @@ import { draftAgreement, draftQuestions, type DraftDeps } from "./aiDraft.js";
 import { readReceipt, RECEIPT_SIZE_MESSAGE } from "./receiptReader.js";
 import { cancelAgreement, releaseFirst, resendInvitations, sendAgreement, signFirst } from "./agreementSend.js";
 import { billingAction, billingArtifact, billingDelivery, billingPreview, billingSend, deleteInvoice } from "./billing.js";
-import { clientAction, clientFromCompany } from "./clients.js";
+import { clientAction, clientFromCompany, clientFromPerson } from "./clients.js";
 import { clientAccount } from "./clientAccounts.js";
 import { agreementDeliveries, invoiceDeliveries } from "./deliveries.js";
 import { emailConnectionAction } from "./emailConnection.js";
@@ -77,7 +77,11 @@ const SIGN_GUEST_ACTIONS: readonly SignGuestAction[] = ["intro", "code", "verify
 const AGREEMENT_ACTIONS = ["save", "archive", "unarchive", "trash", "restore", "duplicate", "template", "hold"] as const;
 
 /** ?companyId and ?dealId, when given. */
-const listQuery = (q: Record<string, string>) => ({ ...(q.companyId ? { companyId: q.companyId } : {}), ...(q.dealId ? { dealId: q.dealId } : {}) });
+const listQuery = (q: Record<string, string>) => ({
+  ...(q.companyId ? { companyId: q.companyId } : {}),
+  ...(q.dealId ? { dealId: q.dealId } : {}),
+  ...(q.personEmail ? { personEmail: q.personEmail } : {}),
+});
 
 async function guestRoute(deps: RouteDeps, r: RouteRequest): Promise<RouteResult> {
   const [, action] = r.path;
@@ -126,6 +130,11 @@ async function userRoute(deps: RouteDeps, r: RouteRequest, user: NonNullable<Rou
     if (n === 2 && second === "from-company") {
       if (method !== "POST") return notFound();
       return ok(await clientFromCompany(store, user, body));
+    }
+    // One person who is not in a company: typed in when an invoice is made for them.
+    if (n === 2 && second === "from-person") {
+      if (method !== "POST") return notFound();
+      return ok(await clientFromPerson(store, user, body));
     }
     if (n === 2 && (method === "PATCH" || method === "DELETE")) return ok(await clientAction(store, user, method, body, second));
     return notFound();

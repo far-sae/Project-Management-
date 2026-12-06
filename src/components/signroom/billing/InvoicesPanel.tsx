@@ -16,13 +16,17 @@ export interface InvoicesPanelProps {
   companyId?: string;
   /** CRM deal id: lists the invoices raised from this deal. */
   dealId?: string;
+  /** One person who is not in a company (a lead with no company): lists the invoices made out to their email. */
+  person?: { name: string; email: string };
 }
 
 /** How many invoices the card shows before "Show all". */
 const SHORT_LIST = 5;
 
-export const InvoicesPanel: React.FC<InvoicesPanelProps> = ({ companyId, dealId }) => {
-  const { invoices, loading, error, workspaceId, reload } = useInvoices({ companyId, dealId });
+export const InvoicesPanel: React.FC<InvoicesPanelProps> = ({ companyId, dealId, person }) => {
+  const { invoices, loading, error, workspaceId, reload } = useInvoices(
+    person && !companyId ? { personEmail: person.email } : { companyId, dealId },
+  );
   const [showAll, setShowAll] = useState(false);
   const [creating, setCreating] = useState(false);
   const today = billingToday();
@@ -47,7 +51,7 @@ export const InvoicesPanel: React.FC<InvoicesPanelProps> = ({ companyId, dealId 
         <p role="status" className="px-4 py-6 text-center text-sm text-muted-foreground">Loading invoices</p>
       ) : invoices.length === 0 ? (
         <p className="px-4 py-6 text-center text-sm text-muted-foreground">
-          {dealId ? 'No invoices for this deal yet.' : 'No invoices for this company yet.'}
+          {dealId ? 'No invoices for this deal yet.' : person && !companyId ? 'No invoices for this person yet.' : 'No invoices for this company yet.'}
         </p>
       ) : (
         <>
@@ -91,7 +95,7 @@ export const InvoicesPanel: React.FC<InvoicesPanelProps> = ({ companyId, dealId 
         </>
       )}
 
-      <NewInvoiceDialog open={creating} onOpenChange={setCreating} companyId={companyId} dealId={dealId} />
+      <NewInvoiceDialog open={creating} onOpenChange={setCreating} companyId={companyId} dealId={dealId} person={person} />
     </Card>
   );
 };

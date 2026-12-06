@@ -44,8 +44,19 @@ export async function dealOf(store: Store, workspaceId: string, value: unknown):
  * is a 400, never the whole list. Null means nothing can match: the company has
  * no client in this workspace.
  */
-export async function listFilter(store: Store, workspaceId: string, query: { companyId?: string; dealId?: string }): Promise<ListFilter | null> {
+export async function listFilter(
+  store: Store,
+  workspaceId: string,
+  query: { companyId?: string; dealId?: string; personEmail?: string },
+): Promise<ListFilter | null> {
   const filter: ListFilter = {};
+  // A person who is not in a company: their documents are those made out to them by email.
+  if (query.personEmail) {
+    const wanted = String(query.personEmail).trim().toLowerCase();
+    const person = (await store.listClients(workspaceId, true)).find((c) => !c.crmCompanyId && c.email.toLowerCase() === wanted);
+    if (!person) return null;
+    filter.clientId = person.id;
+  }
   if (query.dealId) {
     if (!isUuid(query.dealId)) throw new AppError(INVALID_FILTER);
     filter.dealId = query.dealId.toLowerCase();

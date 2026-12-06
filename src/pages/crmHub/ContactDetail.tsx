@@ -904,13 +904,16 @@ export const CrmContactDetailPage: React.FC = () => {
               </Section>
             )}
 
-            {/* The lead's invoices and their receipts: those of its company, as for agreements. */}
+            {/* The lead's invoices and their receipts: those of its company, as for agreements.
+                A lead with no company is billed as one person, by its own name and email. */}
             {contact.companyId ? (
               <InvoicesPanel companyId={contact.companyId} />
+            ) : contact.email ? (
+              <InvoicesPanel person={{ name: fullName, email: contact.email }} />
             ) : (
               <Section title="Invoices">
                 <p className="px-4 py-6 text-sm text-muted-foreground">
-                  Put this lead in a company to send it invoices and receipts. Use Edit to choose a company or make a new one.
+                  Add an email address to this lead to send it invoices and receipts. Use Edit to add one.
                 </p>
               </Section>
             )}

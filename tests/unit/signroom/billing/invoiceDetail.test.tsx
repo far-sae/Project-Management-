@@ -128,6 +128,27 @@ describe('Draft invoice', () => {
     expect((screen.getByRole('button', { name: 'Remove item 1' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it('lets the name, email and address the draft is made out to be changed, and emails the new address', async () => {
+    serve(invoice(), {
+      save: (body) => invoice({ revision: 2, customer: body.customer as Invoice['customer'] }),
+    });
+    await open();
+    const billTo = within(screen.getByRole('group', { name: 'Bill to' }));
+    expect((billTo.getByLabelText('Name') as HTMLInputElement).value).toBe('Northwind Studio');
+    expect((billTo.getByLabelText('Email') as HTMLInputElement).value).toBe('elena@northwind.example');
+    fireEvent.change(billTo.getByLabelText('Name'), { target: { value: 'Priya Nair' } });
+    fireEvent.change(billTo.getByLabelText('Email'), { target: { value: 'priya@example.com' } });
+    expect(screen.getByText(/will be emailed to/).textContent).toContain('priya@example.com');
+    type('Description for item 1', 'Design');
+    type('Unit price for item 1', '10.00');
+
+    press('Save draft');
+    await waitFor(() => expect([toast.success.mock.calls, toast.error.mock.calls]).toEqual([[['Draft saved']], []]));
+    expect(bodyOf('billing/i1/save')).toMatchObject({
+      customer: { name: 'Priya Nair', contactName: 'Elena Rossi', email: 'priya@example.com', billingAddress: '' },
+    });
+  });
+
   it('saves the draft with what was typed, and only then lets it be issued', async () => {
     serve(invoice(), { save: () => savedDraft() });
     await open();

@@ -247,3 +247,60 @@ describe('New invoice dialog: the receipt question', () => {
     expect((screen.getByRole('radio', { name: /No receipt yet/ }) as HTMLInputElement).checked).toBe(true);
   });
 });
+
+describe('New invoice dialog: one person, not a company', () => {
+  const asPerson = () => {
+    sr.call.mockImplementation(async (path: string, body?: unknown) => {
+      if (path === 'clients/from-person') return customer({ id: 'p1', crmCompanyId: null, name: 'Tom Okafor', contactName: 'Tom Okafor', email: 'tom@example.com' });
+      if (path === 'billing' && body) return invoice({ id: 'new1', number: 'INV-0008', clientId: 'p1' });
+      throw new Error(`unexpected ${path}`);
+    });
+  };
+
+  it('takes a typed name and email, makes the person the customer and opens the draft', async () => {
+    asPerson();
+    inRouter(<NewInvoiceDialog open onOpenChange={() => {}} />);
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.click(dialog.getByRole('radio', { name: /One person/ }));
+    const create = dialog.getByRole('button', { name: 'Create invoice' }) as HTMLButtonElement;
+    fireEvent.change(dialog.getByLabelText('Name'), { target: { value: 'Tom Okafor' } });
+    expect(create.disabled).toBe(true);
+    fireEvent.change(dialog.getByLabelText('Email'), { target: { value: 'tom@example.com' } });
+    fireEvent.change(dialog.getByLabelText('Address (optional)'), { target: { value: '7 Dock Street' } });
+    expect(create.disabled).toBe(false);
+    fireEvent.click(create);
+
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/crm/invoices/new1'));
+    expect(sr.call).toHaveBeenCalledWith('clients/from-person', { name: 'Tom Okafor', email: 'tom@example.com', billingAddress: '7 Dock Street' });
+    expect(sr.call).toHaveBeenCalledWith('billing', { clientId: 'p1' });
+    expect(calls('clients/from-company')).toHaveLength(0);
+  });
+
+  it('can bill a person even when there are no companies', () => {
+    crm.companies = [];
+    inRouter(<NewInvoiceDialog open onOpenChange={() => {}} />);
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.click(dialog.getByRole('radio', { name: /One person/ }));
+    expect(dialog.getByLabelText('Name')).toBeTruthy();
+  });
+
+  it('starts filled in from a lead with no company, and its panel lists the invoices by the email', async () => {
+    asPerson();
+    const seen: string[] = [];
+    sr.call.mockImplementation(async (path: string, body?: unknown) => {
+      seen.push(path);
+      if (path.startsWith('billing?')) return [];
+      if (path === 'clients/from-person') return customer({ id: 'p1', crmCompanyId: null });
+      if (path === 'billing' && body) return invoice({ id: 'new1', number: 'INV-0008', clientId: 'p1' });
+      throw new Error(`unexpected ${path}`);
+    });
+    inRouter(<InvoicesPanel person={{ name: 'Tom Okafor', email: 'tom@example.com' }} />);
+    expect(await screen.findByText('No invoices for this person yet.')).toBeTruthy();
+    expect(seen).toContain('billing?personEmail=tom%40example.com');
+    fireEvent.click(screen.getByRole('button', { name: /New invoice/ }));
+    const dialog = within(screen.getByRole('dialog'));
+    expect((dialog.getByRole('radio', { name: /One person/ }) as HTMLInputElement).checked).toBe(true);
+    expect((dialog.getByLabelText('Name') as HTMLInputElement).value).toBe('Tom Okafor');
+    expect((dialog.getByLabelText('Email') as HTMLInputElement).value).toBe('tom@example.com');
+  });
+});
