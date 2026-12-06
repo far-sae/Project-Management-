@@ -104,6 +104,9 @@ const mailHandler: Handler = async (d, job) => {
 
   const ws = await d.store.getWorkspace(job.workspaceId);
   if (!ws) throw new Error("Workspace missing");
+  // The PDFs are read before anything is sent: a file that cannot be read is a refusal the runner retries.
+  const attachments = [];
+  for (const file of p.attachments ?? []) attachments.push({ filename: file.filename, content: await d.store.getBlob(job.workspaceId, file.hash) });
 
   let live = false;
   let route: Route | undefined;
@@ -111,7 +114,16 @@ const mailHandler: Handler = async (d, job) => {
     ({ route } = await sendMail(
       d,
       ws,
-      { to: p.to, subject: p.subject, text: p.text, purpose: job.purpose, agreementId: job.agreementId, participantId: job.participantId, jobId: job.id },
+      {
+        to: p.to,
+        subject: p.subject,
+        text: p.text,
+        purpose: job.purpose,
+        agreementId: job.agreementId,
+        participantId: job.participantId,
+        jobId: job.id,
+        ...(attachments.length ? { attachments } : {}),
+      },
       {
         sending: async (chosen) => {
           live = true;

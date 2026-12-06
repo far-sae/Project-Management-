@@ -3,10 +3,10 @@ import type { SignedInUser } from "./context.js";
 import { AppError } from "./errors.js";
 import { openAgreement, parseFields, publicAgreement, withEvent, writeAgreement } from "./agreements.js";
 import { finalPdf, validateDrawing } from "./agreementPdf.js";
-import { newSecret, sha } from "./billing.js";
+import { choiceOf, newSecret, sha } from "./billing.js";
 import { brandingOf } from "./branding.js";
-import { queueMail, workspaceMailReady } from "./jobs.js";
-import type { MailDeps } from "./mail.js";
+import { queueMail, workspaceMailReady, type JobAttachment } from "./jobs.js";
+import { pdfFilename, type MailDeps } from "./mail.js";
 import { acceptSignature } from "./signing.js";
 import type { StoredAgreement } from "./store.js";
 import { CONSENT, type Agreement, type Participant, type Workspace } from "./shared/types.js";
@@ -77,7 +77,7 @@ export async function invite(
   p: Participant,
   origin: string,
   purpose: "invite" | "reminder" | "complete",
-  opts: { rotate?: boolean } = {},
+  opts: { rotate?: boolean; attachments?: JobAttachment[] } = {},
 ): Promise<{ participant: Participant; jobId: string | null }> {
   const complete = purpose === "complete";
   const tokenPurpose = complete ? "complete" : "sign";
@@ -121,6 +121,7 @@ export async function invite(
         : (a.message || "Please review and sign this agreement.") + "\n" + link,
       purpose: complete ? "completion" : purpose,
       dedupe: `${tokenPurpose}:${a.id}:${p.id}:${token.id}`,
+      ...(!complete && opts.attachments?.length ? { attachments: opts.attachments } : {}),
     });
     return { participant, jobId: job.id };
   } catch (e) {
@@ -193,12 +194,13 @@ export async function activate(
   ws: Workspace,
   a: StoredAgreement,
   origin: string,
+  opts: { attachments?: JobAttachment[] } = {},
 ): Promise<{ a: StoredAgreement; jobIds: string[] }> {
   const invited: Participant[] = [];
   const jobIds: string[] = [];
   for (const p of dueSigners(a)) {
     if (p.progress !== "waiting") continue;
-    const r = await invite(d, ws, a, p, origin, "invite");
+    const r = await invite(d, ws, a, p, origin, "invite", opts);
     // An unchanged participant: the agreement stopped awaiting signatures mid-send.
     if (r.participant !== p) invited.push(r.participant);
     if (r.jobId) jobIds.push(r.jobId);
@@ -216,6 +218,8 @@ export async function sendAgreement(d: MailDeps, user: SignedInUser, id: string,
 
   if (a.sendKey && a.sendKey === b.idempotencyKey) return publicAgreement(a);
   if (a.status !== "Draft") throw new AppError("This agreement has already been sent.", 409);
+  // The PDF being signed goes with each invitation unless the sender says not; the signing link always goes.
+  const attachPdf = choiceOf(b.attachPdf, true);
   if (ctx.workspace.suspended) throw new AppError("Sending is suspended for this workspace.", 403);
   if (Number(b.revision) !== a.revision) throw new AppError("The draft changed. Review it again.", 409);
   if (!b.eligible || b.specialRequirements)
@@ -295,7 +299,8 @@ export async function sendAgreement(d: MailDeps, user: SignedInUser, id: string,
     if (fresh?.sendKey && fresh.sendKey === b.idempotencyKey) return publicAgreement(fresh);
     throw new AppError("The draft changed. Review it again.", 409);
   }
-  const act = await activate(d, ctx.workspace, out, origin);
+  const attachments = attachPdf && a.documentHash ? [{ filename: pdfFilename(a.title), hash: a.documentHash }] : undefined;
+  const act = await activate(d, ctx.workspace, out, origin, { attachments });
   return publicAgreement(await afterJobs(d, act.a, act.jobIds));
 }
 
