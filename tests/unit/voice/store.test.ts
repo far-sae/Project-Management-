@@ -22,6 +22,7 @@ function fakeDb(tables: Rows) {
       select: () => q,
       limit: () => q,
       eq: (column: string, value: unknown) => { filters.push((r) => r[column] === value); return q; },
+      gte: (column: string, value: unknown) => { filters.push((r) => String(r[column]) >= String(value)); return q; },
       in: (column: string, values: unknown[]) => { filters.push((r) => values.includes(r[column])); return q; },
       maybeSingle: async () => { const r = result(); return { data: r.data?.[0] ?? null, error: r.error }; },
       then: (ok: (v: unknown) => unknown, bad?: (e: unknown) => unknown) => Promise.resolve(result()).then(ok, bad),
@@ -81,5 +82,24 @@ describe("the people the app rings for a call-back", () => {
       { organization_id: OTHER, enabled: true, people: [] },
     ] }));
     expect(await store.forwardingOrgs()).toEqual([ORG]);
+  });
+});
+
+describe("a team's calls of the last day, for the daily limits", () => {
+  it("counts the calls it placed, and the started minutes both ways, since the time asked", async () => {
+    const OTHER = "33333333-3333-4333-8333-333333333333";
+    const store = supabaseStore(fakeDb({ crm_calls: [
+      { organization_id: ORG, direction: "out", seconds: 61, created_at: "2026-11-25T10:00:00Z" },
+      { organization_id: ORG, direction: null, seconds: 0, created_at: "2026-11-25T11:00:00Z" },
+      { organization_id: ORG, direction: "in", seconds: 120, created_at: "2026-11-25T12:00:00Z" },
+      { organization_id: ORG, direction: "out", seconds: 600, created_at: "2026-11-24T08:00:00Z" },
+      { organization_id: OTHER, direction: "out", seconds: 600, created_at: "2026-11-25T12:00:00Z" },
+    ] }));
+    expect(await store.orgCallsSince(ORG, "2026-11-25T00:00:00Z")).toEqual({ calls: 2, minutes: 4 });
+  });
+
+  it("does not let a call through when the calls cannot be counted", async () => {
+    const store = supabaseStore(fakeDb({ crm_calls: "missing" }));
+    await expect(store.orgCallsSince(ORG, "2026-11-25T00:00:00Z")).rejects.toThrow();
   });
 });

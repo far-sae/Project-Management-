@@ -147,6 +147,15 @@ export async function creditsEnforced(sb: SupabaseClient): Promise<boolean> {
   }
 }
 
+/**
+ * Every team may use one of the site's paid accounts (the phone company, the
+ * lead search) because credits are switched on: `on` says so, and `credits` is
+ * the wallet such a team pays from. It must be the strict one
+ * (`creditsOf(sb, { strict: true })`): a team that is let in only because it
+ * pays gets nothing while its wallet cannot be asked.
+ */
+export type EveryTeam = { on: () => Promise<boolean>; credits: Credits };
+
 /** One charge that can be undone: for an action that checks first, charges, and then does work that can fail. */
 export type Bill = {
   /** Takes the credits (refuses like `Credits.charge`). */

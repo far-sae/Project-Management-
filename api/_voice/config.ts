@@ -1,3 +1,4 @@
+import { FREE, type Credits, type EveryTeam } from "../_credits/credits.js";
 import { dialable, type CallCountry } from "./shared/numbers.js";
 
 /**
@@ -18,11 +19,16 @@ export type VoiceConfig = {
   /** The numbers calls come from, by the country they ring. */
   numbers: Partial<Record<CallCountry, string>>;
   /**
-   * The organisations that may place calls (TWILIO_ALLOWED_ORGS, ids with commas between them).
-   * Empty: every organisation on the site may, as before. The phone account is one for the whole
-   * site, so without this list any organisation's owner or admin can spend it.
+   * The organisations that may place calls before credits are switched on
+   * (TWILIO_ALLOWED_ORGS, ids with commas between them). See `callingWallet`.
    */
   allowedOrgs: string[];
+  /**
+   * The people who run the site (APP_OWNER_USER_IDS, or VITE_APP_OWNER_USER_IDS
+   * as the page has it). While no list of organisations is set, only their own
+   * organisations may call until credits are switched on.
+   */
+  appOwners?: string[];
   /**
    * The approved bundle the phone company asks for with a United Kingdom number (TWILIO_UK_BUNDLE_SID,
    * optional). Passed along when a team buys a number there. Null when it is not set.
@@ -33,16 +39,62 @@ export type VoiceConfig = {
 /** The optional setting that limits calling to the organisations it lists. */
 export const ALLOWED_ORGS_SETTING = "TWILIO_ALLOWED_ORGS";
 
-/** True when this organisation may place calls: no list is set, or it is on the list. */
+/** The settings that name the people who run the site. */
+export const APP_OWNER_SETTINGS = ["APP_OWNER_USER_IDS", "VITE_APP_OWNER_USER_IDS"] as const;
+
+/** True when this organisation is on the site's list. */
 export const orgMayCall = (config: Pick<VoiceConfig, "allowedOrgs">, organizationId: string): boolean =>
-  config.allowedOrgs.length === 0 || config.allowedOrgs.includes(organizationId.toLowerCase());
+  config.allowedOrgs.includes(organizationId.toLowerCase());
+
+export type CallingAccess = {
+  /** The usual wallet, for an organisation the site lets call (charging nothing when left out). */
+  usual?: Credits;
+  /** Every team, once credits are switched on, paying from the strict wallet. Nobody else when left out. */
+  everyTeam?: EveryTeam;
+  /** The role a person has in the organisation: finds the site owner's own organisations. */
+  roleOf?: (userId: string) => Promise<string | null>;
+};
+
+/**
+ * The wallet this organisation calls with, or null when it may not call.
+ *
+ * The phone account is one for the whole site, so:
+ *   - an organisation on TWILIO_ALLOWED_ORGS may call, paying from the usual wallet;
+ *   - with no list set, the organisations owned by the people who run the site
+ *     may (APP_OWNER_USER_IDS / VITE_APP_OWNER_USER_IDS), and nobody else;
+ *   - once credits are switched on (`everyTeam.on()` clearly says yes), every
+ *     organisation may, each paying with its own credits from the strict wallet.
+ * When it cannot be told, the organisation stays out.
+ */
+export async function callingWallet(
+  config: Pick<VoiceConfig, "allowedOrgs" | "appOwners">,
+  organizationId: string,
+  a: CallingAccess = {},
+): Promise<Credits | null> {
+  if (orgMayCall(config, organizationId)) return a.usual ?? FREE;
+  if (config.allowedOrgs.length === 0 && a.roleOf) {
+    for (const owner of config.appOwners ?? []) {
+      try {
+        if ((await a.roleOf(owner)) === "owner") return a.usual ?? FREE;
+      } catch {
+        /* not known: not the site owner's */
+      }
+    }
+  }
+  if (!a.everyTeam) return null;
+  try {
+    return (await a.everyTeam.on()) === true ? a.everyTeam.credits : null;
+  } catch {
+    return null;
+  }
+}
 
 export type ConfigState =
   | { configured: false; config: null; problem: null }
   | { configured: true; config: null; problem: string }
   | { configured: true; config: VoiceConfig; problem: null };
 
-const REQUIRED: Array<[keyof Omit<VoiceConfig, "numbers" | "allowedOrgs" | "ukBundleSid">, string, RegExp]> = [
+const REQUIRED: Array<[keyof Omit<VoiceConfig, "numbers" | "allowedOrgs" | "appOwners" | "ukBundleSid">, string, RegExp]> = [
   ["accountSid", "TWILIO_ACCOUNT_SID", /^AC[0-9a-fA-F]{32}$/],
   ["authToken", "TWILIO_AUTH_TOKEN", /^\S{16,}$/],
   ["apiKeySid", "TWILIO_API_KEY_SID", /^SK[0-9a-fA-F]{32}$/],
@@ -100,5 +152,8 @@ export function readConfig(env: Record<string, string | undefined> = process.env
   // Optional, and never a reason for calling to stop: a value of the wrong shape is simply left out.
   const bundle = value("TWILIO_UK_BUNDLE_SID");
   const ukBundleSid = /^BU[0-9a-fA-F]{32}$/.test(bundle) ? bundle : null;
-  return { configured: true, config: { ...(out as Omit<VoiceConfig, "numbers" | "allowedOrgs" | "ukBundleSid">), numbers, allowedOrgs, ukBundleSid }, problem: null };
+  const appOwners = [...new Set(APP_OWNER_SETTINGS.flatMap((name) => value(name).split(","))
+    .map((id) => id.trim().toLowerCase())
+    .filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)))];
+  return { configured: true, config: { ...(out as Omit<VoiceConfig, "numbers" | "allowedOrgs" | "appOwners" | "ukBundleSid">), numbers, allowedOrgs, appOwners, ukBundleSid }, problem: null };
 }

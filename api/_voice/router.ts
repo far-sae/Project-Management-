@@ -1,8 +1,8 @@
-import { FREE, type Credits } from "../_credits/credits.js";
+import { FREE, type Credits, type EveryTeam } from "../_credits/credits.js";
 import { callAction, startedMinutes } from "../_credits/shared/actions.js";
 import { AppError } from "../_signroom/errors.js";
 import { isUuid } from "../_signroom/validate.js";
-import { orgMayCall, type ConfigState, type VoiceConfig } from "./config.js";
+import { callingWallet, type ConfigState, type VoiceConfig } from "./config.js";
 import { dialable, formatNumber, COUNTRY_NAME, type CallCountry } from "./shared/numbers.js";
 import { NO_REASON_DETAIL, OUTCOME_LABEL, OUTCOMES, STATUS_SENTENCE, type CallActivityMeta, type CallList, type CallResult, type CallListItem, type CallOutcome, type CallStatus, type LinePass, type StartedCall, type VoiceSetup } from "./shared/types.js";
 import type { Call, CallPatch, CallWho, VoiceStore } from "./store.js";
@@ -58,6 +58,12 @@ export const noNumberMessage = (country: CallCountry): string =>
 
 /** Calls one person may start in a minute, and the longest note kept with a call. */
 export const CALLS_PER_MINUTE = 6;
+/** A call starts only when the team could pay for this many minutes of it. */
+export const CALL_HOLD_MINUTES = 5;
+/** The most one organisation may call in the last 24 hours: calls it placed, and minutes on the phone (both ways). */
+export const ORG_CALLS_PER_DAY = 100;
+export const ORG_CALL_MINUTES_PER_DAY = 300;
+export const DAILY_CAP_MESSAGE = "Your team has made the most calls allowed today. Try again tomorrow.";
 export const NOTE_MAX = 2000;
 /** Calls on one page of the list, and the days the summary above it covers. */
 export const PAGE_SIZE = 50;
@@ -80,6 +86,8 @@ export type VoiceDeps = {
   site?: () => string | null;
   /** The team's credits: the minutes of a call are charged to them (and Find leads, which shares this function). Nothing is charged when left out. */
   credits?: Credits;
+  /** Every team may call once credits are switched on, paying from its strict wallet. Only the listed teams when left out. */
+  everyTeam?: EveryTeam;
 };
 
 export type RouteRequest = { method: string; path: string[]; body: Record<string, unknown>; query?: Record<string, string>; user: { id: string } };
@@ -87,6 +95,10 @@ export type MediaStream = { type: string; length: string | null; body: ReadableS
 export type RouteResult = { status: number; json?: unknown; media?: MediaStream };
 
 const nowOf = (d: VoiceDeps): Date => (d.now ? d.now() : new Date());
+
+/** The wallet this organisation calls with, or null when it may not call (see `callingWallet`). */
+const walletOf = (d: VoiceDeps, config: VoiceConfig, organizationId: string): Promise<Credits | null> =>
+  callingWallet(config, organizationId, { usual: d.credits, everyTeam: d.everyTeam, roleOf: (userId) => d.store.orgRole(organizationId, userId) });
 
 function readyConfig(d: VoiceDeps): VoiceConfig {
   const state = d.config();
@@ -312,8 +324,9 @@ async function start(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
   }
   if (!target) throw new AppError(NOT_FOUND_MESSAGE, 404);
   await reachOrRefuse(d, target.organizationId, r.user.id);
-  // The phone account is one for the whole site: when a list of organisations is set, only they may spend it.
-  if (!orgMayCall(config, target.organizationId)) throw new AppError(ORG_NOT_ALLOWED_MESSAGE, 403);
+  // The phone account is one for the whole site: only the teams it lets call may spend it.
+  const wallet = await walletOf(d, config, target.organizationId);
+  if (!wallet) throw new AppError(ORG_NOT_ALLOWED_MESSAGE, 403);
   // The timeline entry a call leaves needs the record's workspace.
   if (!target.workspaceId) throw new AppError(NO_WORKSPACE_MESSAGE, 409);
 
@@ -326,8 +339,11 @@ async function start(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
   if (!(await d.store.tablesReady())) throw new AppError(TABLES_MISSING_MESSAGE, 503);
   const since = new Date(nowOf(d).getTime() - 60_000).toISOString();
   if ((await d.store.callsSince(r.user.id, since)) >= CALLS_PER_MINUTE) throw new AppError(TOO_MANY_MESSAGE, 429);
-  // A call is paid for by the minute once it is over. A team that could not pay for one minute does not start one.
-  await (d.credits ?? FREE).check({ organizationId: target.organizationId, workspaceId: target.workspaceId, userId: r.user.id, action: callAction(number.e164), units: 1 });
+  // The most a team may call in a day keeps the site's phone account safe.
+  const today = await d.store.orgCallsSince(target.organizationId, new Date(nowOf(d).getTime() - 24 * 3600_000).toISOString());
+  if (today.calls >= ORG_CALLS_PER_DAY || today.minutes >= ORG_CALL_MINUTES_PER_DAY) throw new AppError(DAILY_CAP_MESSAGE, 429);
+  // A call is paid for by the minute once it is over. A team that could not pay for the first minutes does not start one.
+  await wallet.check({ organizationId: target.organizationId, workspaceId: target.workspaceId, userId: r.user.id, action: callAction(number.e164), units: CALL_HOLD_MINUTES });
 
   // A dialled number that is a lead's becomes that lead's call, so it lands on their timeline.
   const matched = dialled ? await leadWithNumber(d, target.workspaceId, number.e164, number.country) : null;
@@ -362,7 +378,7 @@ async function line(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
   const organizationId = r.query?.organizationId;
   if (!isUuid(organizationId)) throw new AppError(OWNER_ONLY_MESSAGE, 403);
   await reachOrRefuse(d, organizationId as string, r.user.id);
-  if (!orgMayCall(config, organizationId as string)) throw new AppError(ORG_NOT_ALLOWED_MESSAGE, 403);
+  if (!(await walletOf(d, config, organizationId as string))) throw new AppError(ORG_NOT_ALLOWED_MESSAGE, 403);
   if (!d.answerToken) throw new AppError("Calling is not set up yet.", 503);
   const pass: LinePass = { token: d.answerToken(config, r.user.id), seconds: ANSWER_TOKEN_SECONDS };
   return { status: 200, json: pass };
@@ -713,8 +729,8 @@ export async function webhook(d: VoiceDeps, r: WebhookRequest): Promise<string> 
     return inboundWebhook(
       {
         store: d.store, numbers: config.numbers, now: () => nowOf(d), writeEntry: (call) => writeEntry(d, call), credits: d.credits,
-        // The app is rung only for a team that may call: the same list that decides who may place calls.
-        inApp: (organizationId) => orgMayCall(config, organizationId),
+        // The app is rung only for a team that may call: the same rule that decides who may place calls.
+        inApp: async (organizationId) => (await walletOf(d, config, organizationId)) !== null,
       },
       { what: r.what as InboundWebhook, base: r.base, query: r.query, params: r.params },
     );

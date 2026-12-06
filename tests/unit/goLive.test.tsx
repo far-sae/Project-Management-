@@ -86,4 +86,12 @@ describe('the switch that makes teams pay', () => {
     expect(sql).toMatch(/every team can use Find leads/i);
     expect(sql).toContain('LEADS_ALLOWED_ORGS');
   });
+
+  it('says it opens calling to every team too, with the daily limits', () => {
+    const sql = read('supabase/deploy/credits_switch_on.sql');
+    expect(sql).toMatch(/every team can call/i);
+    expect(sql).toContain('TWILIO_ALLOWED_ORGS');
+    expect(sql).toMatch(/100 calls and 300 minutes/);
+    expect(sql).not.toMatch(/Calling is not changed/);
+  });
 });
