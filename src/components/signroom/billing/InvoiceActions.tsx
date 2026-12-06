@@ -10,37 +10,12 @@ import type { Invoice, Payment } from '../../../../api/_signroom/shared/types';
 import { useSignroom } from '@/hooks/useSignroom';
 import { errorSentence, formatMinor, shortDate } from '@/lib/signroom/billing';
 import { Button } from '@/components/ui/button';
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { RecordPaymentDialog, type PaymentInput } from './RecordPaymentDialog';
+import { SendCheck, type SendChoice } from './SendDocumentDialog';
 import { savePdf } from './shared';
 
-/** The question before an email goes out: "Cancel" or "Yes, send it". */
-export const SendCheck: React.FC<{
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  title: string;
-  /** Who it goes to, said in the question. */
-  to: string;
-  onYes: () => void;
-}> = ({ open, onOpenChange, title, to, onYes }) => (
-  <AlertDialog open={open} onOpenChange={onOpenChange}>
-    <AlertDialogContent>
-      <AlertDialogHeader>
-        <AlertDialogTitle>{title}</AlertDialogTitle>
-        <AlertDialogDescription>
-          It is emailed to {to}. It cannot be taken back once it is sent.
-        </AlertDialogDescription>
-      </AlertDialogHeader>
-      <AlertDialogFooter>
-        <AlertDialogCancel>Cancel</AlertDialogCancel>
-        <AlertDialogAction onClick={onYes}><Send aria-hidden />Yes, send it</AlertDialogAction>
-      </AlertDialogFooter>
-    </AlertDialogContent>
-  </AlertDialog>
-);
+/** The question before an email goes out: the words, the PDF or a link, then "Yes, send it". */
+export { SendCheck, type SendChoice } from './SendDocumentDialog';
 
 /** Who an invoice and its receipts are emailed to: the customer as it was issued. Empty when there is nobody. */
 export const invoiceEmail = (invoice: Invoice): string => invoice.customer?.email ?? '';
@@ -70,10 +45,10 @@ export const SendInvoiceButton: React.FC<{
   const email = invoiceEmail(invoice);
   if (!canSendInvoice(invoice)) return null;
 
-  const send = async () => {
+  const send = async (choice: SendChoice) => {
     setBusy(true);
     try {
-      await client.call<Invoice>(`billing/${invoice.id}/send`, {});
+      await client.call<Invoice>(`billing/${invoice.id}/send`, choice);
       toast.success(`Email sent to ${email}.`);
       onChanged();
     } catch (error) {
@@ -95,7 +70,8 @@ export const SendInvoiceButton: React.FC<{
         onOpenChange={setAsking}
         title={`Send invoice ${invoice.number}?`}
         to={email}
-        onYes={() => { setAsking(false); void send(); }}
+        invoice={invoice}
+        onYes={(choice) => { setAsking(false); void send(choice); }}
       />
     </>
   );
@@ -192,10 +168,10 @@ export const ReceiptList: React.FC<{ invoice: Invoice; onChanged: () => void }> 
     }
   };
 
-  const send = async (payment: Payment) => {
+  const send = async (payment: Payment, choice: SendChoice) => {
     setBusy(payment.id);
     try {
-      await client.call<Invoice>(`billing/${invoice.id}/send-receipt`, { paymentId: payment.id });
+      await client.call<Invoice>(`billing/${invoice.id}/send-receipt`, { paymentId: payment.id, ...choice });
       toast.success(`Email sent to ${email}.`);
       onChanged();
     } catch (error) {
@@ -231,7 +207,9 @@ export const ReceiptList: React.FC<{ invoice: Invoice; onChanged: () => void }> 
         onOpenChange={(open) => { if (!open) setAsking(null); }}
         title={`Send receipt ${asking?.receiptNumber ?? ''}?`}
         to={email}
-        onYes={() => { const chosen = asking; setAsking(null); if (chosen) void send(chosen); }}
+        invoice={invoice}
+        payment={asking}
+        onYes={(choice) => { const chosen = asking; setAsking(null); if (chosen) void send(chosen, choice); }}
       />
     </>
   );

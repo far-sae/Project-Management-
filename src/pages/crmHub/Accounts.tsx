@@ -12,9 +12,6 @@ import { StatusPill, type StatusTone } from '@/components/common/StatusPill';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { Label } from '@/components/ui/label';
 import { useAuth } from '@/context/AuthContext';
 import { useCrmCurrency } from '@/context/CrmCurrencyContext';
@@ -32,7 +29,7 @@ import { addAccountPayment, listAccountPayments, listClientAccounts } from '@/se
 import { PAYMENT_METHODS } from '@/components/crmHub/ClientAccountsTab';
 import { ServiceDialog, type ServiceClient } from '@/components/crmHub/ServiceDialog';
 import { NewInvoiceDialog, type InvoiceService } from '@/components/signroom/billing/NewInvoiceDialog';
-import { canTakePayment } from '@/components/signroom/billing/InvoiceActions';
+import { canTakePayment, invoiceEmail, SendCheck, type SendChoice } from '@/components/signroom/billing/InvoiceActions';
 import { InvoiceStatus } from '@/components/signroom/billing/shared';
 import { useInvoices } from '@/components/signroom/billing/useBilling';
 import { useSignroom } from '@/hooks/useSignroom';
@@ -150,11 +147,11 @@ export const CrmAccountsPage: React.FC = () => {
   );
 
   /** Emails an issued invoice to the client, or one of its receipts, from the row. */
-  const sendInvoice = async (id: string, number: string, paymentId?: string) => {
+  const sendInvoice = async (id: string, number: string, choice: SendChoice, paymentId?: string) => {
     setSending(paymentId ?? id);
     try {
-      if (paymentId) await documents.call(`billing/${id}/send-receipt`, { paymentId });
-      else await documents.call(`billing/${id}/send`, {});
+      if (paymentId) await documents.call(`billing/${id}/send-receipt`, { paymentId, ...choice });
+      else await documents.call(`billing/${id}/send`, choice);
       toast.success(paymentId ? `Receipt ${number} was sent.` : `Invoice ${number} was sent.`);
       await reloadInvoices();
     } catch (error) {
@@ -163,6 +160,9 @@ export const CrmAccountsPage: React.FC = () => {
       setSending(null);
     }
   };
+
+  /** The invoice being asked about before it is sent. */
+  const sendingInvoice = askSend ? invoices.find((i) => i.id === askSend.id) ?? null : null;
 
   /** The invoice of a row: the one that was made (open it, send it), or the button to make one. */
   const invoiceCell = (row: CollectionRow, label: string) => {
@@ -479,28 +479,19 @@ export const CrmAccountsPage: React.FC = () => {
         <NewInvoiceDialog open companyId={invoicing.companyId} service={invoicing.service} onOpenChange={(open) => { if (!open) setInvoicing(null); }} />
       )}
 
-      <AlertDialog open={askSend !== null} onOpenChange={(open) => { if (!open) setAskSend(null); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Send {askSend?.paymentId ? 'receipt' : 'invoice'} {askSend?.number}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              It is emailed to the client of {askSend?.label}. It cannot be taken back once it is sent.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                const chosen = askSend;
-                setAskSend(null);
-                if (chosen) void sendInvoice(chosen.id, chosen.number, chosen.paymentId);
-              }}
-            >
-              <Send aria-hidden />Yes, send it
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <SendCheck
+        open={askSend !== null}
+        onOpenChange={(open) => { if (!open) setAskSend(null); }}
+        title={`Send ${askSend?.paymentId ? 'receipt' : 'invoice'} ${askSend?.number ?? ''}?`}
+        to={(sendingInvoice && invoiceEmail(sendingInvoice)) || `the client of ${askSend?.label ?? ''}`}
+        invoice={sendingInvoice ?? undefined}
+        payment={askSend?.paymentId ? sendingInvoice?.payments.find((p) => p.id === askSend.paymentId) ?? null : null}
+        onYes={(choice) => {
+          const chosen = askSend;
+          setAskSend(null);
+          if (chosen) void sendInvoice(chosen.id, chosen.number, choice, chosen.paymentId);
+        }}
+      />
 
       <RecordPayment
         row={paying} month={payingMonth ?? month} clientName={paying ? clientOf(paying.account).name : ''} money={paying ? moneyOf(paying.account) : (amount: number) => formatCurrency(amount, companyCurrency)}

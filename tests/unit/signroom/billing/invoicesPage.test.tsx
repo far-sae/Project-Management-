@@ -176,10 +176,10 @@ describe('Invoices list', () => {
     open();
     await waitFor(() => row('INV-0002'));
     fireEvent.click(within(row('INV-0002')).getByRole('button', { name: 'Send invoice INV-0002' }));
-    const check = within(await screen.findByRole('alertdialog', { name: 'Send invoice INV-0002?' }));
-    expect(sr.call).not.toHaveBeenCalledWith('billing/b/send', {});
+    const check = within(await screen.findByRole('dialog', { name: 'Send invoice INV-0002?' }));
+    expect(sr.call).not.toHaveBeenCalledWith('billing/b/send', expect.objectContaining({ attachPdf: true, includeLink: false }));
     fireEvent.click(check.getByRole('button', { name: 'Yes, send it' }));
-    await waitFor(() => expect(sr.call).toHaveBeenCalledWith('billing/b/send', {}));
+    await waitFor(() => expect(sr.call).toHaveBeenCalledWith('billing/b/send', expect.objectContaining({ attachPdf: true, includeLink: false })));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Email sent to elena@northwind.example.'));
   });
 
@@ -212,10 +212,10 @@ describe('Invoices list', () => {
     await screen.findByText('INV-0003-R01');
     fireEvent.keyDown(screen.getByRole('button', { name: 'More actions for INV-0003-R01' }), { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Send receipt' }));
-    const check = within(await screen.findByRole('alertdialog', { name: 'Send receipt INV-0003-R01?' }));
-    expect(sr.call).not.toHaveBeenCalledWith('billing/c/send-receipt', { paymentId: 'p1' });
+    const check = within(await screen.findByRole('dialog', { name: 'Send receipt INV-0003-R01?' }));
+    expect(sr.call).not.toHaveBeenCalledWith('billing/c/send-receipt', expect.objectContaining({ paymentId: 'p1', attachPdf: true, includeLink: false }));
     fireEvent.click(check.getByRole('button', { name: 'Yes, send it' }));
-    await waitFor(() => expect(sr.call).toHaveBeenCalledWith('billing/c/send-receipt', { paymentId: 'p1' }));
+    await waitFor(() => expect(sr.call).toHaveBeenCalledWith('billing/c/send-receipt', expect.objectContaining({ paymentId: 'p1', attachPdf: true, includeLink: false })));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Email sent to sam@harbour.example.'));
   });
 

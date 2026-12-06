@@ -333,7 +333,11 @@ describe('services in more than one currency', () => {
 describe('billing and invoices, joined', () => {
   const made = (over: Record<string, unknown> = {}) => ({
     id: 'inv-7', number: 'INV-0007', status: 'Issued', dueDate: '2026-12-01', issueDate: '2026-11-01', accountId: 'a1', billingMonth: '2026-11',
-    clientId: 'c1', currency: 'USD', lines: [], payments: [], totalMinor: 50000, sentAt: null, ...over,
+    clientId: 'c1', currency: 'USD', lines: [], payments: [], totalMinor: 50000, sentAt: null,
+    // As every issued invoice: who it was made out to and the letterhead it was issued with.
+    customer: { name: 'Elena Rossi', contactName: 'Elena Rossi', email: 'elena@example.com', companyNumber: '' },
+    branding: { companyName: 'Sam Studio' },
+    ...over,
   });
   const withInvoices = (list: unknown[]) => h.call.mockImplementation(async (path: string) => (path === 'billing' ? list : {}));
 
@@ -355,10 +359,10 @@ describe('billing and invoices, joined', () => {
     await show();
     fireEvent.click(await within(rowOf('Elena Rossi, Digital marketing')).findByRole('button', { name: 'Send invoice INV-0007 to the client' }));
     // It asks first, and nothing is sent until the answer is yes.
-    const check = await screen.findByRole('alertdialog', { name: 'Send invoice INV-0007?' });
-    expect(h.call).not.toHaveBeenCalledWith('billing/inv-7/send', {});
+    const check = await screen.findByRole('dialog', { name: 'Send invoice INV-0007?' });
+    expect(h.call).not.toHaveBeenCalledWith('billing/inv-7/send', expect.objectContaining({ attachPdf: true, includeLink: false }));
     fireEvent.click(within(check).getByRole('button', { name: 'Yes, send it' }));
-    await waitFor(() => expect(h.call).toHaveBeenCalledWith('billing/inv-7/send', {}));
+    await waitFor(() => expect(h.call).toHaveBeenCalledWith('billing/inv-7/send', expect.objectContaining({ attachPdf: true, includeLink: false })));
     await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Invoice INV-0007 was sent.'));
   });
 
@@ -381,9 +385,9 @@ describe('billing and invoices, joined', () => {
     withInvoices([made()]);
     await show();
     fireEvent.click(await within(rowOf('Elena Rossi, Digital marketing')).findByRole('button', { name: 'Send invoice INV-0007 to the client' }));
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-    expect(h.call).not.toHaveBeenCalledWith('billing/inv-7/send', {});
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(h.call).not.toHaveBeenCalledWith('billing/inv-7/send', expect.objectContaining({ attachPdf: true, includeLink: false }));
   });
 
   it('sends a receipt of the invoice to the client from the row, after asking', async () => {
@@ -391,10 +395,10 @@ describe('billing and invoices, joined', () => {
     withInvoices([made({ status: 'Paid', payments: [receipt] })]);
     await show();
     fireEvent.click(await within(rowOf('Elena Rossi, Digital marketing')).findByRole('button', { name: 'Send receipt INV-0007-R01 to the client' }));
-    const check = await screen.findByRole('alertdialog', { name: 'Send receipt INV-0007-R01?' });
-    expect(h.call).not.toHaveBeenCalledWith('billing/inv-7/send-receipt', { paymentId: 'r1' });
+    const check = await screen.findByRole('dialog', { name: 'Send receipt INV-0007-R01?' });
+    expect(h.call).not.toHaveBeenCalledWith('billing/inv-7/send-receipt', expect.objectContaining({ paymentId: 'r1', attachPdf: true, includeLink: false }));
     fireEvent.click(within(check).getByRole('button', { name: 'Yes, send it' }));
-    await waitFor(() => expect(h.call).toHaveBeenCalledWith('billing/inv-7/send-receipt', { paymentId: 'r1' }));
+    await waitFor(() => expect(h.call).toHaveBeenCalledWith('billing/inv-7/send-receipt', expect.objectContaining({ paymentId: 'r1', attachPdf: true, includeLink: false })));
     await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Receipt INV-0007-R01 was sent.'));
   });
 
@@ -436,7 +440,7 @@ describe('billing and invoices, joined', () => {
     });
     await show();
     fireEvent.click(await within(rowOf('Elena Rossi, Digital marketing')).findByRole('button', { name: 'Send invoice INV-0007 to the client' }));
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, send it' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Yes, send it' }));
     await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith('This invoice has no customer email address.'));
   });
 });

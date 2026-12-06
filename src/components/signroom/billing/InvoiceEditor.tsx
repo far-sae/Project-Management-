@@ -22,6 +22,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { PdfFrame } from './PdfFrame';
+import { SendCheck, type SendChoice } from './SendDocumentDialog';
 import { Card, FIELD, HEAD_ROW, ROW, TH, TH_RIGHT, Tick } from './shared';
 import { UnsavedGuard } from './UnsavedGuard';
 import { useServerData, type DeliveryInfo } from './useBilling';
@@ -239,7 +240,7 @@ export const InvoiceEditor: React.FC<Props> = ({
   };
 
   /** Save, then issue, then email: three calls, stopping at the first that fails. */
-  const saveIssueSend = async () => {
+  const saveIssueSend = async (choice: SendChoice) => {
     setBusy(true);
     let current: Invoice | null = null;
     let issued = false;
@@ -248,7 +249,7 @@ export const InvoiceEditor: React.FC<Props> = ({
       setDirty(false);
       current = await post('issue', issueBody(current.revision));
       issued = true;
-      current = await post('send', {});
+      current = await post('send', choice);
       toast.success(`Email sent to ${current.customer?.email || customerEmail}.`);
     } catch (error) {
       fail(error, issued ? 'The invoice was issued, but the email was not sent. Use Send invoice to try again. ' : '');
@@ -650,7 +651,22 @@ export const InvoiceEditor: React.FC<Props> = ({
 
       <UnsavedGuard when={dirty} what="Your changes to this invoice" />
 
-      <AlertDialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)}>
+      <SendCheck
+        open={confirm === 'send'}
+        onOpenChange={(open) => !open && setConfirm(null)}
+        title={`Issue and send ${invoice.number}?`}
+        to={customerEmail}
+        invoice={{
+          ...invoice,
+          dueDate,
+          totalMinor: live.totals?.totalMinor ?? invoice.totalMinor,
+          customer: { name: bill.name, contactName: bill.contactName, email: customerEmail, companyNumber: '', billingAddress: bill.billingAddress },
+        }}
+        confirmLabel="Issue and send"
+        onYes={(choice) => { setConfirm(null); void saveIssueSend(choice); }}
+      />
+
+      <AlertDialog open={confirm === 'issue' || confirm === 'paid'} onOpenChange={(open) => !open && setConfirm(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
@@ -681,7 +697,7 @@ export const InvoiceEditor: React.FC<Props> = ({
           )}
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void (confirm === 'send' ? saveIssueSend() : confirm === 'paid' ? issuePaid() : issue())}>
+            <AlertDialogAction onClick={() => void (confirm === 'paid' ? issuePaid() : issue())}>
               {confirm === 'send' ? 'Issue and send' : confirm === 'paid' ? 'Issue as paid' : 'Issue invoice'}
             </AlertDialogAction>
           </AlertDialogFooter>

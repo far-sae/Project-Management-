@@ -20,7 +20,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { DeliveryLog } from '../DeliveryLog';
 import { copyInvoice } from './copyInvoice';
-import { SendCheck } from './InvoiceActions';
+import { SendCheck, type SendChoice } from './SendDocumentDialog';
 import { PdfDialog, PdfFrame } from './PdfFrame';
 import { RecordPaymentDialog, type PaymentInput } from './RecordPaymentDialog';
 import { Card, HEAD_ROW, ROW, TD, TD_DATE, TD_MONEY, TH, TH_RIGHT, savePdf } from './shared';
@@ -91,8 +91,8 @@ export const InvoiceRecord: React.FC<Props> = ({ invoice, delivery, startWithPay
     }
   };
 
-  const send = () => act('send', {}, `Email sent to ${email}.`);
-  const sendReceipt = (payment: Payment) => act('send-receipt', { paymentId: payment.id }, `Email sent to ${email}.`);
+  const send = (choice: SendChoice) => act('send', choice, `Email sent to ${email}.`);
+  const sendReceipt = (payment: Payment, choice: SendChoice) => act('send-receipt', { paymentId: payment.id, ...choice }, `Email sent to ${email}.`);
   const recordPayment = async (payment: PaymentInput) => {
     const ok = await act('payment', { revision: invoice.revision, ...payment }, 'Payment recorded and receipt created.');
     if (ok) setPaying(false);
@@ -379,10 +379,12 @@ export const InvoiceRecord: React.FC<Props> = ({ invoice, delivery, startWithPay
         onOpenChange={(open) => { if (!open) setAsking(null); }}
         title={asking?.payment ? `Send receipt ${asking.payment.receiptNumber}?` : `Send invoice ${invoice.number}?`}
         to={email}
-        onYes={() => {
+        invoice={invoice}
+        payment={asking?.payment ?? null}
+        onYes={(choice) => {
           const chosen = asking;
           setAsking(null);
-          if (chosen) void (chosen.payment ? sendReceipt(chosen.payment) : send());
+          if (chosen) void (chosen.payment ? sendReceipt(chosen.payment, choice) : send(choice));
         }}
       />
 

@@ -1,0 +1,106 @@
+// What the CRM sends can start from a template: an invoice, a receipt, an agreement,
+// an email to a lead and a meeting invite. A template has fill-in words such as
+// {{name}} or {{total}}; the screen fills them in when the template is chosen, so the
+// person sending sees the finished words and can still change every one of them.
+
+export type EmailTemplateKind = 'invoice' | 'receipt' | 'agreement' | 'lead' | 'meeting';
+
+export const TEMPLATE_KINDS: Array<{ kind: EmailTemplateKind; label: string }> = [
+  { kind: 'invoice', label: 'Invoice' },
+  { kind: 'receipt', label: 'Receipt' },
+  { kind: 'agreement', label: 'Agreement' },
+  { kind: 'lead', label: 'Email to a lead' },
+  { kind: 'meeting', label: 'Meeting invite' },
+];
+
+export const kindLabel = (kind: EmailTemplateKind): string => TEMPLATE_KINDS.find((k) => k.kind === kind)?.label ?? kind;
+
+/** The fill-in words each kind of email knows, and what each one becomes. */
+export const TEMPLATE_FIELDS: Record<EmailTemplateKind, Array<{ key: string; label: string }>> = {
+  invoice: [
+    { key: 'name', label: 'Customer name' },
+    { key: 'contact', label: 'Contact name' },
+    { key: 'number', label: 'Invoice number' },
+    { key: 'total', label: 'Invoice total' },
+    { key: 'balance', label: 'Amount still to pay' },
+    { key: 'due_date', label: 'Due date' },
+    { key: 'company', label: 'Your company' },
+  ],
+  receipt: [
+    { key: 'name', label: 'Customer name' },
+    { key: 'contact', label: 'Contact name' },
+    { key: 'number', label: 'Receipt number' },
+    { key: 'invoice_number', label: 'Invoice number' },
+    { key: 'amount_paid', label: 'Amount paid' },
+    { key: 'paid_on', label: 'Date paid' },
+    { key: 'balance', label: 'Amount still to pay' },
+    { key: 'company', label: 'Your company' },
+  ],
+  agreement: [
+    { key: 'name', label: 'Client name' },
+    { key: 'title', label: 'Agreement title' },
+    { key: 'company', label: 'Your company' },
+  ],
+  lead: [
+    { key: 'first_name', label: 'First name' },
+    { key: 'name', label: 'Full name' },
+    { key: 'lead_company', label: 'Their company' },
+    { key: 'company', label: 'Your company' },
+  ],
+  meeting: [
+    { key: 'first_name', label: 'First name' },
+    { key: 'name', label: 'Full name' },
+    { key: 'title', label: 'Meeting title' },
+    { key: 'when', label: 'Date and time' },
+    { key: 'company', label: 'Your company' },
+  ],
+};
+
+/** The words a new email of each kind starts with, before any template is chosen. */
+export const DEFAULT_EMAIL: Record<EmailTemplateKind, { subject: string; body: string }> = {
+  invoice: {
+    subject: 'Invoice {{number}} from {{company}}',
+    body: 'Hello {{contact}},\n\nPlease find invoice {{number}} for {{total}}, due on {{due_date}}.\n\nThank you,\n{{company}}',
+  },
+  receipt: {
+    subject: 'Receipt {{number}} from {{company}}',
+    body: 'Hello {{contact}},\n\nThank you for your payment of {{amount_paid}} on {{paid_on}} for invoice {{invoice_number}}. Your receipt {{number}} is here.\n\nKind regards,\n{{company}}',
+  },
+  agreement: {
+    subject: 'Please sign: {{title}}',
+    body: 'Hello {{name}},\n\nPlease review and sign {{title}}.\n\nThank you,\n{{company}}',
+  },
+  lead: { subject: '', body: 'Hello {{first_name}},\n\n\n\nKind regards,\n{{company}}' },
+  meeting: { subject: '', body: '' },
+};
+
+/**
+ * Fills the fill-in words with what is known. A word with no value, or one this
+ * kind does not know, stays as it is, so the person sending sees what is missing.
+ */
+export function fillTemplate(text: string, values: Record<string, string | null | undefined>): string {
+  return text.replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (whole, key: string) => {
+    const value = values[key];
+    return typeof value === 'string' && value.trim() ? value : whole;
+  });
+}
+
+/** The fill-in words still left in a text, once each: "{{due_date}}". */
+export function leftBlanks(text: string): string[] {
+  return Array.from(new Set(text.match(/\{\{\s*[a-z_]+\s*\}\}/g) ?? []));
+}
+
+/**
+ * The other way round, for saving what was written as a template: each known value
+ * in the text becomes its fill-in word again ("Elena Rossi" → "{{contact}}"). The
+ * longest values go first, so a name inside a longer one is not cut in two; values
+ * shorter than three letters are left alone, they would match too much.
+ */
+export function unfillTemplate(text: string, values: Record<string, string | null | undefined>): string {
+  const pairs = Object.entries(values)
+    .filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].trim().length >= 3)
+    .sort((a, b) => b[1].length - a[1].length);
+  let out = text;
+  for (const [key, value] of pairs) out = out.split(value).join(`{{${key}}}`);
+  return out;
+}

@@ -9,15 +9,16 @@ import { toast } from 'sonner';
 import { automationClient, errorSentence } from '@/services/automation/client';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
+import { fillTemplate, leftBlanks } from '@/lib/crmEmailTemplates';
+import { signroomClient } from '@/services/signroom/client';
+import type { Workspace } from '../../../api/_signroom/shared/types';
+import { EmailComposer, startEmail, type ComposedEmail } from './EmailComposer';
 
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   workspaceId: string;
-  lead: { id: string; name: string; email: string };
+  lead: { id: string; name: string; email: string; companyName?: string | null };
   /** Called after the email went out, so the timeline can be read again. */
   onSent?: () => void;
 }
@@ -34,16 +35,46 @@ export const sendLeadEmail = (workspaceId: string, leadId: string, input: { subj
 
 export const LeadEmailDialog: React.FC<Props> = ({ open, onOpenChange, workspaceId, lead, onSent }) => {
   const id = useId();
-  const [subject, setSubject] = useState('');
-  const [body, setBody] = useState('');
+  // Our company name, for the sign-off and the templates' {{company}}.
+  const [ours, setOurs] = useState('');
+  useEffect(() => {
+    if (!open || ours) return;
+    let alive = true;
+    signroomClient(workspaceId).call<{ workspace: Workspace }>('session')
+      .then((s) => { if (alive) setOurs(s?.workspace?.branding?.companyName || s?.workspace?.name || ''); })
+      // Without it the sign-off shows {{company}} to fill in by hand.
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [open, ours, workspaceId]);
+  const values: Record<string, string> = {
+    first_name: lead.name.split(' ')[0] ?? '',
+    name: lead.name,
+    lead_company: lead.companyName ?? '',
+    company: ours,
+  };
+  const [email, setEmail] = useState<ComposedEmail>(() => ({ subject: '', body: '' }));
+  const subject = email.subject;
+  const body = email.body;
   const [busy, setBusy] = useState(false);
   /** The check before sending: who it goes to and the subject, with "Yes, send it". Nothing goes out without it. */
   const [checking, setChecking] = useState(false);
 
   // A fresh email each time it opens for another lead. Closing by mistake does not lose what was typed.
-  useEffect(() => { setSubject(''); setBody(''); setChecking(false); }, [lead.id]);
+  useEffect(() => { setEmail({ subject: '', body: '' }); setChecking(false); }, [lead.id]);
+  // An empty email starts with a greeting and the sign-off, once our company name is known.
+  useEffect(() => {
+    if (open && !email.subject && !email.body.trim()) setEmail({ ...startEmail('lead', values), subject: '' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, lead.id]);
+  // Our company name arrives a moment later: it fills the {{company}} still waiting for it.
+  useEffect(() => {
+    if (!ours) return;
+    setEmail((e) => ({ subject: fillTemplate(e.subject, { company: ours }), body: fillTemplate(e.body, { company: ours }) }));
+  }, [ours]);
 
-  const ready = Boolean(subject.trim() && body.trim()) && body.length <= BODY_MAX;
+  const blanks = leftBlanks(`${subject}
+${body}`);
+  const ready = Boolean(subject.trim() && body.trim()) && body.length <= BODY_MAX && blanks.length === 0;
 
   const send = async () => {
     if (!ready) return;
@@ -53,8 +84,7 @@ export const LeadEmailDialog: React.FC<Props> = ({ open, onOpenChange, workspace
       const sent = await sendLeadEmail(workspaceId, lead.id, { subject: subject.trim(), body: body.trim() });
       if (sent.tracked === false) toast.success(`Email sent to ${sent.sentTo}.`, { description: 'Their answer will go to your own mailbox, not the CRM inbox.' });
       else toast.success(`Email sent to ${sent.sentTo}.`);
-      setSubject('');
-      setBody('');
+      setEmail({ subject: '', body: '' });
       onOpenChange(false);
       onSent?.();
     } catch (error) {
@@ -74,18 +104,8 @@ export const LeadEmailDialog: React.FC<Props> = ({ open, onOpenChange, workspace
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
-          <div className="space-y-1.5">
-            <Label htmlFor={`${id}-subject`}>Subject</Label>
-            <Input id={`${id}-subject`} maxLength={SUBJECT_MAX} value={subject} disabled={busy || checking} onChange={(e) => setSubject(e.target.value)} />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor={`${id}-body`}>Message</Label>
-            <Textarea
-              id={`${id}-body`} rows={10} value={body} disabled={busy || checking} onChange={(e) => setBody(e.target.value)}
-              className="min-h-[14rem] resize-y" placeholder={`Hello ${lead.name.split(' ')[0] || ''},`}
-            />
-            {body.length > BODY_MAX && <p role="alert" className="text-xs text-destructive">This is too long for one email. Shorten it a little.</p>}
-          </div>
+          <EmailComposer kind="lead" workspaceId={workspaceId} values={values} value={email} onChange={setEmail} disabled={busy || checking} />
+          {body.length > BODY_MAX && <p role="alert" className="text-xs text-destructive">This is too long for one email. Shorten it a little.</p>}
           <p className="text-xs text-muted-foreground">
             If your team&rsquo;s mailbox is connected on the Email page, their answer shows in the CRM inbox and on this lead&rsquo;s timeline.
           </p>

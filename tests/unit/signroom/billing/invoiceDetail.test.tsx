@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, RouterProvider, Routes, createMemoryRouter } from 'react-router-dom';
 import type { Invoice } from '../../../../api/_signroom/shared/types';
-import { crmCurrency, crmDeal, crmList, customer, delivery, designLine, invoice, issued, payment, stubBrowser } from './fixtures';
+import { crmCurrency, crmDeal, crmList, customer, delivery, designLine, invoice, issued, payment, stubBrowser, workspace } from './fixtures';
 
 const sr = vi.hoisted(() => {
   const call = vi.fn();
@@ -42,6 +42,7 @@ function serve(start: Invoice, on: Record<string, (body: Body) => Invoice> = {})
     if (path === 'clients') return server.customers;
     if (path === 'clients/from-company') return server.latest ?? server.customers[0];
     if (path === 'billing/delivery') return server.delivery;
+    if (path === 'session') return { workspace: workspace() };
     if (path === 'billing/i1') return server.invoice;
     // Billing plans and the email log have their own tests (invoicePlanAndEmails.test.tsx). Here the
     // server has neither set up yet, which must leave everything else on the page working.
@@ -312,14 +313,14 @@ describe('Draft invoice', () => {
     type('Quantity for item 1', '1.5');
     type('Unit price for item 1', '10.00');
     press(/Save, issue and send/);
-    const confirm = within(screen.getByRole('alertdialog'));
-    expect(confirm.getByText(/emailed to elena@northwind.example/)).toBeTruthy();
+    const confirm = within(await screen.findByRole('dialog', { name: 'Issue and send INV-0001?' }));
+    expect(confirm.getByText(/emailed to/).textContent).toContain('elena@northwind.example');
     fireEvent.click(confirm.getByRole('button', { name: 'Issue and send' }));
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Email sent to elena@northwind.example.'));
     expect(paths()).toEqual(['billing/i1/save', 'billing/i1/issue', 'billing/i1/send']);
     expect(bodyOf('billing/i1/issue')).toMatchObject({ revision: 2, createReceipt: false });
-    expect(bodyOf('billing/i1/send')).toEqual({});
+    expect(bodyOf('billing/i1/send')).toMatchObject({ attachPdf: true, includeLink: false, subject: 'Invoice INV-0001 from Sam Studio' });
     expect(await screen.findByRole('button', { name: 'Send invoice again' })).toBeTruthy();
   });
 
@@ -332,7 +333,7 @@ describe('Draft invoice', () => {
     await open();
     type('Description for item 1', 'Design');
     press(/Save, issue and send/);
-    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Issue and send' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Issue and send INV-0001?' })).getByRole('button', { name: 'Issue and send' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
     expect(toast.error.mock.calls[0]![0]).toBe(
       'The invoice was issued, but the email was not sent. Use Send invoice to try again. This invoice has been sent 5 times this hour. Try again in 12 minutes.',
@@ -564,30 +565,30 @@ describe('Issued invoice', () => {
     expect(screen.getByText(/sent from invoices@example.com/)).toBeTruthy();
     expect(screen.getByText(/Not sent yet\./)).toBeTruthy();
     press('Send invoice');
-    const check = within(await screen.findByRole('alertdialog', { name: 'Send invoice INV-0001?' }));
+    const check = within(await screen.findByRole('dialog', { name: 'Send invoice INV-0001?' }));
     expect(check.getByText(/elena@northwind\.example/)).toBeTruthy();
     expect(paths()).toEqual([]);
     fireEvent.click(check.getByRole('button', { name: 'Yes, send it' }));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Email sent to elena@northwind.example.'));
-    expect(bodyOf('billing/i1/send')).toEqual({});
+    expect(bodyOf('billing/i1/send')).toMatchObject({ attachPdf: true, includeLink: false, subject: 'Invoice INV-0001 from Sam Studio' });
     expect(await screen.findByRole('button', { name: 'Send invoice again' })).toBeTruthy();
 
     press('Send receipt INV-0001-R01');
-    const again = within(await screen.findByRole('alertdialog', { name: 'Send receipt INV-0001-R01?' }));
+    const again = within(await screen.findByRole('dialog', { name: 'Send receipt INV-0001-R01?' }));
     expect(paths()).toEqual(['billing/i1/send']);
     fireEvent.click(again.getByRole('button', { name: 'Yes, send it' }));
-    await waitFor(() => expect(bodyOf('billing/i1/send-receipt')).toEqual({ paymentId: 'p1' }));
+    await waitFor(() => expect(bodyOf('billing/i1/send-receipt')).toMatchObject({ paymentId: 'p1', attachPdf: true, includeLink: false, subject: 'Receipt INV-0001-R01 from Sam Studio' }));
   });
 
   it('sends nothing from the invoice when the question is answered with Cancel', async () => {
     serve(issued({ status: 'Part paid', payments: [payment()] }));
     await open();
     press('Send invoice');
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     press('Send receipt INV-0001-R01');
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(paths()).toEqual([]);
   });
 

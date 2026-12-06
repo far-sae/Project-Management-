@@ -22,6 +22,8 @@ export const issued = (over: Partial<Invoice> = {}): Invoice => invoice({
   status: 'Issued', revision: 3, lines: [designLine], subtotalMinor: 1500, taxMinor: 300, totalMinor: 1800,
   customer: { name: 'Northwind Studio', contactName: 'Elena Rossi', email: 'elena@northwind.example', companyNumber: '' },
   invoiceHash: 'hash', issuedAt: '2026-11-02T09:00:00Z',
+  // Every issued invoice keeps the letterhead it was issued with; the emails name the company from it.
+  branding: { companyName: 'Sam Studio' } as Invoice['branding'],
   events: [
     { at: '2026-11-01T09:00:00Z', type: 'Draft created', actor: 'sam@example.com' },
     { at: '2026-11-02T09:00:00Z', type: 'Invoice issued; PDF and details frozen', actor: 'sam@example.com' },

@@ -22,7 +22,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { copyInvoice } from '@/components/signroom/billing/copyInvoice';
-import { InvoiceActions, SendCheck } from '@/components/signroom/billing/InvoiceActions';
+import { InvoiceActions, SendCheck, type SendChoice } from '@/components/signroom/billing/InvoiceActions';
 import { NewInvoiceDialog } from '@/components/signroom/billing/NewInvoiceDialog';
 import { NewReceiptDialog } from '@/components/signroom/billing/NewReceiptDialog';
 import { PdfDialog } from '@/components/signroom/billing/PdfFrame';
@@ -108,10 +108,10 @@ export const InvoicesPage: React.FC = () => {
   const clearFilters = () => { setQuery(''); setFrom(''); setTo(''); setStatus('All'); setCompanyFilter(''); };
 
   /** Emails one receipt. Asked first: see askReceipt. */
-  const sendReceipt = async (invoice: Invoice, paymentId: string) => {
+  const sendReceipt = async (invoice: Invoice, paymentId: string, choice: SendChoice) => {
     setSending(paymentId);
     try {
-      await client.call<Invoice>(`billing/${invoice.id}/send-receipt`, { paymentId });
+      await client.call<Invoice>(`billing/${invoice.id}/send-receipt`, { paymentId, ...choice });
       toast.success(`Email sent to ${invoice.customer?.email || clientsById.get(invoice.clientId)?.email || 'the customer'}.`);
       await reload();
     } catch (err) {
@@ -482,7 +482,9 @@ export const InvoicesPage: React.FC = () => {
         onOpenChange={(open) => { if (!open) setAskReceipt(null); }}
         title={`Send receipt ${askReceipt?.number ?? ''}?`}
         to={askReceipt ? askReceipt.invoice.customer?.email || clientsById.get(askReceipt.invoice.clientId)?.email || 'the customer' : ''}
-        onYes={() => { const chosen = askReceipt; setAskReceipt(null); if (chosen) void sendReceipt(chosen.invoice, chosen.paymentId); }}
+        invoice={askReceipt?.invoice}
+        payment={askReceipt ? askReceipt.invoice.payments.find((p) => p.id === askReceipt.paymentId) ?? null : null}
+        onYes={(choice) => { const chosen = askReceipt; setAskReceipt(null); if (chosen) void sendReceipt(chosen.invoice, chosen.paymentId, choice); }}
       />
 
       <PdfDialog

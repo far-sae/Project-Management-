@@ -2,9 +2,13 @@
 import React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 
 const h = vi.hoisted(() => ({ call: vi.fn(), toast: { success: vi.fn(), error: vi.fn() }, clientFor: vi.fn() }));
 vi.mock('sonner', () => ({ toast: h.toast }));
+// Our company name for the sign-off, and no saved templates.
+vi.mock('@/services/signroom/client', () => ({ signroomClient: () => ({ call: async () => ({ workspace: { name: 'Sam Studio' } }) }) }));
+vi.mock('@/services/supabase/crmHub/emailTemplates', () => ({ listEmailTemplates: async () => [], createEmailTemplate: vi.fn() }));
 vi.mock('@/services/automation/client', () => ({
   automationClient: (workspaceId: string) => { h.clientFor(workspaceId); return { call: h.call }; },
   errorSentence: (e: unknown) => (e instanceof Error ? e.message : 'The request could not be completed. Please try again.'),
@@ -15,7 +19,9 @@ import { LeadEmailDialog } from '@/components/crmHub/LeadEmailDialog';
 const onOpenChange = vi.fn();
 const onSent = vi.fn();
 const show = () => render(
-  <LeadEmailDialog open onOpenChange={onOpenChange} workspaceId="ws-1" lead={{ id: 'lead-1', name: 'Elena Rossi', email: 'elena@northwind.example' }} onSent={onSent} />,
+  <MemoryRouter>
+    <LeadEmailDialog open onOpenChange={onOpenChange} workspaceId="ws-1" lead={{ id: 'lead-1', name: 'Elena Rossi', email: 'elena@northwind.example' }} onSent={onSent} />
+  </MemoryRouter>,
 );
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
@@ -110,5 +116,15 @@ describe('an email to a lead', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('Hello.');
     expect(h.call).not.toHaveBeenCalled();
+  });
+});
+
+describe('an email to a lead: ready words', () => {
+  it('starts with a greeting by first name and our company in the sign-off, and offers templates and AI', async () => {
+    show();
+    await waitFor(() => expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toContain('Sam Studio'));
+    expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value.startsWith('Hello Elena,')).toBe(true);
+    expect(screen.getByRole('combobox', { name: 'Template' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Write with AI' })).toBeTruthy();
   });
 });
