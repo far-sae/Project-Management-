@@ -304,7 +304,7 @@ describe("billingSend", () => {
   it("emails a link to the invoice page that never contains the raw code, stores only its digest, and stamps sentAt", async () => {
     const t = setup();
     const { invoice } = await issued(t.store);
-    const out = await billingSend(t.deps, owner, invoice.id, "send", {}, ORIGIN + "/");
+    const out = await billingSend(t.deps, owner, invoice.id, "send", { includeLink: true }, ORIGIN + "/");
     expect(out.sentAt).toBeTruthy();
     const sent = JSON.parse(String(t.resend.calls[0].init.body));
     const m = /https:\/\/app\.example\.com\/invoice#billing=([A-Za-z0-9_-]+)/.exec(sent.text);
@@ -345,12 +345,12 @@ describe("billingSend", () => {
     const rawOf = (n: number) => /#billing=([A-Za-z0-9_-]+)/.exec(JSON.parse(String(t.resend.calls[n].init.body)).text)![1];
     const digest = (raw: string) => createHash("sha256").update(raw).digest("hex");
 
-    await billingSend(t.deps, owner, moved.id, "send", {}, ORIGIN);
+    await billingSend(t.deps, owner, moved.id, "send", { includeLink: true }, ORIGIN);
     const after = (await t.store.getInvoice(moved.workspaceId, moved.id))!;
     expect(after.invoiceHash).toMatch(/^[0-9a-f]{64}$/);
     expect((await t.store.findToken(digest(rawOf(0))))?.artifactHash).toBe(after.invoiceHash);
 
-    await billingSend(t.deps, owner, moved.id, "send-receipt", { paymentId: "pay-1" }, ORIGIN);
+    await billingSend(t.deps, owner, moved.id, "send-receipt", { paymentId: "pay-1", includeLink: true }, ORIGIN);
     const again = (await t.store.getInvoice(moved.workspaceId, moved.id))!;
     const receiptHash = again.payments[0].receiptHash;
     expect(receiptHash).toMatch(/^[0-9a-f]{64}$/);
@@ -369,7 +369,7 @@ describe("billingSend", () => {
   it("revokes the link when the email cannot be sent at all", async () => {
     const t = setup({ resendKey: undefined });
     const { invoice } = await issued(t.store);
-    await expect(billingSend(t.deps, owner, invoice.id, "send", {}, ORIGIN)).rejects.toMatchObject({ status: 503 });
+    await expect(billingSend(t.deps, owner, invoice.id, "send", { includeLink: true }, ORIGIN)).rejects.toMatchObject({ status: 503 });
     const tokens = (t.store.dump() as { tokens: { revoked: boolean }[] }).tokens;
     expect(tokens).toHaveLength(1);
     expect(tokens[0].revoked).toBe(true);
@@ -384,7 +384,7 @@ describe("failures in the bookkeeping", () => {
     t.store.finishDelivery = async () => {
       throw new Error("down");
     };
-    const out = await billingSend(t.deps, owner, invoice.id, "send", {}, ORIGIN);
+    const out = await billingSend(t.deps, owner, invoice.id, "send", { includeLink: true }, ORIGIN);
     expect(out.sentAt).toBeTruthy();
     const raw = /billing=([A-Za-z0-9_-]+)/.exec(JSON.parse(String(t.resend.calls[0].init.body)).text)![1];
     const tok = await t.store.findToken(createHash("sha256").update(raw).digest("hex"));
@@ -398,7 +398,7 @@ describe("failures in the bookkeeping", () => {
     t.store.finishDelivery = async () => {
       throw new Error("down");
     };
-    await expect(billingSend(t.deps, owner, invoice.id, "send", {}, ORIGIN)).rejects.toMatchObject({ status: 502 });
+    await expect(billingSend(t.deps, owner, invoice.id, "send", { includeLink: true }, ORIGIN)).rejects.toMatchObject({ status: 502 });
     const raw = /billing=([A-Za-z0-9_-]+)/.exec(JSON.parse(String(t.resend.calls[0].init.body)).text)![1];
     const tok = await t.store.findToken(createHash("sha256").update(raw).digest("hex"));
     expect(tok?.revoked).toBe(true);

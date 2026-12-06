@@ -63,7 +63,7 @@ const wrongCode = (c: string) => (c === "123456" ? "654321" : "123456");
 async function linked() {
   const t = setup();
   const invoice = await issued(t.store);
-  await billingSend(t.deps, owner, invoice.id, "send", {}, ORIGIN);
+  await billingSend(t.deps, owner, invoice.id, "send", { includeLink: true }, ORIGIN);
   return { ...t, invoice, access: linkOf(t.resend) };
 }
 type Linked = Awaited<ReturnType<typeof linked>>;
@@ -202,7 +202,7 @@ describe("billingGuestArtifact", () => {
       paidOn: day(0),
     })) as Invoice;
     const pid = paid.payments[0].id;
-    await billingSend(t.deps, owner, paid.id, "send-receipt", { paymentId: pid }, ORIGIN);
+    await billingSend(t.deps, owner, paid.id, "send-receipt", { paymentId: pid, includeLink: true }, ORIGIN);
     const access = linkOf(t.resend);
     await billingGuestAction(t.deps, "code", { access });
     const v = (await billingGuestAction(t.deps, "verify", { access, code: codeOf(t.resend) })) as { session: { raw: string } };
