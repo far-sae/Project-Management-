@@ -117,7 +117,7 @@ const DraftEditor: React.FC<{
     if (index === 0) next.delete('step');
     else next.set('step', STEPS[index].key);
     setParams(next, { replace: true });
-    top.current?.scrollTo?.({ top: 0 });
+    top.current?.scrollIntoView?.({ block: 'start' });
   };
   const goToKey = (key: StepKey) => goTo(STEPS.findIndex((s) => s.key === key));
 
@@ -296,7 +296,8 @@ const DraftEditor: React.FC<{
   const saveProblem = saveState === 'failed' || saveState === 'offline';
 
   return (
-    <main ref={top} className="min-w-0 flex-1 overflow-y-auto bg-background">
+    // Not a scroll box of its own: the app's page area scrolls, so the preview beside the text can stay in view.
+    <main ref={top} className="min-w-0 flex-1 bg-background">
       <div className="flex w-full flex-col gap-6 px-4 py-6 lg:px-6">
         <div className="flex flex-col gap-3">
           <Button variant="ghost" size="sm" className="-ml-2.5 self-start text-muted-foreground" onClick={() => void leave()}>

@@ -127,6 +127,17 @@ describe('the document step', () => {
     expect(screen.getByRole('region', { name: 'How the document will look' })).toBeTruthy();
   });
 
+  it('lets the page scroll the outer frame, so the preview beside the text can stay in view', async () => {
+    renderEditor();
+    await screen.findByLabelText('Agreement content');
+    // A box that can scroll but never does would hold the preview still, and it would slide away with the text.
+    let box: HTMLElement | null = screen.getByTestId('agreement-side').parentElement;
+    while (box) {
+      expect(box.className || '').not.toMatch(/overflow-(y-)?(auto|scroll|hidden)/);
+      box = box.parentElement;
+    }
+  });
+
   it('saves a changed title by itself, with the revision and only what the server stores', async () => {
     renderEditor();
     fireEvent.change(await screen.findByLabelText('Agreement title'), { target: { value: 'Mutual NDA' } });

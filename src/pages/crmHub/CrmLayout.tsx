@@ -67,7 +67,7 @@ const CrmLayoutInner: React.FC = () => {
   }
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+    <div className="flex min-w-0 flex-1 flex-col overflow-clip">
       <div className="flex items-end justify-between gap-3 border-b border-border px-4 lg:px-6">
         <nav aria-label="CRM sections" className="-mb-px flex min-w-0 items-stretch gap-1 overflow-x-auto">
           {tabs.map(({ to, label }) => (
@@ -95,7 +95,7 @@ const CrmLayoutInner: React.FC = () => {
           <span className="max-w-[14rem] truncate font-medium text-foreground">{selected.name}</span>
         </div>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-clip">
         {openHere(pathname) ? <Outlet /> : (
           <div role="status" className="grid flex-1 place-items-center p-6 text-center">
             <div className="flex max-w-sm flex-col items-center gap-2">
