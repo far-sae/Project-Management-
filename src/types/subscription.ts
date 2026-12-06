@@ -67,36 +67,34 @@ const TIER_LIMITS = {
 const credits = (tier: SubscriptionTier): string => `${PLAN_CREDITS[tier].toLocaleString('en-GB')} credits every month`;
 
 // ── What each plan card says. The first three lines of every plan are its
-// people, its credits and its projects, in that order.
+// people, its credits and its projects, in that order. Every plan opens every
+// feature: plans differ only in people and projects (and the credits they give).
+const EVERYTHING = 'Everything: CRM, calls, email, social and AI';
 const TIER_FEATURES: Record<SubscriptionTier, string[]> = {
   starter: [
     `${PLAN_SEATS.starter} people`,
     credits('starter'),
     '3 projects',
-    'Tasks, boards and calendar',
+    EVERYTHING,
   ],
   basic: [
     `${PLAN_SEATS.basic} people`,
     credits('basic'),
     'Unlimited projects',
-    'Email campaigns with 1 mailbox',
-    'AI assistant',
-    'Files, time tracking and reports',
+    EVERYTHING,
   ],
   advanced: [
     `${PLAN_SEATS.advanced} people`,
     credits('advanced'),
     'Unlimited projects',
-    'CRM, calls and social media',
-    'Email campaigns with 5 mailboxes',
+    EVERYTHING,
     '1 phone number included',
-    'Timeline, contracts and analytics',
   ],
   premium: [
     `${PLAN_SEATS.premium} people`,
     credits('premium'),
-    'Everything in Advanced',
-    'Email campaigns with 20 mailboxes',
+    'Unlimited projects',
+    EVERYTHING,
     '3 phone numbers included',
     'Priority support',
   ],

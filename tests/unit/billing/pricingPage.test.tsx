@@ -139,12 +139,23 @@ describe('paying for a plan', () => {
 });
 
 describe('what each plan opens', () => {
-  it('gives Basic email campaigns, and keeps the CRM for Advanced and up', () => {
-    expect(hasPlanFeature('email_campaigns', 'basic')).toBe(true);
-    expect(hasPlanFeature('email_campaigns', 'starter')).toBe(false);
-    expect(hasPlanFeature('crm', 'basic')).toBe(false);
-    expect(hasPlanFeature('crm', 'advanced')).toBe(true);
-    expect(hasPlanFeature('crm', 'trial')).toBe(true);
+  it('opens every feature on every plan: plans differ only in people and projects', async () => {
+    const { ALL_FEATURES } = await import('@/lib/planFeatures');
+    expect(ALL_FEATURES.length).toBeGreaterThan(10);
+    for (const tier of ['starter', 'trial', 'basic', 'advanced', 'premium'] as const) {
+      for (const feature of ALL_FEATURES) expect(hasPlanFeature(feature, tier), `${feature} on ${tier}`).toBe(true);
+    }
+    // Nobody's plan still opens nothing.
+    expect(hasPlanFeature('crm', null)).toBe(false);
+  });
+
+  it('never tells a visitor that a plan lacks a feature', () => {
+    const gbp = getPricingForCountry('GB');
+    for (const tier of ['starter', 'basic', 'advanced', 'premium'] as const) {
+      const words = gbp.tiers[tier].features.join(' ');
+      expect(words, tier).toMatch(/Everything: CRM, calls, email, social and AI/);
+      expect(words, tier).not.toMatch(/\d+ mailbox/);
+    }
   });
 
   it('counts people the same way the server does', () => {
@@ -158,6 +169,6 @@ describe('what each plan opens', () => {
     const gbp = getPricingForCountry('GB');
     expect(gbp.tiers.advanced.features).toContain('1 phone number included');
     expect(gbp.tiers.premium.features).toContain('3 phone numbers included');
-    for (const tier of ['starter', 'basic'] as const) expect(gbp.tiers[tier].features.join(' ')).not.toMatch(/phone number/);
+    for (const tier of ['starter', 'basic'] as const) expect(gbp.tiers[tier].features.join(' ')).not.toMatch(/phone numbers? included/);
   });
 });

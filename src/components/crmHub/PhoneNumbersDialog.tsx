@@ -6,7 +6,6 @@
 // this window shows it and asks once more before anything that costs credits
 // or cannot be undone.
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { format } from 'date-fns';
 import { Loader2, Search } from 'lucide-react';
 import { toast } from 'sonner';
@@ -207,8 +206,7 @@ export const PhoneNumbersDialog: React.FC<Props> = ({ open, workspaceId, onOpenC
 
             {!overview.mayBuy ? (
               <section className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border px-3 py-2.5">
-                <p className="text-sm text-foreground">Phone numbers come with the Advanced and Premium plans.</p>
-                <Button asChild size="sm" variant="outline"><Link to="/pricing">See plans</Link></Button>
+                <p className="text-sm text-foreground">Phone numbers cannot be bought for this team.</p>
               </section>
             ) : full ? (
               <p className="rounded-md border border-border px-3 py-2.5 text-sm text-foreground">

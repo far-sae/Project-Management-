@@ -37,7 +37,7 @@ const stats: Stat[] = [
     value: 28,
     suffix: ' day',
     label: 'Full feature trial',
-    description: 'No credit card. Advanced plan (CRM included) unlocks on day one.',
+    description: 'No credit card. Every feature, the CRM too, from day one.',
   },
 ];
 
