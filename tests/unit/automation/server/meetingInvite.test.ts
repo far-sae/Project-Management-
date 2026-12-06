@@ -3,16 +3,16 @@
 // from the database (never from the request), the address is the lead's own
 // from the CRM, and the email goes out through the workspace's own sender.
 import { describe, expect, it } from "vitest";
-import { MEETING_INVITE_PURPOSE, inviteText, whenWords } from "../../../../api/_automation/meetings";
+import { MEETING_INVITE_PURPOSE, inviteHtml, inviteText, meetingLink, timeRange, whenWords } from "../../../../api/_automation/meetings";
 import { errorOf, MEMBER, OTHER_OWNER, OUTSIDER, OWNER, VIEWER, world, WS, WS_OTHER } from "./helpers";
 
 const JOIN = "https://taskcalendar.co.uk/join/eyJyb29tIjoiY3JtOndzOm1lZXRpbmcifQ.c2lnbmF0dXJlLW9mLXRoZS1saW5r";
 const STARTS = "2026-12-02T15:00:00.000Z";
 
-function setup(over: { email?: string | null; mail?: boolean } = {}) {
+function setup(over: { email?: string | null; mail?: boolean; shortCode?: string | null } = {}) {
   const w = world({ mail: over.mail });
   const lead = w.store.seedLead({ workspaceId: WS, firstName: "Elena", lastName: "Rossi", email: over.email === undefined ? "elena@northwind.example" : (over.email ?? "") });
-  const meeting = w.store.seedMeeting({ workspaceId: WS, contactId: lead.id, title: "Website review", startsAt: STARTS, durationMinutes: 30, joinUrl: JOIN });
+  const meeting = w.store.seedMeeting({ workspaceId: WS, contactId: lead.id, title: "Website review", startsAt: STARTS, durationMinutes: 30, joinUrl: JOIN, shortCode: over.shortCode === undefined ? "abc-defg-hij" : over.shortCode });
   const invite = (user = OWNER, id = meeting.id, body: Record<string, unknown> = { timeZone: "Europe/London" }) => w.call(user, "POST", `meetings/${id}/invite`, body);
   return { w, lead, meeting, invite };
 }
@@ -26,17 +26,39 @@ describe("the words of an invite", () => {
     expect(whenWords(STARTS, undefined)).toBe("Wednesday 2 December 2026, 15:00 (UTC)");
   });
 
-  it("says who invites, what, when, how long, the link, and how joining works", () => {
-    const text = inviteText({ firstName: "Elena", from: "Studio", title: "Website review", when: "Wednesday 2 December 2026, 15:00 (Europe/London)", minutes: 30, joinUrl: JOIN, message: "Bring the login details." });
-    expect(text).toContain("Hello Elena,");
-    expect(text).toContain("Studio invites you to a video meeting.");
-    expect(text).toContain("What: Website review");
-    expect(text).toContain("When: Wednesday 2 December 2026, 15:00 (Europe/London)");
-    expect(text).toContain("How long: 30 minutes");
-    expect(text).toContain(`Join here: ${JOIN}`);
+  it("writes when it starts and ends, on one line", () => {
+    expect(timeRange(STARTS, 30, "Europe/London")).toBe("Wednesday 2 December 2026 · 15:00 – 15:30 (Europe/London)");
+    expect(timeRange(STARTS, 90, "Asia/Karachi")).toBe("Wednesday 2 December 2026 · 20:00 – 21:30 (Asia/Karachi)");
+  });
+
+  it("gives the short link when the meeting has one, like a Google Meet link, else the long one", () => {
+    expect(meetingLink({ shortCode: "abc-defg-hij", joinUrl: JOIN })).toBe("https://taskcalendar.co.uk/m/abc-defg-hij");
+    expect(meetingLink({ shortCode: null, joinUrl: JOIN })).toBe(JOIN);
+    expect(meetingLink({ shortCode: "not a code", joinUrl: JOIN })).toBe(JOIN);
+  });
+
+  it("greets by name, says who invites, what and when, the link, and how joining works", () => {
+    const p = { firstName: "elena", from: "Studio", title: "Website review", when: "Wednesday 2 December 2026 · 15:00 – 15:30 (Europe/London)", joinUrl: "https://taskcalendar.co.uk/m/abc-defg-hij", message: "Bring the login details." };
+    const text = inviteText(p);
+    expect(text.startsWith("Hi Elena,")).toBe(true);
+    expect(text).toContain("Studio has invited you to a video meeting.");
+    expect(text).toContain("Website review
+Wednesday 2 December 2026 · 15:00 – 15:30 (Europe/London)");
+    expect(text).toContain("Join the meeting: https://taskcalendar.co.uk/m/abc-defg-hij");
     expect(text).toContain("Bring the login details.");
-    expect(text).toMatch(/No account and no app is needed/);
-    expect(inviteText({ firstName: "", from: "Studio", title: "T", when: "W", minutes: 30, joinUrl: JOIN, message: "" }).startsWith("Hello,")).toBe(true);
+    expect(text).toMatch(/No app or account needed/);
+    expect(inviteText({ ...p, firstName: "", message: "" }).startsWith("Hi,")).toBe(true);
+  });
+
+  it("has a page with a Join meeting button, and nothing in it can break the page", () => {
+    const html = inviteHtml({ firstName: "Elena", from: "Studio <b>", title: "Review <script>", when: "W", joinUrl: "https://taskcalendar.co.uk/m/abc-defg-hij", message: "Line one
+Line two" });
+    expect(html).toContain('href="https://taskcalendar.co.uk/m/abc-defg-hij"');
+    expect(html).toContain(">Join meeting<");
+    expect(html).toContain("Review &lt;script&gt;");
+    expect(html).toContain("Studio &lt;b&gt;");
+    expect(html).toContain("Line one<br>Line two");
+    expect(html).not.toContain("<script>");
   });
 });
 
@@ -50,7 +72,9 @@ describe("sending the invite", () => {
     const sent = s.w.resend.calls[0].body;
     expect(sent.to).toEqual(["elena@northwind.example"]);
     expect(sent.subject).toBe("Invitation: Website review, Wednesday 2 December 2026, 15:00 (Europe/London)");
-    expect(String(sent.text)).toContain(`Join here: ${JOIN}`);
+    expect(String(sent.text)).toContain("Join the meeting: https://taskcalendar.co.uk/m/abc-defg-hij");
+    expect(String(sent.text)).toContain("15:00 – 15:30 (Europe/London)");
+    expect(String(sent.html)).toContain(">Join meeting<");
     const kept = s.w.store.meetings().find((m) => m.id === s.meeting.id)!;
     expect(kept.invitedEmail).toBe("elena@northwind.example");
     expect(kept.invitedAt).toBeTruthy();

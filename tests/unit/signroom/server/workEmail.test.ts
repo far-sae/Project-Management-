@@ -193,6 +193,19 @@ describe("sendViaProvider", () => {
     expect(body.message.body.contentType).toBe("Text");
     expect(body.saveToSentItems).toBe(true);
   });
+  it("sends the page version with Gmail as text and page alternatives, and with Graph as HTML", async () => {
+    const page = "<p>Join <b>now</b></p>";
+    const g = fake(() => json({ id: "g1" }));
+    await sendViaProvider(g.f, "google", "T", from, { ...m, html: page }, "d1");
+    const raw = Buffer.from(JSON.parse(String(g.calls[0].init.body)).raw, "base64url").toString();
+    expect(raw).toMatch(/Content-Type: multipart\/alternative; boundary="=_alt_[0-9a-f]{32}"/);
+    expect(raw).toContain("Content-Type: text/plain; charset=UTF-8");
+    expect(raw).toContain("Content-Type: text/html; charset=UTF-8");
+    expect(raw).toContain(b64(page));
+    const ms = fake(() => new Response(null, { status: 202 }));
+    await sendViaProvider(ms.f, "microsoft", "T", from, { ...m, html: page }, "d1");
+    expect(JSON.parse(String(ms.calls[0].init.body)).message.body).toEqual({ contentType: "HTML", content: page });
+  });
   it("maps a refusal to 502 without the body", async () => {
     const { f } = fake(() => json({ error: "LEAK" }, 401));
     const e = await sendViaProvider(f, "google", "T", from, m, "d1").catch((x) => x);

@@ -21,6 +21,8 @@ export interface CrmMeeting {
   roomName: string;
   /** The link the guest opens. */
   joinUrl: string;
+  /** The short link of it, taskcalendar.co.uk/m/abc-defg-hij (migration 240); the long one before that. */
+  shareUrl: string;
   notes: string | null;
   invitedEmail: string | null;
   invitedAt: Date | null;
@@ -30,12 +32,13 @@ export interface CrmMeeting {
 type Row = {
   id: string; organization_id: string; workspace_id: string; contact_id: string | null; title: string; starts_at: string;
   duration_minutes: number; room_name: string; join_url: string; notes: string | null; invited_email: string | null;
-  invited_at: string | null; cancelled_at: string | null;
+  invited_at: string | null; cancelled_at: string | null; short_code?: string | null;
 };
 
 const map = (row: Row): CrmMeeting => ({
   id: row.id, organizationId: row.organization_id, workspaceId: row.workspace_id, contactId: row.contact_id, title: row.title,
   startsAt: new Date(row.starts_at), durationMinutes: Number(row.duration_minutes) || 30, roomName: row.room_name, joinUrl: row.join_url,
+  shareUrl: row.short_code && /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(row.short_code) ? `https://taskcalendar.co.uk/m/${row.short_code}` : row.join_url,
   notes: row.notes, invitedEmail: row.invited_email, invitedAt: row.invited_at ? new Date(row.invited_at) : null,
   cancelledAt: row.cancelled_at ? new Date(row.cancelled_at) : null,
 });

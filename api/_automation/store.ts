@@ -258,6 +258,8 @@ export type StoredMeeting = {
   durationMinutes: number;
   /** The link a guest opens. Made by the call server. */
   joinUrl: string;
+  /** The short code of the meeting's link, "abc-defg-hij" (/m/abc-defg-hij). Null before migration 240. */
+  shortCode?: string | null;
   invitedEmail: string | null;
   invitedAt: string | null;
   cancelledAt: string | null;

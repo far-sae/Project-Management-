@@ -37,6 +37,7 @@ const HRPage = React.lazy(() => import('@/pages/HR').then((m) => ({ default: m.H
 const PayrollPage = React.lazy(() => import('@/pages/Payroll').then((m) => ({ default: m.Payroll })));
 const GoogleCallback = React.lazy(() => import('@/pages/auth/GoogleCallback').then((m) => ({ default: m.GoogleCallback })));
 const GuestJoin = React.lazy(() => import('@/pages/GuestJoin').then((m) => ({ default: m.GuestJoin })));
+const MeetingShortLinkPage = React.lazy(() => import('@/pages/MeetingShortLink').then((m) => ({ default: m.MeetingShortLinkPage })));
 const AcceptInvite = React.lazy(() => import('@/pages/AcceptInvite').then((m) => ({ default: m.AcceptInvite })));
 const CrmContactsPage = React.lazy(() => import('@/pages/crmHub/Contacts').then((m) => ({ default: m.CrmContactsPage })));
 const CrmCompaniesPage = React.lazy(() => import('@/pages/crmHub/Companies').then((m) => ({ default: m.CrmCompaniesPage })));
@@ -200,6 +201,8 @@ const router = createBrowserRouter(
         { path: '/terms', element: lazyRoute(<TermsPage />) },
         { path: '/accept-invite/:token', element: lazyRoute(<AcceptInvite />) },
         { path: '/join/:token', element: lazyRoute(<GuestJoin />) },
+        // A meeting's short link (like Google Meet): opens the meeting's own join page.
+        { path: '/m/:code', element: lazyRoute(<MeetingShortLinkPage />) },
         { path: '/sign', element: lazyRoute(<GuestSignPage />) },
         // A web form's own page: public, for visitors who are not signed in.
         { path: '/f/:formId', element: lazyRoute(<LeadFormPage />) },

@@ -52,21 +52,93 @@ export function whenWords(startsAt: string, timeZone: unknown): string {
   return words("UTC");
 }
 
+/** The short links of meetings: /m/abc-defg-hij, like a meeting link of Google Meet. */
+const SHORT_CODE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
+export const MEETING_SITE = "https://taskcalendar.co.uk";
+
+/** The link the email gives: the short one when the meeting has a code, else the long one. */
+export const meetingLink = (m: { shortCode?: string | null; joinUrl: string }): string =>
+  m.shortCode && SHORT_CODE.test(m.shortCode) ? `${MEETING_SITE}/m/${m.shortCode}` : m.joinUrl;
+
+/**
+ * "Wednesday 2 December 2026 · 15:00 – 15:30 (Europe/London)": the day, when it
+ * starts and when it ends, in the organiser's zone (UTC for a zone that is not one).
+ */
+export function timeRange(startsAt: string, minutes: number, timeZone: unknown): string {
+  const start = new Date(startsAt);
+  const end = new Date(start.getTime() + Math.max(1, minutes) * 60_000);
+  const words = (zone: string): string => {
+    const day = new Intl.DateTimeFormat("en-GB", { timeZone: zone, weekday: "long", day: "numeric", month: "long", year: "numeric" }).formatToParts(start);
+    const get = (type: string): string => day.find((p) => p.type === type)?.value ?? "";
+    const clock = (at: Date): string => new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hour12: false }).format(at);
+    return `${get("weekday")} ${get("day")} ${get("month")} ${get("year")} · ${clock(start)} – ${clock(end)} (${zone})`;
+  };
+  if (typeof timeZone === "string" && timeZone.length <= 64) {
+    try {
+      return words(timeZone);
+    } catch {
+      // Not a time zone: fall through to UTC.
+    }
+  }
+  return words("UTC");
+}
+
+export type InviteWords = { firstName: string; from: string; title: string; when: string; joinUrl: string; message: string };
+
+/** "elena" → "Elena": a greeting starts with a capital. */
+const greetName = (name: string): string => (name ? name.charAt(0).toUpperCase() + name.slice(1) : "");
+
 /** The email, as plain text. */
-export function inviteText(p: { firstName: string; from: string; title: string; when: string; minutes: number; joinUrl: string; message: string }): string {
+export function inviteText(p: InviteWords): string {
+  const name = greetName(p.firstName);
   const lines = [
-    p.firstName ? `Hello ${p.firstName},` : "Hello,",
+    name ? `Hi ${name},` : "Hi,",
     "",
-    `${p.from} invites you to a video meeting.`,
+    `${p.from} has invited you to a video meeting.`,
     "",
-    `What: ${p.title}`,
-    `When: ${p.when}`,
-    `How long: ${p.minutes} minutes`,
-    `Join here: ${p.joinUrl}`,
+    p.title,
+    p.when,
+    "",
+    `Join the meeting: ${p.joinUrl}`,
   ];
   if (p.message) lines.push("", p.message);
-  lines.push("", "The link opens in your browser. No account and no app is needed. You type your name, and the host lets you in.");
+  lines.push("", "No app or account needed: open the link, type your name, and the host will let you in.");
   return lines.join("\n");
+}
+
+const esc = (value: string): string =>
+  value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+
+/** The email as a page: the meeting in a card, and a Join meeting button. Every word is escaped. */
+export function inviteHtml(p: InviteWords): string {
+  const name = greetName(p.firstName);
+  const url = esc(p.joinUrl);
+  const message = p.message
+    ? `<p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#1f2937">${esc(p.message).replace(/\r\n|\r|\n/g, "<br>")}</p>`
+    : "";
+  return `<!doctype html><html><body style="margin:0;padding:0;background:#f3f4f6">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f6;padding:24px 12px">
+<tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;font-family:Arial,Helvetica,sans-serif">
+<tr><td style="padding:28px 28px 8px">
+<p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#1f2937">${name ? `Hi ${esc(name)},` : "Hi,"}</p>
+<p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#1f2937">${esc(p.from)} has invited you to a video meeting.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e5e7eb;border-radius:10px;background:#f9fafb">
+<tr><td style="padding:16px 18px">
+<p style="margin:0 0 6px;font-size:17px;font-weight:bold;color:#111827">${esc(p.title)}</p>
+<p style="margin:0;font-size:14px;color:#4b5563">${esc(p.when)}</p>
+</td></tr></table>
+</td></tr>
+<tr><td style="padding:20px 28px 8px">
+${message}<a href="${url}" style="display:inline-block;background:#1a73e8;color:#ffffff;text-decoration:none;font-size:15px;font-weight:bold;padding:12px 26px;border-radius:8px">Join meeting</a>
+<p style="margin:14px 0 0;font-size:13px;color:#6b7280">Or open: <a href="${url}" style="color:#1a73e8">${url}</a></p>
+</td></tr>
+<tr><td style="padding:18px 28px 26px">
+<p style="margin:0;font-size:12px;line-height:1.5;color:#6b7280">No app or account needed: open the link, type your name, and the host will let you in.</p>
+</td></tr>
+</table>
+</td></tr></table>
+</body></html>`;
 }
 
 /** One line of plain words. */
@@ -87,6 +159,8 @@ export async function sendMeetingInvite(deps: AutoDeps, user: SignedInUser, id: 
 
   const title = oneLine(meeting.title, 150) || "Meeting";
   const when = whenWords(meeting.startsAt, body.timeZone);
+  const range = timeRange(meeting.startsAt, meeting.durationMinutes, body.timeZone);
+  const link = meetingLink(meeting);
   const message = typeof body.message === "string" ? body.message.replace(/\r\n/g, "\n").trim().slice(0, 2000) : "";
   try {
     // The documents server's own row for this workspace (same id): its sender name, reply-to and mailbox.
@@ -94,7 +168,10 @@ export async function sendMeetingInvite(deps: AutoDeps, user: SignedInUser, id: 
     await sendMail(deps.mail, sender, {
       to,
       subject: `Invitation: ${title}, ${when}`,
-      text: inviteText({ firstName: oneLine(lead.firstName ?? "", 80), from: oneLine(sender.senderName || sender.name || ctx.name, 120), title, when, minutes: meeting.durationMinutes, joinUrl: meeting.joinUrl, message }),
+      ...(() => {
+        const words: InviteWords = { firstName: oneLine(lead.firstName ?? "", 80), from: oneLine(sender.senderName || sender.name || ctx.name, 120), title, when: range, joinUrl: link, message };
+        return { text: inviteText(words), html: inviteHtml(words) };
+      })(),
       purpose: MEETING_INVITE_PURPOSE,
     });
   } catch (e) {

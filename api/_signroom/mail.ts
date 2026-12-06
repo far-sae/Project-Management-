@@ -60,6 +60,8 @@ export type Mail = {
   to: string;
   subject: string;
   text: string;
+  /** The same email as a page, for mail programs that show one. Left out: the text, as a page. */
+  html?: string;
   purpose: string;
   invoiceId?: string;
   agreementId?: string;
@@ -218,7 +220,7 @@ async function viaProvider(d: MailDeps, ws: Workspace, mail: Mail, conn: EmailOA
       conn.provider,
       accessToken,
       { name: senderName(ws), address: conn.email },
-      { to: mail.to, subject: mail.subject, text: mail.text, replyTo: mail.replyTo || ws.replyTo || conn.email, attachments: filesOf(mail) },
+      { to: mail.to, subject: mail.subject, text: mail.text, ...(mail.html ? { html: mail.html } : {}), replyTo: mail.replyTo || ws.replyTo || conn.email, attachments: filesOf(mail) },
       deliveryId,
     );
   } catch (e) {
@@ -238,7 +240,7 @@ async function viaMailbox(d: MailDeps, ws: Workspace, mail: Mail, row: MailboxRo
       to: mail.to,
       subject: mail.subject,
       text: mail.text,
-      html: htmlOf(mail.text),
+      html: mail.html ?? htmlOf(mail.text),
       attachments: filesOf(mail).map((a) => ({ filename: a.filename, content: Buffer.from(a.content), contentType: "application/pdf" as const })),
       ...(mail.replyTo ? { replyTo: mail.replyTo } : {}),
     });
@@ -272,7 +274,7 @@ async function viaResend(d: MailDeps, ws: Workspace, mail: Mail, from: string, d
         ...(mail.replyTo || ws.replyTo ? { reply_to: mail.replyTo || ws.replyTo } : {}),
         subject: mail.subject,
         text: mail.text,
-        html: htmlOf(mail.text),
+        html: mail.html ?? htmlOf(mail.text),
         ...(files.length ? { attachments: files.map((a) => ({ filename: a.filename, content: Buffer.from(a.content).toString("base64") })) } : {}),
       }),
       signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),

@@ -75,11 +75,11 @@ export const LeadMeetings: React.FC<Props> = ({ organizationId, workspaceId, lea
 
   const copy = async (meeting: CrmMeeting) => {
     try {
-      await navigator.clipboard.writeText(meeting.joinUrl);
+      await navigator.clipboard.writeText(meeting.shareUrl);
       toast.success('Link copied. Anybody with it can ask to join.');
     } catch {
       // The clipboard is blocked here: hand the link over so it can be copied by hand.
-      toast.message('The link of this meeting', { description: meeting.joinUrl, duration: 60_000 });
+      toast.message('The link of this meeting', { description: meeting.shareUrl, duration: 60_000 });
     }
   };
 

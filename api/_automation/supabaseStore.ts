@@ -825,6 +825,7 @@ export function supabaseStore(sb: SupabaseClient): AutoStore {
         id: String(row.id), workspaceId: String(row.workspace_id), organizationId: String(row.organization_id),
         contactId: row.contact_id ? String(row.contact_id) : null, title: String(row.title ?? ""), startsAt: new Date(String(row.starts_at)).toISOString(),
         durationMinutes: Number(row.duration_minutes) || 30, joinUrl: String(row.join_url ?? ""),
+        shortCode: row.short_code ? String(row.short_code) : null,
         invitedEmail: row.invited_email ? String(row.invited_email) : null, invitedAt: row.invited_at ? String(row.invited_at) : null,
         cancelledAt: row.cancelled_at ? String(row.cancelled_at) : null,
       };

@@ -184,7 +184,7 @@ const wrapped = (data: Uint8Array | string) =>
 
 /** A PDF to go with a message. mail.ts has already cleaned its name (pdfFilename). */
 export type PdfAttachment = { filename: string; content: Uint8Array };
-export type ProviderMessage = { to: string; subject: string; text: string; replyTo: string; attachments?: PdfAttachment[] };
+export type ProviderMessage = { to: string; subject: string; text: string; html?: string; replyTo: string; attachments?: PdfAttachment[] };
 
 /** Only the characters a clean file name may hold, so nothing can break out of a quoted MIME parameter. */
 const safeName = (name: string) => name.replace(/[^A-Za-z0-9 ._-]/g, "") || "document.pdf";
@@ -208,7 +208,23 @@ function rawMessage(from: { name: string; address: string }, m: ProviderMessage,
     `Message-ID: <${id}@${sender.slice(sender.lastIndexOf("@") + 1)}>`,
     "MIME-Version: 1.0",
   ];
-  const textPart = ["Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", wrapped(m.text)];
+  const plain = ["Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", wrapped(m.text)];
+  // With a page version: multipart/alternative, the text first and the page last (the one mail programs prefer).
+  const alt = "=_alt_" + sha(id + ":alt").slice(0, 32);
+  const textPart = m.html
+    ? [
+        `Content-Type: multipart/alternative; boundary="${alt}"`,
+        "",
+        `--${alt}`,
+        ...plain,
+        `--${alt}`,
+        "Content-Type: text/html; charset=UTF-8",
+        "Content-Transfer-Encoding: base64",
+        "",
+        wrapped(m.html),
+        `--${alt}--`,
+      ]
+    : plain;
   const files = m.attachments ?? [];
   if (!files.length) return [...head, ...textPart].join(CRLF);
   // Base64 never holds "-" or "_", so the boundary can never appear inside a part.
@@ -247,7 +263,7 @@ export async function sendViaProvider(
       : {
           message: {
             subject: m.subject,
-            body: { contentType: "Text", content: m.text },
+            body: m.html ? { contentType: "HTML", content: m.html } : { contentType: "Text", content: m.text },
             toRecipients: [{ emailAddress: { address: to } }],
             replyTo: [{ emailAddress: { address: reply } }],
             ...(m.attachments?.length

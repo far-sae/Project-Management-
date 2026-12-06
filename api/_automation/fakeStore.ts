@@ -59,7 +59,7 @@ export type FakeAutoStore = AutoStore & {
   /** A lead put in with no event, as if it had been there before automation was switched on. */
   seedLead(l: Partial<Lead> & { workspaceId: string }): Lead;
   /** A meeting with a lead, as the browser saves one. */
-  seedMeeting(m: { workspaceId: string; contactId: string | null; title: string; startsAt: string; durationMinutes: number; joinUrl: string }): StoredMeeting;
+  seedMeeting(m: { workspaceId: string; contactId: string | null; title: string; startsAt: string; durationMinutes: number; joinUrl: string; shortCode?: string | null }): StoredMeeting;
   cancelMeeting(id: string): void;
   meetings(): StoredMeeting[];
   /** A person (the app, an import) adds a lead: the contact trigger fires. */
@@ -236,7 +236,7 @@ export function fakeStore(): FakeAutoStore {
       const workspace = tcWorkspaces.get(m.workspaceId);
       const meeting: StoredMeeting = {
         id: randomUUID(), workspaceId: m.workspaceId, organizationId: workspace?.organizationId ?? "", contactId: m.contactId, title: m.title,
-        startsAt: m.startsAt, durationMinutes: m.durationMinutes, joinUrl: m.joinUrl, invitedEmail: null, invitedAt: null, cancelledAt: null,
+        startsAt: m.startsAt, durationMinutes: m.durationMinutes, joinUrl: m.joinUrl, shortCode: m.shortCode ?? null, invitedEmail: null, invitedAt: null, cancelledAt: null,
       };
       meetings.set(meeting.id, meeting);
       return clone(meeting);
