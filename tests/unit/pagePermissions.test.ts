@@ -95,9 +95,10 @@ describe('resolvePagePermissions', () => {
     expect(resolvePagePermissions({ isOwner: false, builtinRole: 'member', customRole: null, access: { calls: 'off' } }).calls).toBe('none');
   });
 
-  it('what was given changes nothing for a viewer, an admin or the owner', () => {
+  it('what was given changes nothing for a viewer or the owner; an admin loses only a page the owner closed', () => {
     expect(resolvePagePermissions({ isOwner: false, builtinRole: 'viewer', customRole: null, access: { social: 'manage' } }).social).toBe('none');
-    expect(resolvePagePermissions({ isOwner: false, builtinRole: 'admin', customRole: null, access: { crm: 'off' } }).crm).toBe('edit');
+    expect(resolvePagePermissions({ isOwner: false, builtinRole: 'admin', customRole: null, access: { crm: 'off' } }).crm).toBe('none');
+    expect(resolvePagePermissions({ isOwner: false, builtinRole: 'admin', customRole: null, access: { crm: 'use' } }).crm).toBe('edit');
     expect(resolvePagePermissions({ isOwner: false, builtinRole: 'admin', customRole: null }).social).toBe('edit');
     expect(resolvePagePermissions({ isOwner: true, builtinRole: null, customRole: null, access: { crm: 'off' } }).crm).toBe('edit');
   });

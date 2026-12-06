@@ -37,6 +37,7 @@ import { Button } from '@/components/ui/button';
 import { CallDialog } from '@/components/crmHub/CallDialog';
 import { CallRecording, recordedCallId } from '@/components/crmHub/CallRecording';
 import { useCalling } from '@/hooks/useCalling';
+import { usePartOpen } from '@/hooks/usePartOpen';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -121,6 +122,13 @@ export const CrmCompanyDetailPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [tab, setTab] = useState('overview');
+  // What the owner closed for this person (Team page, "Pages"): those buttons, tabs and windows are not shown.
+  const partOpen = usePartOpen();
+  const can = {
+    call: partOpen('crm_lead_calls'), email: partOpen('crm_lead_email'), accounts: partOpen('crm_lead_accounts'),
+    agreements: partOpen('crm_lead_agreements'), invoices: partOpen('crm_lead_invoices'), notes: partOpen('crm_lead_notes'),
+    delete: partOpen('action_delete'),
+  };
   const [showEdit, setShowEdit] = useState(false);
   // Ringing the company from the browser: owners and admins, once a phone provider is set up.
   const calling = useCalling();
@@ -332,13 +340,13 @@ export const CrmCompanyDetailPage: React.FC = () => {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="outline" onClick={writeNote}><StickyNote aria-hidden />Note</Button>
-              {company.email && (
+              {can.notes && <Button variant="outline" onClick={writeNote}><StickyNote aria-hidden />Note</Button>}
+              {can.email && company.email && (
                 <Button variant="outline" asChild>
                   <a href={`mailto:${company.email}`}><Mail aria-hidden />Email</a>
                 </Button>
               )}
-              {company.phone && (calling.inApp ? (
+              {can.call && company.phone && (calling.inApp ? (
                 <Button variant="outline" onClick={() => setShowCall(true)}><Phone aria-hidden />Call</Button>
               ) : (
                 <Button variant="outline" asChild>
@@ -346,16 +354,18 @@ export const CrmCompanyDetailPage: React.FC = () => {
                 </Button>
               ))}
               <Button onClick={() => setShowEdit(true)}><Pencil aria-hidden />Edit</Button>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button size="icon" variant="outline" aria-label="More actions"><MoreHorizontal /></Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setShowDelete(true)}>
-                    Delete company
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              {can.delete && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="icon" variant="outline" aria-label="More actions"><MoreHorizontal /></Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setShowDelete(true)}>
+                      Delete company
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
             </div>
           </div>
         </div>
@@ -441,8 +451,8 @@ export const CrmCompanyDetailPage: React.FC = () => {
             <TabsList className="self-start">
               <TabsTrigger value="overview">Overview</TabsTrigger>
               <TabsTrigger value="activity">Activity <span className="ml-1.5 tabular-nums text-muted-foreground">{activities.length}</span></TabsTrigger>
-              <TabsTrigger value="notes">Notes <span className="ml-1.5 tabular-nums text-muted-foreground">{notes.length}</span></TabsTrigger>
-              <TabsTrigger value="account">Account</TabsTrigger>
+              {can.notes && <TabsTrigger value="notes">Notes <span className="ml-1.5 tabular-nums text-muted-foreground">{notes.length}</span></TabsTrigger>}
+              {can.accounts && <TabsTrigger value="account">Account</TabsTrigger>}
             </TabsList>
 
             <TabsContent value="overview" className="mt-0 flex flex-col gap-6">
@@ -497,7 +507,7 @@ export const CrmCompanyDetailPage: React.FC = () => {
               </Card>
             </TabsContent>
 
-            <TabsContent value="notes" className="mt-0">
+            {can.notes && <TabsContent value="notes" className="mt-0">
               <Card title="Notes" count={notes.length}>
                 <div className="flex flex-col gap-2 px-4 py-3">
                   <Textarea
@@ -526,16 +536,16 @@ export const CrmCompanyDetailPage: React.FC = () => {
                   </div>
                 )}
               </Card>
-            </TabsContent>
+            </TabsContent>}
 
             {/* What they have been invoiced, what they have paid and what is outstanding. */}
-            <TabsContent value="account" className="mt-0">
+            {can.accounts && <TabsContent value="account" className="mt-0">
               <div className="flex flex-col gap-4">
                 <CompanyAccountPanel companyId={company.id} />
                 {/* Retainers and one-off fees agreed with this company, month by month. */}
                 <BillingPlansPanel companyId={company.id} companyName={company.name} />
               </div>
-            </TabsContent>
+            </TabsContent>}
           </Tabs>
 
           {/* RIGHT: what is linked to the company */}
@@ -619,8 +629,8 @@ export const CrmCompanyDetailPage: React.FC = () => {
               )}
             </Card>
 
-            <AgreementsPanel companyId={company.id} />
-            <InvoicesPanel companyId={company.id} />
+            {can.agreements && <AgreementsPanel companyId={company.id} />}
+            {can.invoices && <InvoicesPanel companyId={company.id} />}
 
             <Card title="Follow-ups" count={openTasks.length}>
               <form

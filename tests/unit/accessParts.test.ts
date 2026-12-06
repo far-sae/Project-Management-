@@ -1,11 +1,11 @@
 // The parts of a page (its tabs and windows) that the owner can close for one
 // person: which there are, which path belongs to which, and what is open.
 import { describe, expect, it } from 'vitest';
-import { ACCESS_PARTS, ACCESS_PAGES, isAccessKey, partForPath, partOpen, partsOf } from '@/lib/memberAccess';
+import { ACCESS_PARTS, ACCESS_PAGES, PART_SECTIONS, isAccessKey, partForPath, partOpen, partsOf } from '@/lib/memberAccess';
 
 describe('the parts of a page', () => {
   it('are the tabs and windows of CRM, Email, HR and Social media, each with a key the database takes', () => {
-    expect(partsOf('crm').map((p) => p.label)).toEqual([
+    expect(partsOf('crm').filter((p) => !p.sub).map((p) => p.label)).toEqual([
       'Overview', 'Leads', 'Inbox', 'Companies', 'Deals', 'Agreements', 'Invoices', 'Accounts', 'Follow-ups', 'Automation', 'Activity', 'Reports', 'Tags', 'Settings', 'Find leads',
     ]);
     expect(partsOf('email').map((p) => p.label)).toEqual(['Prospects', 'Groups', 'Templates', 'Campaigns', 'Sequences', 'Inbox', 'Accounts', 'Suppression', 'Settings']);
@@ -13,7 +13,7 @@ describe('the parts of a page', () => {
     expect(partsOf('social').map((p) => p.label)).toEqual(['Posts', 'Calendar', 'Accounts', 'Analytics', 'Autopilot']);
     for (const part of ACCESS_PARTS) {
       expect(part.key).toMatch(/^[a-z][a-z_]{1,29}$/);
-      expect(ACCESS_PAGES.some((p) => p.area === part.area)).toBe(true);
+      expect(ACCESS_PAGES.some((p) => p.area === part.area) || PART_SECTIONS.some((s) => s.id === part.area)).toBe(true);
     }
     expect(new Set(ACCESS_PARTS.map((p) => p.key)).size).toBe(ACCESS_PARTS.length);
   });

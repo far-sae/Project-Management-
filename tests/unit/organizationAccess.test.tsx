@@ -36,6 +36,10 @@ const HrProbe: React.FC = () => {
   const { hrAccess, canAccessPage, permissionsLoading, areaLevel } = useOrganization();
   return <p data-testid="hr">{JSON.stringify({ wait: permissionsLoading, hr: hrAccess, page: canAccessPage('hr'), area: areaLevel('hr') })}</p>;
 };
+const PartProbe: React.FC = () => {
+  const { partOpen, canInviteMembers } = useOrganization();
+  return <p data-testid="parts">{JSON.stringify({ del: partOpen?.('action_delete'), exp: partOpen?.('action_export'), invite: canInviteMembers })}</p>;
+};
 const hrSettled = async () => {
   render(<OrganizationProvider><HrProbe /></OrganizationProvider>);
   const now = () => JSON.parse(screen.getByTestId('hr').textContent ?? '{}') as { wait: boolean; hr: string; page: boolean; area: string };
@@ -92,15 +96,33 @@ describe('a member whose pages the owner chose', () => {
 });
 
 describe('everybody else', () => {
-  it('the owner and an admin manage Social media without a row, and the database is not asked', async () => {
+  it('the owner and an admin manage Social media without a row; the rows of the owner are never read', async () => {
     h.user = { userId: 'u-admin', organizationId: 'org-1' };
     show();
     expect(await settled()).toMatchObject({ social: 'manage', page: true, admin: true });
+    expect(h.loadMyAccess).toHaveBeenCalledWith('org-1', 'u-admin');
     cleanup();
+    h.loadMyAccess.mockClear();
     h.user = { userId: 'u-owner', organizationId: 'org-1' };
     show();
     expect(await settled()).toMatchObject({ social: 'manage', page: true, admin: true });
     expect(h.loadMyAccess).not.toHaveBeenCalled();
+  });
+
+  it('an admin loses a page and a part the owner closed for them, and keeps the rest', async () => {
+    h.user = { userId: 'u-admin', organizationId: 'org-1' };
+    h.loadMyAccess.mockResolvedValue({ social: 'off', reports: 'use', action_delete: 'off', team_invite: 'off' });
+    render(<OrganizationProvider><Probe /><PartProbe /></OrganizationProvider>);
+    expect(await settled()).toEqual({ wait: false, social: 'none', page: false, team: true, reports: true, admin: true });
+    expect(screen.getByTestId('parts').textContent).toBe(JSON.stringify({ del: false, exp: true, invite: false }));
+  });
+
+  it('the owner is never limited, whatever a row would say', async () => {
+    h.user = { userId: 'u-owner', organizationId: 'org-1' };
+    h.loadMyAccess.mockResolvedValue({ social: 'off', action_delete: 'off', team_invite: 'off' });
+    render(<OrganizationProvider><Probe /><PartProbe /></OrganizationProvider>);
+    expect(await settled()).toMatchObject({ social: 'manage', page: true });
+    expect(screen.getByTestId('parts').textContent).toBe(JSON.stringify({ del: true, exp: true, invite: true }));
   });
 
   it('a viewer has none, whatever a row would say', async () => {

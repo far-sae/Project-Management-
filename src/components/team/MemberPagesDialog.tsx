@@ -1,9 +1,10 @@
-// The screen on the Team page where the owner (or an admin) chooses what one
-// person sees and can use. It fills the whole window: every page is a card
-// with its switch (and how much of it, where a page has admin things), and
-// under it a switch for each part of the page (each tab or window), so one
-// part can be closed while the rest of the page is open. Nothing is kept until
-// Save is pressed.
+// The screen on the Team page where the owner chooses what one person sees
+// and can use: a member or an admin (only the owner is never limited). It fills
+// the whole window: every page is a card with its switch (and how much of it,
+// where a page has admin things), and under it a switch for each part of the
+// page (each tab or window), so one part can be closed while the rest of the
+// page is open. The project page, Settings and the risky actions are cards of
+// their own. Nothing is kept until Save is pressed.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Search, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
@@ -14,13 +15,14 @@ import { Switch } from '@/components/ui/switch';
 import { publicMessage } from '@/lib/publicError';
 import { cn } from '@/lib/utils';
 import {
-  ACCESS_PAGES, closedParts, hasOwnPages, pagesFor, partsOf, type AccessArea, type AccessLevel, type AccessPage, type MemberAccess,
+  ACCESS_PAGES, ACCESS_PARTS, PART_SECTIONS, closedParts, hasOwnPages, pagesFor, partsOf,
+  type AccessArea, type AccessLevel, type AccessPage, type AccessPart, type MemberAccess, type PartHome,
 } from '@/lib/memberAccess';
-import { clearMemberPages, saveMemberPages } from '@/services/supabase/memberAccess';
+import { clearMemberPages, saveAdminPages, saveMemberPages } from '@/services/supabase/memberAccess';
 
 interface Props {
-  /** The person whose pages are chosen. Null: the screen is closed. */
-  member: { userId: string; name: string } | null;
+  /** The person whose pages are chosen. Null: the screen is closed. An admin has every page until one is closed. */
+  member: { userId: string; name: string; admin?: boolean } | null;
   organizationId: string;
   /** What was chosen for this person before, if anything. */
   access: MemberAccess | undefined;
@@ -33,13 +35,26 @@ interface Props {
   onSaved: (access: MemberAccess | undefined) => void;
 }
 
-const GROUPS: AccessPage['group'][] = ['Work', 'Sales and marketing', 'People'];
+type Group = AccessPage['group'] | 'Settings' | 'Actions';
+const GROUPS: Group[] = ['Work', 'Sales and marketing', 'People', 'Settings', 'Actions'];
+
+/** The parts of a card, under their own small headings where they have one (the tabs first). */
+const bySub = (parts: AccessPart[]): Array<{ sub: string | null; parts: AccessPart[] }> => {
+  const out: Array<{ sub: string | null; parts: AccessPart[] }> = [];
+  for (const part of parts) {
+    const sub = part.sub ?? null;
+    const at = out.find((g) => g.sub === sub);
+    if (at) at.parts.push(part); else out.push({ sub, parts: [part] });
+  }
+  return out;
+};
 
 const initials = (name: string): string =>
   name.split(/\s+/).map((w) => w.charAt(0)).filter(Boolean).slice(0, 2).join('').toUpperCase() || '?';
 
 export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, access, grantedBy, hasFeature, onOpenChange, onSaved }) => {
-  const [pages, setPages] = useState<Record<AccessArea, AccessLevel>>(() => pagesFor(access));
+  const admin = Boolean(member?.admin);
+  const [pages, setPages] = useState<Record<AccessArea, AccessLevel>>(() => pagesFor(access, { admin }));
   /** The parts that are closed: a part not named here is open. */
   const [closed, setClosed] = useState<Record<string, AccessLevel>>(() => closedParts(access));
   const [find, setFind] = useState('');
@@ -51,16 +66,16 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
   accessNow.current = access;
   useEffect(() => {
     if (!memberId) return;
-    setPages(pagesFor(accessNow.current));
+    setPages(pagesFor(accessNow.current, { admin }));
     setClosed(closedParts(accessNow.current));
     setFind('');
-  }, [memberId]);
+  }, [memberId, admin]);
 
   const offered = useMemo(() => ACCESS_PAGES.filter((p) => !p.feature || hasFeature(p.feature)), [hasFeature]);
   const own = hasOwnPages(access);
   const closedBefore = closedParts(access);
   const partsChanged = JSON.stringify(Object.keys(closed).sort()) !== JSON.stringify(Object.keys(closedBefore).sort());
-  const changed = JSON.stringify(pages) !== JSON.stringify(pagesFor(access)) || partsChanged;
+  const changed = JSON.stringify(pages) !== JSON.stringify(pagesFor(access, { admin })) || partsChanged;
   const name = member?.name ?? 'This person';
   const pagesOnCount = offered.filter((p) => pages[p.area] !== 'off').length;
   const partsClosedCount = Object.keys(closed).length;
@@ -71,7 +86,7 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
     if (open) delete next[key]; else next[key] = 'off';
     return next;
   });
-  const setAllParts = (area: AccessArea, open: boolean) => setClosed((old) => {
+  const setAllParts = (area: PartHome, open: boolean) => setClosed((old) => {
     const next = { ...old };
     for (const part of partsOf(area)) {
       if (open) delete next[part.key]; else next[part.key] = 'off';
@@ -80,19 +95,30 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
   });
 
   const words = find.trim().toLowerCase();
-  const matches = (page: AccessPage): boolean =>
-    !words || page.label.toLowerCase().includes(words) || partsOf(page.area).some((p) => p.label.toLowerCase().includes(words));
+  const hit = (label: string) => label.toLowerCase().includes(words);
+  const matches = (page: AccessPage): boolean => !words || hit(page.label) || partsOf(page.area).some((p) => hit(p.label));
+  const sectionMatches = (id: PartHome, label: string): boolean => !words || hit(label) || partsOf(id).some((p) => hit(p.label));
 
   const save = async () => {
     if (!member) return;
     setBusy('save');
     try {
-      // Parts are written only when one is closed now or was closed before: a page alone is saved as it always was.
-      const partRows: Record<string, AccessLevel> = { ...closed };
-      for (const key of Object.keys(closedBefore)) if (!closed[key]) partRows[key] = 'use';
-      if (Object.keys(partRows).length) await saveMemberPages(organizationId, member.userId, pages, grantedBy, partRows);
-      else await saveMemberPages(organizationId, member.userId, pages, grantedBy);
-      onSaved({ ...pages, ...closed });
+      if (admin) {
+        // An admin keeps a row only for what is closed: a page or part without a row is open for them.
+        const shut = [...offered.filter((p) => pages[p.area] === 'off').map((p) => p.area as string), ...Object.keys(closed)];
+        const open = [...offered.filter((p) => pages[p.area] !== 'off').map((p) => p.area as string), ...ACCESS_PARTS.map((p) => p.key).filter((k) => !closed[k])];
+        await saveAdminPages(organizationId, member.userId, shut, open, grantedBy);
+        const next: MemberAccess = {};
+        for (const key of shut) next[key] = 'off';
+        onSaved(Object.keys(next).length ? next : undefined);
+      } else {
+        // Parts are written only when one is closed now or was closed before: a page alone is saved as it always was.
+        const partRows: Record<string, AccessLevel> = { ...closed };
+        for (const key of Object.keys(closedBefore)) if (!closed[key]) partRows[key] = 'use';
+        if (Object.keys(partRows).length) await saveMemberPages(organizationId, member.userId, pages, grantedBy, partRows);
+        else await saveMemberPages(organizationId, member.userId, pages, grantedBy);
+        onSaved({ ...pages, ...closed });
+      }
       toast.success(`Saved. ${name} sees the new pages the next time they open the app.`);
       onOpenChange(false);
     } catch (error) {
@@ -108,7 +134,7 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
     try {
       await clearMemberPages(organizationId, member.userId);
       onSaved(undefined);
-      toast.success(`${name} has the standard pages of a member again.`);
+      toast.success(admin ? `${name} sees everything again, as an admin.` : `${name} has the standard pages of a member again.`);
       onOpenChange(false);
     } catch (error) {
       toast.error(publicMessage(error, 'The pages could not be changed. Please try again.'));
@@ -119,7 +145,7 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
 
   const allOn = () => setPages((old) => {
     const next = { ...old };
-    for (const page of offered) if (next[page.area] === 'off') next[page.area] = 'use';
+    for (const page of offered) if (next[page.area] === 'off') next[page.area] = admin ? 'manage' : 'use';
     return next;
   });
   const allOff = () => setPages((old) => {
@@ -127,6 +153,47 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
     for (const page of offered) next[page.area] = 'off';
     return next;
   });
+
+  /** The switches of the parts of one card, with Open all and Close all. */
+  const partsList = (home: PartHome, label: string) => {
+    const parts = partsOf(home);
+    const openParts = parts.filter((p) => !closed[p.key]).length;
+    return (
+      <div className="border-t border-border px-4 py-3">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-muted-foreground">Parts of {label} · {openParts} of {parts.length} open</span>
+          <span className="flex gap-1">
+            <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setAllParts(home, true)}>Open all</Button>
+            <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setAllParts(home, false)}>Close all</Button>
+          </span>
+        </div>
+        {bySub(parts).map(({ sub, parts: list }) => (
+          <div key={sub ?? 'tabs'} className={cn(sub && 'mt-3')}>
+            {sub && <p className="mb-1 px-1 text-xs font-semibold text-foreground">{sub}</p>}
+            <ul className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
+              {list.map((part) => {
+                const partId = `part-${part.key}`;
+                return (
+                  <li key={part.key} className="flex items-center justify-between gap-2 rounded-md px-1 py-1 hover:bg-muted/50">
+                    <span className="min-w-0">
+                      <label htmlFor={partId} className="block truncate text-sm text-foreground">{part.label}</label>
+                      {part.hint && <span className="block text-xs text-muted-foreground">{part.hint}</span>}
+                    </span>
+                    <Switch
+                      id={partId} aria-label={part.sub ? `${label} (${part.sub.toLowerCase()}): ${part.label}` : `${label}: ${part.label}`} className="scale-90"
+                      checked={!closed[part.key]} onCheckedChange={(next) => setPart(part.key, next)}
+                    />
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ))}
+      </div>
+    );
+  };
+
+  const nothingFound = offered.every((p) => !matches(p)) && PART_SECTIONS.every((sec) => !sectionMatches(sec.id, sec.label));
 
   return (
     <Dialog open={member !== null} onOpenChange={(next) => { if (!busy) onOpenChange(next); }}>
@@ -137,8 +204,10 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
             <div className="min-w-0">
               <DialogTitle className="text-xl">What {name} can see</DialogTitle>
               <DialogDescription>
-                Switch a page on and {name} sees it in the menu and can work in it. Inside a page, switch off any part they should not open.
-                {' '}My Tasks, Calendar, their own projects and their own settings are always on.
+                {admin
+                  ? <>{name} is an admin and sees everything. Switch off any page, part or action {name} should not have.</>
+                  : <>Switch a page on and {name} sees it in the menu and can work in it. Inside a page, switch off any part they should not open.</>}
+                {' '}My Tasks, Calendar and their own projects are always on.
               </DialogDescription>
             </div>
           </DialogHeader>
@@ -159,14 +228,17 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
         <div className="flex-1 overflow-y-auto bg-background px-4 py-5 sm:px-8">
           {!own && (
             <p role="status" className="mb-5 rounded-md border border-border bg-surface-2 px-3 py-2 text-sm text-muted-foreground">
-              Nothing was chosen for {name} yet. The switches show what a member has in the menu today. Press Save to keep exactly these pages.
+              {admin
+                ? `Nothing was closed for ${name} yet. Every switch is on, as for every admin.`
+                : `Nothing was chosen for ${name} yet. The switches show what a member has in the menu today. Press Save to keep exactly these pages.`}
             </p>
           )}
 
           <div className="flex flex-col gap-7">
             {GROUPS.map((group) => {
               const rows = offered.filter((p) => p.group === group && matches(p));
-              return rows.length === 0 ? null : (
+              const sections = PART_SECTIONS.filter((sec) => sec.group === group && sectionMatches(sec.id, sec.label));
+              return rows.length === 0 && sections.length === 0 ? null : (
                 <section key={group} aria-label={group}>
                   <h4 className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{group}</h4>
                   <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -174,8 +246,6 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
                       const level = pages[page.area];
                       const on = level !== 'off';
                       const id = `page-${page.area}`;
-                      const parts = partsOf(page.area);
-                      const openParts = parts.filter((p) => !closed[p.key]).length;
                       return (
                         <div key={page.area} className={cn('flex flex-col rounded-xl border bg-card transition-colors', on ? 'border-primary/40 shadow-sm' : 'border-border')}>
                           <div className="flex items-start gap-3 p-4">
@@ -183,9 +253,10 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
                               <label htmlFor={id} className="text-sm font-semibold text-foreground">{page.label}</label>
                               <p className="text-xs text-muted-foreground">{page.hint}</p>
                             </div>
-                            <Switch id={id} checked={on} onCheckedChange={(next) => set(page.area, next ? 'use' : 'off')} />
+                            <Switch id={id} checked={on} onCheckedChange={(next) => set(page.area, next ? (admin ? 'manage' : 'use') : 'off')} />
                           </div>
-                          {page.manage && on && (
+                          {/* An admin has all of a page that is open: there is no "how much" to choose. */}
+                          {page.manage && on && !admin && (
                             <div className="px-4 pb-3">
                               <select
                                 aria-label={`How much of ${page.label}`} value={level} onChange={(e) => set(page.area, e.target.value as AccessLevel)}
@@ -196,39 +267,24 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
                               </select>
                             </div>
                           )}
-                          {on && parts.length > 0 && (
-                            <div className="border-t border-border px-4 py-3">
-                              <div className="mb-2 flex items-center justify-between gap-2">
-                                <span className="text-xs font-medium text-muted-foreground">Parts of {page.label} · {openParts} of {parts.length} open</span>
-                                <span className="flex gap-1">
-                                  <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setAllParts(page.area, true)}>Open all</Button>
-                                  <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setAllParts(page.area, false)}>Close all</Button>
-                                </span>
-                              </div>
-                              <ul className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
-                                {parts.map((part) => {
-                                  const partId = `part-${part.key}`;
-                                  return (
-                                    <li key={part.key} className="flex items-center justify-between gap-2 rounded-md px-1 py-1 hover:bg-muted/50">
-                                      <label htmlFor={partId} className="min-w-0 truncate text-sm text-foreground">{part.label}</label>
-                                      <Switch
-                                        id={partId} aria-label={`${page.label}: ${part.label}`} className="scale-90"
-                                        checked={!closed[part.key]} onCheckedChange={(next) => setPart(part.key, next)}
-                                      />
-                                    </li>
-                                  );
-                                })}
-                              </ul>
-                            </div>
-                          )}
+                          {on && partsOf(page.area).length > 0 && partsList(page.area, page.label)}
                         </div>
                       );
                     })}
+                    {sections.map((sec) => (
+                      <div key={sec.id} className="flex flex-col rounded-xl border border-border bg-card">
+                        <div className="p-4">
+                          <p className="text-sm font-semibold text-foreground">{sec.label}</p>
+                          <p className="text-xs text-muted-foreground">{sec.hint}</p>
+                        </div>
+                        {partsList(sec.id, sec.label)}
+                      </div>
+                    ))}
                   </div>
                 </section>
               );
             })}
-            {offered.every((p) => !matches(p)) && <p className="text-sm text-muted-foreground">No page or part by that name.</p>}
+            {nothingFound && <p className="text-sm text-muted-foreground">No page or part by that name.</p>}
           </div>
         </div>
 
@@ -237,9 +293,9 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
             <ShieldCheck className="h-4 w-4" aria-hidden />
             {own ? (
               <Button variant="ghost" disabled={busy !== null} onClick={() => void reset()}>
-                {busy === 'reset' && <Loader2 className="animate-spin" aria-hidden />}Back to standard
+                {busy === 'reset' && <Loader2 className="animate-spin" aria-hidden />}{admin ? 'Open everything' : 'Back to standard'}
               </Button>
-            ) : 'Saved for this person only. Admins and the owner always see everything.'}
+            ) : 'Saved for this person only. The owner always sees everything.'}
           </div>
           <div className="flex gap-2">
             <Button variant="outline" disabled={busy !== null} onClick={() => onOpenChange(false)}>Cancel</Button>

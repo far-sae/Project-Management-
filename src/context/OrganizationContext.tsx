@@ -43,8 +43,8 @@ interface OrganizationContextType {
    */
   hrAccess: AreaAccess;
   /** What the owner gave this person on a page (Team page, "Pages"). 'none' for a
-   *  page that was closed or never chosen. The owner and admins have 'manage'
-   *  everywhere; a viewer has 'none'. */
+   *  page that was closed or never chosen. The owner has 'manage' everywhere, an
+   *  admin 'manage' on every page the owner did not close; a viewer has 'none'. */
   areaLevel: (area: AccessArea) => AreaAccess;
 }
 
@@ -239,16 +239,17 @@ export const OrganizationProvider: React.FC<{ children: ReactNode; }> = ({ child
   const isOwner = role === 'owner';
   const isAdmin = role === 'admin' || isOwner;
   const isViewer = role === 'viewer';
-  const canInviteMembers = isAdmin;
   const canManageBilling = isOwner;
   const canManageSettings = isAdmin;
 
-  // What an owner or admin gave this person on top of their role (Team page). Only a
-  // plain member can be given something: admins have everything, a viewer only reads.
+  // What the owner chose for this person (Team page, "Pages"). It applies to members and
+  // admins: a member is given pages, an admin has everything until the owner closes a page
+  // or a part. The owner is never limited, and a viewer only reads.
   const [access, setAccess] = useState<MemberAccess>({});
   const [accessFor, setAccessFor] = useState<string | null>(null);
   const organizationId = organization?.organizationId ?? null;
-  const memberId = role === 'member' ? (user?.userId ?? null) : null;
+  const limited = role === 'member' || role === 'admin';
+  const memberId = limited ? (user?.userId ?? null) : null;
   const accessKey = organizationId && memberId ? `${organizationId}:${memberId}` : null;
   useEffect(() => {
     if (!organizationId || !memberId) { setAccess({}); setAccessFor(null); return; }
@@ -267,6 +268,9 @@ export const OrganizationProvider: React.FC<{ children: ReactNode; }> = ({ child
     return () => { alive = false; document.removeEventListener('visibilitychange', onVisible); };
   }, [organizationId, memberId]);
   const accessLoading = accessKey !== null && accessFor !== accessKey;
+  // A part of a page (a tab, a window or an action) the owner closed for this person.
+  const partOpen = (key: string): boolean => isOwner || !limited || partIsOpen(access, key);
+  const canInviteMembers = isAdmin && partOpen('team_invite');
 
   // Set-up details (which database file to run, which server setting is missing) are for the
   // people who run the site. Everybody else reads "not switched on yet". See lib/platform.ts.
@@ -367,10 +371,11 @@ export const OrganizationProvider: React.FC<{ children: ReactNode; }> = ({ child
       canAccessPage: (page: PageKey) => pageLevel(page) !== 'none',
       canEditPage: (page: PageKey) => pageLevel(page) === 'edit',
       permissionsLoading: loading || accessLoading,
-      areaLevel: (area: AccessArea): AreaAccess => (isAdmin ? 'manage' : role === 'member' ? givenIn(access, area) : 'none'),
+      // An admin has all of a page until the owner closes it for them.
+      areaLevel: (area: AccessArea): AreaAccess =>
+        (isOwner ? 'manage' : isAdmin ? (access[area] === 'off' ? 'none' : 'manage') : role === 'member' ? givenIn(access, area) : 'none'),
       hrAccess: (isOwner ? 'manage' : role === 'member' ? givenIn(access, 'hr') : 'none') as AreaAccess,
-      // A part of a page (a tab or a window) the owner closed for this member. The owner and admins have every part.
-      partOpen: (key: string): boolean => isAdmin || role !== 'member' || partIsOpen(access, key),
+      partOpen,
     };
   }, [organization, loading, error, isOwner, isAdmin, isViewer, canInviteMembers, canManageBilling, canManageSettings, role, user?.userId, access, accessLoading]);
 

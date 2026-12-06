@@ -194,6 +194,17 @@ describe("Claude and email: who it may act for", () => {
     expect(await emailReach(w.store, "99999999-9999-4999-8999-999999999999", OWNER)).toBeNull();
   });
 
+  it("gives an admin every workspace, unless the owner closed Email for them; the owner is never stopped", async () => {
+    const w = world();
+    const ADMIN = "0c000000-0000-4000-8000-00000000000a";
+    w.roles[ADMIN] = "admin";
+    expect((await emailReach(w.store, ORG, ADMIN))?.workspaces.map((x) => x.id)).toEqual([WS, WS2]);
+    w.given[ADMIN] = "off";
+    expect(await emailReach(w.store, ORG, ADMIN)).toBeNull();
+    w.given[OWNER] = "off";
+    expect((await emailReach(w.store, ORG, OWNER))?.workspaces.map((x) => x.id)).toEqual([WS, WS2]);
+  });
+
   it("stops at once when the person lost the Email page, whatever was connected before", async () => {
     const w = world();
     w.given[MEMBER] = "use";
