@@ -42,12 +42,31 @@ interface Props {
   value: ComposedEmail;
   onChange: (next: ComposedEmail) => void;
   disabled?: boolean;
+  /** The longest subject and message the receiving server takes. */
+  subjectMax?: number;
+  bodyMax?: number;
+  /** Words shown in an empty subject and message. */
+  placeholders?: { subject?: string; body?: string };
 }
 
-export const EmailComposer: React.FC<Props> = ({ kind, workspaceId, values, value, onChange, disabled }) => {
+export const EmailComposer: React.FC<Props> = ({
+  kind, workspaceId, values: given, value, onChange, disabled, subjectMax = 200, bodyMax = 20000, placeholders,
+}) => {
   const id = useId();
   // The documents server of this workspace: it writes the email with AI.
   const client = useMemo(() => signroomClient(workspaceId), [workspaceId]);
+
+  // Our company name, for {{company}}, when the page did not give it: the workspace's document settings.
+  const [ours, setOurs] = useState('');
+  useEffect(() => {
+    if (given.company || !workspaceId) return;
+    let alive = true;
+    client.call<{ workspace?: { name?: string; branding?: { companyName?: string } } }>('session')
+      .then((s) => { if (alive) setOurs(s?.workspace?.branding?.companyName || s?.workspace?.name || ''); })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [client, given.company, workspaceId]);
+  const values = useMemo(() => (given.company || !ours ? given : { ...given, company: ours }), [given, ours]);
 
   const [templates, setTemplates] = useState<CrmEmailTemplate[] | null>(null);
   const [templateId, setTemplateId] = useState('');
@@ -74,7 +93,7 @@ export const EmailComposer: React.FC<Props> = ({ kind, workspaceId, values, valu
     setByAi(false);
     if (next === NO_TEMPLATE) { onChange(startEmail(kind, values)); return; }
     const t = templates?.find((x) => x.id === next);
-    if (t) onChange({ subject: fillTemplate(t.subject, values), body: fillTemplate(t.body, values) });
+    if (t) onChange({ subject: fillTemplate(t.subject, values).slice(0, subjectMax), body: fillTemplate(t.body, values).slice(0, bodyMax) });
   };
 
   const writeWithAi = async () => {
@@ -87,7 +106,7 @@ export const EmailComposer: React.FC<Props> = ({ kind, workspaceId, values, valu
         subject: value.subject,
         message: value.body,
       });
-      onChange({ subject: out.subject || value.subject, body: out.message });
+      onChange({ subject: (out.subject || value.subject).slice(0, subjectMax), body: out.message.slice(0, bodyMax) });
       setByAi(true);
       setAsking(false);
     } catch (error) {
@@ -158,14 +177,14 @@ export const EmailComposer: React.FC<Props> = ({ kind, workspaceId, values, valu
       <div className="flex flex-col gap-1.5">
         <Label htmlFor={`${id}-subject`}>Subject</Label>
         <Input
-          id={`${id}-subject`} maxLength={200} disabled={off} value={value.subject}
+          id={`${id}-subject`} maxLength={subjectMax} disabled={off} value={value.subject} placeholder={placeholders?.subject}
           onChange={(e) => onChange({ ...value, subject: e.target.value })}
         />
       </div>
       <div className="flex flex-col gap-1.5">
         <Label htmlFor={`${id}-message`}>Message</Label>
         <Textarea
-          id={`${id}-message`} rows={9} maxLength={20000} disabled={off} value={value.body}
+          id={`${id}-message`} rows={9} maxLength={bodyMax} disabled={off} value={value.body} placeholder={placeholders?.body}
           onChange={(e) => onChange({ ...value, body: e.target.value })}
         />
       </div>

@@ -33,11 +33,14 @@ interface EditorReviewStepProps {
   blockers: string[];
   /** The server's sentence when the last send was refused. */
   sendError: string;
+  /** Send a copy of the PDF with the signing link. */
+  attachPdf?: boolean;
+  onAttachPdf?: (attach: boolean) => void;
 }
 
 /** Step 4: a last look at what freezes on sending, the deadline and reminders, and the confirmation the server requires. */
 export const EditorReviewStep: React.FC<EditorReviewStepProps> = ({
-  draft, update, eligible, onEligible, special, onSpecial, blockers, sendError,
+  draft, update, eligible, onEligible, special, onSpecial, blockers, sendError, attachPdf, onAttachPdf,
 }) => {
   const id = useId();
   const [preview, setPreview] = useState(false);
@@ -148,6 +151,13 @@ export const EditorReviewStep: React.FC<EditorReviewStepProps> = ({
             </CheckRow>
           )}
         </fieldset>
+
+        {onAttachPdf && (
+          <CheckRow checked={Boolean(attachPdf)} onChange={onAttachPdf}>
+            Attach a copy of the PDF to the email
+            <span className="block text-xs text-muted-foreground">They sign online with the link in the email either way.</span>
+          </CheckRow>
+        )}
 
         {blockers.length > 0 && (
           <div className="rounded-lg border border-warning/40 bg-warning-soft px-4 py-3 text-warning-soft-foreground" role="status">

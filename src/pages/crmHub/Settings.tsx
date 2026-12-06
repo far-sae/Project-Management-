@@ -1,6 +1,6 @@
 import { publicMessage } from '@/lib/publicError';
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Loader2, Plus, Trash2, Save, ChevronUp, ChevronDown } from 'lucide-react';
 import { toast } from 'sonner';
 import { useOrganization } from '@/context/OrganizationContext';
@@ -15,6 +15,7 @@ import type { CrmDealStage, DealStatus } from '@/types/crmHub';
 import { PageHeader } from '@/components/common/PageHeader';
 import { CrmRulesSettings } from '@/components/crmHub/CrmRulesSettings';
 import { FieldDefsSettings } from '@/components/crmHub/FieldDefsSettings';
+import { EmailTemplatesSettings } from '@/components/crmHub/EmailTemplatesSettings';
 import { OwnOnlySetting } from '@/components/crmHub/OwnOnlySetting';
 import { ChangeLog, RecycleBin } from '@/components/crmHub/CrmHistory';
 import { StatusPill } from '@/components/common/StatusPill';
@@ -46,8 +47,13 @@ const SettingsSection: React.FC<{
   </section>
 );
 
+/** The tabs, so a link can open one: /crm/settings?section=templates. */
+const SECTIONS = ['general', 'pipeline', 'workspace', 'rules', 'fields', 'templates', 'bin', 'changes'];
+
 export const CrmSettingsPage: React.FC = () => {
   const { selected } = useSelectedWorkspace();
+  const [params] = useSearchParams();
+  const asked = params.get('section') ?? '';
 
   return (
     <main className="min-w-0 flex-1 overflow-y-auto bg-background">
@@ -62,7 +68,7 @@ export const CrmSettingsPage: React.FC = () => {
           }
         />
 
-        <Tabs defaultValue="general">
+        <Tabs defaultValue={SECTIONS.includes(asked) ? asked : 'general'}>
           <div className="overflow-x-auto overflow-y-hidden">
             <TabsList className="flex w-max min-w-full">
               <TabsTrigger value="general">General</TabsTrigger>
@@ -70,6 +76,7 @@ export const CrmSettingsPage: React.FC = () => {
               <TabsTrigger value="workspace">Workspace</TabsTrigger>
               <TabsTrigger value="rules">Rules</TabsTrigger>
               <TabsTrigger value="fields">Custom fields</TabsTrigger>
+              <TabsTrigger value="templates">Email templates</TabsTrigger>
               <TabsTrigger value="bin">Recycle bin</TabsTrigger>
               <TabsTrigger value="changes">Change log</TabsTrigger>
             </TabsList>
@@ -84,6 +91,7 @@ export const CrmSettingsPage: React.FC = () => {
           <TabsContent value="workspace"><WorkspaceSettings /></TabsContent>
           <TabsContent value="rules"><CrmRulesSettings /></TabsContent>
           <TabsContent value="fields"><FieldDefsSettings /></TabsContent>
+          <TabsContent value="templates"><EmailTemplatesSettings /></TabsContent>
           <TabsContent value="bin"><RecycleBin /></TabsContent>
           <TabsContent value="changes"><ChangeLog /></TabsContent>
         </Tabs>

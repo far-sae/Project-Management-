@@ -101,6 +101,8 @@ const DraftEditor: React.FC<{
   const { ask, dialog: confirmDialog } = useConfirm();
   const [busy, setBusy] = useState(false);
   const [eligible, setEligible] = useState(false);
+  // The signing link always goes; a copy of the PDF goes with it unless this is unticked.
+  const [attachPdf, setAttachPdf] = useState(true);
   const [special, setSpecial] = useState(false);
   const [writeInstead, setWriteInstead] = useState(false);
   const [sendError, setSendError] = useState('');
@@ -259,6 +261,7 @@ const DraftEditor: React.FC<{
       const sent = await client.call<Agreement>(`agreements/${saved.id}/send`, {
         revision: saved.revision,
         eligible,
+        attachPdf,
         specialRequirements: special,
         idempotencyKey: sendKey.current,
       });
@@ -386,6 +389,8 @@ const DraftEditor: React.FC<{
             update={update}
             eligible={eligible}
             onEligible={setEligible}
+            attachPdf={attachPdf}
+            onAttachPdf={setAttachPdf}
             special={special}
             onSpecial={setSpecial}
             blockers={blockers}

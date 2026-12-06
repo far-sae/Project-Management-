@@ -419,9 +419,22 @@ describe('review and send', () => {
     fireEvent.click(send);
     expect(await screen.findByText('agreement page for a1')).toBeTruthy();
     const [body] = posted('agreements/a1/send') as { revision: number; eligible: boolean; specialRequirements: boolean; idempotencyKey: string }[];
-    expect(body).toMatchObject({ revision: 3, eligible: true, specialRequirements: false });
+    expect(body).toMatchObject({ revision: 3, eligible: true, specialRequirements: false, attachPdf: true });
     expect(body.idempotencyKey).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     expect(toast.success).toHaveBeenCalledWith('Agreement sent. Invitations are on their way.');
+  });
+
+  it('leaves the PDF copy out when that is unticked; the signing link goes either way', async () => {
+    serve({ 'agreements/a1/send': () => ({ ...stored, status: 'Awaiting signatures', sentAt: '2026-11-19T10:00:00.000Z' }) });
+    renderEditor('review');
+    const send = await screen.findByRole('button', { name: /Send agreement/ }) as HTMLButtonElement;
+    const copy = screen.getByRole('checkbox', { name: /Attach a copy of the PDF to the email/ }) as HTMLInputElement;
+    expect(copy.checked).toBe(true);
+    fireEvent.click(copy);
+    fireEvent.click(screen.getByRole('checkbox', { name: CONFIRM }));
+    fireEvent.click(send);
+    expect(await screen.findByText('agreement page for a1')).toBeTruthy();
+    expect(posted('agreements/a1/send')[0]).toMatchObject({ attachPdf: false });
   });
 
   it('cannot send a document with special signing requirements', async () => {

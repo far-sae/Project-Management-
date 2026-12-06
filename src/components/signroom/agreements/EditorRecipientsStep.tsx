@@ -6,11 +6,11 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import type { Agreement, Participant } from '../../../../api/_signroom/shared/types';
+import { EmailComposer } from '@/components/crmHub/EmailComposer';
 import { Card, CheckRow } from './Card';
 
 export const MAX_RECIPIENTS = 12;
@@ -159,23 +159,17 @@ export const EditorRecipientsStep: React.FC<EditorRecipientsStepProps> = ({ draf
           </CheckRow>
         </div>
 
-        {/* One under the other, the width of the step: a short line and a longer note, with no hole beside either. */}
-        <div className="grid gap-3">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${id}-subject`}>Invitation subject</Label>
-            <Input
-              id={`${id}-subject`} value={draft.subject} maxLength={150} placeholder={`Please sign: ${draft.title}`}
-              onChange={(e) => update({ subject: e.target.value })}
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${id}-message`}>Message to recipients</Label>
-            <Textarea
-              id={`${id}-message`} rows={3} maxLength={2000} value={draft.message} placeholder="A short note to introduce the agreement."
-              onChange={(e) => update({ message: e.target.value })}
-            />
-          </div>
-        </div>
+        {/* The invitation the client gets: from a template, typed, or written by AI. The signing link is added to it. */}
+        <EmailComposer
+          kind="agreement"
+          workspaceId={draft.workspaceId}
+          values={{ name: draft.participants.find((p) => p.role === 'signer')?.name ?? '', title: draft.title }}
+          value={{ subject: draft.subject, body: draft.message }}
+          onChange={(next) => update({ subject: next.subject, message: next.body })}
+          subjectMax={150}
+          bodyMax={2000}
+          placeholders={{ subject: `Please sign: ${draft.title}`, body: 'A short note to introduce the agreement.' }}
+        />
       </div>
     </Card>
   );
