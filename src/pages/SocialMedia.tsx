@@ -1,5 +1,6 @@
 import { publicMessage, publicText } from '@/lib/publicError';
 import { usePartOpen } from '@/hooks/usePartOpen';
+import { PageCredits } from '@/components/credits/PageCredits';
 import { useInternalsVisible } from '@/hooks/useInternalsVisible';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, CalendarDays, Check, Clock, Film, ImageIcon, LayoutList, Library, Loader2, Plus, RotateCcw, Rows3, Share2, Sparkles } from 'lucide-react';
@@ -228,7 +229,7 @@ export const SocialMedia: React.FC = () => {
   if (workspaceLoading || !selected) return <main className="flex-1 grid place-items-center"><div className="text-center text-muted-foreground"><Loader2 className="mx-auto mb-2 h-7 w-7 animate-spin" /><p>{workspaces.length ? 'Opening workspace social marketing…' : 'Create a workspace to use social marketing.'}</p></div></main>;
 
   return <main className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6 md:p-8">
-    <div className="mb-6 flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-3xl font-bold">Social Media Marketing</h1><p className="text-muted-foreground">Plan, approve and measure content for <b>{selected.name}</b>.</p></div><Button onClick={() => setComposing(true)}><Plus className="mr-1 h-4 w-4" />New post</Button></div>
+    <div className="mb-6 flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-3xl font-bold">Social Media Marketing</h1><p className="text-muted-foreground">Plan, approve and measure content for <b>{selected.name}</b>.</p></div><div className="flex flex-wrap items-center gap-2"><PageCredits /><Button onClick={() => setComposing(true)}><Plus className="mr-1 h-4 w-4" />New post</Button></div></div>
     {loading ? <div className="py-20 text-center"><Loader2 className="mx-auto h-8 w-8 animate-spin" /></div> : <Tabs value={tab} onValueChange={setTab}><TabsList className="flex flex-wrap h-auto">{partOpen('social_library') && <TabsTrigger value="library"><Library className="mr-1 h-4 w-4" />Posts</TabsTrigger>}{partOpen('social_calendar') && <TabsTrigger value="calendar"><CalendarDays className="mr-1 h-4 w-4" />Calendar</TabsTrigger>}{partOpen('social_accounts') && <TabsTrigger value="accounts"><Share2 className="mr-1 h-4 w-4" />Accounts</TabsTrigger>}{partOpen('social_analytics') && <TabsTrigger value="analytics"><BarChart3 className="mr-1 h-4 w-4" />Analytics</TabsTrigger>}{partOpen('social_autopilot') && <TabsTrigger value="autopilot"><Sparkles className="mr-1 h-4 w-4" />Autopilot</TabsTrigger>}</TabsList>
       <TabsContent value="library" className="space-y-3">
         <div className="flex justify-end pt-3">

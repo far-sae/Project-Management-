@@ -7,6 +7,7 @@
  * through the server: asking which parts are switched on, and "Run now".
  */
 import { supabase } from '@/services/supabase/config';
+import { creditsChanged } from '@/services/creditsSignal';
 import {
   CREDIT_CENTS, DEFAULT_SETTINGS, SETTING_LIMITS, cleanCustom, cleanDays, cleanTimes, linkOf,
   type AutopilotMode, type AutopilotNote, type AutopilotReady, type AutopilotSettings, type FeedPost, type JobStatus,
@@ -171,6 +172,7 @@ async function call<T>(route: 'ready' | 'run' | 'remake' | 'improve' | 'learn' |
   });
   const answer = (await response.json().catch(() => ({}))) as T & { error?: string };
   if (!response.ok) throw new Error(typeof answer.error === 'string' && answer.error ? answer.error : AUTOPILOT_FAILED_MESSAGE);
+  if (body !== undefined) creditsChanged();
   return answer;
 }
 

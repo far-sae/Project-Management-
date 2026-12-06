@@ -9,6 +9,7 @@
  * emailed code is accepted.
  */
 import { supabase } from '@/services/supabase/config';
+import { creditsChanged } from '@/services/creditsSignal';
 
 const BASE = '/api/signroom/';
 const WORKSPACE_HEADER = 'X-Signroom-Workspace';
@@ -48,6 +49,8 @@ async function send(path: string, init: RequestInit, workspaceId: string | null)
   }
   const response = await fetch(BASE + path, { ...init, headers, credentials: 'same-origin', cache: 'no-store' });
   if (!response.ok) throw new SignroomError((await errorOf(response)) || REQUEST_FAILED_MESSAGE, response.status);
+  // A change (AI writing, a send) may have used credits: the balance on screen is read again.
+  if (init.method && init.method !== 'GET') creditsChanged();
   return response;
 }
 

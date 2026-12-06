@@ -13,6 +13,7 @@ vi.mock('@/services/billing', () => ({ CHECKOUT_FAILED: 'The payment page could 
 import { CreditsChip } from '@/components/credits/CreditsChip';
 import { CreditsCard } from '@/components/credits/CreditsCard';
 import { fetchCredits } from '@/services/credits';
+import { creditsChanged } from '@/services/creditsSignal';
 
 const overview = (over: Partial<CreditsOverview> = {}): CreditsOverview => ({
   plan: 4998.4, topup: 100, balance: 5098.4, planGrant: 5000, periodEnd: '2027-01-04T09:30:00Z', tier: 'advanced', unlimited: false, enforced: false,
@@ -80,6 +81,35 @@ describe('the credits in the side menu', () => {
     const { container } = chip();
     await waitFor(() => expect(state.rpc).toHaveBeenCalled());
     expect(container.textContent).toBe('');
+  });
+});
+
+describe('the credits on every page, going down as they are used', () => {
+  it('is read once for all the places that show it', async () => {
+    answers(overview({ balance: 500 }));
+    render(<MemoryRouter><CreditsChip /><CreditsChip canManage={false} /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: '500 credits left' })).toBeTruthy();
+    expect(screen.getAllByLabelText('500 credits left')).toHaveLength(2);
+    expect(state.rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it('is read again straight after something was used, and says how much went', async () => {
+    answers(overview({ balance: 500 }));
+    chip();
+    expect(await screen.findByRole('link', { name: '500 credits left' })).toBeTruthy();
+    answers(overview({ balance: 496 }));
+    creditsChanged();
+    expect(await screen.findByRole('link', { name: '496 credits left' }, { timeout: 3000 })).toBeTruthy();
+    expect(screen.getByText('−4')).toBeTruthy();
+  });
+
+  it('shows a small amount used as it is', async () => {
+    answers(overview({ balance: 100 }));
+    chip();
+    expect(await screen.findByRole('link', { name: '100 credits left' })).toBeTruthy();
+    answers(overview({ balance: 99.9 }));
+    creditsChanged();
+    expect(await screen.findByText('−0.1', undefined, { timeout: 3000 })).toBeTruthy();
   });
 });
 

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2, Users } from 'lucide-react';
+import { PageCredits } from '@/components/credits/PageCredits';
 import { useOrganization } from '@/context/OrganizationContext';
 import { useWorkspaceForCreate } from '@/hooks/useCrmHub';
 import { publicText } from '@/lib/publicError';
@@ -47,6 +48,7 @@ export const CrmFindLeadsPage: React.FC<{
         <PageHeader
           title="Find leads"
           description="Search for the people you want to reach, check their emails are real, then add them to your Email prospects. Use the filters, or say who you want in plain words and let the AI fill them in. Each person shown is paid for with your credits."
+          actions={<PageCredits />}
         />
         {children}
       </div>

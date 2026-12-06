@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { PageCredits } from '@/components/credits/PageCredits';
 import { Loader2, Layers, Lock } from 'lucide-react';
 import { usePartOpen } from '@/hooks/usePartOpen';
 import { partForPath } from '@/lib/memberAccess';
@@ -87,12 +88,16 @@ const CrmLayoutInner: React.FC = () => {
             </NavLink>
           ))}
         </nav>
-        <div
-          className="mb-2 hidden shrink-0 items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex"
-          title="Change workspace from the switcher in the sidebar"
-        >
-          <Layers className="h-3.5 w-3.5" />
-          <span className="max-w-[14rem] truncate font-medium text-foreground">{selected.name}</span>
+        <div className="mb-2 flex shrink-0 items-center gap-3">
+          {/* The team's credits: they go down straight after something is used (a call, a lead found, AI). */}
+          <PageCredits />
+          <div
+            className="hidden shrink-0 items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex"
+            title="Change workspace from the switcher in the sidebar"
+          >
+            <Layers className="h-3.5 w-3.5" />
+            <span className="max-w-[14rem] truncate font-medium text-foreground">{selected.name}</span>
+          </div>
         </div>
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-clip">

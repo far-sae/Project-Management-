@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { usePartOpen } from '@/hooks/usePartOpen';
+import { PageCredits } from '@/components/credits/PageCredits';
 import { partForTab } from '@/lib/memberAccess';
 import { useSearchParams } from 'react-router-dom';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -132,6 +133,7 @@ export const Email: React.FC = () => {
         className="mb-6"
         title="Email"
         description={`Send one email to many leads, or a sequence of follow-ups that stops when they reply, for ${selected?.name ?? 'this workspace'}.`}
+        actions={<PageCredits />}
       />
 
       {/*

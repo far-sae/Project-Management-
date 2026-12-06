@@ -6,6 +6,7 @@
  * working in; the server checks both on every request.
  */
 import { publicMessage } from '@/lib/publicError';
+import { creditsChanged } from '@/services/creditsSignal';
 import { supabase } from '@/services/supabase/config';
 
 const BASE = '/api/automation/';
@@ -67,6 +68,8 @@ export function automationClient(workspaceId: string | null): AutomationClient {
         throw new AutomationError(REQUEST_FAILED_MESSAGE, 0);
       }
       if (!response.ok) throw new AutomationError((await errorOf(response)) || REQUEST_FAILED_MESSAGE, response.status);
+      // A change (an email, an AI step) may have used credits: the balance on screen is read again.
+      if (body !== undefined || (method && method !== 'GET')) creditsChanged();
       if (!response.headers.get('content-type')?.includes('json')) throw new AutomationError(REQUEST_FAILED_MESSAGE, response.status);
       return (await response.json()) as T;
     },

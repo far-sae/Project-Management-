@@ -1,4 +1,5 @@
 import { supabase } from './config';
+import { creditsChanged } from '@/services/creditsSignal';
 import type { SocialAccount, SocialCampaign, SocialContent, SocialContentStatus, SocialMetric, SocialProvider } from '@/types/social';
 import type { PostMedia } from '../../../api/_social/shared/platforms';
 
@@ -145,4 +146,5 @@ export const runSocialPublish = async (): Promise<void> => {
   const bearer = data.session?.access_token;
   if (!bearer) return;
   await fetch('/api/social/publish', { method: 'POST', headers: { Authorization: `Bearer ${bearer}` } }).catch(() => undefined);
+  creditsChanged();
 };

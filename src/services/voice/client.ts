@@ -6,6 +6,7 @@
  * that the person is an owner or admin, on every request.
  */
 import { publicMessage } from '@/lib/publicError';
+import { creditsChanged } from '@/services/creditsSignal';
 import { supabase } from '@/services/supabase/config';
 import type {
   CallBackPerson, CallBackSettings, CallList, CallResult, EndCallInput, LinePass, NumberAddress, NumberSearch, NumbersOverview, PersonCalls, StartCallInput, StartedCall, VoiceSetup,
@@ -57,6 +58,8 @@ async function send(path: string, body?: unknown, method?: 'DELETE'): Promise<Re
     }
     throw new VoiceError(sentence || REQUEST_FAILED_MESSAGE, response.status);
   }
+  // A call, a number bought or a lead looked up may have used credits: the balance on screen is read again.
+  if (body !== undefined || method) creditsChanged();
   return response;
 }
 

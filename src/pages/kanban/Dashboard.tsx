@@ -1,5 +1,6 @@
 import { publicMessage } from '@/lib/publicError';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { PageCredits } from '@/components/credits/PageCredits';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { formatDistanceToNow } from 'date-fns';
@@ -818,6 +819,7 @@ export const Dashboard: React.FC = () => {
             description="Tasks, activity and projects across your workspace."
             actions={
               <>
+                <PageCredits />
                 <Select value={selectedWorkspaceId} onValueChange={handleWorkspaceChange}>
                   <SelectTrigger aria-label="Workspace" className="w-[200px] max-w-full">
                     <SelectValue placeholder="Select workspace" />

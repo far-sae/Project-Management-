@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { PageCredits } from '@/components/credits/PageCredits';
 import { CalendarDays, Grip, Hash, Loader2, Phone, PhoneCall, Search, Trash2, PhoneIncoming } from 'lucide-react';
 import { toast } from 'sonner';
 import { useOrganization } from '@/context/OrganizationContext';
@@ -337,6 +338,7 @@ export const CrmCallsPage: React.FC = () => {
             : 'Your own calls in this workspace, with your notes and the recordings.'}
           actions={
             <>
+              <PageCredits />
               <div className="relative">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
                 <Input

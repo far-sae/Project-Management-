@@ -7,6 +7,7 @@
  * that the person is an owner or admin, every time.
  */
 import { publicMessage } from '@/lib/publicError';
+import { creditsChanged } from '@/services/creditsSignal';
 import { supabase } from '@/services/supabase/config';
 import type { ProspectAssist, ProspectFilters, ProspectSearch, ProspectSetup, ProspectVerify } from '../../../api/_prospect/shared/types';
 
@@ -55,6 +56,8 @@ async function json<T>(path: string, body?: unknown): Promise<T> {
     }
     throw new ProspectError(sentence || REQUEST_FAILED_MESSAGE, response.status);
   }
+  // Finding leads and checking emails use credits: the balance on screen is read again.
+  if (body !== undefined) creditsChanged();
   if (!isJson) throw new ProspectError(REQUEST_FAILED_MESSAGE, response.status);
   return (await response.json()) as T;
 }
