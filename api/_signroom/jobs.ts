@@ -68,8 +68,14 @@ export function enqueue(d: MailDeps, job: NewJob): Promise<Job> {
   return d.store.insertJob(job);
 }
 
+/**
+ * A PDF that goes with a job's email: its stored file (by hash, in the job's
+ * workspace), read when the job runs, so the payload stays small.
+ */
+export type JobAttachment = { filename: string; hash: string };
+
 /** What a mail job carries, encrypted. */
-export type MailPayload = { to: string; subject: string; text: string; tokenId?: string };
+export type MailPayload = { to: string; subject: string; text: string; tokenId?: string; attachments?: JobAttachment[] };
 
 /**
  * SR outbox.ts queueMail(): an agreement email as a job. The address, subject,
@@ -88,10 +94,17 @@ export async function queueMail(
     text: string;
     purpose: "invite" | "reminder" | "completion" | "notice";
     dedupe: string;
+    attachments?: JobAttachment[];
   },
 ): Promise<Job> {
   if (!d.jobKey) throw new AppError(UNAVAILABLE_MESSAGE, 503);
-  const body: MailPayload = { to: m.to, subject: m.subject, text: m.text, tokenId: m.tokenId };
+  const body: MailPayload = {
+    to: m.to,
+    subject: m.subject,
+    text: m.text,
+    tokenId: m.tokenId,
+    ...(m.attachments?.length ? { attachments: m.attachments } : {}),
+  };
   return enqueue(d, {
     workspaceId: m.workspaceId,
     ...(m.agreementId ? { agreementId: m.agreementId } : {}),

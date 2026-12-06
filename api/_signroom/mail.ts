@@ -72,7 +72,26 @@ export type Mail = {
    * answer can be shown in the CRM (api/_automation/leadEmail.ts).
    */
   replyTo?: string;
+  /** PDFs that go with the email, on every route. Names are cleaned here (pdfFilename). */
+  attachments?: { filename: string; content: Uint8Array }[];
 };
+
+/**
+ * A PDF's file name as it goes out: only letters, digits, space, dot, dash and
+ * underscore, no leading dots, at most 120 characters, always ending in .pdf.
+ */
+export function pdfFilename(name: string): string {
+  const base = name
+    .replace(/[^A-Za-z0-9 ._-]/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/\.pdf$/i, "")
+    .replace(/^[\s.]+|[\s.]+$/g, "")
+    .slice(0, 116)
+    .trim();
+  return (base || "document") + ".pdf";
+}
+
+const filesOf = (mail: Mail) => (mail.attachments ?? []).map((a) => ({ filename: pdfFilename(a.filename), content: a.content }));
 
 /**
  * The value written to sr_deliveries.route for mail sent by the platform
@@ -199,7 +218,7 @@ async function viaProvider(d: MailDeps, ws: Workspace, mail: Mail, conn: EmailOA
       conn.provider,
       accessToken,
       { name: senderName(ws), address: conn.email },
-      { to: mail.to, subject: mail.subject, text: mail.text, replyTo: mail.replyTo || ws.replyTo || conn.email },
+      { to: mail.to, subject: mail.subject, text: mail.text, replyTo: mail.replyTo || ws.replyTo || conn.email, attachments: filesOf(mail) },
       deliveryId,
     );
   } catch (e) {
@@ -220,7 +239,7 @@ async function viaMailbox(d: MailDeps, ws: Workspace, mail: Mail, row: MailboxRo
       subject: mail.subject,
       text: mail.text,
       html: htmlOf(mail.text),
-      attachments: [],
+      attachments: filesOf(mail).map((a) => ({ filename: a.filename, content: Buffer.from(a.content), contentType: "application/pdf" as const })),
       ...(mail.replyTo ? { replyTo: mail.replyTo } : {}),
     });
   } catch (e) {
@@ -242,6 +261,7 @@ async function viaMailbox(d: MailDeps, ws: Workspace, mail: Mail, row: MailboxRo
 
 async function viaResend(d: MailDeps, ws: Workspace, mail: Mail, from: string, deliveryId: string): Promise<void> {
   let status = 0;
+  const files = filesOf(mail);
   try {
     const res = await d.fetch("https://api.resend.com/emails", {
       method: "POST",
@@ -253,6 +273,7 @@ async function viaResend(d: MailDeps, ws: Workspace, mail: Mail, from: string, d
         subject: mail.subject,
         text: mail.text,
         html: htmlOf(mail.text),
+        ...(files.length ? { attachments: files.map((a) => ({ filename: a.filename, content: Buffer.from(a.content).toString("base64") })) } : {}),
       }),
       signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
     });

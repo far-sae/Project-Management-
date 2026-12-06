@@ -4,6 +4,7 @@ import { agreementAction, agreementArtifactUrl, createAgreement, getAgreement, l
 import { finishUpload, prepareAgreement, previewAgreement, uploadUrl } from "./agreementDocument.js";
 import { deleteTemplate, getTemplate, renameTemplate } from "./agreementTemplates.js";
 import { draftAgreement, draftQuestions, type DraftDeps } from "./aiDraft.js";
+import { writeEmail } from "./aiEmail.js";
 import { readReceipt, RECEIPT_SIZE_MESSAGE } from "./receiptReader.js";
 import { cancelAgreement, releaseFirst, resendInvitations, sendAgreement, signFirst } from "./agreementSend.js";
 import { billingAction, billingArtifact, billingDelivery, billingPreview, billingSend, deleteInvoice } from "./billing.js";
@@ -155,6 +156,12 @@ async function userRoute(deps: RouteDeps, r: RouteRequest, user: NonNullable<Rou
     if (method !== "POST") throw new AppError("Method not allowed.", 405);
     if (!r.raw) throw new AppError(RECEIPT_SIZE_MESSAGE);
     return ok(await readReceipt(deps.mail, deps.draft ?? { claude: null }, user, r.raw));
+  }
+
+  // Write with AI for an email: a subject and a message back to the screen. Nothing is saved or sent.
+  if (head === "ai" && second === "email" && n === 2) {
+    if (method !== "POST") throw new AppError("Method not allowed.", 405);
+    return ok(await writeEmail(deps.mail, deps.draft ?? { claude: null }, user, body));
   }
 
   if (head === "workspaces" && second === "branding-template" && n === 2) {

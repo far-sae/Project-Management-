@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { billingAction, billingDelivery, billingSend } from "../../../../api/_signroom/billing";
-import { canSend, displayName, mailFrom, MAIL_TOOL, sendMail } from "../../../../api/_signroom/mail";
+import { canSend, displayName, mailFrom, MAIL_TOOL, pdfFilename, sendMail } from "../../../../api/_signroom/mail";
 import { mailReady } from "../../../../api/_signroom/jobs";
 import { currentWorkspace } from "../../../../api/_signroom/context";
 import type { Invoice } from "../../../../api/_signroom/shared/types";
@@ -44,6 +44,31 @@ describe("mailFrom", () => {
     expect(mailFrom(undefined, "not a url")).toBeNull();
     for (const bad of ["not-an-address", "a@b", "two@x.test, three@x.test", "<a@b.test", "a b@x.test", 'x"y@z.test'])
       expect(mailFrom(bad, "https://app.example.com"), bad).toBeNull();
+  });
+});
+
+describe("pdfFilename", () => {
+  it("keeps letters, digits, space, dot, dash and underscore, and always ends in .pdf", () => {
+    expect(pdfFilename("INV-2026-001")).toBe("INV-2026-001.pdf");
+    expect(pdfFilename("INV-2026-001.pdf")).toBe("INV-2026-001.pdf");
+    expect(pdfFilename("Web design: \"Bloom\" & Co / 2026")).toBe("Web design Bloom Co 2026.pdf");
+    expect(pdfFilename("../../etc\r\npasswd")).toBe("etcpasswd.pdf");
+    expect(pdfFilename("  ")).toBe("document.pdf");
+    expect(pdfFilename("Ünïcode Agreement")).toBe("ncode Agreement.pdf");
+    expect(pdfFilename("x".repeat(300)).length).toBeLessThanOrEqual(120);
+  });
+});
+
+describe("a PDF through Resend", () => {
+  it("is sent base64 in Resend's attachments, and an email without one has no attachments key", async () => {
+    const t = setup();
+    const w = await ws(t.store);
+    const pdf = new Uint8Array(Buffer.from("%PDF-1.7 bytes"));
+    await sendMail(t.deps, w, { ...MAIL, attachments: [{ filename: "INV 1", content: pdf }] });
+    const body = JSON.parse(String(t.resend.calls[0].init.body));
+    expect(body.attachments).toEqual([{ filename: "INV 1.pdf", content: Buffer.from(pdf).toString("base64") }]);
+    await sendMail(t.deps, w, MAIL);
+    expect(JSON.parse(String(t.resend.calls[1].init.body))).not.toHaveProperty("attachments");
   });
 });
 
@@ -279,7 +304,7 @@ describe("billingSend", () => {
   it("emails a link to the invoice page that never contains the raw code, stores only its digest, and stamps sentAt", async () => {
     const t = setup();
     const { invoice } = await issued(t.store);
-    const out = await billingSend(t.deps, owner, invoice.id, "send", {}, ORIGIN + "/");
+    const out = await billingSend(t.deps, owner, invoice.id, "send", { includeLink: true }, ORIGIN + "/");
     expect(out.sentAt).toBeTruthy();
     const sent = JSON.parse(String(t.resend.calls[0].init.body));
     const m = /https:\/\/app\.example\.com\/invoice#billing=([A-Za-z0-9_-]+)/.exec(sent.text);
@@ -320,12 +345,12 @@ describe("billingSend", () => {
     const rawOf = (n: number) => /#billing=([A-Za-z0-9_-]+)/.exec(JSON.parse(String(t.resend.calls[n].init.body)).text)![1];
     const digest = (raw: string) => createHash("sha256").update(raw).digest("hex");
 
-    await billingSend(t.deps, owner, moved.id, "send", {}, ORIGIN);
+    await billingSend(t.deps, owner, moved.id, "send", { includeLink: true }, ORIGIN);
     const after = (await t.store.getInvoice(moved.workspaceId, moved.id))!;
     expect(after.invoiceHash).toMatch(/^[0-9a-f]{64}$/);
     expect((await t.store.findToken(digest(rawOf(0))))?.artifactHash).toBe(after.invoiceHash);
 
-    await billingSend(t.deps, owner, moved.id, "send-receipt", { paymentId: "pay-1" }, ORIGIN);
+    await billingSend(t.deps, owner, moved.id, "send-receipt", { paymentId: "pay-1", includeLink: true }, ORIGIN);
     const again = (await t.store.getInvoice(moved.workspaceId, moved.id))!;
     const receiptHash = again.payments[0].receiptHash;
     expect(receiptHash).toMatch(/^[0-9a-f]{64}$/);
@@ -344,7 +369,7 @@ describe("billingSend", () => {
   it("revokes the link when the email cannot be sent at all", async () => {
     const t = setup({ resendKey: undefined });
     const { invoice } = await issued(t.store);
-    await expect(billingSend(t.deps, owner, invoice.id, "send", {}, ORIGIN)).rejects.toMatchObject({ status: 503 });
+    await expect(billingSend(t.deps, owner, invoice.id, "send", { includeLink: true }, ORIGIN)).rejects.toMatchObject({ status: 503 });
     const tokens = (t.store.dump() as { tokens: { revoked: boolean }[] }).tokens;
     expect(tokens).toHaveLength(1);
     expect(tokens[0].revoked).toBe(true);
@@ -359,7 +384,7 @@ describe("failures in the bookkeeping", () => {
     t.store.finishDelivery = async () => {
       throw new Error("down");
     };
-    const out = await billingSend(t.deps, owner, invoice.id, "send", {}, ORIGIN);
+    const out = await billingSend(t.deps, owner, invoice.id, "send", { includeLink: true }, ORIGIN);
     expect(out.sentAt).toBeTruthy();
     const raw = /billing=([A-Za-z0-9_-]+)/.exec(JSON.parse(String(t.resend.calls[0].init.body)).text)![1];
     const tok = await t.store.findToken(createHash("sha256").update(raw).digest("hex"));
@@ -373,7 +398,7 @@ describe("failures in the bookkeeping", () => {
     t.store.finishDelivery = async () => {
       throw new Error("down");
     };
-    await expect(billingSend(t.deps, owner, invoice.id, "send", {}, ORIGIN)).rejects.toMatchObject({ status: 502 });
+    await expect(billingSend(t.deps, owner, invoice.id, "send", { includeLink: true }, ORIGIN)).rejects.toMatchObject({ status: 502 });
     const raw = /billing=([A-Za-z0-9_-]+)/.exec(JSON.parse(String(t.resend.calls[0].init.body)).text)![1];
     const tok = await t.store.findToken(createHash("sha256").update(raw).digest("hex"));
     expect(tok?.revoked).toBe(true);

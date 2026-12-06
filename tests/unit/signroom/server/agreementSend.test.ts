@@ -683,3 +683,39 @@ describe("stableJson", () => {
     expect(stableJson(null)).toBe("null");
   });
 });
+
+describe("sendAgreement: the PDF with the invitation", () => {
+  type WithFiles = Sent & { attachments?: { filename: string; content: string }[] };
+  it("by default each signer's email carries the agreement PDF being signed, and the signing link still goes", async () => {
+    const { deps, client, resend, store } = await setup();
+    let a = await madeDraft(deps, client.id, { recipients: 2 });
+    a = await save(store, a, { title: 'Web design: "Bloom" / 2026' });
+    const out = await sendAgreement(deps, OWNER, a.id, body(a), ORIGIN);
+    const sentMails = mails(resend) as WithFiles[];
+    expect(sentMails).toHaveLength(2);
+    const source = await store.getBlob(WS, out.documentHash!);
+    for (const m of sentMails) {
+      expect(m.text).toContain("/sign#access=");
+      expect(m.attachments).toHaveLength(1);
+      expect(m.attachments![0].filename).toBe("Web design Bloom 2026.pdf");
+      expect(Buffer.from(m.attachments![0].content, "base64").equals(Buffer.from(source))).toBe(true);
+    }
+  });
+
+  it("attachPdf false sends the link only", async () => {
+    const { deps, client, resend } = await setup();
+    const a = await madeDraft(deps, client.id);
+    await sendAgreement(deps, OWNER, a.id, body(a, { attachPdf: false }), ORIGIN);
+    const [m] = mails(resend) as WithFiles[];
+    expect(m.text).toContain("/sign#access=");
+    expect(m).not.toHaveProperty("attachments");
+  });
+
+  it("refuses a choice that is not true or false, before anything is frozen", async () => {
+    const { deps, client, resend } = await setup();
+    const a = await madeDraft(deps, client.id);
+    await expect(sendAgreement(deps, OWNER, a.id, body(a, { attachPdf: "yes" }), ORIGIN)).rejects.toThrow("Choose how to send the document.");
+    expect((await getAgreement(deps.store, OWNER, a.id)).status).toBe("Draft");
+    expect(resend.calls).toHaveLength(0);
+  });
+});

@@ -368,6 +368,44 @@ export const sha = (v: string) => createHash("sha256").update(v).digest("hex");
 export const SEND_TOOL = "signroom-email";
 export const SEND_LIMIT = 5;
 
+export const MESSAGE_MAX = 20_000;
+export const SUBJECT_MAX = 200;
+export const MESSAGE_TOO_LONG = "Keep the message to 20,000 characters.";
+export const NOTHING_TO_SEND = "Choose to attach the PDF, add a link, or both.";
+export const SEND_HOW = "Choose how to send the document.";
+
+/** What the person chose for this email: their own subject and message (empty means the default), the PDF, the link. */
+export type SendOptions = { subject: string; message: string; attachPdf: boolean; includeLink: boolean };
+
+/** One line: line breaks become spaces, trimmed, at most SUBJECT_MAX characters. */
+export const subjectOf = (v: unknown): string =>
+  typeof v === "string" ? v.replace(/\r\n|[\r\n]/g, " ").trim().slice(0, SUBJECT_MAX).trim() : "";
+
+/** The person's own text: \r\n made \n, trimmed; longer than MESSAGE_MAX is refused. */
+export function messageOf(v: unknown): string {
+  const message = typeof v === "string" ? v.replace(/\r\n?/g, "\n").trim() : "";
+  if (message.length > MESSAGE_MAX) throw new AppError(MESSAGE_TOO_LONG);
+  return message;
+}
+
+/** A yes/no choice: left out is the default; anything but true or false is refused. */
+export function choiceOf(v: unknown, fallback: boolean): boolean {
+  if (v === undefined || v === null) return fallback;
+  if (typeof v !== "boolean") throw new AppError(SEND_HOW);
+  return v;
+}
+
+/** The body's sending choices, checked before anything is made, spent or sent. */
+export function sendOptionsOf(body: Body): SendOptions {
+  const attachPdf = choiceOf(body.attachPdf, true);
+  const includeLink = choiceOf(body.includeLink, false);
+  if (!attachPdf && !includeLink) throw new AppError(NOTHING_TO_SEND);
+  return { subject: subjectOf(body.subject), message: messageOf(body.message), attachPdf, includeLink };
+}
+
+/** The line the link goes under, at the very end of the email. */
+export const LINK_INTRO = "View it online (you confirm your email first):";
+
 /**
  * Port of Signroom's billing send and send-receipt: issues a private link
  * (7 days, digest only stored), emails it, then stamps the invoice as sent.
@@ -386,6 +424,7 @@ export async function billingSend(
   const ctx = await currentWorkspace(store, user);
   let i = await visibleInvoice(store, ctx, id);
   if (["Draft", "Voided"].includes(i.status)) throw new AppError("Issue the invoice before sending it.");
+  const options = sendOptionsOf(body);
   const wanted = action === "send-receipt" ? i.payments.find((p) => p.id === body.paymentId) : undefined;
   if (action === "send-receipt" && !wanted) throw new AppError("Receipt not found.");
   // A moved invoice or receipt has no stored PDF yet: make it now, so the link is bound to the document's own hash.
@@ -404,40 +443,53 @@ export async function billingSend(
   const payment = wanted ? i.payments.find((p) => p.id === wanted.id) : undefined;
   if (wanted && !payment?.receiptHash) throw new AppError("This receipt is not ready.", 409);
   const to = email(i.customer?.email);
-  const raw = newSecret();
-  const issued = await store.insertToken({
-    digest: sha(raw),
-    purpose: "billing",
-    workspaceId: i.workspaceId,
-    invoiceId: i.id,
-    ...(payment ? { paymentId: payment.id } : {}),
-    artifactHash: payment ? payment.receiptHash : i.invoiceHash,
-    email: to,
-    expires: Date.now() + 7 * 86400000,
-    revoked: false,
-    attempts: 0,
-    codeSends: 0,
-  });
+  const artifactHash = payment ? payment.receiptHash : i.invoiceHash;
+  // The same stored bytes the download and the private link serve.
+  const attachments = options.attachPdf
+    ? [{ filename: `${payment ? payment.receiptNumber : i.number}.pdf`, content: await store.getBlob(i.workspaceId, artifactHash) }]
+    : undefined;
+  // A private link is made only when the person asked for one.
+  let link: { id: string; url: string } | null = null;
+  if (options.includeLink) {
+    const raw = newSecret();
+    const issued = await store.insertToken({
+      digest: sha(raw),
+      purpose: "billing",
+      workspaceId: i.workspaceId,
+      invoiceId: i.id,
+      ...(payment ? { paymentId: payment.id } : {}),
+      artifactHash,
+      email: to,
+      expires: Date.now() + 7 * 86400000,
+      revoked: false,
+      attempts: 0,
+      codeSends: 0,
+    });
+    link = { id: issued.id, url: `${origin.replace(/\/+$/, "")}/invoice#billing=${raw}` };
+  }
   const company = i.branding?.companyName || ctx.workspace.name;
-  const text = [
-    `${payment ? "Your payment receipt" : "Your invoice"} from ${company}.`,
-    `${i.number} · Invoice total: ${money(i.totalMinor, i.currency)}.`,
-    payment ? "Payment received: " + money(payment.amountMinor, i.currency) : "Status: " + i.status,
-    `Recorded outstanding balance: ${money(balance(i), i.currency)}.`,
-    "Open this private link and verify your email to view the PDF:",
-    `${origin.replace(/\/+$/, "")}/invoice#billing=${raw}`,
-  ].join("\n");
+  const message =
+    options.message ||
+    [
+      `${payment ? "Your payment receipt" : "Your invoice"} from ${company}.`,
+      `${i.number} · Invoice total: ${money(i.totalMinor, i.currency)}.`,
+      payment ? "Payment received: " + money(payment.amountMinor, i.currency) : "Status: " + i.status,
+      `Recorded outstanding balance: ${money(balance(i), i.currency)}.`,
+      ...(options.attachPdf ? ["The PDF is attached."] : []),
+    ].join("\n");
+  const text = link ? `${message}\n\n${LINK_INTRO}\n${link.url}` : message;
   try {
     await sendMail(deps, ctx.workspace, {
       to,
-      subject: payment ? `Receipt ${payment.receiptNumber}` : `Invoice ${i.number}`,
+      subject: options.subject || (payment ? `Receipt ${payment.receiptNumber}` : `Invoice ${i.number}`),
       text,
       purpose: payment ? "receipt" : "invoice",
       invoiceId: i.id,
+      ...(attachments ? { attachments } : {}),
     });
   } catch (e) {
     // The link was never delivered: it must not stay usable.
-    await store.updateToken(issued.id, { revoked: true });
+    if (link) await store.updateToken(link.id, { revoked: true });
     throw e;
   }
   const current = await reload(store, ctx, i.id);
