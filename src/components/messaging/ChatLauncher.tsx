@@ -100,7 +100,6 @@ const Launcher: React.FC = () => {
     [organization?.members],
   );
   const threads = useMemo(() => threadsOf(rows, me), [rows, me]);
-  const unread = unreadTotal(threads);
 
   const unknown = useMemo(() => {
     const known = new Set([...members, ...others].map((p) => p.userId));
@@ -116,6 +115,11 @@ const Launcher: React.FC = () => {
   }, [unknown]);
 
   const lines = useMemo(() => chatList([...members, ...others], threads, me, search), [members, others, threads, me, search]);
+  // Only what can be opened counts: a conversation with somebody who is gone is not in the list, nor in the count.
+  const unread = useMemo(() => {
+    const listed = new Set([...members, ...others].map((p) => p.userId));
+    return unreadTotal(threads.filter((t) => listed.has(t.userId)));
+  }, [members, others, threads]);
 
   const pick = (line: ChatLine) => {
     openChat({ userId: line.userId, displayName: line.displayName, email: line.email, photoURL: line.photoURL, organizationId: organization?.organizationId });

@@ -53,14 +53,19 @@ describe('the list of people to write to', () => {
   const threads = threadsOf(rows, 'me');
 
   it('has the people I wrote with first, newest first, then everybody else by name, and never me', () => {
-    expect(chatList(people, threads, 'me', '').map((p) => p.userId)).toEqual(['elena', 'tom', 'priya', 'adam', 'dana']);
+    expect(chatList(people, threads, 'me', '').map((p) => p.userId)).toEqual(['elena', 'tom', 'adam', 'dana']);
   });
 
-  it('carries each conversation with its person, and names somebody who is not in the list of people', () => {
+  it('carries each conversation with its person', () => {
     const list = chatList(people, threads, 'me', '');
     expect(list[0].thread?.unread).toBe(2);
-    expect(list[2]).toMatchObject({ userId: 'priya', displayName: 'Unknown' });
-    expect(list[3].thread).toBeUndefined();
+    expect(list[2].thread).toBeUndefined();
+  });
+
+  it('leaves out a conversation with somebody who is gone: removed from the team, or no longer found', () => {
+    const list = chatList(people, threads, 'me', '');
+    expect(list.some((line) => line.userId === 'priya')).toBe(false);
+    expect(list.some((line) => line.displayName === 'Unknown')).toBe(false);
   });
 
   it('is searched by name or email, whatever the capitals', () => {

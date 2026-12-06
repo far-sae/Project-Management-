@@ -78,7 +78,10 @@ export function chatList(people: ChatPerson[], threads: DmThread[], me: string, 
   const lines: ChatLine[] = [];
   for (const thread of threads) {
     if (thread.userId === me) continue;
-    lines.push({ ...(known.get(thread.userId) ?? { userId: thread.userId, displayName: 'Unknown' }), thread });
+    // Somebody who is gone (removed from the team, or no longer found) is not listed as "Unknown": the conversation is left out.
+    const person = known.get(thread.userId);
+    if (!person) continue;
+    lines.push({ ...person, thread });
     known.delete(thread.userId);
   }
   const rest = [...known.values()].sort((a, b) => a.displayName.localeCompare(b.displayName, undefined, { sensitivity: 'base' }));

@@ -1,4 +1,5 @@
 import { SetupHint } from '@/components/common/SetupHint';
+import { MemberAvatar } from '@/components/common/MemberAvatar';
 import { publicText } from '@/lib/publicError';
 import { publicMessage } from '@/lib/publicError';
 import React, { useMemo, useState, useEffect } from 'react';
@@ -991,7 +992,7 @@ export const Reports: React.FC = () => {
                       <div className="flex flex-wrap gap-3">
                         {Array.from(
                           new Map(
-                            organization.members.map((m: { userId: string; displayName?: string; email?: string; role?: string; }) => [m.userId, m])
+                            organization.members.map((m: { userId: string; displayName?: string; email?: string; role?: string; photoURL?: string; }) => [m.userId, m])
                           ).values()
                         )
                           // Hide stale members that have no workload, but always keep the owner visible
@@ -1000,13 +1001,11 @@ export const Reports: React.FC = () => {
                             const count = workload?.count ?? 0;
                             return count > 0 || m.userId === organization.ownerId;
                           })
-                          .map((m: { userId: string; displayName?: string; email?: string; role?: string; }) => {
+                          .map((m: { userId: string; displayName?: string; email?: string; role?: string; photoURL?: string; }) => {
                           const workload = tasksByUser.find((w) => w.userId === m.userId);
                           return (
                             <div key={m.userId} className="flex items-center gap-2 px-3 py-2 rounded-lg bg-muted/40 border border-border">
-                              <div className="w-8 h-8 rounded-full bg-success-soft flex items-center justify-center text-success-soft-foreground font-medium text-sm">
-                                {(m.displayName || m.email || '?').charAt(0).toUpperCase()}
-                              </div>
+                              <MemberAvatar name={m.displayName || m.email || '?'} photoURL={m.photoURL} />
                               <div>
                                 <p className="font-medium text-foreground text-sm">{m.displayName || m.email || 'Unknown'}</p>
                                 <p className="text-xs text-muted-foreground">{workload?.count ?? 0} tasks · {m.role || 'member'}</p>
@@ -1074,7 +1073,7 @@ export const Reports: React.FC = () => {
                         <div className="space-y-4">
                           {Array.from(
                             new Map(
-                              organization.members.map((m: { userId: string; displayName?: string; email?: string; role?: string; }) => [m.userId, m])
+                              organization.members.map((m: { userId: string; displayName?: string; email?: string; role?: string; photoURL?: string; }) => [m.userId, m])
                             ).values()
                           )
                             .filter((m: { userId: string }) => {
@@ -1082,7 +1081,7 @@ export const Reports: React.FC = () => {
                               const count = workload?.count ?? 0;
                               return count > 0 || m.userId === organization.ownerId;
                             })
-                            .map((m: { userId: string; displayName?: string; email?: string; role?: string; }) => {
+                            .map((m: { userId: string; displayName?: string; email?: string; role?: string; photoURL?: string; }) => {
                             const workload = tasksByUser.find((w) => w.userId === m.userId);
                             const count = workload?.count ?? 0;
                             const isOwner = m.userId === organization.ownerId;
@@ -1099,9 +1098,7 @@ export const Reports: React.FC = () => {
                                   onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate('/team'); } }}
                                   className="flex flex-1 items-center gap-3 cursor-pointer min-w-0"
                                 >
-                                  <div className="w-8 h-8 rounded-full bg-success-soft flex items-center justify-center text-success-soft-foreground font-medium text-sm shrink-0">
-                                    {(m.displayName || m.email || '?').charAt(0).toUpperCase()}
-                                  </div>
+                                  <MemberAvatar name={m.displayName || m.email || '?'} photoURL={m.photoURL} />
                                   <div className="min-w-0">
                                     <span className="font-medium">{displayName}</span>
                                     {isOwner && <span className="ml-2 text-xs text-primary font-medium">Owner</span>}
