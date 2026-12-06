@@ -2,6 +2,7 @@ import { AppError, StoreError } from "../_signroom/errors.js";
 import { sendMail } from "../_signroom/mail.js";
 import { isUuid } from "../_signroom/validate.js";
 import { leadAddress } from "./actions.js";
+import { notEmailedSentence } from "./suppression.js";
 import { currentWorkspace, type SignedInUser } from "./context.js";
 import { nowOf, type AutoDeps } from "./deps.js";
 
@@ -29,7 +30,6 @@ import { nowOf, type AutoDeps } from "./deps.js";
 export const LEAD_EMAIL_PURPOSE = "lead-email";
 export const LEAD_NOT_FOUND_MESSAGE = "This lead was not found.";
 export const NO_LEAD_ADDRESS_MESSAGE = "This lead has no email address. Add one on the lead first.";
-export const LEAD_UNSUBSCRIBED_MESSAGE = "This person asked not to get emails from you, so the email was not sent.";
 export const LEAD_EMAIL_NOT_SENT_MESSAGE = "The email could not be sent from here. Connect a mailbox in Email, or send it from your own mail program.";
 export const SUBJECT_MAX = 200;
 export const BODY_MAX = 20000;
@@ -48,7 +48,8 @@ export async function sendEmailToLead(deps: AutoDeps, user: SignedInUser, id: st
 
   const to = leadAddress(lead);
   if (!to) throw new AppError(NO_LEAD_ADDRESS_MESSAGE);
-  if (await deps.store.emailSuppressed(ctx.organizationId, to)) throw new AppError(LEAD_UNSUBSCRIBED_MESSAGE);
+  const blocked = await deps.store.emailSuppressed(ctx.organizationId, to);
+  if (blocked) throw new AppError(notEmailedSentence(blocked, "the email was not sent"));
   if (!deps.mail) throw new AppError(LEAD_EMAIL_NOT_SENT_MESSAGE, 503);
 
   // A mailbox the app reads, for the answer; null sends it as before (never throws).

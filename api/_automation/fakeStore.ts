@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { SuppressionReason } from "./suppression.js";
 import { orgRoleOf, type OrgRole } from "../_signroom/context.js";
 import { AppError, StoreError } from "../_signroom/errors.js";
 import { AUTOMATION_NAME_TAKEN } from "./messages.js";
@@ -63,7 +64,7 @@ export type FakeAutoStore = AutoStore & {
   meetings(): StoredMeeting[];
   /** A person (the app, an import) adds a lead: the contact trigger fires. */
   /** The address unsubscribes from the organisation's email. */
-  leadUnsubscribes(organizationId: string, address: string): void;
+  leadUnsubscribes(organizationId: string, address: string, reason?: SuppressionReason): void;
   /** A mailbox of the Email area whose inbox the app reads; workspaceId null is one of the whole organisation. */
   seedReadMailbox(m: { organizationId: string; workspaceId: string | null; address: string }): void;
   /** The lead emails kept so their answers can be matched. */
@@ -112,7 +113,7 @@ export function fakeStore(): FakeAutoStore {
   const steps = new Map<string, StoredStep>();
   const approvals = new Map<string, StoredApproval>();
   /** "organisation|address" of everyone who unsubscribed. */
-  const suppressed = new Set<string>();
+  const suppressed = new Map<string, SuppressionReason>();
   const meetings = new Map<string, StoredMeeting>();
   const events: EventRow[] = [];
   const usage: Array<NewUsage & { created: string }> = [];
@@ -245,8 +246,8 @@ export function fakeStore(): FakeAutoStore {
       if (meeting) meeting.cancelledAt = now();
     },
     meetings: () => [...meetings.values()].map(clone),
-    leadUnsubscribes(organizationId, address) {
-      suppressed.add(`${organizationId}|${address.trim().toLowerCase()}`);
+    leadUnsubscribes(organizationId, address, reason = "unsubscribed") {
+      suppressed.set(`${organizationId}|${address.trim().toLowerCase()}`, reason);
     },
     seedReadMailbox(m) {
       readMailboxes.push({ ...m });
@@ -614,7 +615,7 @@ export function fakeStore(): FakeAutoStore {
     },
 
     async emailSuppressed(organizationId, address) {
-      return suppressed.has(`${organizationId}|${address.trim().toLowerCase()}`);
+      return suppressed.get(`${organizationId}|${address.trim().toLowerCase()}`) ?? null;
     },
 
     async replyMailbox(organizationId, workspaceId) {

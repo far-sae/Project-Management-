@@ -79,6 +79,17 @@ describe("an email to a lead, from the lead's page", () => {
     expect(errorOf(out)).toBe("This lead has no email address. Add one on the lead first.");
   });
 
+  it("says the real reason when an earlier email to the address bounced, and where to take it off the list", async () => {
+    const s = setup();
+    s.w.store.leadUnsubscribes(s.lead.organizationId, "elena@northwind.example", "bounced");
+    const out = await s.send();
+    expect(out.status).toBe(400);
+    expect(errorOf(out)).toMatch(/bounced/);
+    expect(errorOf(out)).not.toMatch(/asked not to get emails/);
+    expect(errorOf(out)).toMatch(/Email page, Suppression tab/);
+    expect(s.w.resend.calls).toHaveLength(0);
+  });
+
   it("does not write to somebody who asked for no more email", async () => {
     const s = setup();
     s.w.store.leadUnsubscribes(s.lead.organizationId, "elena@northwind.example");

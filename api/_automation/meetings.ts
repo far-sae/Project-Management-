@@ -2,6 +2,7 @@ import { AppError, StoreError } from "../_signroom/errors.js";
 import { sendMail } from "../_signroom/mail.js";
 import { isUuid } from "../_signroom/validate.js";
 import { leadAddress } from "./actions.js";
+import { notEmailedSentence } from "./suppression.js";
 import { currentWorkspace, type SignedInUser } from "./context.js";
 import type { AutoDeps } from "./deps.js";
 
@@ -22,7 +23,6 @@ import type { AutoDeps } from "./deps.js";
 export const MEETING_INVITE_PURPOSE = "meeting-invite";
 export const MEETING_NOT_FOUND_MESSAGE = "This meeting was not found.";
 export const NO_ADDRESS_MESSAGE = "This lead has no email address. Add one on the lead, or copy the link and send it yourself.";
-export const UNSUBSCRIBED_MESSAGE = "This person asked not to get emails from you, so the invite was not emailed. You can copy the link and send it another way.";
 export const INVITE_NOT_SENT_MESSAGE = "The invite could not be emailed from here. Copy the link and send it yourself.";
 const NO_LEAD_MESSAGE = "This meeting is not with a lead, so there is nobody to email. Copy the link and send it yourself.";
 const BAD_LINK_MESSAGE = "This meeting has no link that can be sent. Make the meeting again.";
@@ -81,7 +81,8 @@ export async function sendMeetingInvite(deps: AutoDeps, user: SignedInUser, id: 
   const lead = await deps.store.getLead(ctx.workspaceId, meeting.contactId);
   const to = lead ? leadAddress(lead) : null;
   if (!lead || !to) throw new AppError(NO_ADDRESS_MESSAGE);
-  if (await deps.store.emailSuppressed(ctx.organizationId, to)) throw new AppError(UNSUBSCRIBED_MESSAGE);
+  const blocked = await deps.store.emailSuppressed(ctx.organizationId, to);
+  if (blocked) throw new AppError(`${notEmailedSentence(blocked, "the invite was not emailed")} You can also copy the link and send it another way.`);
   if (!deps.mail) throw new AppError(INVITE_NOT_SENT_MESSAGE, 503);
 
   const title = oneLine(meeting.title, 150) || "Meeting";

@@ -1,4 +1,5 @@
 import type { DueFollowUp } from "./followUps.js";
+import type { SuppressionReason } from "./suppression.js";
 import type { OrgRole } from "../_signroom/context.js";
 import type { Agent, AgentKind, Automation, AutomationStep, LeadStatus, ProposedAction, Right, RunStatus, RunStepStatus, WorkspaceRules } from "./shared/types.js";
 
@@ -412,8 +413,8 @@ export interface AutoStore {
   listQueuedDue(now: string, limit: number, workspaceId?: string): Promise<StoredApproval[]>;
   /** Emails to this lead that were sent, are being sent, or still wait (pending or queued). */
   countEmails(workspaceId: string, contactId: string): Promise<number>;
-  /** True when this address has unsubscribed from the organisation's email (or bounced, or complained). */
-  emailSuppressed(organizationId: string, address: string): Promise<boolean>;
+  /** Why this address is on the organisation's "do not email" list (unsubscribed, bounced, complained, added by hand), or null when it is not. */
+  emailSuppressed(organizationId: string, address: string): Promise<SuppressionReason | null>;
   /**
    * Where the answer to an email from a lead's page should go so that it can
    * be shown in the CRM: the address of a mailbox of the Email area whose
