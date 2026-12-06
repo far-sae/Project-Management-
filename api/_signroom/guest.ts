@@ -4,6 +4,8 @@ import { balance } from "./shared/invoiceMath.js";
 import { AppError } from "./errors.js";
 import { sendMail, type MailDeps } from "./mail.js";
 import type { BillingToken, Invoice } from "./shared/types.js";
+import { brandingOf } from "./branding.js";
+import { codeEmail } from "./codeEmail.js";
 
 /**
  * Port of Signroom's billingGuestAction: a business's client, who is not signed
@@ -90,8 +92,11 @@ export async function billingGuestAction(
       try {
         await sendMail(deps, workspace, {
           to: token.email,
-          subject: "Your invoice verification code",
-          text: `Your verification code is ${code}. It expires in ten minutes.`,
+          ...codeEmail({
+            code,
+            what: token.paymentId ? `the receipt for invoice ${invoice.number}` : `invoice ${invoice.number}`,
+            from: invoice.branding?.companyName || brandingOf(workspace).companyName || workspace.name,
+          }),
           purpose: "billing-otp",
           invoiceId: invoice.id,
         });

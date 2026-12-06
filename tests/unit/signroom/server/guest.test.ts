@@ -11,7 +11,7 @@ const owner = { id: "u1", email: "owner@example.com", workspaceId: WS };
 const ORIGIN = "https://app.example.com";
 const EXPIRED = "This invoice or receipt link is expired or unavailable.";
 const NO_SESSION = "Verify the invited email to open this financial document.";
-const SUBJECT = "Your invoice verification code";
+const SUBJECT = /^\d{6} is your verification code$/;
 
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -57,7 +57,7 @@ async function issued(store: Store) {
 }
 const last = (r: { bodies: Sent[] }) => r.bodies[r.bodies.length - 1].text;
 const linkOf = (r: { bodies: Sent[] }) => /#billing=([A-Za-z0-9_-]+)/.exec(last(r))![1];
-const codeOf = (r: { bodies: Sent[] }) => /code is (\d{6})\./.exec(last(r))![1];
+const codeOf = (r: { bodies: Sent[] }) => /^(\d{6})$/m.exec(last(r))![1];
 const wrongCode = (c: string) => (c === "123456" ? "654321" : "123456");
 
 async function linked() {
@@ -91,7 +91,7 @@ describe("billingGuestAction", () => {
   it("emails a 6-digit code, stores only its digest, and verify returns a session", async () => {
     const t = await linked();
     expect(await billingGuestAction(t.deps, "code", { access: t.access })).toEqual({ ok: true });
-    expect(t.resend.bodies[t.resend.bodies.length - 1].subject).toBe(SUBJECT);
+    expect(t.resend.bodies[t.resend.bodies.length - 1].subject).toMatch(SUBJECT);
     const code = codeOf(t.resend);
     const tok = (await t.store.findToken(sha(t.access)))!;
     expect(tok.codeDigest).toBe(sha(code));
@@ -123,7 +123,7 @@ describe("billingGuestAction", () => {
       status: 429,
       message: "Too many requests. Please try again later.",
     });
-    expect(t.resend.bodies.filter((b) => b.subject === SUBJECT)).toHaveLength(3);
+    expect(t.resend.bodies.filter((b) => SUBJECT.test(b.subject))).toHaveLength(3);
   });
 
   it("gives 403 for a wrong code and refuses everything after 5 wrong ones", async () => {

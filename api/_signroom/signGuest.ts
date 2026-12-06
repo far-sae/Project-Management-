@@ -5,6 +5,7 @@ import { validateDrawing } from "./agreementPdf.js";
 import { activate, afterJobs, invite, linkOriginOf } from "./agreementSend.js";
 import { newSecret, sha } from "./billing.js";
 import { brandingOf } from "./branding.js";
+import { codeEmail } from "./codeEmail.js";
 import { enqueue, queueMail } from "./jobs.js";
 import { sendMail, type MailDeps } from "./mail.js";
 import { acceptSignature } from "./signing.js";
@@ -151,8 +152,7 @@ async function sendCode(d: MailDeps, body: Body): Promise<{ json: Record<string,
     try {
       await sendMail(d, ws, {
         to: t.email,
-        subject: "Your TaskCalendar verification code",
-        text: `Your code is ${code}. It expires in 10 minutes. This verifies email access, not legal identity.`,
+        ...codeEmail({ code, what: `the agreement “${a.title}”`, from: brandingOf(ws).companyName || ws.name, legal: true }),
         purpose: "otp",
         agreementId: a.id,
         participantId: p.id,

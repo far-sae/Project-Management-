@@ -33,9 +33,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-type Sent = { to: string[]; subject: string; text: string };
+type Sent = { to: string[]; subject: string; text: string; html?: string };
 const mails = (resend: Resend): Sent[] => resend.calls.map((c) => JSON.parse(String(c.init.body)) as Sent);
-const CODE_SUBJECT = "Your TaskCalendar verification code";
+const CODE_SUBJECT = /^\d{6} is your verification code$/;
 
 /** The raw token from the last email to `email` that carries a link (optionally with a subject prefix). */
 function linkFor(resend: Resend, email: string, subject = ""): string {
@@ -49,7 +49,7 @@ function linkFor(resend: Resend, email: string, subject = ""): string {
 /** The 6-digit code from the last code email to `email`. */
 function codeFor(resend: Resend, email: string): string {
   const m = mails(resend)
-    .filter((x) => x.to[0] === email && x.subject === CODE_SUBJECT)
+    .filter((x) => x.to[0] === email && CODE_SUBJECT.test(x.subject))
     .at(-1);
   const code = m?.text.match(/\b(\d{6})\b/)?.[1];
   if (!code) throw new Error("No code for " + email);
@@ -146,8 +146,11 @@ describe("guest signing: codes", () => {
     await act(t.deps, "code", { access: linkFor(t.resend, p.email) });
     const m = mails(t.resend).at(-1)!;
     expect(m.to).toEqual([p.email]);
-    expect(m.subject).toBe(CODE_SUBJECT);
-    expect(m.text).toMatch(/^Your code is \d{6}\. It expires in 10 minutes\. This verifies email access, not legal identity\.$/);
+    expect(m.subject).toMatch(CODE_SUBJECT);
+    expect(m.text).toMatch(/^\d{6}$/m);
+    expect(m.text).toContain("It works for 10 minutes.");
+    expect(m.text.endsWith("This verifies email access, not legal identity.")).toBe(true);
+    expect(m.html).toContain("Here is your code to open the agreement");
     const delivery = (await t.store.listAgreementDeliveries(t.a.id)).at(-1)!;
     expect(delivery).toMatchObject({ purpose: "otp", participantId: p.id, status: "sent" });
   });
