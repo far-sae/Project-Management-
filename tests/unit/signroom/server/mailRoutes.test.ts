@@ -150,6 +150,43 @@ describe("the SMTP mailbox route", () => {
   });
 });
 
+describe("a PDF goes with the email on every route", () => {
+  const PDF = new Uint8Array(Buffer.from("%PDF-1.7\nfake pdf bytes"));
+  const WITH_PDF = { ...MAIL, attachments: [{ filename: "INV/1: <bad>.pdf", content: PDF }] };
+
+  it("the SMTP mailbox gets it as a Buffer, named cleanly", async () => {
+    const t = setup({ mailbox: mailboxRow() });
+    await sendMail(t.deps, await ws(t.store), WITH_PDF);
+    const [file] = t.transport.sent[0].attachments;
+    expect(file).toMatchObject({ filename: "INV1 bad.pdf", contentType: "application/pdf" });
+    expect(Buffer.isBuffer(file.content)).toBe(true);
+    expect(file.content.equals(Buffer.from(PDF))).toBe(true);
+  });
+
+  it("Gmail gets a multipart message with the PDF", async () => {
+    const t = await google();
+    await sendMail(t.deps, await ws(t.store), WITH_PDF);
+    const raw = rawOf(t.sends()[0]);
+    expect(raw).toContain("Content-Type: multipart/mixed;");
+    expect(raw).toContain('Content-Disposition: attachment; filename="INV1 bad.pdf"');
+    expect(raw).toContain(Buffer.from(PDF).toString("base64"));
+  });
+
+  it("Microsoft gets a file attachment", async () => {
+    const t = await google({ provider: "microsoft" });
+    await sendMail(t.deps, await ws(t.store), WITH_PDF);
+    expect(JSON.parse(String(t.sends()[0].init.body)).message.attachments).toEqual([
+      { "@odata.type": "#microsoft.graph.fileAttachment", name: "INV1 bad.pdf", contentType: "application/pdf", contentBytes: Buffer.from(PDF).toString("base64") },
+    ]);
+  });
+
+  it("without one the mailbox still gets an empty list", async () => {
+    const t = setup({ mailbox: mailboxRow() });
+    await sendMail(t.deps, await ws(t.store), MAIL);
+    expect(t.transport.sent[0].attachments).toEqual([]);
+  });
+});
+
 describe("the Google and Microsoft route", () => {
   it("an invoice goes through one Gmail call, from the connection's address, on the workspace's limits, with the invoice on its delivery row", async () => {
     const t = await google();

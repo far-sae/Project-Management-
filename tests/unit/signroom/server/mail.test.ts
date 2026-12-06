@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { billingAction, billingDelivery, billingSend } from "../../../../api/_signroom/billing";
-import { canSend, displayName, mailFrom, MAIL_TOOL, sendMail } from "../../../../api/_signroom/mail";
+import { canSend, displayName, mailFrom, MAIL_TOOL, pdfFilename, sendMail } from "../../../../api/_signroom/mail";
 import { mailReady } from "../../../../api/_signroom/jobs";
 import { currentWorkspace } from "../../../../api/_signroom/context";
 import type { Invoice } from "../../../../api/_signroom/shared/types";
@@ -44,6 +44,31 @@ describe("mailFrom", () => {
     expect(mailFrom(undefined, "not a url")).toBeNull();
     for (const bad of ["not-an-address", "a@b", "two@x.test, three@x.test", "<a@b.test", "a b@x.test", 'x"y@z.test'])
       expect(mailFrom(bad, "https://app.example.com"), bad).toBeNull();
+  });
+});
+
+describe("pdfFilename", () => {
+  it("keeps letters, digits, space, dot, dash and underscore, and always ends in .pdf", () => {
+    expect(pdfFilename("INV-2026-001")).toBe("INV-2026-001.pdf");
+    expect(pdfFilename("INV-2026-001.pdf")).toBe("INV-2026-001.pdf");
+    expect(pdfFilename("Web design: \"Bloom\" & Co / 2026")).toBe("Web design Bloom Co 2026.pdf");
+    expect(pdfFilename("../../etc\r\npasswd")).toBe("etcpasswd.pdf");
+    expect(pdfFilename("  ")).toBe("document.pdf");
+    expect(pdfFilename("Ünïcode Agreement")).toBe("ncode Agreement.pdf");
+    expect(pdfFilename("x".repeat(300)).length).toBeLessThanOrEqual(120);
+  });
+});
+
+describe("a PDF through Resend", () => {
+  it("is sent base64 in Resend's attachments, and an email without one has no attachments key", async () => {
+    const t = setup();
+    const w = await ws(t.store);
+    const pdf = new Uint8Array(Buffer.from("%PDF-1.7 bytes"));
+    await sendMail(t.deps, w, { ...MAIL, attachments: [{ filename: "INV 1", content: pdf }] });
+    const body = JSON.parse(String(t.resend.calls[0].init.body));
+    expect(body.attachments).toEqual([{ filename: "INV 1.pdf", content: Buffer.from(pdf).toString("base64") }]);
+    await sendMail(t.deps, w, MAIL);
+    expect(JSON.parse(String(t.resend.calls[1].init.body))).not.toHaveProperty("attachments");
   });
 });
 

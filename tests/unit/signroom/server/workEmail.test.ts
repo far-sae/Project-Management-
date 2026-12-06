@@ -208,6 +208,43 @@ describe("sendViaProvider", () => {
     await sendViaProvider(o.f, "microsoft", "T", from, { ...m, subject: "A\r\nB" }, "d1");
     expect(JSON.parse(String(o.calls[0].init.body)).message.subject).toBe("A B");
   });
+  it("sends a Gmail message with a PDF as multipart/mixed, the text first and the PDF wrapped at 76", async () => {
+    const { f, calls } = fake(() => json({ id: "g1" }));
+    const pdf = new Uint8Array(Buffer.from("%PDF-1.7\n" + "x".repeat(300)));
+    await sendViaProvider(f, "google", "T", from, { ...m, attachments: [{ filename: "INV-1.pdf", content: pdf }] }, "d1");
+    const raw = Buffer.from(JSON.parse(String(calls[0].init.body)).raw, "base64url").toString();
+    const lines = raw.split("\r\n");
+    const type = lines.find((l) => l.startsWith("Content-Type: multipart/mixed"))!;
+    expect(type).toBeTruthy();
+    const boundary = /boundary="([^"]+)"/.exec(type)![1];
+    const parts = raw.split(`--${boundary}`);
+    // preamble, text, pdf, closing "--"
+    expect(parts).toHaveLength(4);
+    expect(parts[3].startsWith("--")).toBe(true);
+    const [textHead, textBody] = parts[1].split("\r\n\r\n");
+    expect(textHead).toContain("Content-Type: text/plain; charset=UTF-8");
+    expect(Buffer.from(textBody.replace(/\s+/g, ""), "base64").toString()).toBe(m.text);
+    const [pdfHead, pdfBody] = parts[2].split("\r\n\r\n");
+    expect(pdfHead).toContain('Content-Type: application/pdf; name="INV-1.pdf"');
+    expect(pdfHead).toContain('Content-Disposition: attachment; filename="INV-1.pdf"');
+    expect(pdfHead).toContain("Content-Transfer-Encoding: base64");
+    expect(pdfBody.trim().split("\r\n").every((l) => l.length <= 76)).toBe(true);
+    expect(Buffer.from(pdfBody.replace(/\s+/g, ""), "base64").equals(Buffer.from(pdf))).toBe(true);
+  });
+  it("sends a Graph message with the PDF as a file attachment", async () => {
+    const { f, calls } = fake(() => new Response(null, { status: 202 }));
+    const pdf = new Uint8Array([37, 80, 68, 70, 1, 2, 3]);
+    await sendViaProvider(f, "microsoft", "T", from, { ...m, attachments: [{ filename: "INV-1.pdf", content: pdf }] }, "d1");
+    const body = JSON.parse(String(calls[0].init.body));
+    expect(body.message.attachments).toEqual([
+      { "@odata.type": "#microsoft.graph.fileAttachment", name: "INV-1.pdf", contentType: "application/pdf", contentBytes: Buffer.from(pdf).toString("base64") },
+    ]);
+  });
+  it("leaves Graph's message without attachments when there are none", async () => {
+    const { f, calls } = fake(() => new Response(null, { status: 202 }));
+    await sendViaProvider(f, "microsoft", "T", from, m, "d1");
+    expect(JSON.parse(String(calls[0].init.body)).message).not.toHaveProperty("attachments");
+  });
   it("refuses an unsafe message id before any request", async () => {
     const { f, calls } = fake(() => json({}));
     await expect(sendViaProvider(f, "google", "T", from, m, "d1>\r\nBcc: x@y.z")).rejects.toThrow();

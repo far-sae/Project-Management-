@@ -177,34 +177,56 @@ export async function renewAccess(f: typeof fetch, app: OAuthApp, secrets: Secre
 }
 
 const b64 = (s: string) => Buffer.from(s).toString("base64");
+const CRLF = "\r\n";
+/** Base64 in lines of at most 76 characters, as MIME wants. */
+const wrapped = (data: Uint8Array | string) =>
+  (typeof data === "string" ? b64(data) : Buffer.from(data).toString("base64")).match(/.{1,76}/g)?.join(CRLF) || "";
+
+/** A PDF to go with a message. mail.ts has already cleaned its name (pdfFilename). */
+export type PdfAttachment = { filename: string; content: Uint8Array };
+export type ProviderMessage = { to: string; subject: string; text: string; replyTo: string; attachments?: PdfAttachment[] };
+
+/** Only the characters a clean file name may hold, so nothing can break out of a quoted MIME parameter. */
+const safeName = (name: string) => name.replace(/[^A-Za-z0-9 ._-]/g, "") || "document.pdf";
 
 /**
  * The Gmail message, with the sender name encoded and every address validated
  * (no CR/LF reaches a header). The Message-ID is the delivery's id at the
- * sender's own domain.
+ * sender's own domain. With PDFs it is multipart/mixed: the text, then each PDF.
  */
-function rawMessage(
-  from: { name: string; address: string },
-  m: { to: string; subject: string; text: string; replyTo: string },
-  id: string,
-): string {
+function rawMessage(from: { name: string; address: string }, m: ProviderMessage, id: string): string {
   if (!/^[A-Za-z0-9._-]+$/.test(id)) throw new AppError("Invalid message id.", 400);
   const sender = email(from.address);
   const to = email(m.to);
   const reply = m.replyTo ? email(m.replyTo) : sender;
   const name = from.name.replace(/[\r\n]/g, " ").trim();
-  return [
+  const head = [
     `From: ${name ? `=?UTF-8?B?${b64(name)}?= ` : ""}<${sender}>`,
     `To: ${to}`,
     `Reply-To: ${reply}`,
     `Subject: =?UTF-8?B?${b64(m.subject)}?=`,
     `Message-ID: <${id}@${sender.slice(sender.lastIndexOf("@") + 1)}>`,
     "MIME-Version: 1.0",
-    "Content-Type: text/plain; charset=UTF-8",
-    "Content-Transfer-Encoding: base64",
-    "",
-    b64(m.text).match(/.{1,76}/g)?.join("\r\n") || "",
-  ].join("\r\n");
+  ];
+  const textPart = ["Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", wrapped(m.text)];
+  const files = m.attachments ?? [];
+  if (!files.length) return [...head, ...textPart].join(CRLF);
+  // Base64 never holds "-" or "_", so the boundary can never appear inside a part.
+  const boundary = "=_part_" + sha(id + ":" + files.length).slice(0, 32);
+  const lines = [...head, `Content-Type: multipart/mixed; boundary="${boundary}"`, "", "This is a multi-part message in MIME format.", `--${boundary}`, ...textPart];
+  for (const file of files) {
+    const filename = safeName(file.filename);
+    lines.push(
+      `--${boundary}`,
+      `Content-Type: application/pdf; name="${filename}"`,
+      `Content-Disposition: attachment; filename="${filename}"`,
+      "Content-Transfer-Encoding: base64",
+      "",
+      wrapped(file.content),
+    );
+  }
+  lines.push(`--${boundary}--`, "");
+  return lines.join(CRLF);
 }
 
 export async function sendViaProvider(
@@ -212,7 +234,7 @@ export async function sendViaProvider(
   provider: "google" | "microsoft",
   accessToken: string,
   from: { name: string; address: string },
-  m: { to: string; subject: string; text: string; replyTo: string },
+  m: ProviderMessage,
   messageId: string,
 ): Promise<void> {
   m = { ...m, subject: m.subject.replace(/\r\n|[\r\n]/g, " ") };
@@ -228,6 +250,16 @@ export async function sendViaProvider(
             body: { contentType: "Text", content: m.text },
             toRecipients: [{ emailAddress: { address: to } }],
             replyTo: [{ emailAddress: { address: reply } }],
+            ...(m.attachments?.length
+              ? {
+                  attachments: m.attachments.map((file) => ({
+                    "@odata.type": "#microsoft.graph.fileAttachment",
+                    name: safeName(file.filename),
+                    contentType: "application/pdf",
+                    contentBytes: Buffer.from(file.content).toString("base64"),
+                  })),
+                }
+              : {}),
           },
           saveToSentItems: true,
         };
