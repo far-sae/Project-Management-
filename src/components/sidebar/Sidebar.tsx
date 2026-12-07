@@ -18,6 +18,7 @@ import {
   Inbox,
   Star,
   Activity,
+  Sparkles,
   ChevronUp,
   ChevronDown,
   Menu,
@@ -121,6 +122,7 @@ export const Sidebar: React.FC = () => {
   const closedPages = isOrgAdminOrOwner || isViewer ? '' : QUICK_ITEMS_MEMBER.filter((i) => !canAccessPage(i.page)).map((i) => i.href).join(',');
   // A page or Find leads that the owner closed for this admin (the owner is never limited).
   const partOpen = usePartOpen();
+  const aiOpen = partOpen('action_ai');
   const closedForAdmin = isOrgAdminOrOwner && !isOrgOwner
     ? QUICK_ITEMS_FULL.filter((i) => {
         const area = AREA_OF_HREF[i.href] ?? (i.href === '/find-leads' ? 'crm' : undefined);
@@ -205,8 +207,10 @@ export const Sidebar: React.FC = () => {
     const flowItems = workspaceReady
       ? roleItems
       : roleItems.filter((item) => !['email', 'social'].includes(item.page));
-    return resolveWorkspaceMenu(flowItems, menuPages);
-  }, [canSeePeopleOps, canSeeHr, isViewer, managesProjects, givenPages, closedPages, closedForAdmin, hasFeature, isAll, isUnassigned, menuPages, projects.length, visibleProjects.length]);
+    const menu = resolveWorkspaceMenu(flowItems, menuPages);
+    // The AI page comes first, for everybody the owner did not close it for (Team page → AI agents).
+    return aiOpen ? [{ icon: Sparkles, label: 'AI', href: '/ai', page: 'my_tasks' as PageKey }, ...menu] : menu;
+  }, [aiOpen, canSeePeopleOps, canSeeHr, isViewer, managesProjects, givenPages, closedPages, closedForAdmin, hasFeature, isAll, isUnassigned, menuPages, projects.length, visibleProjects.length]);
 
   const [footerExpanded, setFooterExpanded] = useState(false);
   const [projectsSectionOpen, setProjectsSectionOpen] = useState(true);

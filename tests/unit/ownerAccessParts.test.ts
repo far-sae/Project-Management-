@@ -33,6 +33,8 @@ describe('the new parts', () => {
       ['action_send_invoice', 'Send invoice or receipt'],
       ['action_send_agreement', 'Send agreement'],
       ['action_buy_number', 'Buy phone number'],
+      // The whole AI page (and Ask AI), for one person.
+      ['action_ai', 'AI agents'],
     ]);
   });
 
