@@ -49,7 +49,7 @@ import { usePartOpen } from '@/hooks/usePartOpen';
 import { QuickMenu } from './QuickMenu';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { ThemeQuickToggle } from './ThemeQuickToggle';
-import { ClockButton } from '@/components/time/ClockButton';
+import { SidebarClock } from '@/components/time/SidebarClock';
 import { NotificationBell } from '@/components/notifications/NotificationBell';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -471,8 +471,17 @@ export const Sidebar: React.FC = () => {
         </nav>
       </div>
 
+      {/* The clock, always in sight (not inside the Account panel): members
+          cannot reach /time, so they start and end their shift here from any
+          page. Viewers have no shifts. */}
+      {!isViewer && (
+        <div className="shrink-0 border-t border-border px-2 pt-2">
+          <SidebarClock />
+        </div>
+      )}
+
       {/* Bottom: account panel slides up from bottom on open */}
-      <div className="shrink-0 overflow-hidden border-t border-border p-2">
+      <div className={cn('shrink-0 overflow-hidden p-2', isViewer && 'border-t border-border')}>
         <AnimatePresence mode="wait" initial={false}>
           {!footerExpanded ? (
             <motion.button
@@ -519,15 +528,6 @@ export const Sidebar: React.FC = () => {
                 <ChevronDown className="w-4 h-4" aria-hidden />
               </button>
               <ThemeQuickToggle />
-
-              {/* Anywhere-clock-out: members can't reach /time, so they need
-                  this control here to end their shift from any page. Hidden
-                  for viewers, who don't have shifts at all. */}
-              {!isViewer && (
-                <div className="px-1">
-                  <ClockButton className="w-full justify-center" size="sm" />
-                </div>
-              )}
 
               {isAdmin && (
                 <Link
@@ -606,6 +606,8 @@ export const Sidebar: React.FC = () => {
           <TaskCalendarLogo sizeClass="h-6 w-6" />
           <span className="font-semibold text-sm text-foreground truncate">TaskCalendar</span>
         </Link>
+        {/* The menu is folded away on a phone: the clock stays here as an icon. */}
+        {!isViewer && <SidebarClock compact />}
         <NotificationBell />
       </div>
       {/* Spacer so page content below the fixed mobile top bar isn't covered. */}

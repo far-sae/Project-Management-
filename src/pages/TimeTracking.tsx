@@ -23,7 +23,8 @@ import { useTimeTracking } from '@/hooks/useTimeTracking';
 import { useHrWorkspacePeople } from '@/hooks/useHrWorkspacePeople';
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
-import { TimeEntry, formatDurationSeconds, type UpdateTimeEntryInput } from '@/services/supabase/timeEntries';
+import { TimeEntry, formatDurationSeconds, type TimeEntryChange } from '@/services/supabase/timeEntries';
+import { alreadyOnClockMessage, describeTimeChange, timeFixProblem } from '@/lib/hrClock';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
 import {
@@ -40,7 +41,8 @@ const LiveDuration: React.FC<{ start: Date }> = ({ start }) => {
     const t = setInterval(() => tick((n) => n + 1), 1000);
     return () => clearInterval(t);
   }, []);
-  const seconds = Math.floor((Date.now() - start.getTime()) / 1000);
+  // The start is the server's time; a device clock that is behind must not show less than nothing.
+  const seconds = Math.max(0, Math.floor((Date.now() - start.getTime()) / 1000));
   return <span>{formatDurationSeconds(seconds)}</span>;
 };
 
@@ -57,7 +59,7 @@ export const TimeTracking: React.FC<{
   const { organization } = useOrganization();
   const {
     loading, entries, ownEntries, openEntry,
-    clockIn, clockOut, updateEntry, deleteEntry,
+    clockIn, clockOut, fixEntry, entryChanges, deleteEntry,
     canViewAll, isOwner, canEditEntries,
   } = useTimeTracking();
   // Who may change and delete entries: the owner, and a member the owner gave all of HR to.
@@ -91,16 +93,21 @@ export const TimeTracking: React.FC<{
     clockedInAt: '',
     clockedOutAt: '',
     notes: '',
+    reason: '',
   });
   const [editBusy, setEditBusy] = useState(false);
+  const [editProblem, setEditProblem] = useState<string | null>(null);
+  // Every earlier fix of the shift in the dialog, newest first.
+  const [editChanges, setEditChanges] = useState<TimeEntryChange[]>([]);
   const [deleting, setDeleting] = useState<TimeEntry | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
 
   const handleClockIn = async () => {
     setBusy(true);
     try {
-      await clockIn({ notes: notes.trim() || null });
-      toast.success('Clocked in');
+      const result = await clockIn({ notes: notes.trim() || null });
+      if (result?.alreadyOpen) toast.info(alreadyOnClockMessage(result.entry.clockedInAt));
+      else if (result) toast.success('Clocked in');
     } catch (e) {
       toast.error(publicMessage(e, 'Failed to clock in'));
     } finally {
@@ -123,35 +130,65 @@ export const TimeTracking: React.FC<{
 
   const openEdit = (entry: TimeEntry) => {
     setEditing(entry);
+    setEditProblem(null);
+    setEditChanges([]);
     setEditForm({
       clockedInAt: toDatetimeLocal(entry.clockedInAt),
       clockedOutAt: entry.clockedOutAt ? toDatetimeLocal(entry.clockedOutAt) : '',
       notes: entry.notes ?? '',
+      reason: '',
     });
   };
+
+  // Load the earlier fixes of the shift that is open in the dialog.
+  const editingId = editing?.entryId ?? null;
+  useEffect(() => {
+    if (!editingId || !entryChanges) return;
+    let cancelled = false;
+    entryChanges(editingId)
+      .then((list) => {
+        if (!cancelled) setEditChanges(list);
+      })
+      .catch(() => {
+        if (!cancelled) setEditChanges([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [editingId, entryChanges]);
 
   const saveEdit = async () => {
     if (!editing) return;
     if (!mayEdit) {
-      toast.error('Only the organization owner can edit time entries');
+      toast.error('Only the owner can fix time entries.');
       return;
     }
+    const clockedInAt = editForm.clockedInAt.trim() ? new Date(editForm.clockedInAt) : new Date(NaN);
+    const clockedOutAt = editForm.clockedOutAt.trim() ? new Date(editForm.clockedOutAt) : null;
+    // The same checks as the database, said at once.
+    const problem = timeFixProblem({
+      clockedInAt,
+      clockedOutAt,
+      wasOpen: !editing.clockedOutAt,
+      reason: editForm.reason,
+    });
+    if (problem) {
+      setEditProblem(problem);
+      return;
+    }
+    setEditProblem(null);
     setEditBusy(true);
     try {
-      const payload: UpdateTimeEntryInput = {
-        clockedOutAt: editForm.clockedOutAt
-          ? new Date(editForm.clockedOutAt)
-          : null,
+      await fixEntry(editing.entryId, {
+        clockedInAt,
+        clockedOutAt,
         notes: editForm.notes,
-      };
-      if (editForm.clockedInAt.trim()) {
-        payload.clockedInAt = new Date(editForm.clockedInAt);
-      }
-      await updateEntry(editing.entryId, payload);
-      toast.success('Time entry updated');
+        reason: editForm.reason.trim(),
+      });
+      toast.success('Time fixed');
       setEditing(null);
     } catch (e) {
-      toast.error(publicMessage(e, 'Failed to update entry'));
+      setEditProblem(publicMessage(e, 'Could not fix the time. Please try again.'));
     } finally {
       setEditBusy(false);
     }
@@ -241,7 +278,8 @@ export const TimeTracking: React.FC<{
               <Button
                 size="icon" variant="ghost"
                 onClick={() => openEdit(e)}
-                aria-label="Edit time entry"
+                aria-label="Fix time"
+                title="Fix time"
               >
                 <Edit className="w-4 h-4" />
               </Button>
@@ -255,7 +293,7 @@ export const TimeTracking: React.FC<{
               </Button>
             </div>
           ) : (
-            <span title="Only the owner can edit time entries">
+            <span title="Only the owner can fix time entries">
               <Lock className="w-3.5 h-3.5 text-muted-foreground inline" />
             </span>
           )}
@@ -276,7 +314,7 @@ export const TimeTracking: React.FC<{
               <>
                 Clock in / clock out, see your hours.
                 {canViewAll && ' Owner + admin can view the whole team.'}
-                {!mayEdit && ' Only the owner can edit time entries.'}
+                {!mayEdit && ' Only the owner can fix time entries.'}
               </>
             }
             actions={<DateRangeFilter value={dateRange} onChange={setDateRange} />}
@@ -477,14 +515,14 @@ export const TimeTracking: React.FC<{
         </div>
       </main>
 
-      {/* Owner-only edit dialog */}
+      {/* Fix time: the owner, or a member with all of HR. Every fix is kept. */}
       <Dialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Edit time entry</DialogTitle>
+            <DialogTitle>Fix time</DialogTitle>
             <DialogDescription>
-              Adjust clock-in / clock-out times. This is restricted to the
-              organization owner.
+              Put a shift right, for example a forgotten clock-out. Not in the
+              future, and 24 hours at most. Every change is kept.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
@@ -500,12 +538,7 @@ export const TimeTracking: React.FC<{
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="edit-out" className="flex items-center gap-2">
-                Clocked out
-                <span className="text-xs text-muted-foreground">
-                  (leave blank if still on the clock)
-                </span>
-              </Label>
+              <Label htmlFor="edit-out">Clocked out</Label>
               <Input
                 id="edit-out"
                 type="datetime-local"
@@ -514,6 +547,11 @@ export const TimeTracking: React.FC<{
                   setEditForm((f) => ({ ...f, clockedOutAt: e.target.value }))
                 }
               />
+              {editing && !editing.clockedOutAt && (
+                <p className="text-xs text-muted-foreground">
+                  Leave empty if the person is still on the clock.
+                </p>
+              )}
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="edit-notes">Notes</Label>
@@ -523,9 +561,38 @@ export const TimeTracking: React.FC<{
                 onChange={(e) =>
                   setEditForm((f) => ({ ...f, notes: e.target.value }))
                 }
-                rows={3}
+                rows={2}
               />
             </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="edit-reason">Reason</Label>
+              <Input
+                id="edit-reason"
+                value={editForm.reason}
+                placeholder="For example: forgot to clock out"
+                maxLength={300}
+                onChange={(e) =>
+                  setEditForm((f) => ({ ...f, reason: e.target.value }))
+                }
+              />
+            </div>
+            {editProblem && (
+              <p role="alert" className="text-sm text-destructive">
+                {editProblem}
+              </p>
+            )}
+            {editChanges.length > 0 && (
+              <div className="space-y-1 border-t border-border pt-3">
+                <p className="text-xs font-medium text-muted-foreground">Changes</p>
+                <ul className="space-y-1">
+                  {editChanges.map((c) => (
+                    <li key={c.changeId} className="text-xs text-muted-foreground">
+                      {describeTimeChange(c)}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setEditing(null)}>

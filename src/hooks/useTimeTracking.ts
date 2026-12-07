@@ -4,14 +4,17 @@ import { useAuth } from "@/context/AuthContext";
 import { useOrganization } from "@/context/OrganizationContext";
 import {
   ClockInInput,
+  ClockInResult,
+  FixTimeInput,
   TimeEntry,
-  UpdateTimeEntryInput,
+  TimeEntryChange,
   clockIn as clockInSvc,
   clockOut as clockOutSvc,
   deleteTimeEntry as deleteEntrySvc,
+  fixTimeEntry as fixEntrySvc,
   getOpenEntryForUser,
+  getTimeEntryChanges,
   subscribeToTimeEntries,
-  updateTimeEntry as updateEntrySvc,
 } from "@/services/supabase/timeEntries";
 import { resolveMemberDisplayName } from "@/lib/memberIdentity";
 
@@ -77,17 +80,19 @@ export const useTimeTracking = () => {
     };
   }, [orgId, user?.userId, openEntry]);
 
+  // The database starts the shift at its own time. When one is already open it
+  // is handed back (alreadyOpen) and no second shift is started.
   const clockIn = useCallback(
-    async (input: ClockInInput = {}) => {
+    async (input: ClockInInput = {}): Promise<ClockInResult | null> => {
       if (!orgId || !user) return null;
-      const entry = await clockInSvc(
+      const result = await clockInSvc(
         orgId,
         user.userId,
         resolveMemberDisplayName(user.userId, user.email, user.displayName),
         input,
       );
-      setOpenEntry(entry);
-      return entry;
+      setOpenEntry(result.entry);
+      return result;
     },
     [orgId, user],
   );
@@ -102,23 +107,43 @@ export const useTimeTracking = () => {
     [orgId, openEntry],
   );
 
-  const updateEntry = useCallback(
-    async (entryId: string, input: UpdateTimeEntryInput) => {
+  // Putting a shift right (a forgotten clock-out). The database checks who may
+  // and the limits again, and keeps the change with its reason.
+  const fixEntry = useCallback(
+    async (entryId: string, input: FixTimeInput) => {
       if (!orgId) return null;
-      // Server RLS enforces owner-only; we surface a friendly error if not.
       if (!canEditEntries) {
-        throw new Error("Only the organization owner can edit time entries.");
+        throw new Error("Only the owner can fix time entries.");
       }
-      return updateEntrySvc(orgId, entryId, input, user?.userId);
+      return fixEntrySvc(
+        orgId,
+        entryId,
+        input,
+        user
+          ? {
+              userId: user.userId,
+              name: resolveMemberDisplayName(user.userId, user.email, user.displayName),
+            }
+          : undefined,
+      );
     },
-    [orgId, canEditEntries, user?.userId],
+    [orgId, canEditEntries, user],
+  );
+
+  /** Every earlier fix of one shift, newest first. */
+  const entryChanges = useCallback(
+    async (entryId: string): Promise<TimeEntryChange[]> => {
+      if (!orgId) return [];
+      return getTimeEntryChanges(orgId, entryId);
+    },
+    [orgId],
   );
 
   const deleteEntry = useCallback(
     async (entryId: string) => {
       if (!orgId) return;
       if (!canEditEntries) {
-        throw new Error("Only the organization owner can delete time entries.");
+        throw new Error("Only the owner can delete time entries.");
       }
       await deleteEntrySvc(orgId, entryId);
     },
@@ -138,7 +163,8 @@ export const useTimeTracking = () => {
     openEntry,
     clockIn,
     clockOut,
-    updateEntry,
+    fixEntry,
+    entryChanges,
     deleteEntry,
     isOwner,
     isAdmin,

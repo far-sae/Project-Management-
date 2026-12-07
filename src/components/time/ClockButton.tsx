@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Loader2, PlayCircle, StopCircle, Timer } from 'lucide-react';
 import { useTimeTracking } from '@/hooks/useTimeTracking';
 import { formatDurationSeconds } from '@/services/supabase/timeEntries';
+import { alreadyOnClockMessage } from '@/lib/hrClock';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 
@@ -45,11 +46,12 @@ export const ClockButton: React.FC<Props> = ({
         await clockOut();
         toast.success('Clocked out');
       } else {
-        await clockIn({
+        const result = await clockIn({
           projectId: projectId ?? null,
           projectName: projectName ?? null,
         });
-        toast.success('Clocked in');
+        if (result?.alreadyOpen) toast.info(alreadyOnClockMessage(result.entry.clockedInAt));
+        else if (result) toast.success('Clocked in');
       }
     } catch (e) {
       toast.error(publicMessage(e, 'Could not update clock'));
@@ -60,7 +62,7 @@ export const ClockButton: React.FC<Props> = ({
 
   const onClock = !!openEntry;
   const elapsed = openEntry
-    ? Math.floor((Date.now() - openEntry.clockedInAt.getTime()) / 1000)
+    ? Math.max(0, Math.floor((Date.now() - openEntry.clockedInAt.getTime()) / 1000))
     : 0;
 
   return (
