@@ -195,6 +195,37 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
 
   const nothingFound = offered.every((p) => !matches(p)) && PART_SECTIONS.every((sec) => !sectionMatches(sec.id, sec.label));
 
+  /** One page's card: its switch, how much (for a member), and its parts once it is on. */
+  const pageCard = (page: AccessPage) => {
+                      const level = pages[page.area];
+                      const on = level !== 'off';
+                      const id = `page-${page.area}`;
+                      return (
+                        <div key={page.area} data-has-parts={partsOf(page.area).length > 0 ? 'true' : 'false'} className={cn('flex flex-col rounded-xl border bg-card transition-colors', on ? 'border-primary/40 shadow-sm' : 'border-border')}>
+                          <div className="flex items-start gap-3 p-4">
+                            <div className="min-w-0 flex-1">
+                              <label htmlFor={id} className="text-sm font-semibold text-foreground">{page.label}</label>
+                              <p className="text-xs text-muted-foreground">{page.hint}</p>
+                            </div>
+                            <Switch id={id} checked={on} onCheckedChange={(next) => set(page.area, next ? (admin ? 'manage' : 'use') : 'off')} />
+                          </div>
+                          {/* An admin has all of a page that is open: there is no "how much" to choose. */}
+                          {page.manage && on && !admin && (
+                            <div className="px-4 pb-3">
+                              <select
+                                aria-label={`How much of ${page.label}`} value={level} onChange={(e) => set(page.area, e.target.value as AccessLevel)}
+                                className="h-11 w-full rounded-md border border-input bg-background px-2 text-sm md:h-9"
+                              >
+                                <option value="use">{page.manage.use}</option>
+                                <option value="manage">{page.manage.manage}</option>
+                              </select>
+                            </div>
+                          )}
+                          {on && partsOf(page.area).length > 0 && partsList(page.area, page.label)}
+                        </div>
+                      );
+  };
+
   return (
     <Dialog open={member !== null} onOpenChange={(next) => { if (!busy) onOpenChange(next); }}>
       <DialogContent className="flex h-[100dvh] max-h-[100dvh] w-screen max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 pb-0 pt-0 sm:h-[calc(100dvh-2rem)] sm:max-h-[calc(100dvh-2rem)] sm:max-w-[calc(100vw-2rem)] sm:rounded-xl sm:p-0 sm:pb-0 sm:pt-0">
@@ -237,42 +268,23 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
           <div className="flex flex-col gap-7">
             {GROUPS.map((group) => {
               const rows = offered.filter((p) => p.group === group && matches(p));
+              const small = rows.filter((p) => partsOf(p.area).length === 0);
+              const big = rows.filter((p) => partsOf(p.area).length > 0);
               const sections = PART_SECTIONS.filter((sec) => sec.group === group && sectionMatches(sec.id, sec.label));
               return rows.length === 0 && sections.length === 0 ? null : (
                 <section key={group} aria-label={group}>
                   <h4 className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{group}</h4>
-                  <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
-                    {rows.map((page) => {
-                      const level = pages[page.area];
-                      const on = level !== 'off';
-                      const id = `page-${page.area}`;
-                      return (
-                        <div key={page.area} className={cn('flex flex-col rounded-xl border bg-card transition-colors', on ? 'border-primary/40 shadow-sm' : 'border-border')}>
-                          <div className="flex items-start gap-3 p-4">
-                            <div className="min-w-0 flex-1">
-                              <label htmlFor={id} className="text-sm font-semibold text-foreground">{page.label}</label>
-                              <p className="text-xs text-muted-foreground">{page.hint}</p>
-                            </div>
-                            <Switch id={id} checked={on} onCheckedChange={(next) => set(page.area, next ? (admin ? 'manage' : 'use') : 'off')} />
-                          </div>
-                          {/* An admin has all of a page that is open: there is no "how much" to choose. */}
-                          {page.manage && on && !admin && (
-                            <div className="px-4 pb-3">
-                              <select
-                                aria-label={`How much of ${page.label}`} value={level} onChange={(e) => set(page.area, e.target.value as AccessLevel)}
-                                className="h-11 w-full rounded-md border border-input bg-background px-2 text-sm md:h-9"
-                              >
-                                <option value="use">{page.manage.use}</option>
-                                <option value="manage">{page.manage.manage}</option>
-                              </select>
-                            </div>
-                          )}
-                          {on && partsOf(page.area).length > 0 && partsList(page.area, page.label)}
-                        </div>
-                      );
-                    })}
-                    {sections.map((sec) => (
-                      <div key={sec.id} className="flex flex-col rounded-xl border border-border bg-card">
+                  {/* The small cards (no parts) together first, then the big ones with their parts: no big card leaves a hole beside a small one. */}
+                  {small.length > 0 && (
+                    <div data-cards="small" className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
+                      {small.map(pageCard)}
+                    </div>
+                  )}
+                  {(big.length > 0 || sections.length > 0) && (
+                    <div data-cards="big" className={cn('grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3', small.length > 0 && 'mt-4')}>
+                      {big.map(pageCard)}
+                      {sections.map((sec) => (
+                      <div key={sec.id} data-has-parts="true" className="flex flex-col rounded-xl border border-border bg-card">
                         <div className="p-4">
                           <p className="text-sm font-semibold text-foreground">{sec.label}</p>
                           <p className="text-xs text-muted-foreground">{sec.hint}</p>
@@ -280,7 +292,8 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
                         {partsList(sec.id, sec.label)}
                       </div>
                     ))}
-                  </div>
+                    </div>
+                  )}
                 </section>
               );
             })}

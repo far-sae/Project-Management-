@@ -335,6 +335,23 @@ describe('the pages of one person, chosen by the owner', () => {
     expect(h.saveMemberPages.mock.calls[0]?.[4]).toEqual({ action_delete: 'off', crm_lead_calls: 'off' });
   });
 
+  it('keeps the small cards together first and the big cards with parts after them, in each group', async () => {
+    const dialog = await openPages();
+    for (const group of ['Work', 'Sales and marketing']) {
+      const region = within(dialog).getByRole('region', { name: group });
+      const blocks = region.querySelectorAll('[data-cards]');
+      expect(Array.from(blocks).map((b) => b.getAttribute('data-cards'))).toEqual(['small', 'big']);
+      // No card in the first block has parts; every card in the second has.
+      expect(blocks[0].querySelectorAll('[data-has-parts="true"]')).toHaveLength(0);
+      expect(blocks[1].querySelectorAll('[data-has-parts="false"]')).toHaveLength(0);
+    }
+    const work = within(dialog).getByRole('region', { name: 'Work' });
+    const small = work.querySelector('[data-cards="small"]')!;
+    expect(within(small as HTMLElement).getByText('Inbox')).toBeTruthy();
+    expect(within(small as HTMLElement).getByText('Reports')).toBeTruthy();
+    expect(within(work.querySelector('[data-cards="big"]') as HTMLElement).getByText('Project page')).toBeTruthy();
+  });
+
   it('fills the whole window, with a switch for each part of a page once the page is on', async () => {
     const dialog = await openPages();
     expect(dialog.className).toContain('w-screen');
