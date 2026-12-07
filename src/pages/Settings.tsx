@@ -799,8 +799,8 @@ export const Settings: React.FC = () => {
               <CardHeader>
                 <CardTitle>Subscription</CardTitle>
                 <CardDescription>
-                  14-day free trial, then subscribe with Stripe. Email
-                  confirmation on purchase and renewal.
+                  Every team starts on the free plan. Pay with Stripe for a
+                  bigger plan. We email you when you buy and when it renews.
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-6">
@@ -810,7 +810,7 @@ export const Settings: React.FC = () => {
                       <div className="flex items-center gap-2">
                         <p className="font-medium text-lg text-foreground">
                           {subscription?.status === "trial"
-                            ? "Free Trial"
+                            ? "Trial"
                             : subscription?.tier
                               ? `${subscription.tier.charAt(0).toUpperCase()}${subscription.tier.slice(1)} Plan`
                               : "No Plan"}
@@ -822,8 +822,8 @@ export const Settings: React.FC = () => {
                       {trialInfo && (
                         <>
                           <p className="text-sm text-primary mt-1">
-                            {trialInfo.daysRemaining} days remaining in your
-                            free trial.
+                            {trialInfo.daysRemaining} days left in your
+                            trial.
                           </p>
                           <p className="text-xs text-muted-foreground mt-1">
                             Trial ends:{" "}

@@ -64,6 +64,29 @@ const TIER_LIMITS = {
   premium: { projects: null, workspaces: null, teamMembers: PLAN_SEATS.premium, tasksPerProject: null, storageGB: null },
 } as const;
 
+/**
+ * The free plan in one line, with its real numbers. Every new team starts on
+ * it: there is no free trial any more.
+ */
+export const FREE_PLAN_SUMMARY =
+  `Free plan: ${PLAN_SEATS.starter} people, ${TIER_LIMITS.starter.projects} projects, every feature, ${PLAN_CREDITS.starter} AI credits a month`;
+
+/** The plan a new team is on before the server has answered: Starter, no trial. */
+export function starterSubscription(): UserSubscription {
+  return {
+    status: "starter",
+    tier: "starter",
+    billingCycle: null,
+    stripeCustomerId: null,
+    stripeSubscriptionId: null,
+    currentPeriodStart: null,
+    currentPeriodEnd: null,
+    trialStartDate: null,
+    trialEndDate: null,
+    cancelAtPeriodEnd: false,
+  };
+}
+
 const credits = (tier: SubscriptionTier): string => `${PLAN_CREDITS[tier].toLocaleString('en-GB')} credits every month`;
 
 // ── What each plan card says. The first three lines of every plan are its

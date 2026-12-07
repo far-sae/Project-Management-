@@ -99,12 +99,12 @@ export const OrganizationDashboard: React.FC = () => {
                   <div>
                     <h3 className="font-medium">Current Plan</h3>
                     <p className="text-sm text-gray-500">
-                      {organization.subscription.tier || 'Free Trial'} • {organization.subscription.status}
+                      {organization.subscription.tier || 'starter'} • {organization.subscription.status}
                     </p>
                   </div>
                   <div className="text-right">
                     <p className="font-medium">
-                      {organization.subscription.tier ? '$9.99/month' : 'Free Trial'}
+                      {!organization.subscription.tier || organization.subscription.tier === 'starter' ? 'Free' : 'Paid plan'}
                     </p>
                     {organization.subscription.trialEndDate && (
                       <p className="text-sm text-gray-500">

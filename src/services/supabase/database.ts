@@ -206,13 +206,13 @@ const getUserLimits = async (userId: string) => {
 
   if (error) console.warn("⚠️ getUserLimits query error:", error.message);
 
-  // ✅ No subscription row = new user on trial → give advanced limits
-  if (!data) return INDIA_PRICING.tiers.advanced.limits;
+  // No subscription row yet = a new team, on the free Starter plan (there is no free trial any more).
+  if (!data) return INDIA_PRICING.tiers.starter.limits;
 
   const status = data.status;
   const plan = data.plan;
 
-  // Trial = full advanced limits
+  // A trial from before = full advanced limits until it ends
   if (status === "trial") {
     const trialEnd = data.trial_ends_at ? new Date(data.trial_ends_at) : null;
     if (trialEnd && trialEnd > new Date()) {

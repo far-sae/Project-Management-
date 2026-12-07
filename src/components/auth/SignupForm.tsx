@@ -14,6 +14,7 @@ import { Loader2, Mail, Lock, User, Check, Eye, EyeOff, Coins } from 'lucide-rea
 import { FcGoogle } from 'react-icons/fc';
 import { toast } from 'sonner';
 import { CurrencySelect } from '@/components/ui/currency-select';
+import { FREE_PLAN_SUMMARY } from '@/types/subscription';
 
 export const SignupForm: React.FC = () => {
   const navigate = useNavigate();
@@ -103,7 +104,7 @@ export const SignupForm: React.FC = () => {
       const { data: { session } } = await supabase.auth.getSession();
 
       if (session) {
-        toast.success('Welcome! Your 14-day trial has started 🎉', { id: toastId });
+        toast.success('Welcome! You are on the free plan.', { id: toastId });
         navigate(getPostAuthRedirect());
       } else {
         toast.success(
@@ -135,7 +136,7 @@ export const SignupForm: React.FC = () => {
     const toastId = toast.loading('Signing up with Google...');
     try {
       await signInGoogle();
-      toast.success('Welcome! Your 14-day trial has started 🎉', { id: toastId });
+      toast.success('Welcome! You are on the free plan.', { id: toastId });
       navigate(getPostAuthRedirect());
     } catch (err) {
       toast.error(
@@ -154,11 +155,10 @@ export const SignupForm: React.FC = () => {
 
   const isFormEmpty = !displayName || !email || !password || !confirmPassword;
 
-  const trialFeatures = [
-    '14 days free trial',
-    'No credit card required',
-    'Full access to all features',
-    'Cancel anytime',
+  const freePlanPoints = [
+    FREE_PLAN_SUMMARY,
+    'No card needed',
+    'Move to a bigger plan when you need more people',
   ];
 
   return (
@@ -167,14 +167,14 @@ export const SignupForm: React.FC = () => {
         <CardHeader className="space-y-1">
           <CardTitle className="text-2xl font-semibold text-center">Create an account</CardTitle>
           <CardDescription className="text-center">
-            Start your free 14-day trial today
+            Start free. Pay only when your team grows.
           </CardDescription>
         </CardHeader>
 
         <CardContent className="space-y-4">
           <div className="rounded-lg border border-border bg-primary/10 p-3">
             <ul className="space-y-1">
-              {trialFeatures.map((feature, index) => (
+              {freePlanPoints.map((feature, index) => (
                 <li key={index} className="flex items-center text-sm text-muted-foreground">
                   <Check className="mr-2 h-4 w-4 shrink-0 text-primary" />
                   {feature}
@@ -330,7 +330,7 @@ export const SignupForm: React.FC = () => {
               {loading ? (
                 <><Loader2 className="h-4 w-4 animate-spin" />Creating account...</>
               ) : (
-                'Start free trial'
+                'Start free'
               )}
             </Button>
           </form>

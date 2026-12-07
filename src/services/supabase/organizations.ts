@@ -332,7 +332,7 @@ const formatOrganization = (data: any): Organization => {
       seats: 1,
       startDate: new Date(),
       endDate: null,
-      status: "trial",
+      status: "active",
       autoRenew: true,
     },
     settings: data.settings || {
