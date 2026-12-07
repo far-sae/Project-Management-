@@ -27,6 +27,8 @@ import { useOrganization } from '@/context/OrganizationContext';
 import { PresenceAvatars } from '@/components/presence/PresenceAvatars';
 import { PresenceStatusAvatarMenu } from '@/components/presence/PresenceStatusMenu';
 import { usePresence } from '@/hooks/usePresence';
+import { useOrgPresence } from '@/context/OrgPresenceContext';
+import { mergePeerMaps } from '@/lib/presenceStatus';
 import { usePresenceStatusPreference } from '@/hooks/usePresenceStatusPreference';
 import {
   ALL_WORKSPACES_ID,
@@ -371,9 +373,12 @@ export const ProjectView: React.FC = () => {
     currentTaskId: activeTaskId,
     presencePreference,
   });
+  // Everyone online in the organisation (on any page), with this project's
+  // peers merged in for which task they have open.
+  const { peers: orgPeers } = useOrgPresence();
   const presenceByUserId = useMemo(
-    () => new Map(peers.map((p) => [p.userId, p])),
-    [peers],
+    () => mergePeerMaps(orgPeers, new Map(peers.map((p) => [p.userId, p]))),
+    [orgPeers, peers],
   );
   const peerAvatarsOthers = useMemo(
     () => (user?.userId ? peers.filter((p) => p.userId !== user.userId) : peers),

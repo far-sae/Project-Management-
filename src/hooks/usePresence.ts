@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { supabase } from '@/services/supabase';
 import { useAuth } from '@/context/AuthContext';
 import type { PresenceStatusPreference } from '@/hooks/usePresenceStatusPreference';
+import { buildAvailability } from '@/lib/presenceAvailability';
 
 /** Shown to others from realtime presence; drives avatar status dots. */
 export type PresenceAvailability = 'online' | 'offline' | 'dnd' | 'holiday';
@@ -56,15 +57,6 @@ const TYPING_TTL_MS = 3000;
  * - Typing events are sent over a `broadcast` event, which avoids storing
  *   transient state in presence and keeps things lightweight.
  */
-function buildAvailability(
-  presencePreference: PresenceStatusPreference,
-): PresenceAvailability | 'hidden' {
-  if (presencePreference === 'appear_offline') return 'hidden';
-  if (presencePreference === 'dnd') return 'dnd';
-  if (presencePreference === 'holiday') return 'holiday';
-  return 'online';
-}
-
 export const usePresence = ({
   channelKey,
   currentTaskId,

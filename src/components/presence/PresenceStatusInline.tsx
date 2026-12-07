@@ -1,16 +1,18 @@
 import React from 'react';
 import { cn } from '@/lib/utils';
 import type { PresencePeer } from '@/hooks/usePresence';
-import { presenceStatus } from '@/lib/presenceStatus';
+import { usePresenceStatusOf } from '@/context/OrgPresenceContext';
 
 /** Compact status dot + label for toolbars, chat, and team lists. */
 export const PresenceStatusInline: React.FC<{
+  /** Whose status this is; used to find them in organisation presence. */
+  userId?: string | null;
   peer: PresencePeer | undefined;
   /** Persisted last_seen_at from user_profiles. Drives the "Last seen X ago" copy. */
   lastSeenAt?: Date | null;
   className?: string;
-}> = ({ peer, lastSeenAt, className }) => {
-  const { label, dot, title } = presenceStatus(peer, lastSeenAt);
+}> = ({ userId, peer, lastSeenAt, className }) => {
+  const { label, dot, title } = usePresenceStatusOf(userId ?? peer?.userId, peer, lastSeenAt);
   return (
     <span
       className={cn('inline-flex items-center gap-1.5', className)}

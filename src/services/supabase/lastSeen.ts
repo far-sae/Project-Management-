@@ -136,11 +136,13 @@ export const fetchLastSeenForUsers = async (
 };
 
 /**
- * Heuristic: treat any user pinged within the last 90 seconds as online.
- * The heartbeat fires every 60s while the tab is visible, so a 90s window
- * covers a normal beat plus jitter without flagging long-gone tabs.
+ * Heuristic: treat any user pinged within the last 150 seconds as online.
+ * The heartbeat fires every 60s while the tab is open (also in the
+ * background), so 150s allows one late or lost ping without the dot
+ * flickering to grey. Only used while live presence is not connected — see
+ * presenceStatus() in src/lib/presenceStatus.ts.
  */
-export const ONLINE_THRESHOLD_MS = 90_000;
+export const ONLINE_THRESHOLD_MS = 150_000;
 
 export const isUserOnline = (
   lastSeenAt: Date | null | undefined,

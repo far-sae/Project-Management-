@@ -29,7 +29,7 @@ import { useDmTyping } from '@/hooks/useDmTyping';
 import { format, isSameDay } from 'date-fns';
 import { toast } from 'sonner';
 import { useLastSeen } from '@/hooks/useLastSeen';
-import { presenceStatus } from '@/lib/presenceStatus';
+import { usePresenceStatusOf } from '@/context/OrgPresenceContext';
 import type { PresencePeer } from '@/hooks/usePresence';
 
 export interface DirectMessageRecipient {
@@ -262,7 +262,8 @@ export const DirectMessageWindow: React.FC<DirectMessageWindowProps> = ({
     return () => clearInterval(id);
   }, []);
 
-  const recipientStatus = presenceStatus(recipientPeer, lastSeenMap.get(recipientId) ?? null);
+  // Organisation presence first (wherever they are in the app), then the heartbeat.
+  const recipientStatus = usePresenceStatusOf(recipientId, recipientPeer, lastSeenMap.get(recipientId) ?? null);
   const unread = messages.filter((m) => m.senderId === recipientId && !m.readAt).length;
   const firstName = recipient.displayName.split(' ')[0] || recipient.displayName;
   const callTarget = {

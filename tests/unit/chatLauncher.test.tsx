@@ -39,6 +39,7 @@ vi.mock('@/components/messaging/DirectMessageWindow', () => ({
 import { ChatDockProvider } from '@/components/messaging/ChatDock';
 import { ChatLauncher, hasOwnChat } from '@/components/messaging/ChatLauncher';
 import { OPEN_PROJECT_CHAT_EVENT } from '@/components/messaging/chatEvents';
+import { OrgPresenceContext } from '@/context/OrgPresenceContext';
 
 const row = (senderId: string, recipientId: string, body: string, createdAt: string, readAt: string | null = null): DmRow =>
   ({ senderId, recipientId, body, createdAt, readAt, attachments: 0 });
@@ -178,5 +179,32 @@ describe('the dock without the button', () => {
     render(<ChatDockProvider><div>public page</div></ChatDockProvider>);
     expect(screen.queryByRole('button', { name: /^Messages/ })).toBeNull();
     expect(screen.queryByLabelText('Chats')).toBeNull();
+  });
+});
+
+describe('who is online in the Messages list', () => {
+  it('puts a status dot on people who are in the app now, on any page', async () => {
+    const value = {
+      peers: new Map([
+        ['tom', { userId: 'tom', displayName: 'Tom Okafor', availability: 'online', joinedAt: 1 } as never],
+        ['dana', { userId: 'dana', displayName: 'Dana', availability: 'dnd', joinedAt: 2 } as never],
+      ]),
+      connected: true,
+    };
+    render(
+      <MemoryRouter initialEntries={['/tasks']}>
+        <OrgPresenceContext.Provider value={value}>
+          <ChatDockProvider><ChatLauncher /></ChatDockProvider>
+        </OrgPresenceContext.Provider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /^Messages/ }));
+    const panel = await screen.findByRole('region', { name: 'Messages' });
+    const tom = await within(panel).findByRole('button', { name: 'Chat with Tom Okafor' });
+    expect(within(tom).getByRole('img', { name: 'Online' })).toBeTruthy();
+    const dana = within(panel).getByRole('button', { name: 'Chat with Dana' });
+    expect(within(dana).getByRole('img', { name: 'Do not disturb' })).toBeTruthy();
+    const elena = within(panel).getByRole('button', { name: /Chat with Elena Rossi/ });
+    expect(within(elena).queryByRole('img')).toBeNull();
   });
 });

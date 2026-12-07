@@ -624,7 +624,7 @@ export const Sidebar: React.FC = () => {
       {/* Desktop sidebar — unchanged width and behaviour for >= md screens.
           overflow-y-auto so a long projects list can scroll inside the sidebar
           itself without pushing the page's main scroll. */}
-      <aside className="hidden h-screen w-60 shrink-0 flex-col overflow-y-auto border-r border-border bg-surface-2 md:flex">
+      <aside data-sidebar className="hidden h-screen w-60 shrink-0 flex-col overflow-y-auto border-r border-border bg-surface-2 md:flex">
         {body}
       </aside>
 

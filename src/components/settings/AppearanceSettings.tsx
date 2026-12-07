@@ -43,13 +43,13 @@ const MODES: { id: ThemeMode; label: string; icon: React.ElementType; desc: stri
 const DENSITIES: { id: ThemeDensity; label: string; desc: string }[] = [
   {
     id: "comfortable",
-    label: "Comfortable",
-    desc: "Roomy padding, easier to read",
+    label: "Comfortable view",
+    desc: "More space, easier to read",
   },
   {
     id: "compact",
-    label: "Compact",
-    desc: "Tighter rows, more on screen",
+    label: "Compact view",
+    desc: "Less space, more on screen",
   },
 ];
 
@@ -158,7 +158,7 @@ export const AppearanceSettings: React.FC = () => {
         <CardHeader>
           <CardTitle>Density</CardTitle>
           <CardDescription>
-            Control row height across the kanban, list and tables.
+            Compact view makes tables, lists, cards and menus tighter, so more fits on the screen.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -170,6 +170,7 @@ export const AppearanceSettings: React.FC = () => {
                   key={d.id}
                   type="button"
                   onClick={() => setDensity(d.id)}
+                  title={d.label}
                   className={cn(
                     "rounded-lg border p-4 text-left transition-colors",
                     active
