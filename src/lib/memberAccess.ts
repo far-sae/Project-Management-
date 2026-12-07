@@ -219,6 +219,8 @@ export const ACCESS_PARTS: AccessPart[] = [
   project('board', 'Board'), project('list', 'List'), project('timeline', 'Timeline'), project('mindmap', 'Mind map'),
   project('done', 'Done'), project('chat', 'Chat window'), project('team', 'Team (in the chat window)'),
   project('feed', 'Feed (in the chat window)'), project('calls', 'Calls and meetings'), project('clock', 'Clock in and out'),
+  // "Ask AI": plans task changes from plain words, on the project page and on the Project Management home page.
+  project('ai', 'AI assistant'),
   // Settings, and inviting people.
   tabOf('settings', 'profile', 'Profile'), tabOf('settings', 'appearance', 'Appearance'), tabOf('settings', 'notifications', 'Notifications'),
   tabOf('settings', 'security', 'Security'), tabOf('settings', 'subscription', 'Plan and credits'), tabOf('settings', 'capacity', 'Capacity'),

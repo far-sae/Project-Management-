@@ -48,8 +48,9 @@ describe('the new parts', () => {
   it('the views and windows of a project', () => {
     expect(partsOf('project').map((p) => p.key)).toEqual([
       'project_board', 'project_list', 'project_timeline', 'project_mindmap', 'project_done',
-      'project_chat', 'project_team', 'project_feed', 'project_calls', 'project_clock',
+      'project_chat', 'project_team', 'project_feed', 'project_calls', 'project_clock', 'project_ai',
     ]);
+    expect(partsOf('project').find((p) => p.key === 'project_ai')?.label).toBe('AI assistant');
   });
 
   it('have keys the database takes, each once, and every group has a heading', () => {

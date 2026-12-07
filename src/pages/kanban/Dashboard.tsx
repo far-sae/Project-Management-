@@ -111,6 +111,7 @@ import {
 } from '@/lib/projectLockPin';
 import { OnboardingChecklist } from '@/components/onboarding/OnboardingChecklist';
 import { usePartOpen } from '@/hooks/usePartOpen';
+import { AskAiButton } from '@/components/projectAi/AskAiButton';
 
 function projectPinLocked(project: Project) {
   return Boolean(project.isLocked && project.hasLockPin);
@@ -877,6 +878,8 @@ export const Dashboard: React.FC = () => {
                   <Plus className="w-4 h-4" />
                   New Workspace
                 </Button>
+                {/* Works across the projects shown here; it asks which one when that is not clear. */}
+                <AskAiButton projectIds={filteredProjects.map((p) => p.projectId)} page="dashboard" />
                 <Button onClick={openCreateProject}>
                   <Plus className="w-4 h-4" />
                   New Project
