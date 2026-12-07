@@ -1,5 +1,5 @@
-// HR page: the full HR area. Eight tabs (Overview, People, Attendance, Leave,
-// Time tracking, Payroll, Expenses, Documents); the tab is kept in the address
+// HR page: the full HR area. Ten tabs (Overview, People, Attendance, Leave,
+// Time tracking, Payroll, Expenses, Income, Documents, and Me for the person's own); the tab is kept in the address
 // so a page can be linked to. Leave and Documents show a setup notice until
 // the database update (migration 179) has been run.
 import React from 'react';
@@ -94,6 +94,8 @@ vi.mock('@/pages/TimeTracking', () => ({ TimeTracking: () => <p>time-tracking-sc
 vi.mock('@/pages/Payroll', () => ({ Payroll: () => <p>payroll-screen</p> }));
 vi.mock('@/pages/Expenses', () => ({ Expenses: () => <p>expenses-screen</p> }));
 vi.mock('@/pages/Income', () => ({ Income: () => <p>income-screen</p> }));
+vi.mock('@/components/myHr/MyHrPanel', () => ({ MyHrPanel: () => <p>my-own-hr</p> }));
+vi.mock('@/services/supabase/hrLeavers', () => ({ listHrLeavers: vi.fn().mockResolvedValue([]), markAsLeft: vi.fn() }));
 vi.mock('@/services/supabase/timeEntries', async (orig) => {
   const actual = await orig<typeof import('@/services/supabase/timeEntries')>();
   return {
@@ -132,9 +134,16 @@ describe('HR page', () => {
       'Expenses',
       'Income',
       'Documents',
+      'Me',
     ]);
     expect(screen.getByRole('tab', { name: 'Overview' }).getAttribute('aria-selected')).toBe('true');
     expect(screen.getByRole('heading', { level: 1, name: 'HR overview' })).toBeTruthy();
+  });
+
+  it('has a Me tab with the person’s own hours, leave, payslips, documents and expenses', () => {
+    renderAt('/hr?tab=me&me=leave');
+    expect(screen.getByRole('tab', { name: 'Me' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByText('my-own-hr')).toBeTruthy();
   });
 
   it('opens the tab named in the address', () => {

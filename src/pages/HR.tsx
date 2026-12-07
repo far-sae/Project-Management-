@@ -55,6 +55,7 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
 import { TimeFixRequestsBox } from '@/components/hr/TimeFixRequestsBox';
+import { MyHrPanel } from '@/components/myHr/MyHrPanel';
 import { useEmployees } from '@/hooks/useEmployees';
 import { useOrgCurrency } from '@/hooks/useOrgCurrency';
 import { CurrencySelect } from '@/components/ui/currency-select';
@@ -144,6 +145,9 @@ const fromProfile = (p: EmployeeProfile): FormState => ({
 const TAB_BODY = 'flex w-full flex-col gap-6 px-4 py-6 lg:px-6';
 const TAB_PANEL = 'mt-0 min-h-0 flex-1 overflow-y-auto overflow-x-hidden';
 
+/** The tab with the person's own HR (?tab=me). */
+const ME_TAB = 'me';
+
 /** Value of "No workspace" in the Workspace select (a Select item cannot be empty). */
 const NO_WORKSPACE = 'none';
 
@@ -173,12 +177,15 @@ export const HR: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
   // A tab that is not this person's to see opens the overview, also when the address names it.
-  const activeTab: HrTab = isHrTab(tabParam) && tabs.some((t) => t.value === tabParam) ? tabParam : 'overview';
+  // "Me": the person's own hours, leave, payslips, documents and expenses. Never closed.
+  const activeTab: HrTab | typeof ME_TAB =
+    tabParam === ME_TAB ? ME_TAB : isHrTab(tabParam) && tabs.some((t) => t.value === tabParam) ? tabParam : 'overview';
   const openTab = useCallback(
     (tab: string) => {
       const next = new URLSearchParams(searchParams);
       if (tab === 'overview') next.delete('tab');
       else next.set('tab', tab);
+      if (tab !== ME_TAB) next.delete('me');
       setSearchParams(next, { replace: true });
     },
     [searchParams, setSearchParams],
@@ -437,6 +444,7 @@ export const HR: React.FC = () => {
                   {t.label}
                 </TabsTrigger>
               ))}
+              <TabsTrigger value={ME_TAB}>Me</TabsTrigger>
             </TabsList>
           </div>
 
@@ -702,6 +710,13 @@ export const HR: React.FC = () => {
           </TabsContent>
           <TabsContent value="income" className={TAB_PANEL}>
             {tabBody(<Income embedded />)}
+          </TabsContent>
+
+          <TabsContent value={ME_TAB} className={TAB_PANEL}>
+            <div className={TAB_BODY}>
+              <PageHeader title="Me" description="Your own hours, leave, pay, papers and expenses." />
+              <MyHrPanel leave={leave} />
+            </div>
           </TabsContent>
         </Tabs>
       </main>

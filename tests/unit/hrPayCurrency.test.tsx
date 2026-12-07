@@ -96,6 +96,8 @@ vi.mock('@/components/ui/currency-select', () => ({
     </select>
   ),
 }));
+vi.mock('@/components/myHr/MyHrPanel', () => ({ MyHrPanel: () => <p>my-own-hr</p> }));
+vi.mock('@/services/supabase/hrLeavers', () => ({ listHrLeavers: vi.fn().mockResolvedValue([]), markAsLeft: vi.fn() }));
 vi.mock('@/pages/TimeTracking', () => ({ TimeTracking: () => <p>time-tracking-screen</p> }));
 vi.mock('@/pages/Payroll', () => ({ Payroll: () => <p>payroll-screen</p> }));
 vi.mock('@/pages/Expenses', () => ({ Expenses: () => <p>expenses-screen</p> }));

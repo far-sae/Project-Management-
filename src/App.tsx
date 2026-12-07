@@ -9,7 +9,6 @@ import { useAppVersion } from '@/hooks/useAppVersion';
 import { ThemeProvider, useTheme } from '@/context/ThemeContext';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import { TeamAccessGate } from '@/components/auth/TeamAccessGate';
-import { OwnerOnlyGate } from '@/components/auth/OwnerOnlyGate';
 
 // Public and authenticated pages are fetched on demand. This keeps the startup
 // bundle to the app shell and loads page code only when a route needs it.
@@ -34,9 +33,9 @@ const Workload = React.lazy(() => import('@/pages/Workload').then((m) => ({ defa
 const TimeTracking = React.lazy(() => import('@/pages/TimeTracking').then((m) => ({ default: m.TimeTracking })));
 const ExpensesPage = React.lazy(() => import('@/pages/Expenses').then((m) => ({ default: m.Expenses })));
 const IncomePage = React.lazy(() => import('@/pages/Income').then((m) => ({ default: m.Income })));
-const HRPage = React.lazy(() => import('@/pages/HR').then((m) => ({ default: m.HR })));
+const HrEntryPage = React.lazy(() => import('@/pages/HrEntry').then((m) => ({ default: m.HrEntry })));
 const PayrollPage = React.lazy(() => import('@/pages/Payroll').then((m) => ({ default: m.Payroll })));
-const MyHRPage = React.lazy(() => import('@/pages/MyHR').then((m) => ({ default: m.MyHR })));
+const MyHrRedirectPage = React.lazy(() => import('@/pages/HrEntry').then((m) => ({ default: m.MyHrRedirect })));
 const GoogleCallback = React.lazy(() => import('@/pages/auth/GoogleCallback').then((m) => ({ default: m.GoogleCallback })));
 const GuestJoin = React.lazy(() => import('@/pages/GuestJoin').then((m) => ({ default: m.GuestJoin })));
 const MeetingShortLinkPage = React.lazy(() => import('@/pages/MeetingShortLink').then((m) => ({ default: m.MeetingShortLinkPage })));
@@ -358,20 +357,21 @@ const router = createBrowserRouter(
               ),
             },
             {
+              // One HR for everybody: all of it for the owner and the people given HR, and
+              // only their own ("Me") for everybody else. That part can never be closed.
               path: '/hr',
               element: (
-                <ProtectedRoute requireSubscription requirePage="hr">
-                  {/* Owner-only for now. */}
-                  <OwnerOnlyGate orHr>{lazyAppRoute(<HRPage />)}</OwnerOnlyGate>
+                <ProtectedRoute requireSubscription requirePage="my_hr">
+                  {lazyAppRoute(<HrEntryPage />)}
                 </ProtectedRoute>
               ),
             },
             {
-              // Every person's own hours, leave, payslips, documents and expenses.
+              // Old links to My HR open the Me part of HR.
               path: '/my-hr',
               element: (
                 <ProtectedRoute requireSubscription requirePage="my_hr">
-                  {lazyAppRoute(<MyHRPage />)}
+                  {lazyAppRoute(<MyHrRedirectPage />)}
                 </ProtectedRoute>
               ),
             },

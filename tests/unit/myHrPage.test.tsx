@@ -179,6 +179,15 @@ describe('My HR', () => {
     expect(slips[0]).toMatchObject({ title: 'PAYSLIP', company: 'Northwind Studio', netPay: 2400 });
   });
 
+  it('opens the tab named in the address under HR (/hr?me=payslips), and the old one too (?tab=payslips)', async () => {
+    renderPage('/hr?me=payslips');
+    expect(await screen.findByText('No payslips yet.')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'My payslips' }).getAttribute('aria-selected')).toBe('true');
+    cleanup();
+    renderPage('/hr?tab=payslips');
+    expect(await screen.findByText('No payslips yet.')).toBeTruthy();
+  });
+
   it('says so when there are no payslips yet', async () => {
     renderPage('/my-hr?tab=payslips');
     expect(await screen.findByText('No payslips yet.')).toBeTruthy();
