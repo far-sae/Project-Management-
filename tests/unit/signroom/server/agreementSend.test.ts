@@ -44,7 +44,7 @@ const save = (store: Store, a: Agreement, patch: Record<string, unknown>) =>
 
 type Sent = { to: string[]; subject: string; text: string };
 const mails = (resend: Resend): Sent[] => resend.calls.map((c) => JSON.parse(String(c.init.body)) as Sent);
-const rawOf = (text: string) => text.split("#access=")[1].trim();
+const rawOf = (text: string) => /#access=([\w-]+)/.exec(text)![1];
 
 describe("sendAgreement: SR's checks before freezing", () => {
   it("refuses without the eligibility confirmation (SR 'Eligibility confirmation enforced server-side')", async () => {
@@ -337,7 +337,10 @@ describe("invitations", () => {
     const [mail] = mails(resend);
     expect(mail.to).toEqual([a.participants[0].email]);
     expect(mail.subject).toBe("Please sign: " + a.title);
-    expect(mail.text).toContain("Please review and sign this agreement.\nhttps://app.example.com/sign#access=");
+    expect(mail.text).toContain(`has sent you “${a.title}” to review and sign.`);
+    expect(mail.text).toMatch(/Review and sign: https:\/\/app\.example\.com\/sign#access=[\w-]+/);
+    expect(mail.text).toContain("You confirm your email with a short code first.");
+    expect(String((mail as { html?: string }).html)).toContain(">Review and sign<");
     const raw = rawOf(mail.text);
     expect(raw.length).toBeGreaterThan(20);
     const [token] = await deps.store.listSignTokens(a.id);
@@ -365,7 +368,8 @@ describe("invitations", () => {
     await sendAgreement(deps, OWNER, a.id, body(a), ORIGIN + "/");
     const [mail] = mails(resend);
     expect(mail.subject).toBe("Your NDA");
-    expect(mail.text).toMatch(/^Hello Bea\.\nhttps:\/\/app\.example\.com\/sign#access=[\w-]+$/);
+    expect(mail.text).toContain("\n\nHello Bea.\n\n");
+    expect(mail.text).toMatch(/Review and sign: https:\/\/app\.example\.com\/sign#access=[\w-]+/);
     const [d] = await deps.store.listAgreementDeliveries(a.id);
     expect(d).toMatchObject({ purpose: "invite", agreementId: a.id, participantId: a.participants[0].id, status: "sent" });
   });

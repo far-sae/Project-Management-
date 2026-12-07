@@ -240,6 +240,30 @@ describe("completionPdf", () => {
     expect(text).toContain("Verification: email access verified by a one-time code sent to the invited address.");
     expect(text.toLowerCase()).not.toContain("sandbox");
   }, 30000);
+
+  it("is a record to read, not a page to sign: no initials boxes, no signature box, no internal ids, plain dates", async () => {
+    const a = {
+      id: "agreement-1234",
+      workspaceId: "w1-internal",
+      clientId: "c1-internal",
+      senderId: "u1",
+      title: "TEST NDA",
+      updated: "2026-11-17T10:00:00Z",
+      participants: [{ ...unsigned, progress: "signed", signedAt: "2026-11-17T09:30:00.123Z" }],
+      frozen: { sourceHash: "s".repeat(64), fields: [], consent: CONSENT, sender: { name: "Owner", email: "owner@example.com", workspaceName: "Bloom Ltd" } },
+      events: [],
+      finalSnapshot: [{ seq: 1, type: "Signature accepted", actor: "two@example.test", at: "2026-11-17T09:30:00.123Z", detail: {} }],
+    } as unknown as Agreement;
+    const text = await textOf(await completionPdf(a, "s".repeat(64), "f".repeat(64)));
+    expect(text).not.toContain("Client initials");
+    expect(text).not.toContain("Client signature");
+    expect(text).not.toContain("w1-internal");
+    expect(text).not.toContain("c1-internal");
+    expect(text).toContain("17 November 2026, 09:30:00 UTC");
+    expect(text).toContain("Proof the document was not changed");
+    expect(text).toContain("s".repeat(64));
+    expect(text).toContain("Application-level evidence export. No certificate or universal enforceability claim is made.");
+  }, 30000);
 });
 
 describe("validateDrawing", () => {

@@ -164,6 +164,30 @@ describe("sendMail limits (per workspace)", () => {
   });
 });
 
+describe("sendMail: whose name the platform's email carries", () => {
+  it("says 'via TaskCalendar' for a team on the free plan or the trial, and only the team's name on a paid plan", async () => {
+    const free = setup();
+    free.deps.paidPlan = async () => false;
+    await sendMail(free.deps, await free.store.updateWorkspace((await ws(free.store)).id, { senderName: "Securovix" }), MAIL);
+    expect(JSON.parse(String(free.resend.calls[0].init.body)).from).toBe(`"Securovix via TaskCalendar" <${FROM}>`);
+
+    const paid = setup();
+    const asked: string[] = [];
+    paid.deps.paidPlan = async (workspaceId) => { asked.push(workspaceId); return true; };
+    const w = await paid.store.updateWorkspace((await ws(paid.store)).id, { senderName: "Securovix" });
+    await sendMail(paid.deps, w, MAIL);
+    expect(JSON.parse(String(paid.resend.calls[0].init.body)).from).toBe(`"Securovix" <${FROM}>`);
+    expect(asked).toEqual([w.id]);
+  });
+
+  it("keeps 'via TaskCalendar' when the plan cannot be told", async () => {
+    const t = setup();
+    t.deps.paidPlan = async () => { throw new Error("down"); };
+    await sendMail(t.deps, await t.store.updateWorkspace((await ws(t.store)).id, { senderName: "Securovix" }), MAIL);
+    expect(JSON.parse(String(t.resend.calls[0].init.body)).from).toBe(`"Securovix via TaskCalendar" <${FROM}>`);
+  });
+});
+
 describe("sendMail", () => {
   it("goes through Resend from the configured address, with the delivery id as the idempotency key", async () => {
     const t = setup();

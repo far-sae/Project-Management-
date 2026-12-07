@@ -115,13 +115,14 @@ describe("finishing", () => {
       const mine = sent.filter((s) => s.to[0] === p.email && s.subject === subject);
       expect(mine).toHaveLength(1);
       expect(mine[0].text).toContain("#access=");
+      expect(mine[0].text).toContain(`“${t.a.title}” has been signed.`);
     }
     expect(t.a.participants.some((p) => p.role === "copy")).toBe(true);
     const notice = sent.filter((s) => s.to[0] === t.a.frozen!.sender!.email && s.subject === subject);
     expect(notice).toHaveLength(1);
-    expect(notice[0].text).toBe(
-      "The signed agreement, completion record and application-level evidence export are ready in the workspace.",
-    );
+    expect(notice[0].text).toContain(`“${t.a.title}” has been signed by everyone.`);
+    expect(notice[0].text).toContain(`/crm/agreements/${t.a.id}`);
+    expect(notice[0].text).toContain("The signed PDF and the completion record are on the agreement's page.");
     expect(t.a.frozen!.sender!.email).toBe(OWNER.email);
     const complete = (await t.store.listSignTokens(t.a.id)).filter((x) => !x.revoked);
     expect(complete).toHaveLength(t.a.participants.length);

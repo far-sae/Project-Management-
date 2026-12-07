@@ -54,6 +54,8 @@ export type MailDeps = {
   jobKey?: Buffer | null;
   /** The active evidence signing key, or null when none is configured. */
   evidenceKey?: EvidenceKey | null;
+  /** Whether the workspace's team is on a paid plan; read from the database when omitted (tests pass a fake). */
+  paidPlan?: (workspaceId: string) => Promise<boolean>;
 };
 
 export type Mail = {
@@ -261,15 +263,39 @@ async function viaMailbox(d: MailDeps, ws: Workspace, mail: Mail, row: MailboxRo
   }
 }
 
+/** The plans a team pays for. The free plan and the trial are not. */
+const PAID_TIERS = ["basic", "advanced", "premium"];
+const PLAN_MEMORY_MS = 5 * 60_000;
+const planMemory = new Map<string, { paid: boolean; until: number }>();
+
+/** True when the workspace's team pays for a plan: its email then carries only its own name. False when it cannot be told. */
+async function onPaidPlan(d: MailDeps, workspaceId: string): Promise<boolean> {
+  try {
+    if (d.paidPlan) return await d.paidPlan(workspaceId);
+    const known = planMemory.get(workspaceId);
+    if (known && known.until > Date.now()) return known.paid;
+    const owner = await d.sb.rpc("credit_owner", { p_org: null, p_workspace: workspaceId, p_user: null });
+    if (owner.error || !owner.data) return false;
+    const tier = await d.sb.rpc("credit_tier", { p_owner: owner.data });
+    const paid = !tier.error && PAID_TIERS.includes(String(tier.data));
+    planMemory.set(workspaceId, { paid, until: Date.now() + PLAN_MEMORY_MS });
+    return paid;
+  } catch {
+    return false;
+  }
+}
+
 async function viaResend(d: MailDeps, ws: Workspace, mail: Mail, from: string, deliveryId: string): Promise<void> {
   let status = 0;
+  // The platform's address: "<Team> via TaskCalendar" on the free plan and the trial, only "<Team>" on a paid plan.
+  const name = (await onPaidPlan(d, ws.id)) ? senderName(ws) : `${senderName(ws)} via ${PRODUCT_NAME}`;
   const files = filesOf(mail);
   try {
     const res = await d.fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${d.resendKey}`, "Content-Type": "application/json", "Idempotency-Key": deliveryId },
       body: JSON.stringify({
-        from: `"${senderName(ws)} via ${PRODUCT_NAME}" <${from}>`,
+        from: `"${name}" <${from}>`,
         to: [mail.to],
         ...(mail.replyTo || ws.replyTo ? { reply_to: mail.replyTo || ws.replyTo } : {}),
         subject: mail.subject,

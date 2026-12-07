@@ -43,7 +43,7 @@ function linkFor(resend: Resend, email: string, subject = ""): string {
     .filter((x) => x.to[0] === email && x.text.includes("#access=") && x.subject.startsWith(subject))
     .at(-1);
   if (!m) throw new Error("No link for " + email);
-  return m.text.split("#access=")[1].trim();
+  return /#access=([\w-]+)/.exec(m.text)![1];
 }
 
 /** The 6-digit code from the last code email to `email`. */

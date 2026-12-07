@@ -118,6 +118,7 @@ const mailHandler: Handler = async (d, job) => {
         to: p.to,
         subject: p.subject,
         text: p.text,
+        ...(p.html ? { html: p.html } : {}),
         purpose: job.purpose,
         agreementId: job.agreementId,
         participantId: job.participantId,

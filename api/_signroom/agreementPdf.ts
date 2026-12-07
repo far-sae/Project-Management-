@@ -26,7 +26,10 @@ export async function authoredPdf(
   content: string,
   branding?: Branding,
   load?: BlobLoader,
+  /** false for a record to read (the completion record): no client initials, no signature box. */
+  opts: { clientSlots?: boolean } = {},
 ): Promise<Built> {
+  const clientSlots = opts.clientSlots !== false;
   if (!content.trim()) throw new AppError("Write the agreement before preparing the PDF.");
   if (/\{\{[^}]+\}\}/.test(content)) throw new AppError("Resolve all {{placeholders}} before preparing the PDF.");
   if (content.length > 200000) throw new AppError("The document is too long.");
@@ -202,28 +205,31 @@ export async function authoredPdf(
     ["date_signed", "Date", 150, 22],
   ];
   const boxHeight = 12 + 18 + 20 + ROWS.reduce((sum, [, , , h]) => sum + h + 10, 0);
-  if (y - boxHeight < bottom) add();
-  y -= 12;
-  page.drawText("Client signature", { x: LEFT, y, size: 13, font: bold, color: ink });
-  y -= 18;
-  page.drawText("Signed by the client to accept this document.", { x: LEFT, y, size: 10, font: f, color: muted });
-  y -= 20;
   const lastSlots: SignSlot[] = [];
-  for (const [kind, label, w, h] of ROWS) {
-    const boxBottom = y - h;
-    page.drawText(label, { x: LEFT, y: boxBottom + 7, size: 10, font: f, color: ink });
-    page.drawRectangle({ x: LEFT + 80, y: boxBottom, width: w, height: h, borderWidth: 0.6, borderColor: light });
-    lastSlots.push(slotAt(kind, LEFT + 80, boxBottom, w, h));
-    y -= h + 10;
+  if (clientSlots) {
+    if (y - boxHeight < bottom) add();
+    y -= 12;
+    page.drawText("Client signature", { x: LEFT, y, size: 13, font: bold, color: ink });
+    y -= 18;
+    page.drawText("Signed by the client to accept this document.", { x: LEFT, y, size: 10, font: f, color: muted });
+    y -= 20;
+    for (const [kind, label, w, h] of ROWS) {
+      const boxBottom = y - h;
+      page.drawText(label, { x: LEFT, y: boxBottom + 7, size: 10, font: f, color: ink });
+      page.drawRectangle({ x: LEFT + 80, y: boxBottom, width: w, height: h, borderWidth: 0.6, borderColor: light });
+      lastSlots.push(slotAt(kind, LEFT + 80, boxBottom, w, h));
+      y -= h + 10;
+    }
   }
   if (pdf.getPageCount() > 100) throw new AppError("The document exceeds the 100-page limit.");
   const INITIALS_WIDTH = 90;
   const initialsX = LEFT + WIDTH - INITIALS_WIDTH;
   const initialsBottom = base + 2;
-  for (const p of pdf.getPages()) {
-    p.drawText("Client initials", { x: initialsX - 70, y: initialsBottom + 7, size: 8, font: f, color: muted });
-    p.drawRectangle({ x: initialsX, y: initialsBottom, width: INITIALS_WIDTH, height: INITIALS_HEIGHT, borderWidth: 0.6, borderColor: light });
-  }
+  if (clientSlots)
+    for (const p of pdf.getPages()) {
+      p.drawText("Client initials", { x: initialsX - 70, y: initialsBottom + 7, size: 8, font: f, color: muted });
+      p.drawRectangle({ x: initialsX, y: initialsBottom, width: INITIALS_WIDTH, height: INITIALS_HEIGHT, borderWidth: 0.6, borderColor: light });
+    }
   const initialsSlot = slotAt("initials", initialsX, initialsBottom, INITIALS_WIDTH, INITIALS_HEIGHT);
   if (!branding?.design)
     pdf.getPages().forEach((p, i) =>
@@ -242,7 +248,7 @@ export async function authoredPdf(
     pages: pdf.getPages().map((p, i, all) => ({
       width: p.getWidth(),
       height: p.getHeight(),
-      slots: i === all.length - 1 ? [...lastSlots, initialsSlot] : [initialsSlot],
+      slots: !clientSlots ? [] : i === all.length - 1 ? [...lastSlots, initialsSlot] : [initialsSlot],
     })),
   };
 }
@@ -335,9 +341,46 @@ export async function finalPdf(a: Agreement, source: Uint8Array, partial = false
  * returns the bytes rather than storing them, and its Verification line says
  * how access is really verified (SR's named a local sandbox inbox).
  */
+/** "17 November 2026, 09:30:00 UTC": a server time as people read it. Anything else stays as it is. */
+export function readableUtc(at: string | undefined | null): string {
+  if (!at) return "";
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return String(at);
+  const day = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" }).format(d);
+  const time = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(d);
+  return `${day}, ${time} UTC`;
+}
+
 export async function completionPdf(a: Agreement, source: string, final: string, load?: BlobLoader): Promise<Uint8Array> {
-  const content = `# Completion record\nAgreement ID: ${a.id}\nSender: ${a.frozen?.sender?.name || a.senderId} (${a.frozen?.sender?.email || "see timeline"})\nBusiness: ${a.frozen?.sender?.workspaceName || a.workspaceId}\nWorkspace ID: ${a.workspaceId}\nClient record: ${a.clientId}\nConsent ${a.frozen?.consent.version}: ${a.frozen?.consent.text}\nVerification: email access verified by a one-time code sent to the invited address. This verifies mailbox access, not legal identity.\nAll timestamps are server UTC.\n\n# Signers\n${a.participants.map((p) => `${p.name} <${p.email}> — ${p.role} — ${p.progress} ${p.signedAt || ""}`).join("\n")}\n\n# SHA-256 digests\nFrozen source: ${source}\nFinal agreement: ${final}\n\n# Evidence timeline\n${(a.finalSnapshot || a.events).map((e) => `${e.seq}. ${e.at} — ${e.type} — ${e.actor}`).join("\n")}\n\nApplication-level evidence export. No certificate or universal enforceability claim is made.`;
-  return (await authoredPdf(a.title + " — completion record", content, a.frozen?.branding || a.branding, load)).bytes;
+  const sender = a.frozen?.sender;
+  const signers = a.participants
+    .map((p) => `${p.name} <${p.email}> — ${p.role} — ${p.progress}${p.signedAt ? ` on ${readableUtc(p.signedAt)}` : ""}`)
+    .join("\n");
+  const timeline = (a.finalSnapshot || a.events).map((e) => `${e.seq}. ${readableUtc(e.at)} — ${e.type} — ${e.actor}`).join("\n");
+  const content = [
+    "# Completion record",
+    `This record shows how “${a.title}” was signed.`,
+    "",
+    `Reference: ${a.id}`,
+    `Sent by: ${sender?.name || "the sender"}${sender?.email ? ` (${sender.email})` : ""}${sender?.workspaceName ? `, ${sender.workspaceName}` : ""}`,
+    `Consent ${a.frozen?.consent.version}: ${a.frozen?.consent.text}`,
+    "Verification: email access verified by a one-time code sent to the invited address. This verifies mailbox access, not legal identity.",
+    "All timestamps are server UTC.",
+    "",
+    "# Signers",
+    signers,
+    "",
+    "# What happened",
+    timeline,
+    "",
+    "# Proof the document was not changed",
+    "Each file has a fingerprint (SHA-256). If anybody changes the file, its fingerprint no longer matches the one written here.",
+    `Document as sent: ${source}`,
+    `Final signed document: ${final}`,
+    "",
+    "Application-level evidence export. No certificate or universal enforceability claim is made.",
+  ].join("\n");
+  return (await authoredPdf(a.title + " — completion record", content, a.frozen?.branding || a.branding, load, { clientSlots: false })).bytes;
 }
 
 /** Checks a drawn signature (a small PNG data URL). Ported from SR validateDrawing. */

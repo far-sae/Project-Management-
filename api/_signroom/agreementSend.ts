@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { completedEmail, inviteEmail } from "./agreementEmails.js";
 import type { SignedInUser } from "./context.js";
 import { AppError } from "./errors.js";
 import { openAgreement, parseFields, publicAgreement, withEvent, writeAgreement } from "./agreements.js";
@@ -70,6 +71,10 @@ export function linkOriginOf(a: Agreement): string {
  * failure the new link is revoked and `jobId` is null; a sign invitation is
  * still "invited", so "Resend invitations" reaches the recipient.
  */
+/** The business an agreement comes from, as frozen when it was sent, else the workspace's. */
+const senderCompany = (ws: Workspace, a: Agreement): string =>
+  a.frozen?.sender?.workspaceName || brandingOf(ws).companyName || ws.name;
+
 export async function invite(
   d: MailDeps,
   ws: Workspace,
@@ -116,9 +121,9 @@ export async function invite(
       tokenId: token.id,
       to: p.email,
       subject: complete ? `Completed: ${a.title}` : a.subject || "Please sign: " + a.title,
-      text: complete
-        ? "Your agreement is complete. Verify email access to download the signed PDF, completion record and evidence export.\n" + link
-        : (a.message || "Please review and sign this agreement.") + "\n" + link,
+      ...(complete
+        ? completedEmail({ name: p.name, company: senderCompany(ws, a), title: a.title, link })
+        : inviteEmail({ name: p.name, company: senderCompany(ws, a), title: a.title, message: a.message || "", link })),
       purpose: complete ? "completion" : purpose,
       dedupe: `${tokenPurpose}:${a.id}:${p.id}:${token.id}`,
       ...(!complete && opts.attachments?.length ? { attachments: opts.attachments } : {}),

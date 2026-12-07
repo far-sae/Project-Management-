@@ -1,4 +1,5 @@
 import { AppError } from "./errors.js";
+import { senderNoticeEmail } from "./agreementEmails.js";
 import { withEvent } from "./agreements.js";
 import { completionPdf, finalPdf } from "./agreementPdf.js";
 import { invite, linkOriginOf, stableJson } from "./agreementSend.js";
@@ -132,7 +133,7 @@ async function completionMail(d: MailDeps, ws: Workspace, a: StoredAgreement, ch
         agreementId: a.id,
         to,
         subject: `Completed: ${a.title}`,
-        text: "The signed agreement, completion record and application-level evidence export are ready in the workspace.",
+        ...senderNoticeEmail({ title: a.title, link: `${origin.replace(/\/+$/, "")}/crm/agreements/${a.id}` }),
         purpose: "notice",
         dedupe: `notice:completed:${a.id}`,
       });

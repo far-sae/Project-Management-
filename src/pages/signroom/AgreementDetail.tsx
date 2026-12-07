@@ -315,13 +315,17 @@ export const AgreementDetailPage: React.FC = () => {
                   <ShieldCheck className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                 </div>
                 {a.frozen && (
-                  <div className="rounded-md border border-border bg-secondary/50 px-3 py-2">
-                    <p className="text-xs text-muted-foreground">Frozen source SHA-256</p>
-                    <code className="block break-all text-xs">{a.frozen.sourceHash}</code>
+                  // The proof is kept, but out of the way: open it when somebody asks whether the document was changed.
+                  <details className="rounded-md border border-border bg-secondary/50 px-3 py-2">
+                    <summary className="cursor-pointer text-xs text-muted-foreground">Proof details</summary>
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      The fingerprint (SHA-256) of the document as it was sent. If anybody changes the document, it no longer matches.
+                    </p>
+                    <code className="mt-1 block break-all text-xs">{a.frozen.sourceHash}</code>
                     <p className="mt-1 text-xs text-muted-foreground">
                       Consent {a.frozen.consent.version} · Server UTC timestamps · Email access verified
                     </p>
-                  </div>
+                  </details>
                 )}
                 {preview && a.documentHash && (
                   <PdfViewer

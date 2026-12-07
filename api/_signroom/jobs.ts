@@ -75,7 +75,7 @@ export function enqueue(d: MailDeps, job: NewJob): Promise<Job> {
 export type JobAttachment = { filename: string; hash: string };
 
 /** What a mail job carries, encrypted. */
-export type MailPayload = { to: string; subject: string; text: string; tokenId?: string; attachments?: JobAttachment[] };
+export type MailPayload = { to: string; subject: string; text: string; html?: string; tokenId?: string; attachments?: JobAttachment[] };
 
 /**
  * SR outbox.ts queueMail(): an agreement email as a job. The address, subject,
@@ -92,6 +92,8 @@ export async function queueMail(
     to: string;
     subject: string;
     text: string;
+    /** The same email as a page. */
+    html?: string;
     purpose: "invite" | "reminder" | "completion" | "notice";
     dedupe: string;
     attachments?: JobAttachment[];
@@ -102,6 +104,7 @@ export async function queueMail(
     to: m.to,
     subject: m.subject,
     text: m.text,
+    ...(m.html ? { html: m.html } : {}),
     tokenId: m.tokenId,
     ...(m.attachments?.length ? { attachments: m.attachments } : {}),
   };

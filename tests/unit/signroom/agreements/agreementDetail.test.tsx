@@ -144,7 +144,10 @@ describe('AgreementDetailPage', () => {
     });
     renderPage();
     await opened();
-    expect(screen.getByText('Frozen source SHA-256').nextElementSibling?.textContent).toBe('hash1');
+    // The fingerprint is kept, folded away under "Proof details" so the page reads plainly.
+    const proof = screen.getByText('Proof details').closest('details')!;
+    expect(proof.open).toBe(false);
+    expect(proof.querySelector('code')?.textContent).toBe('hash1');
     expect(screen.getByText('Consent 2026-11-v1 · Server UTC timestamps · Email access verified')).toBeTruthy();
     const activity = screen.getByRole('region', { name: 'Activity' });
     expect(within(activity).getAllByRole('listitem').map((li) => li.querySelector('p')?.textContent)).toEqual(['Agreement cancelled', 'Draft created']);
