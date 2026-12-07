@@ -59,7 +59,7 @@ export interface TrialInfo {
 // database (plan_limits, 230); these are what the page says and checks first.
 const TIER_LIMITS = {
   starter: { projects: 3, workspaces: 1, teamMembers: PLAN_SEATS.starter, tasksPerProject: 20, storageGB: 0 },
-  basic: { projects: null, workspaces: 3, teamMembers: PLAN_SEATS.basic, tasksPerProject: null, storageGB: 5 },
+  basic: { projects: 10, workspaces: 3, teamMembers: PLAN_SEATS.basic, tasksPerProject: null, storageGB: 5 },
   advanced: { projects: null, workspaces: 10, teamMembers: PLAN_SEATS.advanced, tasksPerProject: null, storageGB: 20 },
   premium: { projects: null, workspaces: null, teamMembers: PLAN_SEATS.premium, tasksPerProject: null, storageGB: null },
 } as const;
@@ -92,32 +92,33 @@ const credits = (tier: SubscriptionTier): string => `${PLAN_CREDITS[tier].toLoca
 // ── What each plan card says. The first three lines of every plan are its
 // people, its credits and its projects, in that order. Every plan opens every
 // feature: plans differ only in people and projects (and the credits they give).
-const EVERYTHING = 'Everything: CRM, calls, email, social and AI';
+export const EVERY_FEATURE =
+  'Every feature: Project management, CRM and sales, Calls, Email marketing, Social media, HR and payroll, AI assistant';
 const TIER_FEATURES: Record<SubscriptionTier, string[]> = {
   starter: [
     `${PLAN_SEATS.starter} people`,
     credits('starter'),
-    '3 projects',
-    EVERYTHING,
+    `${TIER_LIMITS.starter.projects} projects`,
+    EVERY_FEATURE,
   ],
   basic: [
     `${PLAN_SEATS.basic} people`,
     credits('basic'),
-    'Unlimited projects',
-    EVERYTHING,
+    `${TIER_LIMITS.basic.projects} projects`,
+    EVERY_FEATURE,
   ],
   advanced: [
     `${PLAN_SEATS.advanced} people`,
     credits('advanced'),
     'Unlimited projects',
-    EVERYTHING,
+    EVERY_FEATURE,
     '1 phone number included',
   ],
   premium: [
     `${PLAN_SEATS.premium} people`,
     credits('premium'),
     'Unlimited projects',
-    EVERYTHING,
+    EVERY_FEATURE,
     '3 phone numbers included',
     'Priority support',
   ],

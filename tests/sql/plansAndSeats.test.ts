@@ -29,7 +29,7 @@ type Usage = {
   mailboxes: { limit: number | null; used: number };
 };
 const member = (userId: string, status = 'active', role = 'member') => ({ userId, status, role });
-const FILES = ['228_credits.sql', '229_subscriptions_server_owned.sql', '230_plans_and_seats.sql'];
+const FILES = ['228_credits.sql', '229_subscriptions_server_owned.sql', '230_plans_and_seats.sql', '246_basic_ten_projects.sql'];
 
 /** Northwind Studio: the owner, Sam and Dana in it. On the plan given. */
 async function team(plan: 'starter' | 'basic' | 'advanced' | 'premium' | 'lifetime' = 'advanced'): Promise<PGlite> {
@@ -172,15 +172,43 @@ describe('what a plan lets a team have', () => {
     expect((await usage(db)).seats.used).toBe(43);
   });
 
-  it('lets the free plan have three projects, and a paid plan as many as it likes', async () => {
+  it('lets the free plan have three projects, Basic ten, and the bigger plans as many as they like', async () => {
     const free = await team('starter');
     const add = (db: PGlite, name: string) => db.query(`insert into projects (organization_id, name, owner_id) values ($1, $2, $3)`, [ORG, name, OWNER]);
     for (const name of ['One', 'Two', 'Three']) await add(free, name);
     await expect(add(free, 'Four')).rejects.toThrow(/project_limit/);
     expect((await usage(free)).projects).toEqual({ limit: 3, used: 3 });
-    const paid = await team('basic');
-    for (let i = 0; i < 8; i++) await add(paid, `P${i}`);
-    expect((await usage(paid)).projects).toEqual({ limit: null, used: 8 });
+    const basic = await team('basic');
+    for (let i = 0; i < 10; i++) await add(basic, `P${i}`);
+    await expect(add(basic, 'P10')).rejects.toThrow(/project_limit/);
+    expect((await usage(basic)).projects).toEqual({ limit: 10, used: 10 });
+    for (const plan of ['advanced', 'premium'] as const) {
+      const big = await team(plan);
+      for (let i = 0; i < 12; i++) await add(big, `P${i}`);
+      expect((await usage(big)).projects, plan).toEqual({ limit: null, used: 12 });
+    }
+  });
+
+  it('keeps every project of a Basic team that already has more than ten, and only refuses adding', async () => {
+    // The team made its projects on a bigger plan, then moved to Basic.
+    const db = await team('premium');
+    const add = (name: string) => db.query(`insert into projects (organization_id, name, owner_id) values ($1, $2, $3)`, [ORG, name, OWNER]);
+    for (let i = 0; i < 12; i++) await add(`P${i}`);
+    await db.exec(`update subscriptions set plan = 'basic'`);
+    expect((await usage(db)).projects).toEqual({ limit: 10, used: 12 });
+    await expect(add('P12')).rejects.toThrow(/project_limit/);
+    await db.exec(`update projects set name = 'Renamed' where name = 'P0'`);
+    expect(await one(db, `select count(*)::int from projects where organization_id = $1`, [ORG])).toBe(12);
+  });
+
+  it('sets Basic to ten projects safely, twice over, and does nothing before the plans table is made', async () => {
+    const db = await team('basic');
+    await runFile(db, '246_basic_ten_projects.sql');
+    expect(await one(db, `select projects from plan_limits where tier = 'basic'`)).toBe(10);
+    expect(await one(db, `select projects from plan_limits where tier = 'advanced'`)).toBeNull();
+    const bare = await openDb('228_credits.sql');
+    await runFile(bare, '246_basic_ten_projects.sql');
+    expect(await one(bare, `select to_regclass('public.plan_limits')::text`)).toBeNull();
   });
 
   it('gives each plan its mailboxes: none, 1, 5, 20', async () => {

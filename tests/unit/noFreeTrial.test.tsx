@@ -100,6 +100,8 @@ describe('the free plan, as the pages tell it', () => {
     render(<MemoryRouter><PricingTiers onSelectPlan={vi.fn()} /></MemoryRouter>);
     expect(page()).not.toMatch(TRIAL_PROMISE);
     expect(page()).toContain(FREE_PLAN_SUMMARY);
+    // Every plan opens every feature: no plan card says otherwise.
+    expect(page()).not.toMatch(/limited features|with email campaigns|teams that sell/i);
   });
 
   it('the pricing page promises no trial', () => {

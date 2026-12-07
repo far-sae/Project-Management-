@@ -19,9 +19,9 @@ interface PricingTiersProps {
 }
 
 const TIER_CONFIG = {
-  starter: { name: 'Starter', description: 'Free forever, limited features', isPopular: false, icon: Gift },
-  basic: { name: 'Basic', description: 'For small teams, with email campaigns', isPopular: false, icon: Zap },
-  advanced: { name: 'Advanced', description: 'For teams that sell: CRM, calls and social', isPopular: true, icon: Users },
+  starter: { name: 'Starter', description: 'Free forever, every feature', isPopular: false, icon: Gift },
+  basic: { name: 'Basic', description: 'For small teams', isPopular: false, icon: Zap },
+  advanced: { name: 'Advanced', description: 'For growing teams', isPopular: true, icon: Users },
   premium: { name: 'Premium', description: 'For bigger teams', isPopular: false, icon: Star },
 };
 

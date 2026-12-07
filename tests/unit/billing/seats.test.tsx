@@ -38,7 +38,7 @@ afterEach(cleanup);
 describe('the sentences for a full plan', () => {
   it('are what a person reads, whatever the database said around its word for it', () => {
     expect(SEATS_FULL_MESSAGE).toBe('Your plan has no free seats. Buy a seat or move to a bigger plan to add more people.');
-    expect(PROJECTS_FULL_MESSAGE).toBe('The free plan has 3 projects. Move to a paid plan to add more.');
+    expect(PROJECTS_FULL_MESSAGE).toBe('Your plan has no more projects. Move to a bigger plan to add more.');
     expect(MAILBOXES_FULL_MESSAGE).toBe('Your plan has no more mailboxes. Move to a bigger plan to add another.');
     expect(publicText('seat_limit')).toBe(SEATS_FULL_MESSAGE);
     expect(publicMessage({ code: 'P0001', message: 'project_limit' })).toBe(PROJECTS_FULL_MESSAGE);

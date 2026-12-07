@@ -24,7 +24,7 @@ export const NOT_ON_YET_MESSAGE = 'This is not switched on yet. Please contact s
 // refuses with one word (seat_limit, project_limit, mailbox_limit: see 230);
 // wherever that word arrives, in whatever wrapping, it is said like this.
 export const SEATS_FULL_MESSAGE = 'Your plan has no free seats. Buy a seat or move to a bigger plan to add more people.';
-export const PROJECTS_FULL_MESSAGE = 'The free plan has 3 projects. Move to a paid plan to add more.';
+export const PROJECTS_FULL_MESSAGE = 'Your plan has no more projects. Move to a bigger plan to add more.';
 export const MAILBOXES_FULL_MESSAGE = 'Your plan has no more mailboxes. Move to a bigger plan to add another.';
 /** For somebody who was invited to a team whose plan is full. */
 export const TEAM_FULL_MESSAGE = "This team's plan is full. Ask the owner to add a seat, then open the invitation again.";

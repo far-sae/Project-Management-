@@ -39,9 +39,13 @@ export const ALL_FEATURES: readonly AppFeature[] = [
 ];
 
 /**
- * Every plan opens every feature, the free one too. Plans differ only in how
- * many people and projects they hold (the database keeps those, 230), and in
- * the credits they give each month. What is used is paid for with credits.
+ * Every plan opens every feature, the free one too: project management, CRM
+ * and sales, calls, email marketing, social media, HR and payroll, and the AI
+ * assistant (the plan cards say so: EVERY_FEATURE in types/subscription.ts).
+ * Plans differ only in how many people and projects they hold (Starter 3,
+ * Basic 10, Advanced and Premium no limit; the database keeps those, 230 and
+ * 246), and in the credits they give each month. What is used is paid for
+ * with credits.
  */
 const PLAN_TIERS: readonly PlanTier[] = ["starter", "trial", "basic", "advanced", "premium"];
 

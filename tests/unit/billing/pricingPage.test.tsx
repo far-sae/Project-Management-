@@ -153,7 +153,10 @@ describe('what each plan opens', () => {
     const gbp = getPricingForCountry('GB');
     for (const tier of ['starter', 'basic', 'advanced', 'premium'] as const) {
       const words = gbp.tiers[tier].features.join(' ');
-      expect(words, tier).toMatch(/Everything: CRM, calls, email, social and AI/);
+      expect(gbp.tiers[tier].features, tier).toContain(
+        'Every feature: Project management, CRM and sales, Calls, Email marketing, Social media, HR and payroll, AI assistant',
+      );
+      expect(words, tier).toMatch(/HR and payroll/);
       expect(words, tier).not.toMatch(/\d+ mailbox/);
     }
   });
@@ -162,7 +165,17 @@ describe('what each plan opens', () => {
     const gbp = getPricingForCountry('GB');
     expect([gbp.tiers.starter.maxUsers, gbp.tiers.basic.maxUsers, gbp.tiers.advanced.maxUsers, gbp.tiers.premium.maxUsers]).toEqual([2, 3, 10, 25]);
     expect(gbp.tiers.starter.limits.projects).toBe(3);
-    expect(gbp.tiers.basic.limits.projects).toBeNull();
+    expect(gbp.tiers.basic.limits.projects).toBe(10);
+    expect(gbp.tiers.advanced.limits.projects).toBeNull();
+    expect(gbp.tiers.premium.limits.projects).toBeNull();
+  });
+
+  it('tells each plan its projects: 3, 10, then unlimited', () => {
+    const gbp = getPricingForCountry('GB');
+    expect(gbp.tiers.starter.features).toContain('3 projects');
+    expect(gbp.tiers.basic.features).toContain('10 projects');
+    expect(gbp.tiers.advanced.features).toContain('Unlimited projects');
+    expect(gbp.tiers.premium.features).toContain('Unlimited projects');
   });
 
   it('promises the phone numbers each plan includes, and none on the plans that have none', () => {
