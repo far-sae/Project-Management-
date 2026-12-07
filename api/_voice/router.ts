@@ -2,10 +2,10 @@ import { FREE, type Credits, type EveryTeam } from "../_credits/credits.js";
 import { callAction, startedMinutes } from "../_credits/shared/actions.js";
 import { AppError } from "../_signroom/errors.js";
 import { isUuid } from "../_signroom/validate.js";
-import { callingWallet, type ConfigState, type VoiceConfig } from "./config.js";
+import { callingWallet, usesHouseNumbers, type ConfigState, type VoiceConfig } from "./config.js";
 import { dialable, formatNumber, COUNTRY_NAME, type CallCountry } from "./shared/numbers.js";
 import { NO_REASON_DETAIL, OUTCOME_LABEL, OUTCOMES, STATUS_SENTENCE, type CallActivityMeta, type CallList, type CallResult, type CallListItem, type CallOutcome, type CallStatus, type LinePass, type StartedCall, type VoiceSetup } from "./shared/types.js";
-import type { Call, CallPatch, CallWho, VoiceStore } from "./store.js";
+import type { Call, CallPatch, CallWho, TeamLine, VoiceStore } from "./store.js";
 import { ANSWER_TOKEN_SECONDS, isIdentity } from "./token.js";
 import { dialTwiml, emptyTwiml, hangupTwiml, noticeTwiml, RING_SECONDS } from "./twiml.js";
 import { DEFAULT_FORWARDING, INBOUND_WEBHOOKS, inboundWebhook, incomingAddress, linkNumbers, readForwarding, type InboundWebhook } from "./inbound.js";
@@ -53,8 +53,14 @@ export const RECORDING_UNAVAILABLE_MESSAGE = "The recording could not be loaded.
 export const DELETE_OWNER_ONLY_MESSAGE = "Only the owner can delete a call.";
 export const CALL_IN_PROGRESS_MESSAGE = "This call is still in progress. Delete it once it has ended.";
 export const RECORDING_NOT_DELETED_MESSAGE = "The recording could not be deleted at the phone provider, so the call was kept. Please try again.";
+/** For the site owner's own team, which may call from the site's own numbers: the setting that is missing. */
 export const noNumberMessage = (country: CallCountry): string =>
   `There is no ${COUNTRY_NAME[country]} number to call from yet: add ${country === "GB" ? "TWILIO_NUMBER_UK" : "TWILIO_NUMBER_US"} in Vercel's environment variables.`;
+/** For every other team, which calls only from the numbers it bought for itself. */
+export const noTeamNumberMessage = (country: CallCountry): string =>
+  `Your team has no ${COUNTRY_NAME[country]} number yet. Buy one in Calls → Phone numbers.`;
+export const pausedNumberMessage = (country: CallCountry): string =>
+  `Your ${COUNTRY_NAME[country]} number is paused until the monthly credits are paid. Top up to use it again.`;
 
 /** Calls one person may start in a minute, and the longest note kept with a call. */
 export const CALLS_PER_MINUTE = 6;
@@ -99,6 +105,20 @@ const nowOf = (d: VoiceDeps): Date => (d.now ? d.now() : new Date());
 /** The wallet this organisation calls with, or null when it may not call (see `callingWallet`). */
 const walletOf = (d: VoiceDeps, config: VoiceConfig, organizationId: string): Promise<Credits | null> =>
   callingWallet(config, organizationId, { usual: d.credits, everyTeam: d.everyTeam, roleOf: (userId) => d.store.orgRole(organizationId, userId) });
+
+/** Whether this is one of the site owner's own teams, which alone may use the site's own numbers (see `usesHouseNumbers`). */
+const isHouse = (d: VoiceDeps, config: VoiceConfig, organizationId: string): Promise<boolean> =>
+  usesHouseNumbers(config, organizationId, (userId) => d.store.orgRole(organizationId, userId));
+
+/** The minutes this team has left today, or null when they cannot be counted. */
+async function minutesLeft(d: VoiceDeps, organizationId: string): Promise<number | null> {
+  try {
+    const today = await d.store.orgCallsSince(organizationId, new Date(nowOf(d).getTime() - 24 * 3600_000).toISOString());
+    return Math.max(0, ORG_CALL_MINUTES_PER_DAY - today.minutes);
+  } catch {
+    return null;
+  }
+}
 
 function readyConfig(d: VoiceDeps): VoiceConfig {
   const state = d.config();
@@ -189,17 +209,60 @@ async function teamNumber(d: VoiceDeps, organizationId: string, country: CallCou
   }
 }
 
+const COUNTRIES: CallCountry[] = ["US", "GB"];
+
+/** The numbers a team bought for itself, in use or paused. A failure reading them is "none". */
+async function teamLines(d: VoiceDeps, organizationId: string): Promise<TeamLine[]> {
+  if (d.store.orgNumbers) {
+    try {
+      return await d.store.orgNumbers(organizationId);
+    } catch {
+      return [];
+    }
+  }
+  // An older store knows only the number in use of each country.
+  const out: TeamLine[] = [];
+  for (const country of COUNTRIES) {
+    const number = await teamNumber(d, organizationId, country);
+    if (number) out.push({ number, country, status: "active", providerSid: null });
+  }
+  return out;
+}
+
+/**
+ * The number a team calls a country from: its own number in use, and only for
+ * the site owner's own team the site's number. Anything else is refused before
+ * anything is spent, in words that say what to do.
+ */
+async function callerNumber(d: VoiceDeps, config: VoiceConfig, organizationId: string, country: CallCountry): Promise<string> {
+  const lines = await teamLines(d, organizationId);
+  const own = lines.find((l) => l.country === country && l.status === "active") ?? null;
+  if (own) return own.number;
+  if (await isHouse(d, config, organizationId)) {
+    const house = config.numbers[country];
+    if (!house) throw new AppError(noNumberMessage(country), 409);
+    return house;
+  }
+  const paused = lines.some((l) => l.country === country && l.status === "unpaid");
+  throw new AppError(paused ? pausedNumberMessage(country) : noTeamNumberMessage(country), 409);
+}
+
 async function setup(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
   const state = d.config();
-  const out: VoiceSetup = { configured: state.configured, ready: false, problem: state.problem, numbers: { US: false, GB: false } };
+  const out: VoiceSetup = { configured: state.configured, ready: false, problem: state.problem, numbers: { US: false, GB: false }, paused: { US: false, GB: false } };
   if (state.config) {
-    out.numbers = { US: Boolean(state.config.numbers.US), GB: Boolean(state.config.numbers.GB) };
-    // For a workspace of the person's own team: a country also counts when the team bought a number for it.
+    // Per team, for somebody in it: the countries its own numbers in use can call, and the site's
+    // own numbers only for the site owner's own team. Nobody else is told about any number.
     const workspaceId = r.query?.workspaceId;
-    const organizationId = isUuid(workspaceId) ? await d.store.workspaceOrg(workspaceId as string) : null;
+    const asked = r.query?.organizationId;
+    const organizationId = isUuid(asked) ? (asked as string) : isUuid(workspaceId) ? await d.store.workspaceOrg(workspaceId as string) : null;
     if (organizationId && (await d.store.orgRole(organizationId, r.user.id))) {
-      for (const country of ["US", "GB"] as CallCountry[]) {
-        if (!out.numbers[country] && (await teamNumber(d, organizationId, country))) out.numbers[country] = true;
+      const lines = await teamLines(d, organizationId);
+      const house = await isHouse(d, state.config, organizationId);
+      for (const country of COUNTRIES) {
+        const own = lines.some((l) => l.country === country && l.status === "active");
+        out.numbers[country] = own || (house && Boolean(state.config.numbers[country]));
+        (out.paused as Record<CallCountry, boolean>)[country] = !out.numbers[country] && lines.some((l) => l.country === country && l.status === "unpaid");
       }
     }
     if (!(await d.store.tablesReady())) out.problem = TABLES_MISSING_MESSAGE;
@@ -332,16 +395,16 @@ async function start(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
 
   const number = dialable(typeof to === "string" ? to : "", country === "US" || country === "GB" ? country : null);
   if (!number.ok) throw new AppError(number.error, 400);
-  // The team's own number first; the site's shared one when it has none.
-  const from = (await teamNumber(d, target.organizationId, number.country)) ?? config.numbers[number.country];
-  if (!from) throw new AppError(noNumberMessage(number.country), 409);
+  // The team's own number; the site's own only for the site owner's own team.
+  const from = await callerNumber(d, config, target.organizationId, number.country);
 
   if (!(await d.store.tablesReady())) throw new AppError(TABLES_MISSING_MESSAGE, 503);
   const since = new Date(nowOf(d).getTime() - 60_000).toISOString();
   if ((await d.store.callsSince(r.user.id, since)) >= CALLS_PER_MINUTE) throw new AppError(TOO_MANY_MESSAGE, 429);
   // The most a team may call in a day keeps the site's phone account safe.
   const today = await d.store.orgCallsSince(target.organizationId, new Date(nowOf(d).getTime() - 24 * 3600_000).toISOString());
-  if (today.calls >= ORG_CALLS_PER_DAY || today.minutes >= ORG_CALL_MINUTES_PER_DAY) throw new AppError(DAILY_CAP_MESSAGE, 429);
+  // A call starts only with the minutes of its hold still left today (and then lasts no longer than what is left).
+  if (today.calls >= ORG_CALLS_PER_DAY || ORG_CALL_MINUTES_PER_DAY - today.minutes < CALL_HOLD_MINUTES) throw new AppError(DAILY_CAP_MESSAGE, 429);
   // A call is paid for by the minute once it is over. A team that could not pay for the first minutes does not start one.
   await wallet.check({ organizationId: target.organizationId, workspaceId: target.workspaceId, userId: r.user.id, action: callAction(number.e164), units: CALL_HOLD_MINUTES });
 
@@ -655,6 +718,7 @@ export async function route(d: VoiceDeps, r: RouteRequest): Promise<RouteResult>
 
 export const CALL_BACKS_OWNER_ONLY_MESSAGE = "Only the owner and admins can change who takes call-backs.";
 export const CALL_BACKS_NOT_SET_UP_MESSAGE = "Call-backs are not set up yet: run supabase/crm_setup.sql in the Supabase SQL editor.";
+export const CALL_BACKS_NEED_NUMBER_MESSAGE = "Call-backs need a phone number of your team's own. Buy one in Calls → Phone numbers.";
 
 /** GET: who takes the calls that come in. POST: save it, and tell the provider to send those calls here. */
 async function callBacks(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
@@ -665,10 +729,12 @@ async function callBacks(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
   const organizationId = isUuid(workspaceId) ? await d.store.workspaceOrg(workspaceId) : null;
   const role = organizationId ? await d.store.orgRole(organizationId, r.user.id) : null;
   if (!organizationId || (role !== "owner" && role !== "admin")) throw new AppError(CALL_BACKS_OWNER_ONLY_MESSAGE, 403);
-  if (config.allowedOrgs.length > 0 && !config.allowedOrgs.includes(organizationId)) throw new AppError(ORG_NOT_ALLOWED_MESSAGE, 403);
-  // The team's own numbers first, then the site's shared ones.
-  const own = [await teamNumber(d, organizationId, "US"), await teamNumber(d, organizationId, "GB")];
-  const numbers = [...new Set([...own, ...Object.values(config.numbers)].filter((n): n is string => Boolean(n)))].map(formatNumber);
+  // The same rule as placing a call: only a team that may call.
+  if (!(await walletOf(d, config, organizationId))) throw new AppError(ORG_NOT_ALLOWED_MESSAGE, 403);
+  // The team's own numbers; the site's own only for the site owner's own team.
+  const lines = await teamLines(d, organizationId);
+  const house = await isHouse(d, config, organizationId);
+  const numbers = [...new Set([...lines.map((l) => l.number), ...(house ? Object.values(config.numbers) : [])].filter((n): n is string => Boolean(n)))].map(formatNumber);
   const ready = await d.store.forwardingReady();
 
   if (r.method === "GET") {
@@ -680,11 +746,15 @@ async function callBacks(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
   if (!ready) throw new AppError(CALL_BACKS_NOT_SET_UP_MESSAGE, 503);
   const read = readForwarding(r.body);
   if (read.problem) throw new AppError(read.problem, 400);
+  // A call-back comes in on a number of the team's own; the site's numbers are not another team's to take calls on.
+  if (read.value.enabled && !house && lines.length === 0) throw new AppError(CALL_BACKS_NEED_NUMBER_MESSAGE, 409);
   await d.store.saveForwarding(organizationId, read.value, r.user.id);
-  // Switching it on is also what points the numbers at this server. Switching it off leaves them be: a call then hears that nobody is free.
+  // Switching it on is also what points the numbers at this server: only this team's own, and the site's own
+  // only for the site owner's own team. Switching it off leaves them be: a call then hears that nobody is free.
   const base = (d.site?.() ?? "").replace(/\/+$/, "");
+  const sids = lines.map((l) => l.providerSid).filter((sid): sid is string => Boolean(sid));
   const linked = read.value.enabled && base
-    ? await linkNumbers({ fetch: d.fetch, accountSid: config.accountSid, authToken: config.authToken, numbers: config.numbers, base })
+    ? await linkNumbers({ fetch: d.fetch, accountSid: config.accountSid, authToken: config.authToken, numbers: house ? config.numbers : {}, sids, base })
     : null;
   const out: CallBackSettings = { ready, ...read.value, numbers, linked, ...(base ? { address: incomingAddress(base) } : {}) };
   return { status: 200, json: out };
@@ -731,6 +801,10 @@ export async function webhook(d: VoiceDeps, r: WebhookRequest): Promise<string> 
         store: d.store, numbers: config.numbers, now: () => nowOf(d), writeEntry: (call) => writeEntry(d, call), credits: d.credits,
         // The app is rung only for a team that may call: the same rule that decides who may place calls.
         inApp: async (organizationId) => (await walletOf(d, config, organizationId)) !== null,
+        // A call to the site's own numbers reaches only the site owner's own teams.
+        house: (organizationId) => isHouse(d, config, organizationId),
+        // Calls that come in count in the same minutes of the day as the calls placed.
+        minutesLeft: (organizationId) => minutesLeft(d, organizationId),
       },
       { what: r.what as InboundWebhook, base: r.base, query: r.query, params: r.params },
     );
@@ -744,9 +818,12 @@ export async function webhook(d: VoiceDeps, r: WebhookRequest): Promise<string> 
     if (!call || call.status !== "starting" || !fresh || !isIdentity(r.params.From, call.userId)) return hangupTwiml(SORRY);
     // Still allowed to call at the moment the line opens (it may have been taken away since).
     if (!(await callReach(d.store, call.organizationId, call.userId))) return hangupTwiml(SORRY);
+    // No longer than the minutes the team has left today. When they cannot be counted, the longest call.
+    const left = await minutesLeft(d, call.organizationId);
+    if (left === 0) return hangupTwiml(SORRY);
     const sid = typeof r.params.CallSid === "string" && /^CA[0-9a-fA-F]{32}$/.test(r.params.CallSid) ? r.params.CallSid : null;
     await d.store.patchCall(call.id, { status: "ringing", callSid: sid });
-    return dialTwiml({ base: r.base, callId: call.id, to: call.toNumber, callerId: call.fromNumber, country: call.country });
+    return dialTwiml({ base: r.base, callId: call.id, to: call.toNumber, callerId: call.fromNumber, country: call.country, ...(left === null ? {} : { timeLimit: left * 60 }) });
   }
 
   const call = isUuid(r.query.call) ? await d.store.getCall(r.query.call) : null;

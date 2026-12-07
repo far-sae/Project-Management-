@@ -52,6 +52,9 @@ export type CallWho = { direction?: "in" | "out"; callerId?: string; answeredBy?
 
 export type CallPatch =Partial<Pick<Call, "status" | "callSid" | "seconds" | "recordingSid" | "recordingSeconds" | "outcome" | "note" | "endedAt" | "answeredBy">>;
 
+/** A number a team bought for itself (232): in use, or paused until its month is paid. */
+export type TeamLine = { number: string; country: CallCountry; status: "active" | "unpaid"; providerSid: string | null };
+
 /** The names behind the ids on a list of calls. An id that is missing was deleted since. */
 export type Names = { contacts: Record<string, string>; companies: Record<string, string>; users: Record<string, string> };
 
@@ -106,6 +109,8 @@ export interface VoiceStore extends InboundStore {
    * Null when it has none. Absent on an older store.
    */
   orgNumber?(organizationId: string, country: CallCountry): Promise<string | null>;
+  /** Every number a team bought for itself that is in use or paused, oldest first. None when they cannot be read. Absent on an older store. */
+  orgNumbers?(organizationId: string): Promise<TeamLine[]>;
 }
 
 type Row = Record<string, any>;
@@ -272,12 +277,12 @@ export function supabaseStore(sb: SupabaseClient): VoiceStore {
     },
 
     async orgCallsSince(organizationId, since) {
-      const { data, error } = await sb.from("crm_calls").select("direction, seconds").eq("organization_id", organizationId).gte("created_at", since).limit(ORG_DAY_ROWS);
+      const { data, error } = await sb.from("crm_calls").select("direction, duration_seconds").eq("organization_id", organizationId).gte("created_at", since).limit(ORG_DAY_ROWS);
       if (error) throw new StoreError(error.message ?? "database error");
       const rows = (data as Row[] | null) ?? [];
       return {
         calls: rows.filter((row) => row.direction !== "in").length,
-        minutes: rows.reduce((sum, row) => sum + startedMinutes(Number(row.seconds) || 0), 0),
+        minutes: rows.reduce((sum, row) => sum + startedMinutes(Number(row.duration_seconds) || 0), 0),
       };
     },
 
@@ -358,6 +363,19 @@ export function supabaseStore(sb: SupabaseClient): VoiceStore {
         .order("bought_at", { ascending: true }).limit(1);
       const row = got.error ? null : ((got.data as Row[] | null) ?? [])[0];
       return row && typeof row.number === "string" ? row.number : null;
+    },
+
+    async orgNumbers(organizationId) {
+      // No table yet, or any failure: the team has none.
+      const got = await sb.from("org_phone_numbers").select("number, country, status, provider_sid").eq("organization_id", organizationId).in("status", ["active", "unpaid"])
+        .order("bought_at", { ascending: true }).limit(50);
+      if (got.error) return [];
+      return ((got.data as Row[] | null) ?? []).filter((r) => typeof r.number === "string").map((r) => ({
+        number: r.number as string,
+        country: r.country === "GB" ? "GB" : "US",
+        status: r.status === "unpaid" ? "unpaid" : "active",
+        providerSid: typeof r.provider_sid === "string" && /^PN[0-9a-fA-F]{32}$/.test(r.provider_sid) ? r.provider_sid : null,
+      }));
     },
 
     async numberTeam(number) {

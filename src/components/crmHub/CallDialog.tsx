@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Delete, Grip, Loader2, Mic, MicOff, Phone, PhoneOff } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Delete, Grip, Hash, Loader2, Mic, MicOff, Phone, PhoneOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -16,6 +17,7 @@ import { publicText } from '@/lib/publicError';
 import { callResult, endCall, errorSentence, startCall } from '@/services/voice/client';
 import { openLine, type Line } from '@/services/voice/device';
 import { OutOfCreditsHint } from '@/components/credits/OutOfCreditsHint';
+import { canTopUp, TOP_UP_PATH } from '@/lib/outOfCredits';
 import {
   COUNTRY_NAME, dialable, formatNumber, guessCountry, type CallCountry,
 } from '../../../api/_voice/shared/numbers';
@@ -48,6 +50,8 @@ export interface CallDialogProps {
   setup: VoiceSetup;
   /** Called once the call is on the timeline. */
   onLogged?: () => void;
+  /** Opens the team's phone numbers, when this page can (the owner and admins on the Calls page). */
+  onBuyNumber?: () => void;
 }
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
@@ -62,7 +66,7 @@ const lasted = (seconds: number): string => {
   return seconds % 60 ? `${Math.floor(seconds / 60)} min ${seconds % 60} s` : `${Math.floor(seconds / 60)} min`;
 };
 
-export const CallDialog: React.FC<CallDialogProps> = ({ open, onOpenChange, name, phone, target, setup, onLogged }) => {
+export const CallDialog: React.FC<CallDialogProps> = ({ open, onOpenChange, name, phone, target, setup, onLogged, onBuyNumber }) => {
   const fieldId = useId();
   const [number, setNumber] = useState(phone);
   const [country, setCountry] = useState<CallCountry | ''>('');
@@ -162,11 +166,15 @@ export const CallDialog: React.FC<CallDialogProps> = ({ open, onOpenChange, name
   const needsCountry = !number.trim().startsWith('+') && !number.trim().startsWith('00') && guessed === null;
   const checked = dialable(number, country || null);
   const noNumber = checked.ok && !setup.numbers[checked.country];
+  // The team calls only from its own numbers: none of that country yet, or one that is paused until its month is paid.
+  const paused = noNumber && checked.ok && Boolean(setup.paused?.[checked.country]);
   const blocked = !setup.ready
     // What is missing on the server is for the people who run the site; everybody else reads that it is not on yet.
     ? publicText(setup.problem ?? '', 'Calling is not switched on yet.')
     : noNumber && checked.ok
-      ? `You have no ${COUNTRY_NAME[checked.country]} number to call from yet.`
+      ? paused
+        ? `Your ${COUNTRY_NAME[checked.country]} number is paused until the monthly credits are paid. Top up to use it again.`
+        : `Your team has no ${COUNTRY_NAME[checked.country]} number yet. Buy one in Calls → Phone numbers.`
       : null;
 
   const report = (extra: { outcome?: CallOutcome; note?: string }) => {
@@ -331,6 +339,14 @@ export const CallDialog: React.FC<CallDialogProps> = ({ open, onOpenChange, name
             {blocked ? (
               <div role="alert" className="rounded-lg border border-border bg-secondary px-3 py-2.5 text-sm">
                 <p>{blocked}</p>
+                {setup.ready && noNumber && !paused && onBuyNumber && (
+                  <Button type="button" size="sm" variant="outline" className="mt-2" onClick={onBuyNumber}>
+                    <Hash aria-hidden />Buy a number
+                  </Button>
+                )}
+                {setup.ready && paused && canTopUp() && (
+                  <Link to={TOP_UP_PATH} className="mt-1 block text-sm font-medium text-primary underline-offset-4 hover:underline">Top up</Link>
+                )}
                 <a className="mt-1 inline-block text-sm font-medium text-primary underline-offset-4 hover:underline" href={`tel:${number}`}>
                   Use my phone app instead
                 </a>

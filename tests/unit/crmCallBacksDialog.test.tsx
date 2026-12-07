@@ -50,6 +50,12 @@ describe('who takes call-backs', () => {
     expect((screen.getByRole('checkbox', { name: /Take call-backs/ }) as HTMLInputElement).checked).toBe(false);
   });
 
+  it('says a team needs a number of its own before call-backs can come in', async () => {
+    await open(settings({ numbers: [] }));
+    expect(screen.getByRole('status').textContent).toBe('Your team has no phone number yet. Buy one in Calls → Phone numbers. Call-backs come in on it.');
+    expect(screen.getByRole('dialog').textContent).not.toContain('Your number:');
+  });
+
   it('saves the people in the order they are listed, with the ring time', async () => {
     await open();
     fireEvent.click(screen.getByRole('checkbox', { name: /Take call-backs/ }));

@@ -7,8 +7,8 @@ import {
   APP_RING_SECONDS, DEFAULT_FORWARDING, NOBODY_FREE, cleanNumber, forwardingOf, inboundWebhook, incomingAddress, linkNumbers, readForwarding,
   type AppPerson, type Forwarding, type InboundDeps, type InboundStore, type InboundWebhook,
 } from "../../../api/_voice/inbound";
-import { CALL_BACKS_NOT_SET_UP_MESSAGE, CALL_BACKS_OWNER_ONLY_MESSAGE, describeCall, route, webhook, type VoiceDeps } from "../../../api/_voice/router";
-import type { VoiceStore } from "../../../api/_voice/store";
+import { CALL_BACKS_NEED_NUMBER_MESSAGE, CALL_BACKS_NOT_SET_UP_MESSAGE, CALL_BACKS_OWNER_ONLY_MESSAGE, ORG_NOT_ALLOWED_MESSAGE, describeCall, route, webhook, type VoiceDeps } from "../../../api/_voice/router";
+import type { TeamLine, VoiceStore } from "../../../api/_voice/store";
 import type { Call } from "../../../api/_voice/store";
 import type { Credits } from "../../../api/_credits/credits";
 import { fakeCredits } from "../credits/fakeCredits";
@@ -33,6 +33,12 @@ function setUp(over: {
   app?: AppPerson[] | "fails";
   /** Whether this team may call at all (the site's list of organisations). */
   inApp?: boolean;
+  /** The site owner's own teams, which alone take calls to the site's own numbers. ORG unless said. */
+  house?: string[];
+  /** Minutes the team has left today; unknown when left out. */
+  minutesLeft?: number | null;
+  /** The last team that called the caller, when not ORG. */
+  lastTeam?: string;
 } = {}) {
   const forwarding: Forwarding = { enabled: true, people: [PRIYA, SAM], ringSeconds: 12, screen: true, ...over.forwarding };
   const calls = new Map<string, Call>();
@@ -45,7 +51,11 @@ function setUp(over: {
     forwardingOrgs: async () => over.orgs ?? [ORG],
     lastCallTo: async (number, organizationId) => {
       lastAsked.push([number, organizationId]);
-      return over.called === false || number !== CALLER ? null : { organizationId: ORG, workspaceId: "ws-1", userId: "u-caller", contactId: "lead-1", companyId: null };
+      if (over.called === false || number !== CALLER) return null;
+      // Newest first: the other team (when said) rang this person last, ORG before it.
+      const team = (over.lastTeam ? [over.lastTeam, ORG] : [ORG]).find((t) => !organizationId || t === organizationId);
+      if (!team) return null;
+      return team === ORG ? { organizationId: ORG, workspaceId: "ws-1", userId: "u-caller", contactId: "lead-1", companyId: null } : { organizationId: team, workspaceId: "ws-their", userId: "u-their", contactId: "lead-their", companyId: null };
     },
     // A number a team bought for itself.
     ...(over.bought ? { numberTeam: async (number: string) => (number === over.bought!.number ? { organizationId: over.bought!.organizationId, country: "US" as const } : null) } : {}),
@@ -76,6 +86,8 @@ function setUp(over: {
   const deps: InboundDeps = {
     store, numbers: { US, GB: "+442079460958" }, now: () => NOW, writeEntry: async (call) => { entries.push({ ...call }); }, ...(over.credits ? { credits: over.credits } : {}),
     ...(over.app ? { inApp: () => over.inApp ?? true } : {}),
+    house: async (organizationId) => (over.house ?? [ORG]).includes(organizationId),
+    ...(over.minutesLeft !== undefined ? { minutesLeft: async () => over.minutesLeft as number | null } : {}),
   };
   const ask = (what: InboundWebhook, query: Record<string, string> = {}, params: Record<string, string> = {}) => inboundWebhook(deps, { what, base: BASE, query, params });
   const ring = () => ask("incoming", {}, { From: CALLER, To: US, CallSid: `CA${"a".repeat(32)}` });
@@ -272,7 +284,7 @@ describe("whose call it is", () => {
 
   it("rings nobody when several organisations could be meant, or none", async () => {
     for (const orgs of [[ORG, "33333333-3333-4333-8333-333333333333"], []]) {
-      const s = setUp({ called: false, orgs });
+      const s = setUp({ called: false, orgs, house: [ORG, "33333333-3333-4333-8333-333333333333"] });
       const twiml = await s.ring();
       expect(numbersRung(twiml)).toEqual([]);
       expect(twiml).toContain(NOBODY_FREE);
@@ -366,7 +378,7 @@ describe("the settings, for the owner and admins", () => {
     } as unknown as VoiceStore;
     const deps: VoiceDeps = {
       store,
-      config: () => ({ configured: true, problem: null, config: { accountSid: "AC1", authToken: "tok", apiKeySid: "SK", apiKeySecret: "s", appSid: "AP", numbers: { US }, allowedOrgs: [] } }) as never,
+      config: () => ({ configured: true, problem: null, config: { accountSid: "AC1", authToken: "tok", apiKeySid: "SK", apiKeySecret: "s", appSid: "AP", numbers: { US }, allowedOrgs: [ORG] } }) as never,
       token: () => "t",
       fetch: (async (url: unknown) => {
         asked.push(String(url));
@@ -651,13 +663,18 @@ describe("the app rings too", () => {
   it("rings browsers only for a team that may call, through the provider's requests", async () => {
     const s = setUp({ app: TEAM });
     const ENVCONFIG = { accountSid: "AC1", authToken: "tok", apiKeySid: "SK", apiKeySecret: "s", appSid: "AP", numbers: { US, GB: "+442079460958" } };
-    const store = { ...s.store, orgRole: async (_org: string, user: string) => (user === "u-site-owner" ? "owner" : null) } as unknown as VoiceStore;
+    // The team's own number: a call to it is the team's whoever runs the site (a call to the site's own numbers never reaches another team).
+    const BOUGHT = "+14155550177";
+    const store = {
+      ...s.store, orgRole: async (_org: string, user: string) => (user === "u-site-owner" ? "owner" : null),
+      numberTeam: async (n: string) => (n === BOUGHT ? { organizationId: ORG, country: "US" } : null),
+    } as unknown as VoiceStore;
     const ask = (allowedOrgs: string[], over: { appOwners?: string[]; creditsOn?: boolean } = {}) => webhook(
       {
         store, config: () => ({ configured: true, problem: null, config: { ...ENVCONFIG, allowedOrgs, appOwners: over.appOwners ?? [] } }) as never, token: () => "t", fetch: (async () => new Response()) as never, now: () => NOW,
         ...(over.creditsOn === undefined ? {} : { everyTeam: { on: async () => over.creditsOn as boolean, credits: fakeCredits().credits } }),
       },
-      { what: "incoming", base: BASE, query: {}, params: { AccountSid: "AC1", From: CALLER, To: US, CallSid: `CA${"a".repeat(32)}` } },
+      { what: "incoming", base: BASE, query: {}, params: { AccountSid: "AC1", From: CALLER, To: BOUGHT, CallSid: `CA${"a".repeat(32)}` } },
     );
     // No list, nobody who runs the site owns this team, credits off: no browsers, the phones only.
     const refused = await ask([]);
@@ -697,5 +714,141 @@ describe("a call-back for a team out of credits", () => {
     const out = await setUp({ insertFails: true, credits: fakeCredits({ empty: true }).credits }).ring();
     expect(numbersRung(out)).toEqual([]);
     expect(out).toContain(NOBODY_FREE);
+  });
+});
+
+describe("a call to the site owner's own numbers", () => {
+  const THEIRS = "33333333-3333-4333-8333-333333333333";
+
+  it("never reaches a customer team, even when that team rang the caller last", async () => {
+    const s = setUp({ lastTeam: THEIRS, orgs: [THEIRS, ORG] });
+    expect(numbersRung(await s.ring())).toEqual([PRIYA.number]);
+    // The site owner's team takes it, with its own lead.
+    expect(s.only()).toMatchObject({ organizationId: ORG, contactId: "lead-1", workspaceId: "ws-1", userId: "u-caller" });
+    expect([...s.calls.values()].some((c) => c.organizationId === THEIRS)).toBe(false);
+  });
+
+  it("is nobody's when only customer teams take call-backs", async () => {
+    for (const s of [setUp({ called: false, orgs: [THEIRS] }), setUp({ lastTeam: THEIRS, orgs: [THEIRS], called: true, house: [] })]) {
+      const twiml = await s.ring();
+      expect(numbersRung(twiml)).toEqual([]);
+      expect(twiml).toContain(NOBODY_FREE);
+      expect([...s.calls.values()].some((c) => c.organizationId === THEIRS)).toBe(false);
+    }
+  });
+
+  it("goes to the site owner's team when the caller was never called, whoever else takes call-backs", async () => {
+    const s = setUp({ called: false, orgs: [THEIRS, ORG] });
+    expect(numbersRung(await s.ring())).toEqual([PRIYA.number]);
+    expect(s.only()).toMatchObject({ organizationId: ORG, contactId: null });
+  });
+
+  it("a team's own number still rings only that team, also a customer team", async () => {
+    const BOUGHT = "+14155550177";
+    const s = setUp({ bought: { number: BOUGHT, organizationId: THEIRS }, orgs: [ORG, THEIRS], house: [ORG] });
+    await s.ask("incoming", {}, { From: CALLER, To: BOUGHT, CallSid: `CA${"a".repeat(32)}` });
+    expect(s.only()).toMatchObject({ organizationId: THEIRS, toNumber: BOUGHT });
+  });
+});
+
+describe("call-backs and the day's minutes", () => {
+  it("are not put through once the team's minutes for the day are used up", async () => {
+    const s = setUp({ minutesLeft: 0 });
+    const twiml = await s.ring();
+    expect(numbersRung(twiml)).toEqual([]);
+    expect(twiml).toContain(NOBODY_FREE);
+    expect(s.only()).toMatchObject({ status: "no_answer" });
+  });
+
+  it("last no longer than the minutes left today", async () => {
+    const s = setUp({ minutesLeft: 10 });
+    expect(attr(await s.ring(), "timeLimit")).toBe("600");
+    expect(attr(await s.ask("next", { call: s.only().id, i: "0" }, { DialCallStatus: "no-answer" }), "timeLimit")).toBe("600");
+    // Unknown: the longest call, as before.
+    expect(attr(await setUp().ring(), "timeLimit")).toBe("7200");
+  });
+});
+
+describe("call-back settings of a customer team", () => {
+  const CORG = "44444444-4444-4444-8444-444444444444";
+  const CWS = "55555555-5555-4555-8555-555555555555";
+  const SITE_US = "+14155550100";
+  const C_US = "+12125550147";
+  const C_SID = `PN${"c".repeat(32)}`;
+  function customer(over: { lines?: TeamLine[]; mayCall?: boolean } = {}) {
+    let stored: Forwarding = { ...DEFAULT_FORWARDING };
+    const asked: Array<{ url: string; method: string; body: string }> = [];
+    const store = {
+      workspaceOrg: async (id: string) => (id === CWS ? CORG : null),
+      orgRole: async (org: string, user: string) => (org === CORG && user === "u1" ? "owner" : null),
+      forwardingReady: async () => true,
+      forwarding: async () => stored,
+      saveForwarding: async (_org: string, value: Forwarding) => { stored = value; },
+      orgNumbers: async (org: string) => (org === CORG ? over.lines ?? [] : []),
+    } as unknown as VoiceStore;
+    const deps: VoiceDeps = {
+      store,
+      // The site owner has a number of their own; this team is not theirs.
+      config: () => ({ configured: true, problem: null, config: { accountSid: "AC1", authToken: "tok", apiKeySid: "SK", apiKeySecret: "s", appSid: "AP", numbers: { US: SITE_US }, allowedOrgs: [], appOwners: ["u-site-owner"] } }) as never,
+      token: () => "t",
+      everyTeam: { on: async () => over.mayCall ?? true, credits: fakeCredits().credits },
+      fetch: (async (url: unknown, init?: { method?: string; body?: string }) => {
+        asked.push({ url: String(url), method: init?.method ?? "GET", body: init?.body ?? "" });
+        return new Response(JSON.stringify({ incoming_phone_numbers: [{ sid: `PN${"b".repeat(32)}` }] }), { status: 200 });
+      }) as unknown as typeof fetch,
+      site: () => BASE,
+    };
+    const get = () => route(deps, { method: "GET", path: ["callbacks"], body: {}, query: { workspaceId: CWS }, user: { id: "u1" } });
+    const save = (body: Record<string, unknown>) => route(deps, { method: "POST", path: ["callbacks"], body: { workspaceId: CWS, ...body }, query: {}, user: { id: "u1" } });
+    return { get, save, asked, stored: () => stored };
+  }
+  const mine: TeamLine = { number: C_US, country: "US", status: "active", providerSid: C_SID };
+
+  it("lists only the team's own numbers, never the site owner's", async () => {
+    const out = (await customer({ lines: [mine] }).get()).json as { numbers: string[] };
+    expect(out.numbers).toEqual(["+1 (212) 555-0147"]);
+    expect((await customer().get()).json).toMatchObject({ numbers: [] });
+  });
+
+  it("are closed to a team that may not call", async () => {
+    const c = customer({ lines: [mine], mayCall: false });
+    expect(await c.get()).toEqual({ status: 403, json: { error: ORG_NOT_ALLOWED_MESSAGE } });
+    expect(await c.save({ enabled: true, people: [PRIYA] })).toEqual({ status: 403, json: { error: ORG_NOT_ALLOWED_MESSAGE } });
+    expect(c.stored()).toEqual(DEFAULT_FORWARDING);
+    expect(c.asked).toEqual([]);
+  });
+
+  it("cannot be switched on without a number of the team's own", async () => {
+    const c = customer();
+    expect(await c.save({ enabled: true, people: [PRIYA] })).toEqual({ status: 409, json: { error: CALL_BACKS_NEED_NUMBER_MESSAGE } });
+    expect(c.stored()).toEqual(DEFAULT_FORWARDING);
+    expect(c.asked).toEqual([]);
+    // Switched off is always fine.
+    expect((await c.save({ enabled: false, people: [PRIYA] })).status).toBe(200);
+  });
+
+  it("points only the team's own numbers at this server, and leaves the site owner's alone", async () => {
+    const c = customer({ lines: [mine] });
+    const out = await c.save({ enabled: true, people: [PRIYA] });
+    expect(out.json).toMatchObject({ enabled: true, linked: true, numbers: ["+1 (212) 555-0147"] });
+    expect(c.asked).toEqual([expect.objectContaining({ url: `https://api.twilio.com/2010-04-01/Accounts/AC1/IncomingPhoneNumbers/${C_SID}.json`, method: "POST" })]);
+    expect(new URLSearchParams(c.asked[0].body).get("VoiceUrl")).toBe(incomingAddress(BASE));
+    expect(c.asked.some((a) => a.url.includes(encodeURIComponent(SITE_US)) || a.url.includes("PhoneNumber="))).toBe(false);
+  });
+
+  it("matches the site's list of teams however the id is written", async () => {
+    const LISTED = "abcdef12-3456-4789-8abc-def123456789";
+    const store = {
+      workspaceOrg: async () => LISTED.toUpperCase(),
+      orgRole: async () => "owner",
+      forwardingReady: async () => true,
+      forwarding: async () => DEFAULT_FORWARDING,
+    } as unknown as VoiceStore;
+    const deps: VoiceDeps = {
+      store, token: () => "t", fetch: (async () => new Response()) as never,
+      config: () => ({ configured: true, problem: null, config: { accountSid: "AC1", authToken: "tok", apiKeySid: "SK", apiKeySecret: "s", appSid: "AP", numbers: { US: SITE_US }, allowedOrgs: [LISTED] } }) as never,
+    };
+    const out = await route(deps, { method: "GET", path: ["callbacks"], body: {}, query: { workspaceId: CWS }, user: { id: "u1" } });
+    expect(out).toMatchObject({ status: 200, json: { numbers: ["+1 (415) 555-0100"] } });
   });
 });

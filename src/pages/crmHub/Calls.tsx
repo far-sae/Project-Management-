@@ -742,6 +742,8 @@ export const CrmCallsPage: React.FC = () => {
           target={dialing.target}
           setup={calling.setup}
           onLogged={() => void load()}
+          // A team calls only from its own numbers: the owner and admins can buy one from here.
+          onBuyNumber={isAdmin ? () => { setDialing(null); setNumbersOpen(true); } : undefined}
         />
       )}
     </main>

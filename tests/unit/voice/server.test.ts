@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getExpectedTwilioSignature } from "twilio/lib/webhooks/webhooks";
-import { readConfig, type VoiceConfig } from "../../../api/_voice/config";
+import { readConfig, usesHouseNumbers, type VoiceConfig } from "../../../api/_voice/config";
 import {
   CALLS_OWNER_ONLY_MESSAGE,
   CALL_HOLD_MINUTES,
@@ -29,10 +29,12 @@ import {
   TABLES_MISSING_MESSAGE,
   TOO_MANY_MESSAGE,
   webhook,
+  noTeamNumberMessage,
+  pausedNumberMessage,
   type VoiceDeps,
 } from "../../../api/_voice/router";
 import { isUnansweredCallEntry, type CallList, type PersonCalls, type StartedCall } from "../../../api/_voice/shared/types";
-import type { Call, CallPatch, Target, VoiceStore } from "../../../api/_voice/store";
+import type { Call, CallPatch, Target, TeamLine, VoiceStore } from "../../../api/_voice/store";
 import { ANSWER_TOKEN_SECONDS, answerToken, callToken, identityOf, TOKEN_SECONDS } from "../../../api/_voice/token";
 import { dialTwiml, noticeTwiml, RECORDING_NOTICE, RING_SECONDS } from "../../../api/_voice/twiml";
 import { everyTeamPays, signedOrigin, voiceHandler, type VoiceHandlerDeps } from "../../../api/voice";
@@ -55,6 +57,11 @@ const MEMBER = "0c000000-0000-4000-8000-000000000003";
 const LEAD = "0d000000-0000-4000-8000-000000000001";
 const LEAD_NO_WS = "0d000000-0000-4000-8000-000000000002";
 const COMPANY = "0e000000-0000-4000-8000-000000000001";
+/** A customer team: not the site owner's, so it may use only its own phone numbers. */
+const CORG = "0b000000-0000-4000-8000-000000000002";
+const CWS = "0a000000-0000-4000-8000-000000000003";
+const C_OWNER = "0c000000-0000-4000-8000-000000000004";
+const CLEAD = "0d000000-0000-4000-8000-000000000003";
 
 const HEX = "0123456789abcdef0123456789abcdef";
 const ENV = {
@@ -84,6 +91,7 @@ function fakeStore() {
     [LEAD]: { kind: "contact", id: LEAD, organizationId: ORG, workspaceId: WS },
     [LEAD_NO_WS]: { kind: "contact", id: LEAD_NO_WS, organizationId: ORG, workspaceId: null },
     [COMPANY]: { kind: "company", id: COMPANY, organizationId: ORG, workspaceId: WS },
+    [CLEAD]: { kind: "contact", id: CLEAD, organizationId: CORG, workspaceId: CWS },
   };
   /** The phone numbers on the workspace's leads, as people typed them. */
   const phones: Array<{ id: string; phone: string }> = [{ id: LEAD, phone: "020 7946 0958" }, { id: LEAD_NO_WS, phone: "not a number" }];
@@ -96,7 +104,7 @@ function fakeStore() {
   const newestFirst = (a: Call, b: Call) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : b.id.localeCompare(a.id));
   const store: VoiceStore = {
     tablesReady: async () => state.ready,
-    workspaceOrg: async (id) => (id === WS || id === WS2 ? ORG : null),
+    workspaceOrg: async (id) => (id === WS || id === WS2 ? ORG : id === CWS ? CORG : null),
     listCalls: async (workspaceId, opts) =>
       [...calls.values()]
         .filter((c) => c.workspaceId === workspaceId && c.status !== "starting" && (!opts.before || c.createdAt < opts.before) && (!opts.after || c.createdAt >= opts.after) && (!opts.userId || c.userId === opts.userId) && whoFits(c, opts))
@@ -118,7 +126,7 @@ function fakeStore() {
       companies: Object.fromEntries(ids.companies.filter((id) => id === COMPANY).map((id) => [id, "Harbour Dental"])),
       users: Object.fromEntries(ids.users.filter((id) => id === OWNER).map((id) => [id, "Sam"])),
     }),
-    orgRole: async (org, user) => (org === ORG ? roles[user] ?? null : null),
+    orgRole: async (org, user) => (org === ORG ? roles[user] ?? null : org === CORG && user === C_OWNER ? "owner" : null),
     callsGiven: async (org, user) => (org === ORG ? given[user] ?? null : null),
     contact: async (id) => (targets[id]?.kind === "contact" ? targets[id] : null),
     company: async (id) => (targets[id]?.kind === "company" ? targets[id] : null),
@@ -189,24 +197,25 @@ describe("calling: settings", () => {
   it("needs each number to be of its own country", () => {
     expect(readConfig({ ...ENV, TWILIO_NUMBER_UK: "+14155550100" }).problem).toContain("TWILIO_NUMBER_UK");
     expect(readConfig({ ...ENV, TWILIO_NUMBER_US: "4155550100" }).problem).toContain("TWILIO_NUMBER_US");
-    expect(readConfig({ ...ENV, TWILIO_NUMBER_US: "", TWILIO_NUMBER_UK: "" }).problem).toContain("TWILIO_NUMBER_US or TWILIO_NUMBER_UK");
+    // The site owner's own numbers are for the site owner's own team: calling works without them for a team with its own.
+    expect(readConfig({ ...ENV, TWILIO_NUMBER_US: "", TWILIO_NUMBER_UK: "" })).toMatchObject({ problem: null, config: { numbers: {} } });
     expect(readConfig({ ...ENV, TWILIO_NUMBER_UK: "" }).config?.numbers).toEqual({ US: "+14155550100" });
   });
 
   it("reports what is ready to the page", async () => {
     const w = world();
-    expect((await w.as(MEMBER).get("setup")).json).toEqual({ configured: true, ready: true, problem: null, numbers: { US: true, GB: true } });
+    expect((await w.as(MEMBER).get("setup", { workspaceId: WS })).json).toEqual({ configured: true, ready: true, problem: null, numbers: { US: true, GB: true }, paused: { US: false, GB: false } });
     w.state.ready = false;
     expect((await w.as(OWNER).get("setup")).json).toMatchObject({ configured: true, ready: false, problem: TABLES_MISSING_MESSAGE });
     w.deps.config = () => readConfig({});
-    expect((await w.as(OWNER).get("setup")).json).toEqual({ configured: false, ready: false, problem: null, numbers: { US: false, GB: false } });
+    expect((await w.as(OWNER).get("setup")).json).toEqual({ configured: false, ready: false, problem: null, numbers: { US: false, GB: false }, paused: { US: false, GB: false } });
   });
 
   it("is not ready while the provider refuses a setting, and says which", async () => {
     const w = world();
     const check = vi.fn(async () => "Twilio did not accept the API key." as string | null);
     w.deps.check = check;
-    expect((await w.as(OWNER).get("setup")).json).toEqual({ configured: true, ready: false, problem: "Twilio did not accept the API key.", numbers: { US: true, GB: true } });
+    expect((await w.as(OWNER).get("setup", { workspaceId: WS })).json).toEqual({ configured: true, ready: false, problem: "Twilio did not accept the API key.", numbers: { US: true, GB: true }, paused: { US: false, GB: false } });
     expect(check).toHaveBeenCalledWith(CONFIG);
     check.mockResolvedValue(null);
     expect((await w.as(OWNER).get("setup")).json).toMatchObject({ ready: true, problem: null });
@@ -328,8 +337,9 @@ describe("calling: starting a call", () => {
     expect([...w.calls.values()][0].fromNumber).toBe("+442079460958");
     // The page is told the same, for this team only.
     expect((await w.as(OWNER).get("setup", { workspaceId: WS })).json).toMatchObject({ numbers: { US: true, GB: true } });
-    expect((await w.as(OWNER).get("setup")).json).toMatchObject({ numbers: { US: true, GB: false } });
-    expect((await w.as("0c000000-0000-4000-8000-000000000099").get("setup", { workspaceId: WS })).json).toMatchObject({ numbers: { US: true, GB: false } });
+    // Without a team, or for somebody outside it, no number is counted at all.
+    expect((await w.as(OWNER).get("setup")).json).toMatchObject({ numbers: { US: false, GB: false } });
+    expect((await w.as("0c000000-0000-4000-8000-000000000099").get("setup", { workspaceId: WS })).json).toMatchObject({ numbers: { US: false, GB: false } });
   });
 
   it("refuses a member, an outsider and a record that is not there", async () => {
@@ -1041,6 +1051,8 @@ describe("calling: only the organisations that are listed", () => {
     w.deps.credits = usual.credits;
     let on: boolean | Error = false;
     w.deps.everyTeam = { on: async () => { if (on instanceof Error) throw on; return on; }, credits: strict.credits };
+    // Not the site owner's team now: it calls from a number of its own.
+    w.store.orgNumber = async (org, country) => (org === ORG && country === "GB" ? "+442079460958" : null);
     expect((await w.as(OWNER).post("calls", { contactId: LEAD, to: "+44 7700 900123" })).status).toBe(403);
     on = new Error("down");
     expect((await w.as(OWNER).post("calls", { contactId: LEAD, to: "+44 7700 900123" })).status).toBe(403);
@@ -1552,5 +1564,123 @@ describe("finding leads for every team: how the site is wired", () => {
 
   it("is nothing without the database: only the named teams then", () => {
     expect(everyTeamPays(null)).toBeUndefined();
+  });
+});
+
+describe("the site owner's own numbers are for the site owner's own team only", () => {
+  const C_US = "+12125550147";
+  const C_GB = "+442071234567";
+  /** Credits are switched on, so the customer team (CORG) may call, paying with its own credits. */
+  const customers = (lines: TeamLine[] = [], env: Record<string, string> = ENV) => {
+    const w = world();
+    const strict = fakeCredits();
+    w.deps.config = () => readConfig(env);
+    w.deps.everyTeam = { on: async () => true, credits: strict.credits };
+    w.store.orgNumbers = async (org) => (org === CORG ? lines : []);
+    w.store.orgNumber = async (org, country) => (org === CORG ? lines.find((l) => l.country === country && l.status === "active")?.number ?? null : null);
+    return { w, strict };
+  };
+  const line = (number: string, country: "US" | "GB", status: "active" | "unpaid" = "active"): TeamLine => ({ number, country, status, providerSid: `PN${"c".repeat(32)}` });
+
+  it("knows the site owner's own teams: the listed ones, or with no list the ones the people who run the site own", async () => {
+    const roleOf = (role: string | null) => async () => role;
+    expect(await usesHouseNumbers({ allowedOrgs: [ORG], appOwners: [] }, ORG.toUpperCase())).toBe(true);
+    expect(await usesHouseNumbers({ allowedOrgs: [ORG], appOwners: [OWNER] }, CORG, roleOf("owner"))).toBe(false);
+    expect(await usesHouseNumbers({ allowedOrgs: [], appOwners: [OWNER] }, ORG, roleOf("owner"))).toBe(true);
+    expect(await usesHouseNumbers({ allowedOrgs: [], appOwners: [OWNER] }, CORG, roleOf("admin"))).toBe(false);
+    expect(await usesHouseNumbers({ allowedOrgs: [], appOwners: [] }, ORG, roleOf("owner"))).toBe(false);
+    expect(await usesHouseNumbers({ allowedOrgs: [], appOwners: [OWNER] }, ORG, async () => { throw new Error("down"); })).toBe(false);
+    expect(await usesHouseNumbers({ allowedOrgs: [], appOwners: [OWNER] }, ORG)).toBe(false);
+  });
+
+  it("the site owner's team still calls from the site's numbers when it has none of its own", async () => {
+    const { w } = customers();
+    await w.as(OWNER).post("calls", { contactId: LEAD, to: "+44 7700 900123" });
+    await w.as(OWNER).post("calls", { companyId: COMPANY, to: "(415) 555-0132" });
+    expect([...w.calls.values()].map((c) => c.fromNumber)).toEqual(["+442079460000", "+14155550100"]);
+  });
+
+  it("refuses a customer team without its own number of that country, in plain words, before anything is spent or rung", async () => {
+    const { w, strict } = customers([line(C_GB, "GB")]);
+    expect(noTeamNumberMessage("US")).toBe("Your team has no United States number yet. Buy one in Calls → Phone numbers.");
+    expect(noTeamNumberMessage("GB")).toBe("Your team has no United Kingdom number yet. Buy one in Calls → Phone numbers.");
+    expect(await w.as(C_OWNER).post("calls", { contactId: CLEAD, to: "(415) 555-0132" })).toEqual({ status: 409, json: { error: noTeamNumberMessage("US") } });
+    expect(await w.as(C_OWNER).post("calls", { workspaceId: CWS, to: "+1 415 555 0132" })).toEqual({ status: 409, json: { error: noTeamNumberMessage("US") } });
+    expect(strict.entries).toEqual([]);
+    expect(w.calls.size).toBe(0);
+    // A team with no number at all: the same, for either country.
+    const none = customers();
+    expect(await none.w.as(C_OWNER).post("calls", { contactId: CLEAD, to: "+44 7700 900123" })).toEqual({ status: 409, json: { error: noTeamNumberMessage("GB") } });
+    expect(none.w.calls.size).toBe(0);
+  });
+
+  it("a customer team with its own United States number calls from it, and the person called sees that number", async () => {
+    const { w } = customers([line(C_US, "US")]);
+    const out = await w.as(C_OWNER).post("calls", { contactId: CLEAD, to: "(415) 555-0132" });
+    expect(out.status).toBe(200);
+    const call = [...w.calls.values()][0];
+    expect(call).toMatchObject({ organizationId: CORG, fromNumber: C_US });
+    const twiml = await w.hook("twiml", { callId: call.id, From: `client:${identityOf(C_OWNER)}`, CallSid: CALL_SID });
+    expect(twiml).toContain(`callerId="${C_US}"`);
+    expect(twiml).not.toContain("+14155550100");
+  });
+
+  it("a paused number is not called from, and the team is told why", async () => {
+    const { w, strict } = customers([line(C_US, "US", "unpaid")]);
+    expect(pausedNumberMessage("US")).toBe("Your United States number is paused until the monthly credits are paid. Top up to use it again.");
+    expect(await w.as(C_OWNER).post("calls", { contactId: CLEAD, to: "(415) 555-0132" })).toEqual({ status: 409, json: { error: pausedNumberMessage("US") } });
+    expect(strict.entries).toEqual([]);
+    expect(w.calls.size).toBe(0);
+  });
+
+  it("works for a customer team with its own number when the site owner has no number of that country", async () => {
+    const { w } = customers([line(C_US, "US")], { ...ENV, TWILIO_NUMBER_US: "", TWILIO_NUMBER_UK: "" });
+    expect((await w.as(C_OWNER).post("calls", { contactId: CLEAD, to: "(415) 555-0132" })).status).toBe(200);
+    expect([...w.calls.values()][0].fromNumber).toBe(C_US);
+    expect((await w.as(C_OWNER).get("setup", { workspaceId: CWS })).json).toMatchObject({ ready: true, numbers: { US: true, GB: false } });
+  });
+
+  it("tells the page, per team, which countries it can call from", async () => {
+    const { w } = customers([line(C_US, "US"), line(C_GB, "GB", "unpaid")]);
+    // The customer team: only its own number that is in use; the paused one is named as paused.
+    expect((await w.as(C_OWNER).get("setup", { workspaceId: CWS })).json).toMatchObject({ numbers: { US: true, GB: false }, paused: { US: false, GB: true } });
+    expect((await w.as(C_OWNER).get("setup", { organizationId: CORG })).json).toMatchObject({ numbers: { US: true, GB: false }, paused: { US: false, GB: true } });
+    // The site owner's team: the site's own numbers.
+    expect((await w.as(OWNER).get("setup", { organizationId: ORG })).json).toMatchObject({ numbers: { US: true, GB: true }, paused: { US: false, GB: false } });
+    // Somebody asking about a team that is not theirs learns nothing.
+    expect((await w.as(OWNER).get("setup", { organizationId: CORG })).json).toMatchObject({ numbers: { US: false, GB: false } });
+    // A customer team without numbers never sees the site's own.
+    const none = customers();
+    expect((await none.w.as(C_OWNER).get("setup", { workspaceId: CWS })).json).toMatchObject({ numbers: { US: false, GB: false }, paused: { US: false, GB: false } });
+  });
+});
+
+describe("one long call cannot pass the day's minutes", () => {
+  const earlier = (w: ReturnType<typeof world>, seconds: number) => {
+    const id = `0f200000-0000-4000-8000-${String(w.calls.size + 1).padStart(12, "0")}`;
+    w.calls.set(id, {
+      id, organizationId: ORG, workspaceId: WS, userId: ADMIN, contactId: LEAD, companyId: null, toNumber: "+447700900123", fromNumber: "+442079460000",
+      country: "GB", status: "completed", callSid: null, seconds, recordingSid: null, recordingSeconds: 0, outcome: null, note: "",
+      createdAt: new Date(w.state.now.getTime() - 3600_000).toISOString(), endedAt: null, updatedAt: "t0", direction: "out", answeredBy: null,
+    } as Call);
+  };
+
+  it("refuses a call when fewer minutes are left today than the five a call starts with", async () => {
+    const w = world();
+    earlier(w, (ORG_CALL_MINUTES_PER_DAY - CALL_HOLD_MINUTES + 1) * 60); // 296 minutes: 4 left
+    expect(await w.as(OWNER).post("calls", { contactId: LEAD, to: "+44 7700 900123" })).toEqual({ status: 429, json: { error: DAILY_CAP_MESSAGE } });
+    expect(w.calls.size).toBe(1);
+  });
+
+  it("ends a call when the day's minutes are used up", async () => {
+    const w = world();
+    earlier(w, 280 * 60); // 20 minutes left
+    const id = await w.startCall();
+    const twiml = await w.hook("twiml", { callId: id, From: `client:${identityOf(OWNER)}`, CallSid: CALL_SID });
+    expect(twiml).toContain('timeLimit="1200"');
+    // With the whole day left, the longest call stays two hours.
+    const fresh = world();
+    const other = await fresh.startCall();
+    expect(await fresh.hook("twiml", { callId: other, From: `client:${identityOf(OWNER)}`, CallSid: CALL_SID })).toContain('timeLimit="7200"');
   });
 });

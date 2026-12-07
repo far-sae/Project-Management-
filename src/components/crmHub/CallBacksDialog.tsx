@@ -112,6 +112,11 @@ export const CallBacksDialog: React.FC<Props> = ({ open, workspaceId, onOpenChan
           </p>
         ) : (
           <div className="flex flex-col gap-4">
+            {settings.numbers.length === 0 && (
+              <p role="status" className="rounded-md border border-border bg-secondary px-3 py-2 text-sm">
+                Your team has no phone number yet. Buy one in Calls → Phone numbers. Call-backs come in on it.
+              </p>
+            )}
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-primary" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
               <span><span className="font-medium text-foreground">Take call-backs</span><br /><span className="text-muted-foreground">Off: a caller hears that nobody is free, and the call is logged as missed.</span></span>

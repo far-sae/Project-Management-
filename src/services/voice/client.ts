@@ -70,24 +70,39 @@ async function json<T>(path: string, body?: unknown): Promise<T> {
 }
 
 /** What "calling is not set up at all" looks like: the Call button then works as it always did. */
-export const NO_CALLING: VoiceSetup = { configured: false, ready: false, problem: null, numbers: { US: false, GB: false } };
+export const NO_CALLING: VoiceSetup = { configured: false, ready: false, problem: null, numbers: { US: false, GB: false }, paused: { US: false, GB: false } };
 
-let setupOnce: Promise<VoiceSetup> | null = null;
+const setupOnce = new Map<string, Promise<VoiceSetup>>();
 
-/** Whether calls can be placed. Asked once per visit; a failure counts as "not set up" and is asked again next time. */
-export function voiceSetup(): Promise<VoiceSetup> {
-  if (!setupOnce) {
-    setupOnce = json<VoiceSetup>('setup').catch(() => {
-      setupOnce = null;
+/**
+ * Whether calls can be placed, and from which countries the person's team can call (its own
+ * numbers). Asked once per visit and team; a failure counts as "not set up" and is asked again next time.
+ */
+export function voiceSetup(organizationId?: string | null): Promise<VoiceSetup> {
+  const key = organizationId ?? '';
+  let asked = setupOnce.get(key);
+  if (!asked) {
+    asked = json<VoiceSetup>(key ? `setup?organizationId=${encodeURIComponent(key)}` : 'setup').catch(() => {
+      setupOnce.delete(key);
       return NO_CALLING;
     });
+    setupOnce.set(key, asked);
   }
-  return setupOnce;
+  return asked;
 }
 
-/** Test hook: forget the remembered answer. */
+/** Forget the remembered answers (after a number was bought or given back, and for tests). */
 export function forgetVoiceSetup(): void {
-  setupOnce = null;
+  setupOnce.clear();
+}
+
+/** Told on the page when the team's numbers changed: whoever shows the call buttons asks again. */
+export const VOICE_SETUP_CHANGED = 'voice-setup-changed';
+
+function numbersChanged<T>(value: T): T {
+  forgetVoiceSetup();
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(VOICE_SETUP_CHANGED));
+  return value;
 }
 
 export const startCall = (input: StartCallInput): Promise<StartedCall> => json<StartedCall>('calls', input);
@@ -137,7 +152,7 @@ export const searchTeamNumbers = (workspaceId: string, country: 'US' | 'GB', dig
   json<NumberSearch>(`numbers/search?${ws(workspaceId)}&country=${country}${digits ? `&digits=${encodeURIComponent(digits)}` : ''}`);
 
 export const buyTeamNumber = (workspaceId: string, number: string, country: 'US' | 'GB'): Promise<NumbersOverview> =>
-  json<NumbersOverview>('numbers', { workspaceId, number, country });
+  json<NumbersOverview>('numbers', { workspaceId, number, country }).then(numbersChanged);
 
 /** The business name and address a United Kingdom number needs, given once. */
 export const saveNumberAddress = (workspaceId: string, address: NumberAddress): Promise<NumbersOverview> =>
@@ -146,7 +161,7 @@ export const saveNumberAddress = (workspaceId: string, address: NumberAddress): 
 /** Gives a number back for good (the owner only). */
 export const releaseTeamNumber = async (workspaceId: string, id: string): Promise<NumbersOverview> => {
   const response = await send(`numbers/${encodeURIComponent(id)}?${ws(workspaceId)}`, undefined, 'DELETE');
-  return (await response.json()) as NumbersOverview;
+  return numbersChanged((await response.json()) as NumbersOverview);
 };
 
 /** The calls made to one lead, for a copy of that person's data. The owner and admins. */

@@ -53,12 +53,12 @@ export const SetupCheck: React.FC = () => {
     forgetVoiceSetup();
     const [database, phone] = await Promise.all([
       runSetupCheck().catch(() => ({} as Record<string, SetupState>)),
-      voiceSetup().catch(() => null),
+      voiceSetup(organization?.organizationId ?? null).catch(() => null),
     ]);
     setStates(database);
     setCalling(phone);
     setChecking(false);
-  }, []);
+  }, [organization?.organizationId]);
 
   useEffect(() => { void check(); }, [check]);
 
