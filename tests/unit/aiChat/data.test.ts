@@ -65,3 +65,28 @@ describe('dataFor', () => {
     for (const n of ['projects', 'tasks', 'leads', 'deals', 'invoices', 'hours']) expect(names).toContain(n);
   });
 });
+
+describe('fitData', () => {
+  it('keeps what fits the server, cutting the biggest parts first and saying how many were left out', async () => {
+    const { fitData } = await import('@/lib/aiChat/data');
+    const { AI_DATA_CHARS_MAX, AI_DATA_LINES_MAX, AI_DATA_LINE_MAX } = await import('../../../api/_automation/shared/aiChat');
+    const big = Array.from({ length: 900 }, (_, i) => `T${i + 1} ${'x'.repeat(300)}`);
+    const out = fitData([{ name: 'you', lines: ['You are Sam.'] }, { name: 'tasks', lines: big }, { name: 'notes', lines: ['y'.repeat(2000)] }]);
+    const chars = out.reduce((n, s) => n + s.lines.reduce((m, l) => m + l.length, 0), 0);
+    expect(chars).toBeLessThanOrEqual(AI_DATA_CHARS_MAX);
+    for (const s of out) {
+      expect(s.lines.length).toBeLessThanOrEqual(AI_DATA_LINES_MAX);
+      for (const l of s.lines) expect(l.length).toBeLessThanOrEqual(AI_DATA_LINE_MAX);
+    }
+    expect(out[0].lines).toEqual(['You are Sam.']);
+    const tasks = out.find((s) => s.name === 'tasks')!.lines;
+    expect(tasks[0].startsWith('T1 ')).toBe(true);
+    expect(tasks.at(-1)).toMatch(/^…and \d+ more, not shown\.$/);
+  });
+
+  it('leaves small data as it is', async () => {
+    const { fitData } = await import('@/lib/aiChat/data');
+    const d = [{ name: 'tasks', lines: ['T1 Logo'] }];
+    expect(fitData(d)).toEqual(d);
+  });
+});

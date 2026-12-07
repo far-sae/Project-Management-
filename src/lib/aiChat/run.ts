@@ -4,7 +4,7 @@
 // ("Reading your projects…", "Read 4 projects", "Writing the plan…").
 import { agentOf, AI_CHAT_HISTORY_MAX, type AiTurnReply, type AiTurnRequest } from '../../../api/_automation/shared/aiChat';
 import { errorSentence } from '@/services/automation/client';
-import { dataFor } from './data';
+import { dataFor, fitData } from './data';
 import { resolvePlan } from './plan';
 import { readFor, type ReadEnv, type Readers } from './read';
 import type { AgentId, PlanItem } from './types';
@@ -70,7 +70,7 @@ export async function runAgents(agents: AgentId[], input: TurnInput, deps: TurnD
         agent: run.agent,
         message: input.message,
         history: input.history,
-        data: dataFor(run.agent, ctx),
+        data: fitData(dataFor(run.agent, ctx)),
         timeZone: input.env.timeZone,
       });
       const plan = resolvePlan(run.agent, answer.actions, ctx, index * ID_SPAN);

@@ -2,7 +2,7 @@
 // of thing, one line per thing, each named by a ref (P1, T3, L2…) that the AI
 // uses in its plan and that src/lib/aiChat/plan.ts turns back into the thing.
 // No ids ever leave the page: the refs stand in for them.
-import type { AiDataSection } from '../../../api/_automation/shared/aiChat';
+import { AI_DATA_CHARS_MAX, AI_DATA_LINE_MAX, AI_DATA_LINES_MAX, type AiDataSection } from '../../../api/_automation/shared/aiChat';
 import { isDoneColumn, leadName } from './plan';
 import type { AgentId, AiCtx } from './types';
 
@@ -146,4 +146,31 @@ export function dataFor(agent: AgentId, ctx: AiCtx): AiDataSection[] {
       return out;
     }
   }
+}
+
+const charsOf = (sections: AiDataSection[]) => sections.reduce((n, s) => n + s.lines.reduce((m, l) => m + l.length, 0), 0);
+
+/**
+ * The data cut to what the server takes: lines and sections no longer than
+ * allowed, and in all no more than the limit. The biggest section loses its
+ * last (oldest) lines first, and says how many it left out.
+ */
+export function fitData(sections: AiDataSection[]): AiDataSection[] {
+  const more = (n: number) => `…and ${n} more, not shown.`;
+  const out = sections.map((s) => {
+    const lines = s.lines.map((l) => (l.length > AI_DATA_LINE_MAX ? `${l.slice(0, AI_DATA_LINE_MAX - 1)}…` : l));
+    if (lines.length <= AI_DATA_LINES_MAX) return { name: s.name, lines };
+    const keep = lines.slice(0, AI_DATA_LINES_MAX - 1);
+    return { name: s.name, lines: [...keep, more(lines.length - keep.length)], hidden: lines.length - keep.length };
+  }) as Array<AiDataSection & { hidden?: number }>;
+  while (charsOf(out) > AI_DATA_CHARS_MAX) {
+    const biggest = out.reduce((a, b) => (charsOf([b]) > charsOf([a]) ? b : a));
+    const real = biggest.lines.filter((l) => !l.startsWith('…and '));
+    if (real.length <= 1) break;
+    const keep = real.slice(0, Math.max(1, Math.floor(real.length * 0.8)));
+    const hidden = (biggest.hidden ?? 0) + (real.length - keep.length);
+    biggest.lines = [...keep, more(hidden)];
+    biggest.hidden = hidden;
+  }
+  return out.map(({ name, lines }) => ({ name, lines }));
 }
