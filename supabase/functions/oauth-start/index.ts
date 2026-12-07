@@ -40,11 +40,26 @@ serve(async (req) => {
     return json({ error: `Unknown provider: ${providerId}` }, 400);
   }
 
+  // A connection for a whole organisation (Slack) can only be made by its owner or an admin, for their own organisation.
+  if (config.orgLevel) {
+    if (!body.orgId) return json({ error: 'orgId required' }, 400);
+    const { data: org } = await auth.supabase
+      .from('organizations')
+      .select('owner_id, members')
+      .eq('organization_id', body.orgId)
+      .maybeSingle();
+    const members = Array.isArray(org?.members) ? org.members : [];
+    const isAdmin = org?.owner_id === auth.userId || members.some((m: { userId?: string; role?: string; status?: string }) =>
+      m?.userId === auth.userId && (m.role === 'admin' || m.role === 'owner') && (!m.status || m.status === 'active'));
+    if (!isAdmin) return json({ error: 'Only the owner or an admin can connect this.' }, 403);
+  }
+
   const clientId = Deno.env.get(config.clientIdEnv);
   const redirectUri = Deno.env.get('INTEGRATION_REDIRECT_URI');
   const stateSecret = Deno.env.get('OAUTH_STATE_SECRET');
   if (!clientId || !redirectUri || !stateSecret) {
-    return json({ error: 'Server configuration error' }, 500);
+    // `notConfigured` lets the page show the site owner what to set, and everybody else one plain sentence.
+    return json({ error: 'Server configuration error', notConfigured: true }, 500);
   }
 
   const scopes = body.scopes && body.scopes.length > 0 ? body.scopes : config.scopes;

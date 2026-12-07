@@ -42,6 +42,8 @@ import {
   Loader2,
   Palette,
   Activity,
+  Plug,
+  LifeBuoy,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -50,6 +52,8 @@ import { AppearanceSettings } from "@/components/settings/AppearanceSettings";
 import { CapacitySettings } from "@/components/settings/CapacitySettings";
 import { AuditLogSettingsTab } from "@/components/settings/AuditLogSettingsTab";
 import { MfaSettingsTab } from "@/components/settings/MfaSettingsTab";
+import { ConnectorsTab } from "@/components/settings/connectors/ConnectorsTab";
+import { SupportTab } from "@/components/settings/SupportTab";
 import { OrganizationSettings } from "@/components/organization/OrganizationSettings";
 import { useOrganization } from "@/context/OrganizationContext";
 import { Building2 } from "lucide-react";
@@ -69,7 +73,7 @@ export const Settings: React.FC = () => {
   // The tabs the owner closed for this person (Team page, "Pages") are not shown, nor opened by their address.
   const partOpen = usePartOpen();
   const tabOpen = (tab: string) => partOpen(partForTab('settings', tab));
-  const SETTINGS_TABS = ['profile', 'appearance', 'notifications', 'security', 'subscription', 'capacity', 'organization', 'audit-log', 'mfa'];
+  const SETTINGS_TABS = ['profile', 'appearance', 'notifications', 'security', 'subscription', 'capacity', 'organization', 'audit-log', 'mfa', 'connectors', 'support'];
   const asked = searchParams.get('tab') || 'profile';
   const initialTab = tabOpen(asked) ? asked : SETTINGS_TABS.find(tabOpen) ?? asked;
   const noTabOpen = !SETTINGS_TABS.some(tabOpen);
@@ -508,6 +512,15 @@ export const Settings: React.FC = () => {
                 <SettingsTab value="audit-log" icon={Shield}>Audit log</SettingsTab>
               )}
               {tabOpen('mfa') && <SettingsTab value="mfa" icon={Shield}>Two-factor</SettingsTab>}
+              {tabOpen('connectors') && <SettingsTab value="connectors" icon={Plug}>Connectors</SettingsTab>}
+
+              {/* ───── Help ───── */}
+              {tabOpen('support') && (
+                <>
+                  <SettingsSectionLabel>Help</SettingsSectionLabel>
+                  <SettingsTab value="support" icon={LifeBuoy}>Contact us</SettingsTab>
+                </>
+              )}
 
             </TabsList>
           </div>
@@ -535,6 +548,16 @@ export const Settings: React.FC = () => {
               <AuditLogSettingsTab />
             </TabsContent>
           )}
+
+          {/* CONNECTORS TAB — Claude, ChatGPT and Slack */}
+          {tabOpen('connectors') && <TabsContent value="connectors">
+            <ConnectorsTab orgId={organization?.organizationId ?? null} userId={user?.userId ?? ''} people={organization?.members ?? []} />
+          </TabsContent>}
+
+          {/* CONTACT US TAB */}
+          {tabOpen('support') && <TabsContent value="support">
+            <SupportTab name={user?.displayName || user?.email || ''} email={user?.email || ''} organization={organization?.name} />
+          </TabsContent>}
 
           {/* MFA TAB */}
           {tabOpen('mfa') && <TabsContent value="mfa">

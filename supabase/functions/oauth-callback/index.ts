@@ -2,7 +2,8 @@
 // GET /oauth-callback?code=...&state=...&error=...
 // Verifies state, exchanges code for tokens via the provider, encrypts and
 // upserts the row in `integrations`, then 302-redirects the browser back to
-// /settings?tab=integrations&connected=<provider>  (or &error=<msg> on failure).
+// /settings?tab=integrations&connected=<provider>  (or &error=<msg> on failure);
+// Slack goes back to /settings?tab=connectors.
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
@@ -21,8 +22,16 @@ serve(async (req) => {
   const providerError = url.searchParams.get('error');
 
   const appUrl = Deno.env.get('APP_URL') ?? 'http://localhost:5173';
-  const successBase = `${appUrl}/settings?tab=integrations`;
-  const failureBase = `${appUrl}/settings?tab=integrations&error=`;
+  // Slack lives in Settings → Connectors. Which provider it was is only known from the signed state.
+  let tab = 'integrations';
+  try {
+    const peek = JSON.parse(atob((state ?? '').split('.')[0].replace(/-/g, '+').replace(/_/g, '/')));
+    if (peek?.provider === 'slack') tab = 'connectors';
+  } catch {
+    /* not readable: the old tab */
+  }
+  const successBase = `${appUrl}/settings?tab=${tab}`;
+  const failureBase = `${appUrl}/settings?tab=${tab}&error=`;
 
   if (providerError) return redirect(`${failureBase}${encodeURIComponent(providerError)}`);
   if (!code || !state) return redirect(`${failureBase}missing_params`);
@@ -120,6 +129,16 @@ serve(async (req) => {
   if (upsertError) {
     console.error('integrations upsert failed', upsertError);
     return redirect(`${failureBase}persist_failed`);
+  }
+
+  // One live Slack for an organisation: an earlier connection made by somebody else is switched off.
+  if (payload.provider === 'slack' && payload.orgId) {
+    await supabase
+      .from('integrations')
+      .update({ status: 'revoked', updated_at: new Date().toISOString() })
+      .eq('org_id', payload.orgId)
+      .eq('provider', 'slack')
+      .neq('user_id', payload.userId);
   }
 
   return redirect(`${successBase}&connected=${payload.provider}`);

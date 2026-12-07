@@ -71,8 +71,9 @@ export const providers: Record<ProviderId, ProviderConfig> = {
     //   groups:read         — list private channels for the channel picker
     //   users:read          — resolve user ids to display names in messages
     //   users:read.email    — match Slack senders to TaskCalendar users
-    // `commands` is intentionally omitted until slash-command handlers exist.
+    //   commands            — the /taskcalendar slash command (slack-events)
     scopes: [
+      'commands',
       'chat:write',
       'chat:write.public',
       'channels:read',

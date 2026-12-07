@@ -38,8 +38,11 @@ describe('the new parts', () => {
 
   it('every Settings tab, and inviting people', () => {
     expect(labels('settings')).toEqual([
-      'Profile', 'Appearance', 'Notifications', 'Security', 'Plan and credits', 'Capacity', 'Organization', 'Audit log', 'Two-factor', 'Invite people',
+      'Profile', 'Appearance', 'Notifications', 'Security', 'Plan and credits', 'Capacity', 'Organization', 'Audit log', 'Two-factor',
+      'Connectors (Claude, ChatGPT, Slack)', 'Contact us', 'Invite people',
     ]);
+    expect(partForTab('settings', 'connectors')).toBe('settings_connectors');
+    expect(partForTab('settings', 'support')).toBe('settings_support');
     expect(partForTab('settings', 'audit-log')).toBe('settings_audit_log');
     expect(partForTab('settings', 'subscription')).toBe('settings_subscription');
     expect(isAccessKey('team_invite')).toBe(true);

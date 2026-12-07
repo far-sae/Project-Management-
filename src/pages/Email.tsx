@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { usePartOpen } from '@/hooks/usePartOpen';
 import { PageCredits } from '@/components/credits/PageCredits';
 import { partForTab } from '@/lib/memberAccess';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Loader2 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
@@ -19,7 +19,6 @@ import { listAccounts, listMailboxStatus } from '@/services/supabase/email';
 import { SetupChecklist } from '@/components/email/SetupChecklist';
 import { PageHeader } from '@/components/common/PageHeader';
 import { WarmupServiceCard } from '@/components/email/WarmupServiceCard';
-import { ClaudeCard } from '@/components/email/ClaudeCard';
 
 /**
  * The parts of the page are tabs along the top. Prospects and Groups lead, in
@@ -225,7 +224,9 @@ export const Email: React.FC = () => {
         <TabsContent value="settings">
           <SettingsTab orgId={orgId} isAdmin={isAdmin} orgTimezone={organization?.settings?.timezone ?? 'UTC'} />
           <WarmupServiceCard orgId={orgId} isAdmin={isAdmin} />
-          <ClaudeCard orgId={orgId} userId={user?.userId ?? ''} people={organization?.members ?? []} />
+          <p className="mt-6 text-sm text-muted-foreground">
+            To let Claude or ChatGPT send email for you, go to <Link className="font-medium text-foreground underline underline-offset-2" to="/settings?tab=connectors">Settings, Connectors</Link>.
+          </p>
         </TabsContent>
       </Tabs>
       </>

@@ -288,7 +288,9 @@ describe("vercel.json", () => {
     expect(v.crons).toContainEqual({ path: "/api/voice?path=prospects/ops/run", schedule: "*/10 * * * *" });
     // The month of the teams' phone numbers, once a day.
     expect(v.crons).toContainEqual({ path: "/api/voice?path=numbers/ops/run", schedule: "20 5 * * *" });
-    expect(v.crons).toHaveLength(6);
+    // The Slack notices, every minute (tests/unit/connectors/entry.test.ts).
+    expect(v.crons).toContainEqual({ path: "/api/email/warmup?connectors=slack/run", schedule: "* * * * *" });
+    expect(v.crons).toHaveLength(7);
   });
 
   it("rewrites /api/automation/* to the function before the SPA rewrite, and leaves the documents rewrite alone", () => {
@@ -303,8 +305,8 @@ describe("vercel.json", () => {
     // and the one for the social media autopilot.
     expect(v.rewrites).toContainEqual({ source: "/api/social/autopilot/:path*", destination: "/api/social/publish?autopilot=:path*" });
     expect(v.rewrites.findIndex((r: { source: string }) => r.source === "/api/social/autopilot/:path*")).toBeLessThan(spa);
-    // Six more belong to Claude's connector (tests/unit/mcp/routes.test.ts).
-    expect(v.rewrites).toHaveLength(12);
+    // Six more belong to Claude's connector (tests/unit/mcp/routes.test.ts), one to Settings → Connectors (tests/unit/connectors/entry.test.ts).
+    expect(v.rewrites).toHaveLength(13);
   });
 
   it("gives the function 300 seconds and leaves the documents function as it was", () => {

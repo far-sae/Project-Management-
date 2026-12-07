@@ -17,7 +17,6 @@ vi.mock('@/hooks/useSelectedWorkspace', () => {
 vi.mock('@/services/supabase/email', () => ({ listAccounts: async () => [], listMailboxStatus: async () => [] }));
 vi.mock('@/components/email/SetupChecklist', () => ({ SetupChecklist: () => null }));
 vi.mock('@/components/email/WarmupServiceCard', () => ({ WarmupServiceCard: () => null }));
-vi.mock('@/components/email/ClaudeCard', () => ({ ClaudeCard: () => null }));
 vi.mock('@/components/email', () => {
   const tab = (name: string) => () => <div>{name} tab</div>;
   return {
@@ -66,5 +65,13 @@ describe('the Email page’s tabs', () => {
     fireEvent.click(sequences);
     expect(screen.getByText('Sequences tab')).toBeTruthy();
     expect(screen.queryByText('Campaigns tab')).toBeNull();
+  });
+
+  it('no longer hold the Claude card: Settings has the link to Connectors instead', () => {
+    show('/email?tab=settings');
+    expect(screen.getByText('Settings tab')).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Claude' })).toBeNull();
+    expect(screen.queryByText(/Copy this address/)).toBeNull();
+    expect(screen.getByRole('link', { name: 'Settings, Connectors' }).getAttribute('href')).toBe('/settings?tab=connectors');
   });
 });
