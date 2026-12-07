@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { orgRoleOf } from "../_signroom/context.js";
 import { StoreError } from "../_signroom/errors.js";
 import { EMAIL_AUDIENCE, withProspectColumn } from "../_lib/prospectColumn.js";
 import type { Action, Connection, ConnectionStore } from "./http.js";
 import type { AuthCode, McpAuthStore } from "./oauth.js";
+import type { PmAssignee, PmMember, PmProject, PmTask, ProjectStore } from "./projectTools.js";
 import type { Campaign, CampaignStatus, Contact, EmailStore, Mailbox, OutboxRow } from "./tools.js";
 
 /**
@@ -44,6 +46,35 @@ const contactFrom = (r: Row): Contact => ({
   groupId: typeof r.group_id === "string" ? r.group_id : null,
 });
 
+const PRIORITY_COLORS: Record<string, string> = { high: "#FF4444", medium: "#FFA500", low: "#4CAF50" };
+const idOf = (m: Row): string => String(m?.userId ?? m?.user_id ?? "");
+
+const memberFrom = (m: Row): PmMember => ({ userId: idOf(m), displayName: text(m?.displayName ?? m?.display_name).trim(), email: text(m?.email).trim(), role: text(m?.role) || "member" });
+
+const projectFrom = (r: Row): PmProject => ({
+  id: r.project_id,
+  organizationId: r.organization_id,
+  name: text(r.name) || "Project",
+  workspaceId: r.workspace_id ?? null,
+  ownerId: text(r.owner_id),
+  members: (Array.isArray(r.members) ? r.members : []).map(memberFrom).filter((m: PmMember) => m.userId),
+  columns: (Array.isArray(r.columns) ? r.columns : []).filter((c: Row) => c && typeof c.id === "string").map((c: Row) => ({ id: String(c.id), title: text(c.title) || String(c.id) })),
+  archived: (r.settings as Row | null)?.isArchived === true,
+  locked: r.is_locked === true && text(r.lock_pin_hash).trim() !== "",
+});
+
+const taskFrom = (r: Row): PmTask => ({
+  id: r.task_id,
+  projectId: r.project_id,
+  title: text(r.title),
+  status: text(r.status) || "undefined",
+  priority: text(r.priority) || "medium",
+  dueDate: r.due_date ? String(r.due_date) : null,
+  assignees: (Array.isArray(r.assignees) ? r.assignees : []).map((a: Row): PmAssignee => ({ userId: idOf(a), displayName: text(a?.displayName ?? a?.display_name), ...(text(a?.email) ? { email: text(a.email) } : {}) })).filter((a: PmAssignee) => a.userId),
+  locked: r.is_locked === true,
+  createdBy: text(r.created_by),
+});
+
 const campaignFrom = (r: Row): Campaign => ({
   id: r.id,
   organizationId: r.organization_id,
@@ -59,7 +90,7 @@ const campaignFrom = (r: Row): Campaign => ({
   counts: { queued: num(r.queued_count), sent: num(r.sent_count), failed: num(r.failed_count), leftOut: num(r.suppressed_count), replied: num(r.replied_count), bounced: num(r.bounced_count), opened: num(r.opened_count) },
 });
 
-export function supabaseStore(sb: SupabaseClient): McpAuthStore & ConnectionStore & EmailStore {
+export function supabaseStore(sb: SupabaseClient): McpAuthStore & ConnectionStore & EmailStore & ProjectStore {
   const connectionFrom = (r: Row): Connection & { organizationId: string } => ({ id: r.id, organizationId: r.organization_id, userId: r.user_id, clientName: text(r.client_name) || "Claude", createdAt: text(r.created_at), lastUsedAt: r.last_used_at ?? null });
 
   async function liveConnection(id: string): Promise<Row | null> {
@@ -157,8 +188,15 @@ export function supabaseStore(sb: SupabaseClient): McpAuthStore & ConnectionStor
     },
 
     async actions(organizationId, limit): Promise<Action[]> {
-      const rows = must(await sb.from("mcp_actions").select("created_at, user_id, summary").eq("organization_id", organizationId).order("created_at", { ascending: false }).limit(limit)) as Row[] | null;
-      return (rows ?? []).map((r) => ({ at: text(r.created_at), userId: r.user_id, summary: text(r.summary) }));
+      const rows = must(await sb.from("mcp_actions").select("created_at, user_id, summary, connection_id").eq("organization_id", organizationId).order("created_at", { ascending: false }).limit(limit)) as Row[] | null;
+      // Which app did it: read from its connection (kept after a disconnect; gone only when the connection row is).
+      const ids = [...new Set((rows ?? []).map((r) => r.connection_id).filter((id): id is string => typeof id === "string"))];
+      const names = new Map<string, string>();
+      if (ids.length) {
+        const conns = must(await sb.from("mcp_connections").select("id, client_name").in("id", ids)) as Row[] | null;
+        for (const c of conns ?? []) names.set(c.id, text(c.client_name));
+      }
+      return (rows ?? []).map((r) => ({ at: text(r.created_at), userId: r.user_id, summary: text(r.summary), clientName: names.get(r.connection_id) ?? null }));
     },
 
     async logAction(a) {
@@ -187,6 +225,95 @@ export function supabaseStore(sb: SupabaseClient): McpAuthStore & ConnectionStor
       // Before the Team page's "Pages" were set up the table is not there: the answer is then "nothing was chosen".
       const { data, error } = await sb.from("org_member_access").select("level").eq("organization_id", organizationId).eq("user_id", userId).eq("area", "email").maybeSingle();
       return error || !data ? null : text((data as Row).level) || null;
+    },
+
+    async pageGiven(organizationId, userId, area) {
+      // Before the Team page's "Pages" were set up the table is not there: the answer is then "nothing was chosen".
+      const { data, error } = await sb.from("org_member_access").select("level").eq("organization_id", organizationId).eq("user_id", userId).eq("area", area).maybeSingle();
+      return error || !data ? null : text((data as Row).level) || null;
+    },
+
+    async personName(organizationId, userId) {
+      const o = must(await sb.from("organizations").select("members").eq("organization_id", organizationId).maybeSingle()) as Row | null;
+      const m = (Array.isArray(o?.members) ? o.members : []).find((x: Row) => idOf(x) === userId) as Row | undefined;
+      return text(m?.displayName ?? m?.display_name).trim() || text(m?.email).trim() || "Someone";
+    },
+
+    // ── Projects and tasks ────────────────────────────────────────────────
+    async projects(organizationId) {
+      const rows = must(await sb.from("projects").select("project_id, organization_id, name, workspace_id, owner_id, members, columns, settings, is_locked, lock_pin_hash").eq("organization_id", organizationId).order("created_at", { ascending: true }).limit(1000)) as Row[] | null;
+      return (rows ?? []).map(projectFrom);
+    },
+
+    async tasks(organizationId, f) {
+      const out: PmTask[] = [];
+      for (let i = 0; i < f.projectIds.length && out.length < f.limit; i += 100) {
+        let q = sb.from("tasks").select("task_id, project_id, title, status, priority, due_date, assignees, is_locked, created_by").eq("organization_id", organizationId).in("project_id", f.projectIds.slice(i, i + 100));
+        if (f.assigneeId) q = q.contains("assignees", [{ userId: f.assigneeId }]);
+        const rows = must(await q.order("due_date", { ascending: true, nullsFirst: false }).limit(f.limit - out.length)) as Row[] | null;
+        out.push(...(rows ?? []).map(taskFrom));
+      }
+      return out;
+    },
+
+    async task(organizationId, id) {
+      const r = must(await sb.from("tasks").select("task_id, project_id, title, status, priority, due_date, assignees, is_locked, created_by").eq("organization_id", organizationId).eq("task_id", id).maybeSingle()) as Row | null;
+      return r ? taskFrom(r) : null;
+    },
+
+    async createTask(t) {
+      // As the app does it: the new task goes to the end of its column.
+      const last = must(await sb.from("tasks").select("position").eq("project_id", t.projectId).eq("status", t.status).order("position", { ascending: false }).limit(1)) as Row[] | null;
+      const position = last?.[0] ? num(last[0].position) + 1 : 0;
+      const now = new Date().toISOString();
+      const row = must(
+        await sb
+          .from("tasks")
+          .insert({
+            // The app makes the id itself, so the table may have no default for it.
+            task_id: randomUUID(), project_id: t.projectId, organization_id: t.organizationId, title: t.title, description: t.description, status: t.status,
+            priority: t.priority, priority_color: PRIORITY_COLORS[t.priority] ?? PRIORITY_COLORS.medium, due_date: t.dueDate,
+            assignees: t.assignees, tags: [], subtasks: [], parent_task_id: null, urgent: false, is_locked: false, lock_pin_hash: null,
+            position, attachments: [], comments_count: 0, created_by: t.createdBy, created_at: now, updated_at: now, completed_at: null,
+          })
+          .select("task_id")
+          .single(),
+      ) as Row;
+      return row.task_id;
+    },
+
+    async updateTask(organizationId, id, patch) {
+      const update: Row = { updated_at: new Date().toISOString() };
+      if (patch.status !== undefined) {
+        update.status = patch.status;
+        update.completed_at = patch.status === "done" ? new Date().toISOString() : null;
+      }
+      if (patch.dueDate !== undefined) update.due_date = patch.dueDate;
+      if (patch.assignees !== undefined) update.assignees = patch.assignees;
+      const rows = must(await sb.from("tasks").update(update).eq("organization_id", organizationId).eq("task_id", id).select("task_id")) as Row[] | null;
+      return (rows ?? []).length > 0;
+    },
+
+    async addComment(c) {
+      const now = new Date().toISOString();
+      const row = must(await sb.from("comments").insert({ comment_id: randomUUID(), task_id: c.task.id, user_id: c.userId, user_name: c.displayName, user_photo: "", text: c.text, attachments: [], time_spent: 0, created_at: now, updated_at: now }).select("comment_id").single()) as Row;
+      // The "Recent comments" list and the task's count, as the app keeps them. Neither stops the comment.
+      const visible = [...new Set([c.project.ownerId, ...c.project.members.map((m) => m.userId)].filter(Boolean))];
+      const global = await sb.from("global_comments").insert({ comment_id: row.comment_id, task_id: c.task.id, task_title: c.task.title, project_id: c.project.id, project_name: c.project.name, user_id: c.userId, user_name: c.displayName, user_photo: "", text: c.text, attachments: [], time_spent: 0, visible_to_user_ids: visible, organization_id: c.organizationId, created_at: now, updated_at: now });
+      if (global.error) console.error("[mcp] the comment was not added to recent comments", global.error.code ?? "");
+      const count = await sb.from("tasks").select("comments_count").eq("task_id", c.task.id).maybeSingle();
+      if (!count.error && count.data) await sb.from("tasks").update({ comments_count: num((count.data as Row).comments_count) + 1 }).eq("task_id", c.task.id);
+      return row.comment_id;
+    },
+
+    async notify(rows) {
+      if (rows.length === 0) return;
+      const now = new Date().toISOString();
+      must(
+        await sb.from("notifications").insert(
+          rows.map((n) => ({ user_id: n.userId, type: n.type, title: n.title, message: n.message, task_id: n.taskId, project_id: n.projectId, actor_user_id: n.actorId, actor_display_name: n.actorName, read: false, link: null, created_at: now })),
+        ),
+      );
     },
 
     async workspaces(organizationId) {

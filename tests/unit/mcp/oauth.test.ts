@@ -356,3 +356,51 @@ describe("the connector's sign-in: Allow, then the tokens", () => {
     expect(await whoIs(w.deps, "made-up")).toBeNull();
   });
 });
+
+describe("the connector's sign-in: ChatGPT", () => {
+  const CHATGPT = "https://chatgpt.com/connector_platform_oauth_redirect";
+
+  it("takes ChatGPT's own return addresses, and no look-alikes", () => {
+    for (const good of [
+      CHATGPT,
+      "https://chat.openai.com/connector_platform_oauth_redirect",
+      "https://platform.openai.com/apps-manage/oauth",
+      "https://chatgpt.com/connector/oauth/abc_DEF-123",
+      "https://chatgpt.com/aip/g-0123abcd/oauth/callback",
+      "https://chat.openai.com/aip/g-0123abcd/oauth/callback",
+    ]) expect(isAllowedRedirect(good), good).toBe(true);
+    for (const bad of [
+      "https://chatgpt.com.evil.test/connector_platform_oauth_redirect",
+      "http://chatgpt.com/connector_platform_oauth_redirect",
+      "https://chatgpt.com/connector_platform_oauth_redirect?next=https://evil.test",
+      "https://user@chatgpt.com/connector_platform_oauth_redirect",
+      "https://chatgpt.com/somewhere/else",
+      "https://chatgpt.com/aip/g-1/../../evil/oauth/callback",
+      "https://evil.test/connector_platform_oauth_redirect",
+    ]) expect(isAllowedRedirect(bad), bad).toBe(false);
+  });
+
+  it("registers ChatGPT under its own name, whatever name it gives, and says the request is from ChatGPT", () => {
+    const w = world();
+    const id = w.client([CHATGPT], "Some Connector");
+    expect(readClient(w.deps, id)).toEqual({ redirectUris: [CHATGPT], name: "ChatGPT" });
+    expect(readAuthRequest(w.deps, w.ask(id, { redirect_uri: CHATGPT }))).toMatchObject({ ok: true, from: "chatgpt", clientName: "ChatGPT", redirectUri: CHATGPT });
+  });
+
+  it("does not let anything else call itself ChatGPT", () => {
+    const w = world();
+    expect(readClient(w.deps, w.client([CLAUDE], "ChatGPT"))?.name).toBe("Claude");
+    expect(readClient(w.deps, w.client(["http://localhost:3118/callback"], "chatgpt"))?.name).toBe("Claude");
+  });
+
+  it("goes all the way: Allow, the code, the tokens, and a connection named ChatGPT", async () => {
+    const w = world();
+    const id = w.client([CHATGPT], "ChatGPT");
+    const code = await w.allow(id, { redirect_uri: CHATGPT });
+    const out = await w.swap(id, code, { redirect_uri: CHATGPT });
+    expect(out.status).toBe(200);
+    const t = out.json as Tokens;
+    expect(await whoIs(w.deps, t.access_token)).toMatchObject({ organizationId: ORG, userId: USER });
+    expect([...w.connections.values()]).toMatchObject([{ clientName: "ChatGPT" }]);
+  });
+});

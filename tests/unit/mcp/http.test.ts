@@ -7,6 +7,7 @@ import { handle, NOT_SET_UP_MESSAGE, NOT_YOURS_MESSAGE, type Action, type Connec
 import { SCOPE, type AuthCode, type McpAuthStore } from "../../../api/_mcp/oauth";
 import { FAILED_MESSAGE, handleRpc, PROTOCOL_VERSIONS } from "../../../api/_mcp/rpc";
 import { NO_ACCESS_MESSAGE, TOOLS, type EmailStore } from "../../../api/_mcp/tools";
+import type { ProjectStore } from "../../../api/_mcp/projectTools";
 import { warmupHandler } from "../../../api/email/warmup";
 
 /**
@@ -339,5 +340,58 @@ describe("the connector: its door in the email function", () => {
     const none = res();
     await mcpHandler({ build: () => null, site: () => SITE, signedIn: async () => null, handle })(req({ query: { mcp: "rpc" } }), none.r);
     expect(none.out.status).toBe(503);
+  });
+});
+
+describe("the connector: ChatGPT, and project work", () => {
+  const CHATGPT = "https://chatgpt.com/connector_platform_oauth_redirect";
+
+  /** The same deps, with a Project Management store where the member is on a project and has no Email page. */
+  const withProjects = (w: ReturnType<typeof world>) => {
+    const projects = {
+      orgRole: async (org: string, user: string) => (org === ORG ? w.roles[user] ?? null : null),
+      pageGiven: async () => null,
+      projects: async () => [],
+    } as unknown as ProjectStore;
+    return { ...w.deps, projects };
+  };
+
+  it("lets ChatGPT register, ask, be allowed, swap the code and call a tool, and lists it as ChatGPT", async () => {
+    const w = world();
+    const reg = await w.call({ method: "POST", route: "register", body: { redirect_uris: [CHATGPT], client_name: "ChatGPT", token_endpoint_auth_method: "none" } });
+    expect(reg.status).toBe(201);
+    const p = { response_type: "code", client_id: (reg.json as { client_id: string }).client_id, redirect_uri: CHATGPT, code_challenge: challenge, code_challenge_method: "S256", state: "st-9", resource: `${SITE}/api/mcp` };
+    const check = await w.call({ method: "POST", route: "consent", ownPage: true, user: OWNER, body: { action: "check", params: p, organizationId: ORG } });
+    expect(check.json).toMatchObject({ ok: true, allowed: true, from: "chatgpt", clientName: "ChatGPT" });
+    const allowed = await w.call({ method: "POST", route: "consent", ownPage: true, user: OWNER, body: { action: "allow", params: p, organizationId: ORG } });
+    const back = new URL((allowed.json as { redirect: string }).redirect);
+    expect(back.origin + back.pathname).toBe(CHATGPT);
+    const swapped = await w.call({ method: "POST", route: "token", body: { grant_type: "authorization_code", code: back.searchParams.get("code") ?? "", code_verifier: verifier, client_id: p.client_id, redirect_uri: CHATGPT } });
+    expect(swapped.status).toBe(200);
+    const accessToken = (swapped.json as { access_token: string }).access_token;
+    // ChatGPT's own pages may send an Origin; that is allowed like Claude's.
+    expect((await w.rpc(accessToken, { jsonrpc: "2.0", id: 1, method: "ping" }, { origin: "https://chatgpt.com" })).status).toBe(200);
+    const list = (await w.call({ route: "connections", ownPage: true, user: OWNER, query: { organizationId: ORG } })).json as { connections: Array<Connection & { app: string }> };
+    expect(list.connections).toMatchObject([{ clientName: "ChatGPT", app: "chatgpt" }]);
+  });
+
+  it("names Claude's connections as Claude's", async () => {
+    const w = world();
+    await w.connect(OWNER);
+    const list = (await w.call({ route: "connections", ownPage: true, user: OWNER, query: { organizationId: ORG } })).json as { connections: Array<{ app: string }> };
+    expect(list.connections).toMatchObject([{ app: "claude" }]);
+  });
+
+  it("lets a person without the Email page connect for project work, and says which parts they get", async () => {
+    const w = world();
+    const deps = withProjects(w);
+    const p = await w.params();
+    const out = await handle(deps, { method: "POST", route: "consent", authorization: "", origin: "", query: {}, body: { action: "check", params: p, organizationId: ORG }, site: SITE, ownPage: true, signedIn: async () => ({ id: MEMBER }) });
+    expect(out.json).toMatchObject({ ok: true, allowed: true, email: false, projects: true });
+    const outsider = await handle(deps, { method: "POST", route: "consent", authorization: "", origin: "", query: {}, body: { action: "allow", params: p, organizationId: ORG }, site: SITE, ownPage: true, signedIn: async () => ({ id: OUTSIDER }) });
+    expect(outsider.json).toMatchObject({ ok: true, allowed: false });
+    expect(w.codes.size).toBe(0);
+    const list = await handle(deps, { method: "GET", route: "connections", authorization: "", origin: "", query: { organizationId: ORG }, body: {}, site: SITE, ownPage: true, signedIn: async () => ({ id: MEMBER }) });
+    expect(list.json).toMatchObject({ mayConnect: true });
   });
 });

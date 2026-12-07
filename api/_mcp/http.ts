@@ -1,5 +1,6 @@
 import { isUuid } from "../_signroom/validate.js";
-import { allowRequest, authorizationServerMetadata, protectedResourceMetadata, readAuthRequest, registerClient, SCOPE, token, whoIs, type AuthParams, type McpAuthStore } from "./oauth.js";
+import { allowRequest, authorizationServerMetadata, CHATGPT_NAME, protectedResourceMetadata, readAuthRequest, registerClient, SCOPE, token, whoIs, type AuthParams, type McpAuthStore } from "./oauth.js";
+import { projectReach, type ProjectStore } from "./projectTools.js";
 import { handleRpc } from "./rpc.js";
 import { emailReach, NO_ACCESS_MESSAGE, type EmailStore, type TestSend } from "./tools.js";
 
@@ -20,7 +21,11 @@ import { emailReach, NO_ACCESS_MESSAGE, type EmailStore, type TestSend } from ".
  */
 
 export type Connection = { id: string; userId: string; clientName: string; createdAt: string; lastUsedAt: string | null };
-export type Action = { at: string; userId: string; summary: string };
+/** `clientName`: the app that did it, when its connection is still known. */
+export type Action = { at: string; userId: string; summary: string; clientName?: string | null };
+/** Which card a connection or an action belongs on. */
+export type App = "claude" | "chatgpt";
+export const appOfName = (clientName: string | null | undefined): App => (clientName === CHATGPT_NAME ? "chatgpt" : "claude");
 
 export interface ConnectionStore {
   /** False until the connector's tables exist (215_claude_connector.sql). */
@@ -33,6 +38,8 @@ export interface ConnectionStore {
 export type McpDeps = {
   auth: McpAuthStore & ConnectionStore;
   email: EmailStore;
+  /** Projects and tasks. Absent: only the email tools can be used. */
+  projects?: ProjectStore;
   secret: string;
   sendTest?: (t: TestSend) => Promise<boolean>;
   now?: () => Date;
@@ -63,9 +70,10 @@ export const NOT_SET_UP_MESSAGE = "Connecting Claude is not set up yet.";
 export const SIGN_IN_MESSAGE = "Please sign in first.";
 export const CHOOSE_ORG_MESSAGE = "Choose an organisation.";
 export const NOT_YOURS_MESSAGE = "Only the person who connected it, the owner or an admin can disconnect this.";
+export const NOTHING_TO_CONNECT_MESSAGE = "This account cannot use Email or Project Management in TaskCalendar, so there is nothing to connect. Ask the owner to switch them on for you on the Team page.";
 
-/** Pages that may talk to the connector from a browser: Claude's own. Anything else that sends an Origin is refused. */
-const CLAUDE_ORIGINS = ["https://claude.ai", "https://claude.com"];
+/** Pages that may talk to the connector from a browser: Claude's and ChatGPT's own. Anything else that sends an Origin is refused. */
+const APP_ORIGINS = ["https://claude.ai", "https://claude.com", "https://chatgpt.com", "https://chat.openai.com"];
 
 const NO_STORE = { "Cache-Control": "no-store", Pragma: "no-cache" };
 const record = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -85,12 +93,12 @@ function unauthorised(site: string): HttpReply {
 }
 
 async function connector(d: McpDeps, r: HttpRequest): Promise<HttpReply> {
-  if (r.origin && !CLAUDE_ORIGINS.includes(r.origin) && r.origin !== r.site) return { status: 403, json: { error: "forbidden" } };
+  if (r.origin && !APP_ORIGINS.includes(r.origin) && r.origin !== r.site) return { status: 403, json: { error: "forbidden" } };
   if (r.method !== "POST") return { status: 405, headers: { Allow: "POST" }, json: { error: "method_not_allowed" } };
   const oauth = { store: d.auth, secret: d.secret, site: r.site, now: d.now };
   const grant = await whoIs(oauth, bearer(r.authorization));
   if (!grant) return unauthorised(r.site);
-  const out = await handleRpc({ store: d.email, site: r.site, sendTest: d.sendTest, now: d.now }, grant, r.body, d.onFault);
+  const out = await handleRpc({ store: d.email, projects: d.projects, site: r.site, sendTest: d.sendTest, now: d.now }, grant, r.body, d.onFault);
   return { status: out.status, headers: NO_STORE, json: out.json };
 }
 
@@ -111,10 +119,11 @@ async function consent(d: McpDeps, r: HttpRequest): Promise<HttpReply> {
   const organizationId = typeof body.organizationId === "string" ? body.organizationId : "";
   if (!isUuid(organizationId)) return { status: 400, json: { error: CHOOSE_ORG_MESSAGE } };
   const reach = await emailReach(d.email, organizationId, user.id);
-  const shown = { ok: true, from: request.from, clientName: request.clientName, deny: request.deny };
-  if (!reach) return { status: 200, headers: NO_STORE, json: { ...shown, allowed: false, problem: NO_ACCESS_MESSAGE } };
+  const projects = d.projects ? (await projectReach(d.projects, organizationId, user.id)) !== null : false;
+  const shown = { ok: true, from: request.from, clientName: request.clientName, deny: request.deny, email: reach !== null, projects };
+  if (!reach && !projects) return { status: 200, headers: NO_STORE, json: { ...shown, allowed: false, problem: d.projects ? NOTHING_TO_CONNECT_MESSAGE : NO_ACCESS_MESSAGE } };
 
-  if (body.action !== "allow") return { status: 200, headers: NO_STORE, json: { ...shown, allowed: true, workspaces: reach.workspaces.map((w) => w.name) } };
+  if (body.action !== "allow") return { status: 200, headers: NO_STORE, json: { ...shown, allowed: true, workspaces: (reach?.workspaces ?? []).map((w) => w.name) } };
   const out = await allowRequest(oauth, params, { organizationId, userId: user.id });
   if (!out.ok) return { status: 200, headers: NO_STORE, json: { ok: false, problem: out.problem, redirect: out.redirect } };
   return { status: 200, headers: NO_STORE, json: { ok: true, redirect: out.redirect } };
@@ -145,15 +154,16 @@ async function connections(d: McpDeps, r: HttpRequest): Promise<HttpReply> {
   if (!role) return { status: 403, json: { error: "forbidden" } };
   const admin = role === "owner" || role === "admin";
   // The owner and admins see every connection of the organisation; anybody else only their own.
-  const all = await d.auth.connections(organizationId);
-  const actions = await d.auth.actions(organizationId, 30);
+  const all = (await d.auth.connections(organizationId)).map((c) => ({ ...c, app: appOfName(c.clientName) }));
+  const actions = (await d.auth.actions(organizationId, 30)).map(({ clientName, ...a }) => ({ ...a, app: appOfName(clientName) }));
+  const mayConnect = (await emailReach(d.email, organizationId, user.id)) !== null || (d.projects ? (await projectReach(d.projects, organizationId, user.id)) !== null : false);
   return {
     status: 200,
     headers: NO_STORE,
     json: {
       ready: true,
       address,
-      mayConnect: (await emailReach(d.email, organizationId, user.id)) !== null,
+      mayConnect,
       connections: admin ? all : all.filter((c) => c.userId === user.id),
       actions: admin ? actions : actions.filter((a) => a.userId === user.id),
     },

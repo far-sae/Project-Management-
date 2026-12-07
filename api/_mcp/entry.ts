@@ -126,6 +126,7 @@ function buildDeps(): McpDeps | null {
   return {
     auth: store,
     email: store,
+    projects: store,
     // Client ids are signed with a value made from the server's own database key: nothing new to set up, and nobody else can make one.
     secret: createHash("sha256").update(`mcp-client-signing|${serviceKey}`, "utf8").digest("hex"),
     sendTest: serverKey ? testSender(sb, serverKey) : undefined,

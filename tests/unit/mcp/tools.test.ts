@@ -210,7 +210,7 @@ describe("Claude and email: who it may act for", () => {
     w.given[MEMBER] = "use";
     expect((await w.as(MEMBER)("list_workspaces")).ok).toBe(true);
     w.given[MEMBER] = "off";
-    for (const tool of TOOLS) expect(refusal(await w.as(MEMBER)(tool.name, { workspace_id: WS })), tool.name).toBe(NO_ACCESS_MESSAGE);
+    for (const tool of TOOLS.filter((t) => t.area !== "projects")) expect(refusal(await w.as(MEMBER)(tool.name, { workspace_id: WS })), tool.name).toBe(NO_ACCESS_MESSAGE);
     expect(refusal(await w.as(VIEWER)("list_workspaces"))).toBe(NO_ACCESS_MESSAGE);
   });
 
@@ -556,7 +556,7 @@ describe("Claude and email: templates and the tool list", () => {
       expect(t.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
     }
     const reads = TOOLS.filter((t) => t.annotations.readOnlyHint).map((t) => t.name);
-    expect(reads).toEqual(["list_workspaces", "list_mailboxes", "list_groups", "find_leads", "list_templates", "list_campaigns", "campaign_results"]);
+    expect(reads).toEqual(["list_workspaces", "list_mailboxes", "list_groups", "find_leads", "list_templates", "list_campaigns", "campaign_results", "list_projects", "list_tasks"]);
     expect(TOOLS.find((t) => t.name === "send_campaign")?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
   });
 
