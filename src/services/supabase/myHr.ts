@@ -6,6 +6,7 @@ import { supabase } from './config';
 import type { StoredLine } from '@/lib/payLines';
 import type { PayrollItem, PayrollRun, PayrollStatus } from './payroll';
 import type { PayType } from './employees';
+import type { DocumentCategory, EmployeeDocument } from './hrDocuments';
 
 type Row = Record<string, unknown>;
 
@@ -186,4 +187,63 @@ export async function listMyPayslips(organizationId: string): Promise<{ slips: M
     slips,
     profile: p ? { department: text(p.department), bankLast4: text(p.bank_last4), taxIdLast4: text(p.tax_id_last4) } : null,
   };
+}
+
+// ── Documents ───────────────────────────────────────────────────────────────
+
+/** The person's own HR documents, newest first. The files are opened through short links (getEmployeeDocumentUrl). */
+export async function listMyDocuments(organizationId: string, userId: string): Promise<EmployeeDocument[]> {
+  const { data, error } = await supabase
+    .from('employee_documents')
+    .select('*')
+    .eq('organization_id', organizationId)
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+  return ((data ?? []) as Row[]).map((row) => ({
+    id: String(row.id),
+    organizationId: String(row.organization_id),
+    userId: String(row.user_id),
+    title: String(row.title ?? ''),
+    category: (String(row.category ?? 'other') as DocumentCategory),
+    fileName: String(row.file_name ?? ''),
+    filePath: String(row.file_path ?? ''),
+    fileSize: num(row.file_size),
+    fileType: text(row.file_type),
+    expiresOn: text(row.expires_on),
+    uploadedBy: String(row.uploaded_by ?? ''),
+    createdAt: date(row.created_at),
+  }));
+}
+
+// ── For the owner and HR: the asks to fix a time ─────────────────────────────
+
+export interface TeamTimeFixRequest extends TimeFixRequest {
+  userId: string;
+}
+
+/** The asks to fix a time that are still open, oldest first (the owner, admins and HR can read them). */
+export async function listOpenTimeFixRequests(organizationId: string): Promise<TeamTimeFixRequest[]> {
+  const { data, error } = await supabase
+    .from('hr_time_fix_requests')
+    .select('id, user_id, entry_id, work_date, note, status, created_at')
+    .eq('organization_id', organizationId)
+    .eq('status', 'open')
+    .order('created_at', { ascending: true });
+  if (error) throw error;
+  return ((data ?? []) as Row[]).map((row) => ({
+    id: String(row.id),
+    userId: String(row.user_id),
+    entryId: text(row.entry_id),
+    workDate: String(row.work_date),
+    note: String(row.note ?? ''),
+    status: row.status === 'done' ? 'done' : 'open',
+    createdAt: date(row.created_at),
+  }));
+}
+
+/** Close an ask to fix a time once the time has been put right. */
+export async function markTimeFixDone(id: string): Promise<void> {
+  const { error } = await supabase.from('hr_time_fix_requests').update({ status: 'done' }).eq('id', id);
+  if (error) throw error;
 }

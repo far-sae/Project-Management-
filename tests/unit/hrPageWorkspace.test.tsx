@@ -89,6 +89,8 @@ const h = vi.hoisted(() => {
       holidays: [],
       holidayDates: [],
       allowanceFor: (userId: string) => ({ userId, annualDays: 20, sickDays: 10 }),
+      canDecide: () => true,
+      me: null,
       loading: false,
       setupMissing: false,
       error: null,
@@ -138,6 +140,7 @@ vi.mock('@/hooks/useLeave', () => ({ useLeave: () => h.leave }));
 vi.mock('@/hooks/useEmployeeDocuments', () => ({ useEmployeeDocuments: () => h.docs }));
 vi.mock('@/hooks/useOrgCurrency', () => ({ useOrgCurrency: () => 'USD' }));
 vi.mock('@/hooks/useFormatMoney', () => ({ useFormatMoney: () => h.money }));
+vi.mock('@/components/hr/TimeFixRequestsBox', () => ({ TimeFixRequestsBox: () => null }));
 vi.mock('@/pages/TimeTracking', () => ({ TimeTracking: () => <p>time-tracking-screen</p> }));
 vi.mock('@/pages/Expenses', () => ({ Expenses: () => <p>expenses-screen</p> }));
 // The payroll screen is stood in for by one that reads the same hook, to show

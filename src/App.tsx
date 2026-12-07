@@ -35,6 +35,7 @@ const ExpensesPage = React.lazy(() => import('@/pages/Expenses').then((m) => ({ 
 const IncomePage = React.lazy(() => import('@/pages/Income').then((m) => ({ default: m.Income })));
 const HRPage = React.lazy(() => import('@/pages/HR').then((m) => ({ default: m.HR })));
 const PayrollPage = React.lazy(() => import('@/pages/Payroll').then((m) => ({ default: m.Payroll })));
+const MyHRPage = React.lazy(() => import('@/pages/MyHR').then((m) => ({ default: m.MyHR })));
 const GoogleCallback = React.lazy(() => import('@/pages/auth/GoogleCallback').then((m) => ({ default: m.GoogleCallback })));
 const GuestJoin = React.lazy(() => import('@/pages/GuestJoin').then((m) => ({ default: m.GuestJoin })));
 const MeetingShortLinkPage = React.lazy(() => import('@/pages/MeetingShortLink').then((m) => ({ default: m.MeetingShortLinkPage })));
@@ -352,6 +353,15 @@ const router = createBrowserRouter(
                 <ProtectedRoute requireSubscription requirePage="hr">
                   {/* Owner-only for now. */}
                   <OwnerOnlyGate orHr>{lazyAppRoute(<HRPage />)}</OwnerOnlyGate>
+                </ProtectedRoute>
+              ),
+            },
+            {
+              // Every person's own hours, leave, payslips, documents and expenses.
+              path: '/my-hr',
+              element: (
+                <ProtectedRoute requireSubscription requirePage="my_hr">
+                  {lazyAppRoute(<MyHRPage />)}
                 </ProtectedRoute>
               ),
             },

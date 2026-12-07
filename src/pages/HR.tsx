@@ -52,6 +52,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
+import { TimeFixRequestsBox } from '@/components/hr/TimeFixRequestsBox';
 import { useEmployees } from '@/hooks/useEmployees';
 import { useOrgCurrency } from '@/hooks/useOrgCurrency';
 import { useFormatMoney } from '@/hooks/useFormatMoney';
@@ -451,6 +452,12 @@ export const HR: React.FC = () => {
 
           <TabsContent value="attendance" className={TAB_PANEL}>
             <div className={TAB_BODY}>
+              {organization?.organizationId && !waiting && (
+                <TimeFixRequestsBox
+                  organizationId={organization.organizationId}
+                  nameOf={(id) => people.find((p) => p.userId === id)?.displayName || 'Someone'}
+                />
+              )}
               {tabBody(
                 <TeamAttendance
                   leaveRequests={scopedRequests}

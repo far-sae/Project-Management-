@@ -14,7 +14,7 @@ export type PageKey =
   | 'timeline' | 'reports'
   | 'crm' | 'calls'
   | 'email' | 'social'
-  | 'hr' | 'settings';
+  | 'hr' | 'my_hr' | 'settings';
 
 export type PageAccessLevel = 'none' | 'view' | 'edit';
 
@@ -51,6 +51,8 @@ export const PAGE_CATALOG: PageDef[] = [
   { key: 'social',             label: 'Social media',       group: 'Marketing',      routes: ['/social'] },
   { key: 'team',               label: 'Team',               group: 'People & ops',  routes: ['/team'], feature: 'team_collaboration' },
   { key: 'hr',                 label: 'HR & people ops',    group: 'People & ops',  routes: ['/hr', '/time', '/payroll', '/expenses', '/income'] },
+  // A person's own HR: everybody has it, and sees only their own.
+  { key: 'my_hr',              label: 'My HR',              group: 'People & ops',  routes: ['/my-hr'], alwaysAvailable: true },
   { key: 'contracts',          label: 'Contracts',          group: 'People & ops',  routes: ['/contracts'], feature: 'contracts' },
   { key: 'comments',           label: 'Comments',           group: 'Workspace',     routes: ['/comments'] },
   { key: 'files',              label: 'Files',              group: 'Workspace',     routes: ['/files'] },
