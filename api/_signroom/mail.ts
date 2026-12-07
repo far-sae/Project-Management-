@@ -54,7 +54,7 @@ export type MailDeps = {
   jobKey?: Buffer | null;
   /** The active evidence signing key, or null when none is configured. */
   evidenceKey?: EvidenceKey | null;
-  /** Whether the workspace's team is on a paid plan; read from the database when omitted (tests pass a fake). */
+  /** Whether the workspace's team is on Advanced or Premium; read from the database when omitted (tests pass a fake). */
   paidPlan?: (workspaceId: string) => Promise<boolean>;
 };
 
@@ -263,12 +263,12 @@ async function viaMailbox(d: MailDeps, ws: Workspace, mail: Mail, row: MailboxRo
   }
 }
 
-/** The plans a team pays for. The free plan and the trial are not. */
-const PAID_TIERS = ["basic", "advanced", "premium"];
+/** The plans whose email carries only the team's own name (the owner's choice): Advanced and Premium. */
+const PAID_TIERS = ["advanced", "premium"];
 const PLAN_MEMORY_MS = 5 * 60_000;
 const planMemory = new Map<string, { paid: boolean; until: number }>();
 
-/** True when the workspace's team pays for a plan: its email then carries only its own name. False when it cannot be told. */
+/** True when the workspace's team is on Advanced or Premium: its email then carries only its own name. False when it cannot be told. */
 async function onPaidPlan(d: MailDeps, workspaceId: string): Promise<boolean> {
   try {
     if (d.paidPlan) return await d.paidPlan(workspaceId);
@@ -287,7 +287,7 @@ async function onPaidPlan(d: MailDeps, workspaceId: string): Promise<boolean> {
 
 async function viaResend(d: MailDeps, ws: Workspace, mail: Mail, from: string, deliveryId: string): Promise<void> {
   let status = 0;
-  // The platform's address: "<Team> via TaskCalendar" on the free plan and the trial, only "<Team>" on a paid plan.
+  // The platform's address: only "<Team>" on Advanced and Premium; "<Team> via TaskCalendar" on Starter, Basic and the trial.
   const name = (await onPaidPlan(d, ws.id)) ? senderName(ws) : `${senderName(ws)} via ${PRODUCT_NAME}`;
   const files = filesOf(mail);
   try {

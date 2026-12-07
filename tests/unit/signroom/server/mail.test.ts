@@ -165,7 +165,7 @@ describe("sendMail limits (per workspace)", () => {
 });
 
 describe("sendMail: whose name the platform's email carries", () => {
-  it("says 'via TaskCalendar' for a team on the free plan or the trial, and only the team's name on a paid plan", async () => {
+  it("says 'via TaskCalendar' on Starter, Basic and the trial, and only the team's name on Advanced and Premium", async () => {
     const free = setup();
     free.deps.paidPlan = async () => false;
     await sendMail(free.deps, await free.store.updateWorkspace((await ws(free.store)).id, { senderName: "Securovix" }), MAIL);
