@@ -266,37 +266,39 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
           )}
 
           <div className="flex flex-col gap-7">
-            {GROUPS.map((group) => {
-              const rows = offered.filter((p) => p.group === group && matches(p));
+            {/* Every small card (a page with no parts) together at the top, so they fill the rows; then every big card
+                (a page with its parts, and the cards of their own) stacked in two columns, left and right, with no holes. */}
+            {(() => {
+              const rows = GROUPS.flatMap((group) => offered.filter((p) => p.group === group && matches(p)));
               const small = rows.filter((p) => partsOf(p.area).length === 0);
               const big = rows.filter((p) => partsOf(p.area).length > 0);
-              const sections = PART_SECTIONS.filter((sec) => sec.group === group && sectionMatches(sec.id, sec.label));
-              return rows.length === 0 && sections.length === 0 ? null : (
-                <section key={group} aria-label={group}>
-                  <h4 className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{group}</h4>
-                  {/* The small cards (no parts) together first, then the big ones with their parts: no big card leaves a hole beside a small one. */}
+              const sections = GROUPS.flatMap((group) => PART_SECTIONS.filter((sec) => sec.group === group && sectionMatches(sec.id, sec.label)));
+              return (
+                <>
                   {small.length > 0 && (
-                    <div data-cards="small" className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
-                      {small.map(pageCard)}
-                    </div>
+                    <section aria-label="Pages">
+                      <div data-cards="small" className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
+                        {small.map(pageCard)}
+                      </div>
+                    </section>
                   )}
                   {(big.length > 0 || sections.length > 0) && (
-                    <div data-cards="big" className={cn('grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3', small.length > 0 && 'mt-4')}>
-                      {big.map(pageCard)}
+                    <div data-cards="big" className="columns-1 gap-4 lg:columns-2">
+                      {big.map((page) => <div key={page.area} className="mb-4 break-inside-avoid">{pageCard(page)}</div>)}
                       {sections.map((sec) => (
-                      <div key={sec.id} data-has-parts="true" className="flex flex-col rounded-xl border border-border bg-card">
-                        <div className="p-4">
-                          <p className="text-sm font-semibold text-foreground">{sec.label}</p>
-                          <p className="text-xs text-muted-foreground">{sec.hint}</p>
-                        </div>
-                        {partsList(sec.id, sec.label)}
-                      </div>
-                    ))}
+                        <section key={sec.id} aria-label={sec.label} data-has-parts="true" className="mb-4 flex break-inside-avoid flex-col rounded-xl border border-border bg-card">
+                          <div className="p-4">
+                            <p className="text-sm font-semibold text-foreground">{sec.label}</p>
+                            <p className="text-xs text-muted-foreground">{sec.hint}</p>
+                          </div>
+                          {partsList(sec.id, sec.label)}
+                        </section>
+                      ))}
                     </div>
                   )}
-                </section>
+                </>
               );
-            })}
+            })()}
             {nothingFound && <p className="text-sm text-muted-foreground">No page or part by that name.</p>}
           </div>
         </div>

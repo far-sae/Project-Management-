@@ -335,21 +335,19 @@ describe('the pages of one person, chosen by the owner', () => {
     expect(h.saveMemberPages.mock.calls[0]?.[4]).toEqual({ action_delete: 'off', crm_lead_calls: 'off' });
   });
 
-  it('keeps the small cards together first and the big cards with parts after them, in each group', async () => {
+  it('puts every small card together at the top, then the big cards in two columns, so no space is left', async () => {
     const dialog = await openPages();
-    for (const group of ['Work', 'Sales and marketing']) {
-      const region = within(dialog).getByRole('region', { name: group });
-      const blocks = region.querySelectorAll('[data-cards]');
-      expect(Array.from(blocks).map((b) => b.getAttribute('data-cards'))).toEqual(['small', 'big']);
-      // No card in the first block has parts; every card in the second has.
-      expect(blocks[0].querySelectorAll('[data-has-parts="true"]')).toHaveLength(0);
-      expect(blocks[1].querySelectorAll('[data-has-parts="false"]')).toHaveLength(0);
-    }
-    const work = within(dialog).getByRole('region', { name: 'Work' });
-    const small = work.querySelector('[data-cards="small"]')!;
-    expect(within(small as HTMLElement).getByText('Inbox')).toBeTruthy();
-    expect(within(small as HTMLElement).getByText('Reports')).toBeTruthy();
-    expect(within(work.querySelector('[data-cards="big"]') as HTMLElement).getByText('Project page')).toBeTruthy();
+    const blocks = Array.from(dialog.querySelectorAll('[data-cards]')).map((b) => b.getAttribute('data-cards'));
+    expect(blocks).toEqual(['small', 'big']);
+    const small = dialog.querySelector('[data-cards="small"]') as HTMLElement;
+    const big = dialog.querySelector('[data-cards="big"]') as HTMLElement;
+    // Every small card, whatever its group, is in the one top block: Calls sits next to Reports.
+    for (const label of ['Project Management', 'Inbox', 'Reports', 'Calls']) expect(within(small).getByText(label)).toBeTruthy();
+    expect(small.querySelectorAll('[data-has-parts="true"]')).toHaveLength(0);
+    // The big cards follow, stacked in two columns (left and right) with nothing in between.
+    for (const label of ['Project page', 'CRM', 'Email', 'Actions']) expect(within(big).getAllByText(label).length).toBeGreaterThan(0);
+    expect(big.querySelectorAll('[data-has-parts="false"]')).toHaveLength(0);
+    expect(big.className).toContain('columns-2');
   });
 
   it('fills the whole window, with a switch for each part of a page once the page is on', async () => {
