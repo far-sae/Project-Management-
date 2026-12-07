@@ -28,6 +28,8 @@ import { downloadCSV } from '@/lib/csv';
 import { yearStartFor } from '@/lib/payLines';
 import { dayText, paymentListCsv, payslipOf, runChecks, runSummary, variance, type PayProfile } from '@/lib/payRun';
 import { payslipPdf } from '@/lib/payslipPdf';
+import { formatMoneyGroupsWith } from '@/lib/crmCurrency';
+import { runTotalsByCurrency } from '@/lib/payRunCurrency';
 import {
   PayrollItem, PayrollRun, PayrollStatus, computeRunTotals, getPayrollRun,
 } from '@/services/supabase/payroll';
@@ -252,6 +254,14 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
 
   const totalsCurrency = run.currency || 'USD';
   const totals = shownTotals ?? run;
+  // Each person is paid in their own currency. When the payslips are in more
+  // than one, every total is worked out one currency at a time and never added.
+  const byCurrency = runTotalsByCurrency(shownItems, extras.linesByItem, totalsCurrency);
+  const mixed = byCurrency.length > 1;
+  const runMoney = (single: number, pick: (g: (typeof byCurrency)[number]) => number): string =>
+    mixed
+      ? formatMoneyGroupsWith(byCurrency.map((g) => ({ amount: pick(g), currency: g.currency })), totalsCurrency, fmt)
+      : fmt(single, totalsCurrency);
 
   const openEdit = (item: PayrollItem) => {
     setEditing(item);
@@ -448,14 +458,14 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
         <StatStrip
           items={[
             { label: 'People paid', value: String(summary.people) },
-            { label: 'Gross', value: fmt(totals.totalGross, totalsCurrency) },
-            { label: 'Reimbursements', value: fmt(totals.totalReimbursement, totalsCurrency) },
-            { label: 'Deductions', value: fmt(totals.totalDeduction, totalsCurrency) },
-            { label: 'Net pay', value: fmt(totals.totalNet, totalsCurrency) },
+            { label: 'Gross', value: runMoney(totals.totalGross, (g) => g.gross) },
+            { label: 'Reimbursements', value: runMoney(totals.totalReimbursement, (g) => g.reimbursements) },
+            { label: 'Deductions', value: runMoney(totals.totalDeduction, (g) => g.deductions) },
+            { label: 'Net pay', value: runMoney(totals.totalNet, (g) => g.net) },
             {
               label: 'Employer cost',
-              value: fmt(summary.cost, totalsCurrency),
-              note: summary.employer > 0 ? `Includes ${fmt(summary.employer, totalsCurrency)} paid by the employer` : 'Pay, bonuses and expenses',
+              value: runMoney(summary.cost, (g) => g.cost),
+              note: summary.employer > 0 ? `Includes ${runMoney(summary.employer, (g) => g.employer)} paid by the employer` : 'Pay, bonuses and expenses',
             },
           ]}
         />
@@ -737,8 +747,8 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
           <DialogHeader>
             <DialogTitle>Finalize pay for {summary.people === 1 ? '1 person' : `${summary.people} people`}?</DialogTitle>
             <DialogDescription>
-              {fmt(totals.totalNet, totalsCurrency)} net pay
-              {run.payDate ? `, to be paid on ${dayText(run.payDate)}` : ''}. The run costs the company {fmt(summary.cost, totalsCurrency)}.
+              {runMoney(totals.totalNet, (g) => g.net)} net pay
+              {run.payDate ? `, to be paid on ${dayText(run.payDate)}` : ''}. The run costs the company {runMoney(summary.cost, (g) => g.cost)}.
               Payslips are locked for normal editing once the run is finalized.
               {checks.length > 0 && ` ${checks.length} ${checks.length === 1 ? 'warning was' : 'warnings were'} found: check them first.`}
             </DialogDescription>
@@ -818,6 +828,7 @@ export const Payroll: React.FC<{
 }> = ({ embedded = false }) => {
   const { organizationId, runs, loading, canView, canCreate } = usePayrollRuns();
   const fmt = useFormatMoney();
+  const { profiles } = useEmployees();
   const [openRunId, setOpenRunId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
 
@@ -827,9 +838,16 @@ export const Payroll: React.FC<{
   const hrScope = useHrWorkspacePeople();
   const { inScope } = hrScope;
   const scoped = hrScope.scopedUserIds !== null;
+  // People paid in more than one currency: a run's saved net pay would add
+  // them together, so the payslips are read and each currency kept apart.
+  const manyCurrencies = useMemo(
+    () => new Set(profiles.map((p) => (p.currency || '').trim().toUpperCase()).filter(Boolean)).size > 1,
+    [profiles],
+  );
+  const readPayslips = scoped || manyCurrencies;
   const [itemsByRun, setItemsByRun] = useState<Map<string, PayrollItem[]>>(() => new Map());
   useEffect(() => {
-    if (!scoped || !canView || !organizationId) return;
+    if (!readPayslips || !canView || !organizationId) return;
     let cancelled = false;
     void Promise.all(
       runs.map(async (r) => [r.runId, (await getPayrollRun(organizationId, r.runId)).items] as const),
@@ -839,13 +857,18 @@ export const Payroll: React.FC<{
     return () => {
       cancelled = true;
     };
-  }, [scoped, canView, organizationId, runs]);
+  }, [readPayslips, canView, organizationId, runs]);
 
-  /** Net pay to show for a run; `null` while the workspace's share is being worked out. */
-  const netFor = (r: PayrollRun): number | null => {
-    if (!scoped) return r.totalNet;
+  /** Net pay to show for a run; `null` while it is being worked out from the payslips. */
+  const netFor = (r: PayrollRun): string | null => {
+    if (!readPayslips) return fmt(r.totalNet, r.currency);
     const items = itemsByRun.get(r.runId);
-    return items ? computeRunTotals(items.filter((i) => inScope(i.userId))).totalNet : null;
+    if (!items) return null;
+    const shown = scoped ? items.filter((i) => inScope(i.userId)) : items;
+    const groups = runTotalsByCurrency(shown, undefined, r.currency || 'USD');
+    return groups.length > 1
+      ? formatMoneyGroupsWith(groups.map((g) => ({ amount: g.net, currency: g.currency })), r.currency || 'USD', fmt)
+      : fmt(computeRunTotals(shown).totalNet, r.currency);
   };
 
   // Allow ?run= deep-link
@@ -888,7 +911,7 @@ export const Payroll: React.FC<{
         <div className="shrink-0 text-right">
           <div className="text-xs font-medium text-muted-foreground">Net</div>
           <div className="font-semibold tabular-nums">
-            {net === null ? <span className="text-muted-foreground">—</span> : fmt(net, r.currency)}
+            {net === null ? <span className="text-muted-foreground">—</span> : net}
           </div>
         </div>
       </button>

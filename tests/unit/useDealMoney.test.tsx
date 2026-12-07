@@ -65,6 +65,35 @@ describe('useDealMoney', () => {
     ]);
   });
 
+  it('adds deals up one currency at a time, never two currencies together', () => {
+    const { formatTotal } = money();
+    expect(formatTotal([
+      { value: 12000, currency: 'USD' }, { value: 4000, currency: null }, { value: 1000, currency: 'GBP' }, { value: 500, currency: 'USD' },
+    ])).toBe('£5,000 + $12,500');
+    expect(formatTotal([])).toBe('£0');
+  });
+
+  it('can add up another amount of each deal, such as its weighted value', () => {
+    const { formatTotal } = money();
+    expect(formatTotal(
+      [{ value: 1000, currency: 'EUR' }, { value: 400, currency: null }],
+      (d) => d.value / 2,
+    )).toBe('£200 + €500');
+  });
+
+  it('runs a measure on the deals of each currency on their own', () => {
+    const { perCurrency, formatResults } = money();
+    const results = perCurrency(
+      [{ value: 10, currency: 'USD' }, { value: 3, currency: null }, { value: 5, currency: 'USD' }],
+      (deals) => ({ biggest: Math.max(...deals.map((d) => d.value)) }),
+    );
+    expect(results).toEqual([
+      { currency: 'GBP', result: { biggest: 3 } },
+      { currency: 'USD', result: { biggest: 10 } },
+    ]);
+    expect(formatResults(results, (r) => r.biggest)).toBe('£3 + $10');
+  });
+
   it('hands back the same functions until the currency or the rates change', () => {
     const { result, rerender } = renderHook(() => useDealMoney());
     const first = result.current;

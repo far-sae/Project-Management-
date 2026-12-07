@@ -31,7 +31,10 @@ describe('money and dates', () => {
   });
 
   it('offers only the currencies the server accepts', () => {
-    expect(INVOICE_CURRENCIES).toEqual(['GBP', 'USD', 'EUR', 'CAD', 'AUD', 'NZD', 'INR', 'AED']);
+    expect(INVOICE_CURRENCIES).toEqual([
+      'GBP', 'USD', 'EUR', 'CAD', 'AUD', 'NZD', 'INR', 'AED',
+      'SGD', 'CHF', 'ZAR', 'BRL', 'CNY', 'MXN', 'SEK', 'NOK', 'DKK', 'HKD', 'PLN',
+    ]);
   });
 });
 

@@ -504,7 +504,8 @@ export const ClientAccountsTab: React.FC<Props> = ({ organizationId, workspaceId
                   This is recorded on invoice {paying.invoice.number}, so its receipt is made.
                 </p>
               )}
-              <Field label="Amount">
+              {/* A payment is in its service's currency, like the service's other amounts. */}
+              <Field label={`Amount (${(() => { const a = accounts.find((item) => item.id === paying.accountId); return a ? currencyOf(a) : companyCurrency; })()})`}>
                 {(id) => (
                   <Input
                     id={id} type="number" min="0.01" step="0.01" value={paying.amount}

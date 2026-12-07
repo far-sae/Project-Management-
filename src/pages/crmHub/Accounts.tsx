@@ -505,6 +505,7 @@ export const CrmAccountsPage: React.FC = () => {
 
       <RecordPayment
         row={paying} month={payingMonth ?? month} clientName={paying ? clientOf(paying.account).name : ''} money={paying ? moneyOf(paying.account) : (amount: number) => formatCurrency(amount, companyCurrency)}
+        currency={paying ? accountCurrency(paying.account, companyCurrency) : companyCurrency}
         invoice={payingInvoice}
         onOpenChange={(open) => { if (!open) { setPaying(null); setPayingMonth(null); } }}
         onSave={async (input) => {
@@ -535,11 +536,13 @@ const RecordPayment: React.FC<{
   month: string;
   clientName: string;
   money: (value: number) => string;
+  /** The currency of the service: a payment on it is in the same one. */
+  currency: string;
   /** The issued invoice the payment is recorded on, when there is one with money owed. */
   invoice?: Invoice;
   onOpenChange: (open: boolean) => void;
   onSave: (input: PaymentInput) => Promise<void>;
-}> = ({ row, month, clientName, money, invoice, onOpenChange, onSave }) => {
+}> = ({ row, month, clientName, money, currency, invoice, onOpenChange, onSave }) => {
   const [amount, setAmount] = useState('');
   const [paidOn, setPaidOn] = useState(today());
   const [billingMonth, setBillingMonth] = useState(month);
@@ -592,7 +595,7 @@ const RecordPayment: React.FC<{
         {invoice && <p className="text-sm text-muted-foreground">This is recorded on invoice {invoice.number}, so its receipt is made.</p>}
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
-            <Label htmlFor="rp-amount">Amount</Label>
+            <Label htmlFor="rp-amount">Amount ({currency})</Label>
             <Input id="rp-amount" type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} />
           </div>
           <div>

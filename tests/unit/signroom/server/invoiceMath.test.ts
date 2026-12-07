@@ -47,7 +47,11 @@ describe("invoice maths", () => {
 
   it("formats money and balances", () => {
     expect(money(123456, "GBP").replace(/\u00a0/g, " ")).toBe("GBP 1,234.56");
-    expect(CURRENCIES).toEqual(["GBP", "USD", "EUR", "CAD", "AUD", "NZD", "INR", "AED"]);
+    // The first eight as before, then every other two-decimal currency the app lists. Never one without pennies.
+    expect(CURRENCIES.slice(0, 8)).toEqual(["GBP", "USD", "EUR", "CAD", "AUD", "NZD", "INR", "AED"]);
+    for (const code of ["SGD", "CHF", "ZAR", "BRL", "CNY", "MXN", "SEK", "NOK", "DKK", "HKD", "PLN"]) expect(CURRENCIES).toContain(code);
+    expect(CURRENCIES).not.toContain("JPY");
+    expect(CURRENCIES).not.toContain("KRW");
     const inv = { totalMinor: 1800, payments: [{ amountMinor: 500 }, { amountMinor: 300 }] } as unknown as Invoice;
     expect(balance(inv)).toBe(1000);
   });

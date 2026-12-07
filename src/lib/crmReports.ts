@@ -51,7 +51,7 @@ export interface ReportDeal {
   lostReason: string | null;
   createdAt: Date;
   closedAt: Date | null;
-  /** The deal's value in the company's own currency. */
+  /** The deal's value. Every deal given to one report must be in one currency. */
   value: number;
 }
 export interface ReportActivity { userId: string | null; type: string; createdAt: Date }
@@ -195,7 +195,19 @@ const cell = (value: string | number): string => {
 };
 
 /** The report as one CSV file: the totals, then each table under its own heading. */
-export function reportCsv(report: SalesReport, periodLabel: string, who: string): string {
+/**
+ * Money written as text ("£5,000 + $2,000"), for a report whose deals are in
+ * more than one currency. Left out, the plain numbers of the report are used.
+ */
+export interface ReportMoneyText {
+  won: string;
+  open: string;
+  person: (userId: string | null) => string;
+  stage: (stageId: string) => string;
+}
+
+export function reportCsv(report: SalesReport, periodLabel: string, who: string, moneyText?: ReportMoneyText): string {
+  const m = moneyText;
   const rows: Array<Array<string | number>> = [
     ['CRM report', periodLabel, who],
     [],
@@ -203,21 +215,21 @@ export function reportCsv(report: SalesReport, periodLabel: string, who: string)
     ['Became a deal', report.becameDeal],
     ['Lead to deal %', report.leadToDealPercent ?? ''],
     ['Deals won', report.dealsWon],
-    ['Won value', report.wonValue],
+    ['Won value', m ? m.won : report.wonValue],
     ['Deals lost', report.dealsLost],
     ['Win rate %', report.winRatePercent ?? ''],
     ['Days to win', report.daysToWin ?? ''],
     ['Open deals', report.openDeals],
-    ['Open value', report.openValue],
+    ['Open value', m ? m.open : report.openValue],
     [],
     ['By person', 'Leads added', 'Deals won', 'Won value', 'Deals lost', 'Calls', 'Emails', 'Meetings', 'Notes'],
-    ...report.byPerson.map((p) => [p.name, p.leadsAdded, p.dealsWon, p.wonValue, p.dealsLost, p.calls, p.emails, p.meetings, p.notes]),
+    ...report.byPerson.map((p) => [p.name, p.leadsAdded, p.dealsWon, m ? m.person(p.userId) : p.wonValue, p.dealsLost, p.calls, p.emails, p.meetings, p.notes]),
     [],
     ['By source', 'Leads', 'Became a deal', 'Won'],
     ...report.bySource.map((s) => [s.source, s.leads, s.becameDeal, s.won]),
     [],
     ['Open pipeline by stage', 'Deals', 'Value'],
-    ...report.byStage.map((s) => [s.name, s.deals, s.value]),
+    ...report.byStage.map((s) => [s.name, s.deals, m ? m.stage(s.stageId) : s.value]),
     [],
     ['Why deals were lost', 'Deals'],
     ...report.lostReasons.map((r) => [r.reason, r.deals]),

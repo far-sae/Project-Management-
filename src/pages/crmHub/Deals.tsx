@@ -8,7 +8,6 @@ import {
 } from '@dnd-kit/core';
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
-import { useCrmCurrency } from '@/context/CrmCurrencyContext';
 import {
   useCrmDeals, useCrmDealStages, useCrmContacts, useCrmCompanies, useWorkspaceForCreate,
 } from '@/hooks/useCrmHub';
@@ -130,10 +129,9 @@ const StageColumn: React.FC<{
   onHandoff: (deal: CrmDeal) => void;
   healthById: Map<string, DealHealth>;
 }> = ({ stage, deals, contactById, companyById, money, onHandoff, healthById }) => {
-  const { format: fmtCurrency } = useCrmCurrency();
   const { setNodeRef, isOver } = useDroppable({ id: stage.id });
-  // Deals can be in different currencies; the column adds up in the company currency.
-  const totalValue = deals.reduce((sum, d) => sum + money.inCompany(d), 0);
+  // Deals can be in different currencies; the column adds each currency up on its own.
+  const totalValue = money.formatTotal(deals);
   return (
     <section
       ref={setNodeRef}
@@ -159,7 +157,7 @@ const StageColumn: React.FC<{
           <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{deals.length}</span>
         </div>
         <div className="flex items-center justify-between gap-2 text-xs tabular-nums text-muted-foreground">
-          <span>{fmtCurrency(totalValue)}</span>
+          <span>{totalValue}</span>
           {stage.status === 'open' && <span>{stage.probability}% chance</span>}
         </div>
       </header>
@@ -192,10 +190,9 @@ export const CrmDealsPage: React.FC = () => {
   const { items: stages, loading: stagesLoading } = useCrmDealStages();
   const { items: contacts } = useCrmContacts();
   const { items: companies } = useCrmCompanies();
-  const { format: fmtCurrency } = useCrmCurrency();
   // Read once here and handed down, so the board does not look up rates once per card.
   const money = useDealMoney();
-  const { companyCurrency, allInCompany } = money;
+  const { companyCurrency, formatTotal } = money;
   const workspaceId = useWorkspaceForCreate();
   const { requestMove, openHandoff, dialogs } = useDealMove({ stages, onChanged: refreshDeals });
 
@@ -250,19 +247,18 @@ export const CrmDealsPage: React.FC = () => {
   }, [filteredDeals, stages]);
 
   const stats = useMemo(() => {
-    // Every figure is in the company currency, whatever currency each deal is in.
-    const converted = allInCompany(deals);
-    const open = converted.filter((d) => d.status === 'open');
-    const won = converted.filter((d) => d.status === 'won');
+    // Each currency is added up on its own: "£6,000 + $10,000".
+    const open = deals.filter((d) => d.status === 'open');
+    const won = deals.filter((d) => d.status === 'won');
     return {
       openCount: open.length,
-      openValue: open.reduce((s, d) => s + d.value, 0),
-      forecast: open.reduce((s, d) => s + weightedDealValue(d, stageById), 0),
-      wonValue: won.reduce((s, d) => s + d.value, 0),
+      openValue: formatTotal(open),
+      forecast: formatTotal(open, (d) => weightedDealValue(d, stageById)),
+      wonValue: formatTotal(won),
       wonCount: won.length,
       needHandoff: won.filter(dealNeedsHandoff).length,
     };
-  }, [deals, stageById, allInCompany]);
+  }, [deals, stageById, formatTotal]);
 
   const handleDragEnd = (e: DragEndEvent) => {
     const deal = deals.find((d) => d.id === String(e.active.id));
@@ -327,9 +323,9 @@ export const CrmDealsPage: React.FC = () => {
         />
         <StatStrip
           items={[
-            { label: 'Open pipeline', value: fmtCurrency(stats.openValue), note: `${stats.openCount} open deal${stats.openCount === 1 ? '' : 's'}` },
-            { label: 'Forecast', value: fmtCurrency(stats.forecast), note: 'Value × chance of winning' },
-            { label: 'Won', value: fmtCurrency(stats.wonValue), note: `${stats.wonCount} deal${stats.wonCount === 1 ? '' : 's'}`, tone: 'success' },
+            { label: 'Open pipeline', value: stats.openValue, note: `${stats.openCount} open deal${stats.openCount === 1 ? '' : 's'}` },
+            { label: 'Forecast', value: stats.forecast, note: 'Value × chance of winning' },
+            { label: 'Won', value: stats.wonValue, note: `${stats.wonCount} deal${stats.wonCount === 1 ? '' : 's'}`, tone: 'success' },
             {
               label: 'Waiting for hand-off',
               value: stats.needHandoff,

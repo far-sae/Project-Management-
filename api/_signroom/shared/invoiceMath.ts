@@ -3,7 +3,15 @@ import type { Invoice, InvoiceLine } from "./types.js";
 
 /** Copied from Signroom lib/v2/invoice-math.ts and billing.ts (money, balance, currencies). */
 
-export const CURRENCIES = ["GBP", "USD", "EUR", "CAD", "AUD", "NZD", "INR", "AED"];
+/**
+ * The currencies an invoice, a receipt or a billing plan can be in: every one
+ * the app lists that has pennies (two decimals), because amounts are kept in
+ * hundredths. Yen and won have none, so they are left out.
+ */
+export const CURRENCIES = [
+  "GBP", "USD", "EUR", "CAD", "AUD", "NZD", "INR", "AED",
+  "SGD", "CHF", "ZAR", "BRL", "CNY", "MXN", "SEK", "NOK", "DKK", "HKD", "PLN",
+];
 
 export function decimal(value: unknown, places: number): number {
   const s = String(value ?? "").trim();

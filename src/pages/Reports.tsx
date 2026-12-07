@@ -3,6 +3,8 @@ import { MemberAvatar } from '@/components/common/MemberAvatar';
 import { publicText } from '@/lib/publicError';
 import { publicMessage } from '@/lib/publicError';
 import React, { useMemo, useState, useEffect } from 'react';
+import { formatMoneyGroups, sumByCurrency } from '@/lib/crmCurrency';
+import { useOrgCurrency } from '@/hooks/useOrgCurrency';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -82,6 +84,7 @@ export const Reports: React.FC = () => {
   const { comments } = useUserComments(user?.userId ?? null);
   const { organization, refreshOrganization, isAdmin } = useOrganization();
   const { hasFeature } = useSubscription();
+  const companyCurrency = useOrgCurrency();
 
   const { workspaces, DEFAULT_WORKSPACE_ID: RAW_DEFAULT_WS_ID } = useWorkspaces();
   const DEFAULT_WORKSPACE_ID = RAW_DEFAULT_WS_ID || '__default__';
@@ -463,19 +466,33 @@ export const Reports: React.FC = () => {
       return acc;
     }, {} as Record<string, { count: number; value: number; symbol: string; }>);
 
+    // Money in two currencies is never added together: "£4,200 + $1,150".
+    const moneyParts = (list: typeof filteredContracts) =>
+      list.map((c) => ({ amount: c.value || 0, currency: c.currency || 'USD' }));
+    const totalValueText = formatMoneyGroups(moneyParts(filteredContracts), companyCurrency);
+    // The average of each currency on its own.
+    const avgValueText = formatMoneyGroups(
+      sumByCurrency(moneyParts(filteredContracts), companyCurrency).map((g) => ({
+        currency: g.currency,
+        amount: g.amount / filteredContracts.filter((c) => (c.currency || 'USD').toUpperCase() === g.currency).length,
+      })),
+      companyCurrency,
+    );
+
     // By client (filtered by selected currency)
     const byClient = filteredContracts.reduce((acc, c) => {
       const client = c.client;
       if (!acc[client]) {
-        acc[client] = { count: 0, value: 0 };
+        acc[client] = { count: 0, value: 0, contracts: [] as typeof filteredContracts };
       }
       acc[client].count += 1;
       acc[client].value += c.value || 0;
+      acc[client].contracts.push(c);
       return acc;
-    }, {} as Record<string, { count: number; value: number; }>);
+    }, {} as Record<string, { count: number; value: number; contracts: typeof filteredContracts }>);
 
     const topClients = Object.entries(byClient)
-      .map(([name, data]) => ({ name, ...data }))
+      .map(([name, data]) => ({ name, count: data.count, value: data.value, valueText: formatMoneyGroups(moneyParts(data.contracts), companyCurrency) }))
       .sort((a, b) => b.value - a.value)
       .slice(0, 5);
 
@@ -500,6 +517,8 @@ export const Reports: React.FC = () => {
       totalContracts,
       totalValue,
       avgValue,
+      totalValueText,
+      avgValueText,
       byStatus,
       byCurrency,
       topClients,
@@ -508,7 +527,7 @@ export const Reports: React.FC = () => {
       currentSymbol,
       selectedCurrency,
     };
-  }, [businessContracts, selectedCurrency]);
+  }, [businessContracts, selectedCurrency, companyCurrency]);
 
   // Feature gate
   if (!hasFeature('reports')) {
@@ -1192,8 +1211,8 @@ export const Reports: React.FC = () => {
                 <StatStrip
                   items={[
                     { label: 'Total contracts', value: businessMetrics.totalContracts },
-                    { label: 'Total value', value: `${businessMetrics.currentSymbol}${businessMetrics.totalValue.toLocaleString()}` },
-                    { label: 'Average value', value: `${businessMetrics.currentSymbol}${businessMetrics.avgValue.toLocaleString()}` },
+                    { label: 'Total value', value: businessMetrics.totalValueText },
+                    { label: 'Average value', value: businessMetrics.avgValueText },
                     { label: 'Active contracts', value: businessMetrics.byStatus.accepted, tone: 'success' },
                   ]}
                 />
@@ -1261,7 +1280,7 @@ export const Reports: React.FC = () => {
                               <p className="text-sm text-muted-foreground">{client.count} contracts</p>
                             </div>
                             <p className="font-semibold text-primary">
-                              {businessMetrics.currentSymbol}{client.value.toLocaleString()}
+                              {client.valueText}
                             </p>
                           </div>
                         ))}

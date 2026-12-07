@@ -215,8 +215,8 @@ export const OrganizationSettings: React.FC = () => {
                     showLabels
                   />
                   <p className="text-xs text-muted-foreground mt-1">
-                    One currency for the whole company: CRM, HR, payroll, expenses and contracts
-                    all show money in it.
+                    Default currency for new items. Each deal, invoice, expense or salary can use
+                    its own currency.
                   </p>
                 </div>
 

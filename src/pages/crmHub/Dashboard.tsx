@@ -10,7 +10,6 @@ import { PageHeader } from '@/components/common/PageHeader';
 import { StatStrip, type StatItem } from '@/components/common/StatStrip';
 import { StatusPill } from '@/components/common/StatusPill';
 import { SectionBox, SectionEmpty } from '@/components/hr/overview/SectionBox';
-import { useCrmCurrency } from '@/context/CrmCurrencyContext';
 import { useDealMoney } from '@/hooks/useDealMoney';
 import { leadName } from '@/lib/crmFlow';
 import {
@@ -81,8 +80,7 @@ export const CrmDashboardPage: React.FC = () => {
   const stagesList = useCrmDealStages();
   const tasksList = useCrmTasks();
   const activitiesList = useCrmActivities(LIST_LIMIT);
-  const { format: money } = useCrmCurrency();
-  const { formatDeal, formatDealConverted, allInCompany } = useDealMoney();
+  const { formatDeal, formatDealConverted, allInCompany, perCurrency, formatResults } = useDealMoney();
 
   const contacts = contactsList.items;
   const companies = companiesList.items;
@@ -98,13 +96,26 @@ export const CrmDashboardPage: React.FC = () => {
   const companiesById = useMemo(() => new Map(companies.map((c) => [c.id, c])), [companies]);
   const dealsById = useMemo(() => new Map(deals.map((d) => [d.id, d])), [deals]);
 
-  // Deals can be in different currencies; every figure is added up in the company currency.
+  // Deals can be in different currencies. Counts take every deal; money is added
+  // up one currency at a time and shown as "£6,000 + $10,000".
   const dealsInCompany = useMemo(() => allInCompany(deals), [allInCompany, deals]);
 
-  const stats = useMemo(() => pipelineStats(dealsInCompany, stagesById, new Date()), [dealsInCompany, stagesById]);
+  const stats = useMemo(() => pipelineStats(deals, stagesById, new Date()), [deals, stagesById]);
+  const statsByCurrency = useMemo(
+    () => perCurrency(deals, (list) => pipelineStats(list, stagesById, new Date())),
+    [perCurrency, deals, stagesById],
+  );
+  const openValueText = formatResults(statsByCurrency, (s) => s.openValue);
   const flow = useMemo(() => flowCounts(contacts, deals), [contacts, deals]);
   const waiting = useMemo(() => handoffQueue(deals), [deals]);
+  // The share bar is only a rough guide, so there deals in another currency are converted.
   const stageRows = useMemo(() => stageBreakdown(dealsInCompany, stages), [dealsInCompany, stages]);
+  const stageRowsByCurrency = useMemo(
+    () => perCurrency(deals, (list) => new Map(stageBreakdown(list, stages).map((row) => [row.stageId, row]))),
+    [perCurrency, deals, stages],
+  );
+  const stageMoney = (stageId: string, pick: 'value' | 'weighted'): string =>
+    formatResults(stageRowsByCurrency, (rows) => rows.get(stageId)?.[pick] ?? 0);
   const lostReasons = useMemo(() => lostReasonCounts(deals), [deals]);
   const followUps = useMemo(
     () => followUpsDue(tasks, new Date(), FOLLOW_UP_DAYS, LIST_LIMIT),
@@ -130,17 +141,17 @@ export const CrmDashboardPage: React.FC = () => {
   const statItems: StatItem[] = [
     {
       label: 'Open pipeline',
-      value: money(stats.openValue),
+      value: openValueText,
       note: plural(stats.openCount, 'open deal', 'open deals'),
     },
     {
       label: 'Forecast',
-      value: money(stats.forecast),
+      value: formatResults(statsByCurrency, (s) => s.forecast),
       note: 'Weighted by chance of winning',
     },
     {
       label: 'Won this month',
-      value: money(stats.wonThisMonthValue),
+      value: formatResults(statsByCurrency, (s) => s.wonThisMonthValue),
       note: plural(stats.wonThisMonthCount, 'deal', 'deals'),
       tone: stats.wonThisMonthCount > 0 ? 'success' : 'default',
     },
@@ -159,7 +170,7 @@ export const CrmDashboardPage: React.FC = () => {
 
   const flowSteps = [
     { label: 'Leads', count: flow.leads, hint: 'Qualify, then convert', to: '/crm/contacts' },
-    { label: 'Open deals', count: flow.openDeals, hint: `${money(stats.openValue)} in the pipeline`, to: '/crm/deals' },
+    { label: 'Open deals', count: flow.openDeals, hint: `${openValueText} in the pipeline`, to: '/crm/deals' },
     {
       label: 'Won',
       count: flow.won,
@@ -314,8 +325,8 @@ export const CrmDashboardPage: React.FC = () => {
                       <th scope="row" className="px-4 text-left font-medium text-foreground">{row.name}</th>
                       <td className="px-4 text-right tabular-nums text-muted-foreground">{row.probability}%</td>
                       <td className="px-4 text-right tabular-nums">{row.count}</td>
-                      <td className="px-4 text-right tabular-nums">{money(row.value)}</td>
-                      <td className="px-4 text-right tabular-nums text-muted-foreground">{money(row.weighted)}</td>
+                      <td className="px-4 text-right tabular-nums">{stageMoney(row.stageId, 'value')}</td>
+                      <td className="px-4 text-right tabular-nums text-muted-foreground">{stageMoney(row.stageId, 'weighted')}</td>
                       <td className="px-4">
                         <div className="flex items-center gap-2">
                           <ShareBar share={row.share} className="min-w-0 flex-1" />

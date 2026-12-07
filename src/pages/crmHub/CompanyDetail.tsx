@@ -109,7 +109,7 @@ export const CrmCompanyDetailPage: React.FC = () => {
   const { organization } = useOrganization();
   const orgId = organization?.organizationId ?? null;
   const { format: money } = useCrmCurrency();
-  const { formatDeal, formatDealConverted, allInCompany } = useDealMoney();
+  const { formatDeal, formatDealConverted, formatTotal } = useDealMoney();
   const { items: stages } = useCrmDealStages();
   const noteRef = useRef<HTMLTextAreaElement>(null);
 
@@ -188,7 +188,10 @@ export const CrmCompanyDetailPage: React.FC = () => {
   }, [orgId, id, refresh]);
 
   /** Totals are in the company currency, whatever currency each deal is in. */
-  const dealSummary = useMemo(() => companyDealSummary(allInCompany(deals)), [deals, allInCompany]);
+  const dealSummary = useMemo(() => companyDealSummary(deals), [deals]);
+  // Money is added up one currency at a time: "£12,000 + $20,000".
+  const openDealsValue = useMemo(() => formatTotal(deals.filter((d) => d.status === 'open')), [deals, formatTotal]);
+  const wonDealsValue = useMemo(() => formatTotal(deals.filter((d) => d.status === 'won')), [deals, formatTotal]);
   const stageName = useMemo(() => new Map(stages.map((s) => [s.id, s.name])), [stages]);
 
   const openTasks = useMemo(
@@ -458,8 +461,8 @@ export const CrmCompanyDetailPage: React.FC = () => {
             <TabsContent value="overview" className="mt-0 flex flex-col gap-6">
               <StatStrip
                 items={[
-                  { label: 'Open pipeline', value: money(dealSummary.openValue), note: plural(dealSummary.open, 'open deal', 'open deals') },
-                  { label: 'Won', value: money(dealSummary.wonValue), note: plural(dealSummary.won, 'won deal', 'won deals') },
+                  { label: 'Open pipeline', value: openDealsValue, note: plural(dealSummary.open, 'open deal', 'open deals') },
+                  { label: 'Won', value: wonDealsValue, note: plural(dealSummary.won, 'won deal', 'won deals') },
                   { label: 'Leads', value: contacts.length, note: 'People at this company' },
                   {
                     label: 'Projects',

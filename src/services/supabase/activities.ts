@@ -139,7 +139,7 @@ export const dealTimelineActivities = (
       clientId: deal.clientId ?? null,
       title: deal.title,
       headline: `${deal.title}: ${helpers.stageLabel(row.fromStage)} \u2192 ${helpers.stageLabel(row.toStage)}`,
-      detail: helpers.formatMoney(row.amount, 'USD'),
+      detail: helpers.formatMoney(row.amount, deal.currency),
       whenAt: row.changedAt ?? null,
       eventKey: `stage:${row.historyId}`,
       ownerName: row.changedByName ?? null,
