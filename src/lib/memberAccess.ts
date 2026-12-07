@@ -225,6 +225,7 @@ export const ACCESS_PARTS: AccessPart[] = [
   tabOf('settings', 'profile', 'Profile'), tabOf('settings', 'appearance', 'Appearance'), tabOf('settings', 'notifications', 'Notifications'),
   tabOf('settings', 'security', 'Security'), tabOf('settings', 'subscription', 'Plan and credits'), tabOf('settings', 'capacity', 'Capacity'),
   tabOf('settings', 'organization', 'Organization'), tabOf('settings', 'audit-log', 'Audit log'), tabOf('settings', 'mfa', 'Two-factor'),
+  tabOf('settings', 'connectors', 'Connectors (Claude, ChatGPT, Slack)'), tabOf('settings', 'support', 'Contact us'),
   { key: 'team_invite', area: 'settings', label: 'Invite people', hint: 'The Invite button on the Team page.' },
   // Risky actions, wherever they are.
   action('delete', 'Delete', 'Leads, companies, deals, projects and tasks.'),

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useState } from 'react';
+import React, { useId, useState } from 'react';
 import { Copy, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -7,23 +7,42 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SetupHint } from '@/components/common/SetupHint';
 import { StatusPill } from '@/components/common/StatusPill';
-import { disconnectClaude, errorSentence, loadClaudeStatus, type ClaudeStatus } from '@/services/claudeConnector';
+import { disconnectClaude, errorSentence, type ClaudeStatus, type ConnectorApp } from '@/services/claudeConnector';
 
 /**
- * Email, Settings: connect the Claude app. The card gives the address to add
- * in Claude, lists who has connected it, and shows what Claude did. Claude
- * then sends through the mailboxes of this page, with their limits.
+ * Settings → Connectors: one card for Claude and one for ChatGPT. Both use the
+ * same address (/api/mcp, with its own sign-in). The card gives the address
+ * and plain steps, lists who connected the app and what it did, and lets a
+ * connection be cut. The status is read once by the tab for both cards.
  */
 
 type Person = { userId: string; displayName?: string; email?: string };
 
+export type AiAppState = { status: ClaudeStatus | null; loading: boolean; problem: string | null };
+
 interface Props {
-  orgId: string;
+  app: ConnectorApp;
+  state: AiAppState;
+  /** Read the status again (after a disconnect). */
+  onChanged: () => Promise<void> | void;
   /** The signed-in person, to say "you" where a line is theirs. */
   userId: string;
   /** The people of the organisation, to put a name on a connection. */
   people: Person[];
 }
+
+const NAME: Record<ConnectorApp, string> = { claude: 'Claude', chatgpt: 'ChatGPT' };
+
+const STEPS: Record<ConnectorApp, string[]> = {
+  claude: [
+    'In the Claude app, open Settings, then Connectors, and choose “Add custom connector”. Give it a name such as TaskCalendar, paste the address and press Add.',
+    'Press Connect on the new connector. A TaskCalendar page opens: read it and press Allow.',
+  ],
+  chatgpt: [
+    'In ChatGPT, open Settings, then Apps and Connectors. Under Advanced settings, switch on Developer mode, then press Create. Give it a name such as TaskCalendar, paste the address, choose OAuth and press Create.',
+    'ChatGPT opens a TaskCalendar page: read it and press Allow.',
+  ],
+};
 
 const day = (iso: string | null): string => {
   if (!iso) return '';
@@ -35,25 +54,11 @@ const moment = (iso: string): string => {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 };
 
-export const ClaudeCard: React.FC<Props> = ({ orgId, userId, people }) => {
+export const AiAppCard: React.FC<Props> = ({ app, state, onChanged, userId, people }) => {
   const fieldId = useId();
-  const [status, setStatus] = useState<ClaudeStatus | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [problem, setProblem] = useState<string | null>(null);
+  const name = NAME[app];
   const [cutting, setCutting] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      setStatus(await loadClaudeStatus(orgId));
-      setProblem(null);
-    } catch (err) {
-      setProblem(errorSentence(err));
-    } finally {
-      setLoading(false);
-    }
-  }, [orgId]);
-
-  useEffect(() => { void load(); }, [load]);
+  const { status, loading, problem } = state;
 
   const nameOf = (id: string): string => {
     if (id === userId) return 'you';
@@ -75,8 +80,8 @@ export const ClaudeCard: React.FC<Props> = ({ orgId, userId, people }) => {
     setCutting(id);
     try {
       await disconnectClaude(id);
-      toast.success('Claude is disconnected. It can do nothing more from that connection.');
-      await load();
+      toast.success(`${name} is disconnected. It can do nothing more from that connection.`);
+      await onChanged();
     } catch (err) {
       toast.error(errorSentence(err));
     } finally {
@@ -84,19 +89,22 @@ export const ClaudeCard: React.FC<Props> = ({ orgId, userId, people }) => {
     }
   };
 
-  const connected = (status?.connections.length ?? 0) > 0;
+  const mine = <T extends { app?: ConnectorApp }>(rows: T[]): T[] => rows.filter((r) => (r.app ?? 'claude') === app);
+  const connections = status ? mine(status.connections) : [];
+  const actions = status ? mine(status.actions) : [];
+  const connected = connections.length > 0;
 
   return (
-    <Card className="mt-6">
+    <Card>
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle>Claude</CardTitle>
+          <CardTitle>{name}</CardTitle>
           {status?.ready && <StatusPill tone={connected ? 'success' : 'neutral'}>{connected ? 'Connected' : 'Not connected'}</StatusPill>}
         </div>
         <p className="mt-1 text-sm text-muted-foreground">
-          Connect TaskCalendar to the Claude app. Then you can ask Claude, in plain words, to write an email and send it
-          to a group of your leads. It sends through the mailboxes on this page, with the same daily limits, sending
-          hours, do-not-email list and unsubscribe link. It always shows you who gets the email and asks before it sends.
+          Connect TaskCalendar to the {name} app. Then you can ask {name}, in plain words, to work with your projects and
+          tasks, or to write an email to a group of your leads. It has the same rights you have in TaskCalendar, and it
+          always shows you who gets an email and asks before it sends.
         </p>
       </CardHeader>
       <CardContent className="space-y-5">
@@ -108,14 +116,14 @@ export const ClaudeCard: React.FC<Props> = ({ orgId, userId, people }) => {
           <p role="alert" className="text-sm text-destructive">{problem}</p>
         ) : !status?.ready ? (
           <p role="status" className="rounded-md border border-border bg-surface-2 px-3 py-2 text-sm text-muted-foreground">
-            <SetupHint other="Connecting Claude is not switched on yet.">Connecting Claude is not set up yet: run supabase/crm_setup.sql in the Supabase SQL editor, then open this page again.</SetupHint>
+            <SetupHint other={`Connecting ${name} is not switched on yet.`}>Connecting {name} is not set up yet: run supabase/crm_setup.sql in the Supabase SQL editor, then open this page again.</SetupHint>
           </p>
         ) : (
           <>
             {status.mayConnect === false ? (
-              <p className="text-sm text-muted-foreground">Your account does not have the Email page, so you cannot connect Claude. The owner can switch it on for you on the Team page.</p>
+              <p className="text-sm text-muted-foreground">Your account cannot use Email or Project Management, so you cannot connect {name}. The owner can switch them on for you on the Team page.</p>
             ) : (
-              <section aria-label="How to connect">
+              <section aria-label={`How to connect ${name}`}>
                 <ol className="list-decimal space-y-3 pl-5 text-sm text-foreground">
                   <li>
                     <Label htmlFor={`${fieldId}-address`}>Copy this address</Label>
@@ -124,20 +132,22 @@ export const ClaudeCard: React.FC<Props> = ({ orgId, userId, people }) => {
                       <Button variant="outline" onClick={() => void copy()}><Copy aria-hidden />Copy</Button>
                     </div>
                   </li>
-                  <li>In the Claude app, open Settings, then Connectors, and choose “Add custom connector”. Give it a name such as TaskCalendar, paste the address and press Add.</li>
-                  <li>Press Connect on the new connector. A TaskCalendar page opens: read it and press Allow.</li>
+                  {STEPS[app].map((step) => <li key={step}>{step}</li>)}
                 </ol>
                 <p className="mt-3 text-xs text-muted-foreground">
-                  Then try: “Use TaskCalendar. Write a short email about our new offer to the group Dentists, show me who gets it, and wait for my yes.”
+                  Then try: “Use TaskCalendar. Make a task ‘Call the printer’ in the project Website for Mia, due Friday.”
                 </p>
+                {app === 'chatgpt' && (
+                  <p className="mt-1 text-xs text-muted-foreground">Your ChatGPT plan must allow custom connectors.</p>
+                )}
               </section>
             )}
 
             {connected && (
-              <section aria-label="Connected">
+              <section aria-label={`Connected to ${name}`}>
                 <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Connected</h4>
                 <ul className="mt-2 divide-y divide-border rounded-md border border-border">
-                  {status.connections.map((c) => (
+                  {connections.map((c) => (
                     <li key={c.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-medium text-foreground">{c.clientName}</p>
@@ -154,11 +164,11 @@ export const ClaudeCard: React.FC<Props> = ({ orgId, userId, people }) => {
               </section>
             )}
 
-            {status.actions.length > 0 && (
-              <section aria-label="What Claude did">
-                <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">What Claude did</h4>
+            {actions.length > 0 && (
+              <section aria-label={`What ${name} did`}>
+                <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">What {name} did</h4>
                 <ul className="mt-2 space-y-1 text-sm">
-                  {status.actions.slice(0, 10).map((a, i) => (
+                  {actions.slice(0, 10).map((a, i) => (
                     <li key={`${a.at}-${i}`} className="flex flex-wrap gap-x-2 text-foreground">
                       <span className="tabular-nums text-muted-foreground">{moment(a.at)}</span>
                       <span>{a.summary}</span>
@@ -175,4 +185,4 @@ export const ClaudeCard: React.FC<Props> = ({ orgId, userId, people }) => {
   );
 };
 
-export default ClaudeCard;
+export default AiAppCard;

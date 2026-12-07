@@ -172,3 +172,34 @@ describe('the Allow page for Claude', () => {
     }
   });
 });
+
+describe('the Allow page for ChatGPT, and for project work', () => {
+  const CHATGPT = 'https://chatgpt.com/connector_platform_oauth_redirect';
+
+  it('names ChatGPT when ChatGPT asks, and lists project work when the person may do it', async () => {
+    h.checkConsent.mockResolvedValue({ ...asked, from: 'chatgpt', clientName: 'ChatGPT', deny: `${CHATGPT}?error=access_denied`, email: true, projects: true });
+    show();
+    expect(await screen.findByRole('heading', { name: 'Let ChatGPT work in TaskCalendar for you?' })).toBeTruthy();
+    expect(screen.getByText(/The ChatGPT app is asking to use/).textContent).toContain('Northwind Studio as you (sam@northwind.test)');
+    const can = screen.getByRole('region', { name: 'What ChatGPT will be able to do' });
+    expect(within(can).getByText('See your projects and tasks, make tasks, change their status, dates and people, and comment')).toBeTruthy();
+    expect(within(can).getByText('Send a campaign from your mailboxes, after it asked you in the chat')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(h.goToClaude).toHaveBeenCalledWith(`${CHATGPT}?error=access_denied`);
+  });
+
+  it('asks only for project work when the person has no Email page', async () => {
+    h.checkConsent.mockResolvedValue({ ...asked, email: false, projects: true, workspaces: [] });
+    show();
+    expect(await screen.findByRole('heading', { name: 'Let Claude work on your projects?' })).toBeTruthy();
+    expect(screen.queryByText('Send a campaign from your mailboxes, after it asked you in the chat')).toBeNull();
+  });
+
+  it('lets the page send the person back to ChatGPT, and nowhere that only looks like it', () => {
+    expect(isClaudeAddress('https://chatgpt.com/connector_platform_oauth_redirect?code=1&state=2')).toBe(true);
+    expect(isClaudeAddress('https://chatgpt.com/aip/g-abc123/oauth/callback?code=1')).toBe(true);
+    for (const bad of ['https://chatgpt.com.evil.test/connector_platform_oauth_redirect', 'https://chatgpt.com/elsewhere', 'http://chatgpt.com/connector_platform_oauth_redirect']) {
+      expect(isClaudeAddress(bad), bad).toBe(false);
+    }
+  });
+});

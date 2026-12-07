@@ -37,6 +37,8 @@ vi.mock('@/components/settings/CapacitySettings', () => ({ CapacitySettings: () 
 vi.mock('@/components/settings/AuditLogSettingsTab', () => ({ AuditLogSettingsTab: () => null }));
 vi.mock('@/components/settings/MfaSettingsTab', () => ({ MfaSettingsTab: () => null }));
 vi.mock('@/components/organization/OrganizationSettings', () => ({ OrganizationSettings: () => null }));
+vi.mock('@/components/settings/connectors/ConnectorsTab', () => ({ ConnectorsTab: () => <div>connectors tab</div> }));
+vi.mock('@/components/settings/SupportTab', () => ({ SupportTab: () => <div>contact us tab</div> }));
 
 import { Settings } from '@/pages/Settings';
 
@@ -62,14 +64,28 @@ describe('Settings tabs the owner switched off', () => {
 
   it('are all there for somebody nothing was closed for, as for the owner', () => {
     show('/settings?tab=subscription');
-    for (const name of ['Profile', 'Subscription', 'Organization', 'Audit log', 'Two-factor']) expect(screen.getByRole('tab', { name })).toBeTruthy();
+    for (const name of ['Profile', 'Subscription', 'Organization', 'Audit log', 'Two-factor', 'Connectors', 'Contact us']) expect(screen.getByRole('tab', { name })).toBeTruthy();
     expect(screen.getByText('credits card')).toBeTruthy();
   });
 
   it('say so when every tab is closed', () => {
-    h.closed = new Set(['profile', 'appearance', 'notifications', 'security', 'subscription', 'capacity', 'organization', 'audit_log', 'mfa'].map((t) => `settings_${t}`));
+    h.closed = new Set(['profile', 'appearance', 'notifications', 'security', 'subscription', 'capacity', 'organization', 'audit_log', 'mfa', 'connectors', 'support'].map((t) => `settings_${t}`));
     show();
     expect(screen.queryAllByRole('tab')).toHaveLength(0);
     expect(screen.getByRole('status').textContent).toContain('Settings are not open for you.');
+  });
+
+  it('have Connectors and Contact us, each with its own switch for the owner', () => {
+    show('/settings?tab=connectors');
+    expect(screen.getByText('connectors tab')).toBeTruthy();
+    cleanup();
+    show('/settings?tab=support');
+    expect(screen.getByText('contact us tab')).toBeTruthy();
+    cleanup();
+    h.closed = new Set(['settings_connectors', 'settings_support']);
+    show('/settings?tab=connectors');
+    expect(screen.queryByRole('tab', { name: 'Connectors' })).toBeNull();
+    expect(screen.queryByRole('tab', { name: 'Contact us' })).toBeNull();
+    expect(screen.queryByText('connectors tab')).toBeNull();
   });
 });

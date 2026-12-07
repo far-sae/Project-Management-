@@ -9,6 +9,7 @@ import { mailReach } from "../_warmup/mailreach.js";
 import { route as realRoute, type RouteRequest, type RouteResult, type WarmupDeps } from "../_warmup/router.js";
 import { supabaseStore } from "../_warmup/store.js";
 import mcp from "../_mcp/entry.js";
+import connectors from "../_connectors/entry.js";
 
 /**
  * Mailbox warm-up (MailReach or Mailivery): /api/email/warmup?do=<status|key|connect|pause>.
@@ -17,7 +18,8 @@ import mcp from "../_mcp/entry.js";
  * passwords are read and used here only; neither is ever sent to a browser.
  *
  * The same function is also the door for Claude's connector (?mcp=..., see
- * _mcp/entry.ts): the plan allows no more functions. Those requests come from
+ * _mcp/entry.ts) and for Settings → Connectors and Contact us (?connectors=...,
+ * see _connectors/entry.ts): the plan allows no more functions. Those requests come from
  * Claude's servers, not from our pages, so they are handed over before the
  * "our own pages only" check below, and are checked there in their own way.
  */
@@ -35,6 +37,8 @@ export type WarmupHandlerDeps = {
   build: () => WarmupDeps | null;
   /** Claude's connector, which shares this function. The real one when left out. */
   connector?: (req: VercelRequest, res: VercelResponse) => Promise<void>;
+  /** Settings → Connectors and Contact us (?connectors=..., see _connectors/entry.ts). The real one when left out. */
+  connectors?: (req: VercelRequest, res: VercelResponse) => Promise<void>;
 };
 
 const first = (v: string | string[] | undefined): string => (Array.isArray(v) ? v[0] : v) ?? "";
@@ -54,6 +58,7 @@ function bodyOf(raw: unknown): Record<string, unknown> {
 export function warmupHandler(d: WarmupHandlerDeps) {
   return async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
     if ((req.query ?? {}).mcp !== undefined) return (d.connector ?? mcp)(req, res);
+    if ((req.query ?? {}).connectors !== undefined) return (d.connectors ?? connectors)(req, res);
     if (refuseForeign(req, res)) return;
     if (refuseOversize(req, res, MAX_BODY_BYTES, BODY_TOO_LARGE_MESSAGE)) return;
     const who = await d.signedIn(req, res);

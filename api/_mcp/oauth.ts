@@ -13,8 +13,9 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
  *   4. Claude swaps the code for an access token (one hour) and a refresh
  *      token (token). A refresh token works once; each use gives a new pair.
  *
- * Only Claude's own return addresses are accepted, so a permission can only
- * ever be handed to Claude. Codes and tokens are kept as fingerprints
+ * Only the return addresses of Claude and of ChatGPT (and of a program on the
+ * person's own computer) are accepted, so a permission can only ever be
+ * handed to one of them. Codes and tokens are kept as fingerprints
  * (SHA-256), never as themselves.
  */
 
@@ -28,6 +29,15 @@ export const NAME_MAX = 60;
 
 /** Where the hosted Claude apps send a person back to. */
 export const CLAUDE_CALLBACKS: readonly string[] = ["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"];
+
+/** Where ChatGPT sends a person back to, for a custom connector (and for its review of an app). */
+export const CHATGPT_CALLBACKS: readonly string[] = [
+  "https://chatgpt.com/connector_platform_oauth_redirect",
+  "https://chat.openai.com/connector_platform_oauth_redirect",
+  "https://platform.openai.com/apps-manage/oauth",
+];
+/** The name every ChatGPT client is given, whatever it calls itself; nothing else may use it. */
+export const CHATGPT_NAME = "ChatGPT";
 
 export type AuthCode = {
   hash: string;
@@ -116,8 +126,29 @@ function isLoopback(uri: string): boolean {
   return u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1") && u.pathname === "/callback" && !u.search && !u.hash && !u.username && !u.password;
 }
 
+/** ChatGPT's own addresses: the fixed ones, and the two with an id in the path (a connector's, a GPT's). */
+export function isChatGptRedirect(uri: string): boolean {
+  if (typeof uri !== "string") return false;
+  if (CHATGPT_CALLBACKS.includes(uri)) return true;
+  let u: URL;
+  try {
+    u = new URL(uri);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== "https:" || u.username || u.password || u.port || u.search || u.hash || u.href !== uri) return false;
+  if (u.hostname === "chatgpt.com" && /^\/connector\/oauth\/[A-Za-z0-9_-]{1,100}$/.test(u.pathname)) return true;
+  return (u.hostname === "chatgpt.com" || u.hostname === "chat.openai.com") && /^\/aip\/g-[A-Za-z0-9]{1,100}\/oauth\/callback$/.test(u.pathname);
+}
+
 export function isAllowedRedirect(uri: string): boolean {
-  return typeof uri === "string" && (CLAUDE_CALLBACKS.includes(uri) || isLoopback(uri));
+  return typeof uri === "string" && (CLAUDE_CALLBACKS.includes(uri) || isChatGptRedirect(uri) || isLoopback(uri));
+}
+
+/** Which app a return address belongs to. */
+export function appOf(uri: string): "claude" | "chatgpt" | "this_computer" {
+  if (CLAUDE_CALLBACKS.includes(uri)) return "claude";
+  return isChatGptRedirect(uri) ? "chatgpt" : "this_computer";
 }
 
 /** A registered address and the one asked for are the same; for this computer the port may differ. */
@@ -140,6 +171,17 @@ function plainName(raw: unknown): string {
   return cleaned.slice(0, NAME_MAX).trim();
 }
 
+/**
+ * The name a client is shown and kept under: "ChatGPT" for ChatGPT's return
+ * addresses, whatever it says; its own (plain) name for anything else, but
+ * never "ChatGPT", so the ChatGPT card lists only ChatGPT.
+ */
+function clientNameOf(uris: string[], raw: unknown): string {
+  if (uris.length > 0 && uris.every(isChatGptRedirect)) return CHATGPT_NAME;
+  const name = plainName(raw);
+  return name && name.toLowerCase() !== CHATGPT_NAME.toLowerCase() ? name : "Claude";
+}
+
 const sign = (secret: string, body: string): string => createHmac("sha256", secret).update(`mcp-client|${body}`, "utf8").digest("base64url");
 
 function sameText(a: string, b: string): boolean {
@@ -151,8 +193,8 @@ function sameText(a: string, b: string): boolean {
 export function registerClient(d: Pick<OAuthDeps, "secret" | "now">, body: Record<string, unknown>): Reply {
   const uris = Array.isArray(body.redirect_uris) ? body.redirect_uris.map(text) : [];
   if (uris.length === 0 || uris.length > 6) return { status: 400, json: { error: "invalid_redirect_uri", error_description: "redirect_uris is required." } };
-  if (!uris.every(isAllowedRedirect)) return { status: 400, json: { error: "invalid_redirect_uri", error_description: "Only Claude can connect to this server." } };
-  const name = plainName(body.client_name) || "Claude";
+  if (!uris.every(isAllowedRedirect)) return { status: 400, json: { error: "invalid_redirect_uri", error_description: "Only Claude or ChatGPT can connect to this server." } };
+  const name = clientNameOf(uris, body.client_name);
   const issued = Math.floor(nowOf(d).getTime() / 1000);
   const packed = Buffer.from(JSON.stringify({ r: uris, n: name, t: issued }), "utf8").toString("base64url");
   return {
@@ -179,7 +221,7 @@ export function readClient(d: Pick<OAuthDeps, "secret">, clientId: string): Clie
     const v = JSON.parse(Buffer.from(packed, "base64url").toString("utf8")) as { r?: unknown; n?: unknown };
     const uris = Array.isArray(v.r) ? v.r.map(text) : [];
     if (uris.length === 0 || !uris.every(isAllowedRedirect)) return null;
-    return { redirectUris: uris, name: plainName(v.n) || "Claude" };
+    return { redirectUris: uris, name: clientNameOf(uris, v.n) };
   } catch {
     return null;
   }
@@ -192,8 +234,8 @@ export type AuthParams = Record<string, string | undefined>;
 export type AuthRequest =
   | {
       ok: true;
-      /** Who is asking, judged by where the answer goes: the Claude apps, or a program on this computer. */
-      from: "claude" | "this_computer";
+      /** Who is asking, judged by where the answer goes: the Claude apps, ChatGPT, or a program on this computer. */
+      from: "claude" | "chatgpt" | "this_computer";
       /** What the client calls itself. Its own words: shown, never trusted. */
       clientName: string;
       redirectUri: string;
@@ -246,7 +288,7 @@ export function readAuthRequest(d: Pick<OAuthDeps, "secret" | "site">, p: AuthPa
   if (!isOurResource(d.site, text(p.resource))) return refuse("invalid_target", "The resource is not this server.");
   return {
     ok: true,
-    from: CLAUDE_CALLBACKS.includes(redirectUri) ? "claude" : "this_computer",
+    from: appOf(redirectUri),
     clientName: client.name,
     redirectUri,
     state,

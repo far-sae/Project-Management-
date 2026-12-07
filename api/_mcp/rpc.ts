@@ -9,7 +9,7 @@ import { callTool, INSTRUCTIONS, TOOLS, type ToolDeps, type ToolPerson } from ".
 
 /** Newest first. Claude names the one it speaks; an unknown one gets our newest. */
 export const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"] as const;
-export const SERVER_INFO = { name: "taskcalendar-email", title: "TaskCalendar Email", version: "1.0.0" };
+export const SERVER_INFO = { name: "taskcalendar-email", title: "TaskCalendar", version: "1.1.0" };
 export const FAILED_MESSAGE = "Something went wrong in TaskCalendar. Nothing was sent. Try again in a minute.";
 
 export type RpcReply = { status: number; json?: unknown };
