@@ -76,9 +76,12 @@ describe('the new parts', () => {
 });
 
 describe('an admin', () => {
-  it('starts the Pages window with every page on: an admin has everything until the owner closes something', () => {
+  it('starts the Pages window with every page on but HR: an admin has everything until the owner closes something', () => {
     const pages = pagesFor(undefined, { admin: true });
-    expect(Object.values(pages).every((level) => level !== 'off')).toBe(true);
+    // HR is the owner's (254): an admin has it only when the owner gives it.
+    const { hr, ...others } = pages;
+    expect(hr).toBe('off');
+    expect(Object.values(others).every((level) => level !== 'off')).toBe(true);
     expect(pagesFor({ crm: 'off' }, { admin: true }).crm).toBe('off');
     expect(pagesFor({}, { admin: true }).reports).not.toBe('off');
   });

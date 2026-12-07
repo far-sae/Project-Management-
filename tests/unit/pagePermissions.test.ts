@@ -103,9 +103,11 @@ describe('resolvePagePermissions', () => {
     expect(resolvePagePermissions({ isOwner: true, builtinRole: null, customRole: null, access: { crm: 'off' } }).crm).toBe('edit');
   });
 
-  it('built-in admin fallback gets edit everywhere; viewer is read-only on its surface', () => {
+  it('built-in admin fallback gets edit everywhere but HR (the owner’s until given); viewer is read-only on its surface', () => {
     const admin = resolvePagePermissions({ isOwner: false, builtinRole: 'admin', customRole: null });
-    expect(ALL_PAGE_KEYS.every((k) => admin[k] === 'edit')).toBe(true);
+    expect(ALL_PAGE_KEYS.filter((k) => k !== 'hr').every((k) => admin[k] === 'edit')).toBe(true);
+    expect(admin.hr).toBe('none');
+    expect(admin.my_hr).toBe('edit');
 
     const viewer = resolvePagePermissions({ isOwner: false, builtinRole: 'viewer', customRole: null });
     expect(viewer.calendar).toBe('view');
