@@ -53,7 +53,6 @@ export const DONE_BEFORE = "A second try was already made for this post.";
 export const SITE_UNREADABLE = "That website could not be read. Check the address, or write about your business yourself.";
 export const TRENDS_NOTHING = "The search gave nothing this time. Please try again in a little while.";
 export const TRENDS_FAILED = "The trends could not be looked up just now. Please try again.";
-export const BUDGET_USED = "This month's budget is used up. Raise it in the settings to carry on.";
 export const NUMBERS_BUSY = "The numbers are being brought up to date right now. Look again in a minute.";
 export const NUMBERS_FAILED = "The numbers cannot be brought up to date just now. Please try again later.";
 export const numbersWait = (minutes: number): string =>
@@ -157,8 +156,7 @@ function routes(d: PilotRouterDeps) {
       }
       try {
         const result = await refreshTrends(d.store, d.engine, claimed[0]);
-        if (result === "budget") res.status(409).json({ error: BUDGET_USED });
-        else if (result === "nothing") res.status(422).json({ error: TRENDS_NOTHING });
+        if (result === "nothing") res.status(422).json({ error: TRENDS_NOTHING });
         else res.status(200).json({ ok: true });
       } catch (e) {
         if (!(e instanceof AiError)) throw e;

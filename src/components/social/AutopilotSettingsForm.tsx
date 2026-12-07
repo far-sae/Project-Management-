@@ -1,5 +1,5 @@
 // The autopilot's settings, in groups: the switch, the business, what it posts,
-// how it writes, pictures and videos, when it posts, how it learns, and money
+// how it writes, pictures and videos, when it posts, how it learns, and credits
 // and accounts. Nothing is saved until Save is pressed.
 import React, { useState } from 'react';
 import { Globe, Loader2 } from 'lucide-react';
@@ -30,8 +30,8 @@ interface Props {
   onReadWebsite: () => void;
   /** The website address was changed: what was read from the old one no longer counts. */
   onWebsiteTyped: () => void;
-  /** A line under the money box: what a month can cost with these settings. */
-  costNote: string;
+  /** What the autopilot uses of the team's credits with these settings, and that it waits when they run out. */
+  creditsNote: string;
   /** False when the database cannot keep the newer options yet. */
   customReady: boolean;
 }
@@ -68,7 +68,7 @@ function Choice<T extends string | number>({ id, label, value, names, onChange, 
   );
 }
 
-export const AutopilotSettingsForm: React.FC<Props> = ({ form, onChange, postable, problems, changed, saving, onSave, reading, onReadWebsite, onWebsiteTyped, costNote, customReady }) => {
+export const AutopilotSettingsForm: React.FC<Props> = ({ form, onChange, postable, problems, changed, saving, onSave, reading, onReadWebsite, onWebsiteTyped, creditsNote, customReady }) => {
   /** The posting times and the tags as they are being typed. */
   const [timesText, setTimesText] = useState<string | null>(null);
   const [tagsText, setTagsText] = useState<string | null>(null);
@@ -238,19 +238,15 @@ export const AutopilotSettingsForm: React.FC<Props> = ({ form, onChange, postabl
       </Group>
 
       <Group title="How it learns" hint="It watches the numbers of every post and changes what it does.">
-        <Choice<TrendsEvery> id="ap-trends" label="Look up the latest trends" value={c.trendsEveryDays} names={trendNames} onChange={(v) => setCustom('trendsEveryDays', v)} hint="Each look-up costs a few cents of the monthly limit." />
+        <Choice<TrendsEvery> id="ap-trends" label="Look up the latest trends" value={c.trendsEveryDays} names={trendNames} onChange={(v) => setCustom('trendsEveryDays', v)} hint="Each look-up uses a few of your team's credits." />
         <label className={`flex items-start gap-2 text-sm ${WIDE}`}>
           <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-primary" checked={form.retryWeak} onChange={(e) => set('retryWeak', e.target.checked)} />
           <span>When one of its posts does weakly, post a better version once. <span className="text-muted-foreground">A post cannot be changed after it is out, so the better version is a new post.</span></span>
         </label>
       </Group>
 
-      <Group title="Money and accounts" hint="The most it may spend, and where it posts.">
-        <div className={WIDE}>
-          <Label htmlFor="ap-budget">Most it may spend in a month (US dollars)</Label>
-          <Input id="ap-budget" className="sm:max-w-xs" type="number" min={0} max={SETTING_LIMITS.budgetMax / 100} value={Math.round(form.budgetCents / 100)} onChange={(e) => set('budgetCents', Math.min(SETTING_LIMITS.budgetMax, Math.max(0, Math.round(Number(e.target.value) || 0) * 100)))} />
-          <p className={HINT}>{costNote}</p>
-        </div>
+      <Group title="Credits and accounts" hint="It uses your team's credits, and posts where you say.">
+        <p className={`${WIDE} text-sm text-muted-foreground`}>{creditsNote}</p>
         {hasTikTok && (
           <div className={WIDE}>
             <Label htmlFor="ap-tiktok">Who can see its TikTok videos</Label>

@@ -3,6 +3,9 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import type { CreditsOverview } from '@/services/credits';
+import { setCanTopUp } from '@/lib/outOfCredits';
 import type { AutopilotData } from '@/services/social/autopilot';
 import type { SocialAccount, SocialContent } from '@/types/social';
 import { DEFAULT_CUSTOM, DEFAULT_SETTINGS, type AutopilotSettings, type FeedPost } from '../../../api/_social/shared/autopilot';
@@ -13,11 +16,13 @@ const h = vi.hoisted(() => ({
   load: vi.fn(), save: vi.fn(), ready: vi.fn(), run: vi.fn(), approve: vi.fn(),
   remake: vi.fn(), improve: vi.fn(), learn: vi.fn(), saveText: vi.fn(), setMedia: vi.fn(), upload: vi.fn(), trends: vi.fn(),
   internals: { visible: false },
+  credits: null as CreditsOverview | null,
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
 }));
 
 vi.mock('sonner', () => ({ toast: h.toast }));
 vi.mock('@/hooks/useInternalsVisible', () => ({ useInternalsVisible: () => h.internals.visible }));
+vi.mock('@/hooks/useCredits', () => ({ useCredits: () => ({ credits: h.credits, drop: null, refresh: () => undefined }) }));
 vi.mock('@/services/social/autopilot', async (original) => ({
   ...(await original<typeof import('@/services/social/autopilot')>()),
   loadAutopilot: h.load, saveAutopilot: h.save, autopilotReady: h.ready, runAutopilot: h.run, approveAutopilotPosts: h.approve,
@@ -48,7 +53,11 @@ const post = (id: string, over: Partial<SocialContent> = {}): SocialContent => (
 const settings = (over: Partial<AutopilotSettings> = {}): AutopilotSettings => ({ ...DEFAULT_SETTINGS, ...over });
 const data = (over: Partial<AutopilotData> = {}): AutopilotData => ({
   saved: true, settings: settings({ mode: 'ask', brief: 'Harbour Dental is a family dentist in Leeds.' }), playbook: '', siteNotes: '', notes: [], feed: [],
-  jobs: { waiting: 0, running: 0, done: 0, failed: 0 }, spentCents: 0, customReady: true, ...over,
+  jobs: { waiting: 0, running: 0, done: 0, failed: 0 }, customReady: true, ...over,
+});
+const COSTS = { social_ai: 1, social_research: 5, social_picture: 2, social_video_second: 3, social_post: 1 };
+const wallet = (over: Partial<CreditsOverview> = {}): CreditsOverview => ({
+  plan: 1250, topup: 0, balance: 1250, planGrant: 2000, periodEnd: null, tier: 'team', unlimited: false, enforced: true, costs: COSTS, ...over,
 });
 
 const onChanged = vi.fn();
@@ -56,7 +65,7 @@ const onDelete = vi.fn();
 
 async function open(d: AutopilotData, props: { content?: SocialContent[]; canEdit?: boolean; accounts?: SocialAccount[] } = {}) {
   h.load.mockResolvedValue(d);
-  render(<Autopilot organizationId={ORG} workspaceId={WS} accounts={props.accounts ?? ACCOUNTS} content={props.content ?? []} canEdit={props.canEdit ?? true} userId="u1" onChanged={onChanged} onDelete={onDelete} />);
+  render(<MemoryRouter><Autopilot organizationId={ORG} workspaceId={WS} accounts={props.accounts ?? ACCOUNTS} content={props.content ?? []} canEdit={props.canEdit ?? true} userId="u1" onChanged={onChanged} onDelete={onDelete} /></MemoryRouter>);
   await screen.findByRole('region', { name: 'Autopilot' });
 }
 
@@ -68,8 +77,9 @@ beforeEach(() => {
   h.trends.mockResolvedValue(undefined);
   h.approve.mockResolvedValue(undefined);
   h.internals.visible = false;
+  h.credits = wallet();
 });
-afterEach(() => { cleanup(); setInternalsVisible(true); });
+afterEach(() => { cleanup(); setInternalsVisible(true); setCanTopUp(false); });
 
 describe('the switch', () => {
   it('shows that it is off, and what switching it on would do', async () => {
@@ -147,10 +157,22 @@ describe('the settings', () => {
     fireEvent.click(await screen.findByLabelText('TikTok: harbourdental'));
   });
 
-  it('says what a month can cost at most', () => {
-    expect(monthlyMediaCeiling(settings({ postsPerWeek: 4, formats: ['image', 'video'], voice: 'mixed' }))).toBe(2160);
-    expect(monthlyMediaCeiling(settings({ postsPerWeek: 4, formats: ['video'], voice: 'without' }))).toBe(1440);
-    expect(monthlyMediaCeiling(settings({ postsPerWeek: 7, formats: ['image'] }))).toBe(32);
+  it('says how many credits a month of pictures and videos uses at most, never in dollars', () => {
+    // Eight seconds of video at 3 credits a second, four posts a week, about four and a half weeks.
+    expect(monthlyMediaCeiling(settings({ postsPerWeek: 4, formats: ['image', 'video'], voice: 'mixed' }), COSTS)).toBe(432);
+    expect(monthlyMediaCeiling(settings({ postsPerWeek: 7, formats: ['image'] }), COSTS)).toBe(63);
+    // The prices are not known: no figure.
+    expect(monthlyMediaCeiling(settings({ postsPerWeek: 7, formats: ['image'] }), {})).toBeNull();
+  });
+
+  it('has no dollar budget: the team’s credits are the only limit', async () => {
+    await open(data({ settings: settings({ mode: 'ask', brief: 'Harbour Dental is a family dentist in Leeds.', budgetCents: 3000 } as Partial<AutopilotSettings>) }));
+    const form = screen.getByRole('region', { name: 'Autopilot settings' });
+    expect(within(form).queryByLabelText(/spend/i)).toBeNull();
+    expect(form.textContent).not.toMatch(/\$|dollar|cents|monthly limit/i);
+    expect(form.textContent).toContain('With these settings, pictures and videos use at most about 432 credits a month, plus a few credits for the writing.');
+    expect(form.textContent).toContain('When your team is out of credits, it waits until a top-up.');
+    expect(document.body.textContent).not.toMatch(/\$\d|Spent this month|budget/i);
   });
 });
 
@@ -569,10 +591,19 @@ describe('the owner’s own wishes', () => {
 });
 
 describe('the figures at the top', () => {
-  it('counts what waits, what is planned and what is being made, and what was spent', async () => {
-    await open(data({ spentCents: 450, jobs: { waiting: 0, running: 1, done: 3, failed: 0 } }), { content: [post('w1', { postGroupId: 'g1' }), post('s1', { postGroupId: 'g2', status: 'scheduled' })] });
-    const figures = Object.fromEntries([...document.querySelectorAll('dl > div')].map((cell) => [cell.querySelector('dt')?.textContent, cell.querySelector('dd')?.textContent]));
-    expect(figures).toEqual({ 'Waiting for your yes': '1', 'Planned to go out': '1', 'Being made': '1', 'Spent this month': '$4.50' });
+  it('counts what waits, what is planned and what is being made, and the team’s credits left', async () => {
+    await open(data({ jobs: { waiting: 0, running: 1, done: 3, failed: 0 } }), { content: [post('w1', { postGroupId: 'g1' }), post('s1', { postGroupId: 'g2', status: 'scheduled' })] });
+    expect(figures()).toEqual({ 'Waiting for your yes': '1', 'Planned to go out': '1', 'Being made': '1', 'Credits left': '1,250' });
+  });
+
+  it('says "No limit" for a team whose credits never run out, and leaves the figure out while credits are not known', async () => {
+    h.credits = wallet({ unlimited: true });
+    await open(data());
+    expect(figures()['Credits left']).toBe('No limit');
+    cleanup();
+    h.credits = null;
+    await open(data());
+    expect('Credits left' in figures()).toBe(false);
   });
 
   it('are left out while the autopilot is off', async () => {
@@ -699,3 +730,52 @@ describe('Run now', () => {
     await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith('The autopilot could not run just now. Please try again.'));
   });
 });
+
+describe('when the team is out of credits', () => {
+  const SENTENCE = 'Your team is out of credits. The autopilot carries on after a top-up.';
+
+  it('says plainly that it waits, with a Top up link for the owner and admins', async () => {
+    setCanTopUp(true);
+    h.credits = wallet({ plan: 0, balance: 0 });
+    await open(data());
+    const box = screen.getByRole('status', { name: 'Out of credits' });
+    expect(box.textContent).toContain(SENTENCE);
+    expect(within(box).getByRole('link', { name: 'Top up' }).getAttribute('href')).toBe('/settings?tab=subscription');
+    expect(figures()['Credits left']).toBe('0');
+  });
+
+  it('tells everybody else who to ask', async () => {
+    h.credits = wallet({ plan: 0.5, balance: 0.5 });
+    await open(data(), { canEdit: false });
+    const box = screen.getByRole('status', { name: 'Out of credits' });
+    expect(box.textContent).toContain(SENTENCE);
+    expect(within(box).queryByRole('link')).toBeNull();
+    expect(box.textContent).toContain('Ask the owner of your team to top up.');
+  });
+
+  it('says nothing while credits are not refused yet, while there are enough, for a team with no limit, or while the autopilot is off', async () => {
+    for (const [credits, mode] of [
+      [wallet({ balance: 0, enforced: false }), 'ask'],
+      [wallet({ balance: 1250 }), 'ask'],
+      [wallet({ balance: 0, unlimited: true }), 'ask'],
+      [null, 'ask'],
+      [wallet({ balance: 0 }), 'off'],
+    ] as Array<[CreditsOverview | null, AutopilotSettings['mode']]>) {
+      h.credits = credits;
+      await open(data({ settings: settings({ mode, brief: 'Harbour Dental is a family dentist in Leeds.' }) }));
+      expect(screen.queryByRole('status', { name: 'Out of credits' })).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('does not list an old out-of-credits note as needing attention: the credits say whether it is still true', async () => {
+    await open(data({ notes: [note('problem', 'Your team is out of credits', 'The autopilot carries on after a top-up.'), note('problem', 'Connect Harbour Dental again', 'Open the Accounts tab.')] }));
+    const top = screen.getByRole('region', { name: 'Needs your attention' });
+    expect(top.textContent).not.toContain('out of credits');
+    expect(top.textContent).toContain('Connect Harbour Dental again');
+  });
+});
+
+function figures(): Record<string, string | null | undefined> {
+  return Object.fromEntries([...document.querySelectorAll('dl > div')].map((cell) => [cell.querySelector('dt')?.textContent, cell.querySelector('dd')?.textContent]));
+}

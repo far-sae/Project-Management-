@@ -9,7 +9,7 @@
 import { supabase } from '@/services/supabase/config';
 import { creditsChanged } from '@/services/creditsSignal';
 import {
-  CREDIT_CENTS, DEFAULT_SETTINGS, SETTING_LIMITS, cleanCustom, cleanDays, cleanTimes, linkOf,
+  DEFAULT_SETTINGS, SETTING_LIMITS, cleanCustom, cleanDays, cleanTimes, linkOf,
   type AutopilotMode, type AutopilotNote, type AutopilotReady, type AutopilotSettings, type FeedPost, type JobStatus,
   type MediaFormat, type NoteKind, type RunReport, type SiteReading, type VoiceChoice,
 } from '../../../api/_social/shared/autopilot';
@@ -40,7 +40,6 @@ export function settingsOfRow(r: Row | null): AutopilotSettings {
     voice: (['with', 'without', 'mixed'] as VoiceChoice[]).includes(r.voice as VoiceChoice) ? (r.voice as VoiceChoice) : 'mixed',
     accountIds: strings(r.account_ids),
     tiktokPrivacy: PRIVACY.includes(r.tiktok_privacy as TikTokPrivacy) ? (r.tiktok_privacy as TikTokPrivacy) : '',
-    budgetCents: Math.round(num(r.budget_cents)),
     timezone: text(r.timezone) || browserZone(),
     retryWeak: r.retry_weak !== false,
     website: text(r.website),
@@ -67,8 +66,6 @@ export type AutopilotData = {
   notes: AutopilotNote[];
   feed: FeedPost[];
   jobs: AutopilotJobs;
-  /** Spent this calendar month on writing, pictures and videos, in US cents. */
-  spentCents: number;
   /** False when the saved row shows that the database cannot keep the newer options yet. */
   customReady: boolean;
 };
@@ -77,29 +74,21 @@ export type AutopilotData = {
 const missing = (error: { code?: string; message?: string } | null): boolean =>
   Boolean(error && (error.code === '42P01' || error.code === 'PGRST205' || /does not exist|schema cache/i.test(error.message ?? '')));
 
-const monthStart = (now: Date): string => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
-
-export async function loadAutopilot(workspaceId: string, now: Date = new Date()): Promise<AutopilotData> {
-  const since = monthStart(now);
-  const [settings, notes, feed, jobs, costs] = await Promise.all([
+export async function loadAutopilot(workspaceId: string): Promise<AutopilotData> {
+  const [settings, notes, feed, jobs] = await Promise.all([
     supabase.from('social_autopilot').select('*').eq('workspace_id', workspaceId).maybeSingle(),
     supabase.from('social_autopilot_notes').select('id, kind, title, body, data, created_at').eq('workspace_id', workspaceId).order('created_at', { ascending: false }).limit(40),
     supabase.from('social_feed_posts').select('*').eq('workspace_id', workspaceId).order('posted_at', { ascending: false, nullsFirst: false }).limit(200),
-    supabase.from('social_media_jobs').select('status, credits, updated_at').eq('workspace_id', workspaceId).order('updated_at', { ascending: false }).limit(500),
-    supabase.from('social_autopilot_notes').select('cost_micro_usd').eq('workspace_id', workspaceId).gte('created_at', since),
+    supabase.from('social_media_jobs').select('status').eq('workspace_id', workspaceId).order('updated_at', { ascending: false }).limit(500),
   ]);
-  const error = settings.error ?? notes.error ?? feed.error ?? jobs.error ?? costs.error;
+  const error = settings.error ?? notes.error ?? feed.error ?? jobs.error;
   if (error) throw new Error(missing(error) ? AUTOPILOT_NOT_SET_UP_MESSAGE : AUTOPILOT_FAILED_MESSAGE);
 
   const count: AutopilotJobs = { waiting: 0, running: 0, done: 0, failed: 0 };
-  let credits = 0;
   for (const j of (jobs.data ?? []) as Row[]) {
     const status = text(j.status) as JobStatus;
     if (status in count) count[status] += 1;
-    // Every job that has a cost: being made, made, or replaced while it was being made.
-    if (text(j.updated_at) >= since) credits += num(j.credits);
   }
-  const micro = ((costs.data ?? []) as Row[]).reduce((sum, n) => sum + num(n.cost_micro_usd), 0);
   const row = (settings.data as Row | null) ?? null;
   return {
     saved: row !== null,
@@ -116,7 +105,6 @@ export async function loadAutopilot(workspaceId: string, now: Date = new Date())
       views: num(p.views), likes: num(p.likes), comments: num(p.comments), shares: num(p.shares), saves: num(p.saves), reach: num(p.reach),
     })),
     jobs: count,
-    spentCents: credits * CREDIT_CENTS + Math.round(micro / 10_000),
     // A row read with every column shows whether the newer column is there. Nothing saved yet: nothing to tell from.
     customReady: row === null || 'custom' in row,
   };
@@ -142,7 +130,8 @@ export async function saveAutopilot(organizationId: string, workspaceId: string,
     tone: s.tone.trim().slice(0, SETTING_LIMITS.tone), language: s.language.trim().slice(0, SETTING_LIMITS.language) || DEFAULT_SETTINGS.language,
     posts_per_week: Math.min(SETTING_LIMITS.postsMax, Math.max(SETTING_LIMITS.postsMin, Math.round(s.postsPerWeek) || DEFAULT_SETTINGS.postsPerWeek)),
     formats: s.formats, voice: s.voice, account_ids: s.accountIds, tiktok_privacy: s.tiktokPrivacy,
-    budget_cents: Math.min(SETTING_LIMITS.budgetMax, Math.max(0, Math.round(s.budgetCents))), timezone: s.timezone || browserZone(),
+    // No dollar budget: the team's credits are the only limit. The old budget column is left as it is.
+    timezone: s.timezone || browserZone(),
     updated_by: userId ?? null, updated_at: new Date().toISOString(),
   };
   // A link is kept the way it will be written into a post.

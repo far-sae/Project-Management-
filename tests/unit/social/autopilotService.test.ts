@@ -94,15 +94,17 @@ describe('saying yes to a post it made', () => {
 });
 
 describe('saving the settings', () => {
-  const s = { ...DEFAULT_SETTINGS, mode: 'ask' as const, brief: '  Harbour Dental is a family dentist in Leeds.  ', website: ' harbourdental.co.uk ', postDays: [5, 1, 1], postTimes: ['18:00', 'x'], retryWeak: false, budgetCents: 999999, postsPerWeek: 40 };
+  const s = { ...DEFAULT_SETTINGS, mode: 'ask' as const, brief: '  Harbour Dental is a family dentist in Leeds.  ', website: ' harbourdental.co.uk ', postDays: [5, 1, 1], postTimes: ['18:00', 'x'], retryWeak: false, postsPerWeek: 40 };
 
   it('keeps every value inside its limits', async () => {
     await saveAutopilot(ORG, WS, s, 'u1');
     expect(h.calls[0]).toMatchObject({ table: 'social_autopilot', op: 'upsert', options: { onConflict: 'workspace_id' } });
     expect(h.calls[0].values).toMatchObject({
       workspace_id: WS, organization_id: ORG, mode: 'ask', brief: 'Harbour Dental is a family dentist in Leeds.', website: 'harbourdental.co.uk',
-      post_days: [1, 5], post_times: ['18:00'], retry_weak: false, budget_cents: 100000, posts_per_week: 14, updated_by: 'u1',
+      post_days: [1, 5], post_times: ['18:00'], retry_weak: false, posts_per_week: 14, updated_by: 'u1',
     });
+    // No dollar budget any more: the team's credits are the only limit. The old column is left as it is.
+    expect('budget_cents' in h.calls[0].values).toBe(false);
     // What the website said is only written when it was just read.
     expect('site_notes' in h.calls[0].values).toBe(false);
   });
@@ -122,6 +124,8 @@ describe('saving the settings', () => {
 
   it('reads a row made before the newer settings existed', () => {
     expect(settingsOfRow({ mode: 'ask', brief: 'x' })).toMatchObject({ retryWeak: true, website: '', postDays: [], postTimes: [], custom: DEFAULT_CUSTOM });
+    // A row with the old dollar budget: it is not read.
+    expect('budgetCents' in settingsOfRow({ mode: 'ask', budget_cents: 3000 })).toBe(false);
   });
 
   it('saves the owner’s own wishes as one value, cleaned, with the link as it will be written', async () => {
