@@ -12,10 +12,6 @@ import {
   ensureValidSession as ensureValidSessionAuth,
 } from '@/services/supabase/auth';
 import {
-  clockOut as clockOutService,
-  getOpenEntryForUser,
-} from '@/services/supabase/timeEntries';
-import {
   pingLastSeen,
   pingLastSeenKeepalive,
 } from '@/services/supabase/lastSeen';
@@ -539,21 +535,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; }> = ({ childre
   const signOut = useCallback(async () => {
     setError(null);
     try {
-      // Auto clock-out: if the user forgot to stop their timer, close any
-      // open time entry before tearing down the session so payroll/reports
-      // don't show them as still clocked in across sign-outs.
-      try {
-        if (user) {
-          const orgId = user.organizationId || `local-${user.userId}`;
-          const open = await getOpenEntryForUser(orgId, user.userId);
-          if (open) {
-            await clockOutService(orgId, open.entryId, open.notes);
-          }
-        }
-      } catch (clockErr) {
-        // Don't block sign-out on a clock-out failure — log and continue.
-        logger.warn('Auto clock-out on sign-out failed:', clockErr);
-      }
+      // Signing out never stops the clock (nor does a session that runs out,
+      // which comes here through ensureValidSession). The owner's rule: only
+      // the person's own "Clock out", or a fix by the owner, ends a shift.
       // Record logout BEFORE clearing the session — we need the org context
       // to still be valid for the audit insert to satisfy RLS.
       if (user?.organizationId && !user.organizationId.startsWith('local-')) {

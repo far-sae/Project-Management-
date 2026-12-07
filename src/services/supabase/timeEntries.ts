@@ -1,5 +1,6 @@
 import { supabase } from "./config";
 import { logger } from "@/lib/logger";
+import { REASON_NEEDED, timeFixProblem } from "@/lib/hrClock";
 
 export interface TimeEntry {
   entryId: string;
@@ -26,12 +27,35 @@ export interface ClockInInput {
   notes?: string | null;
 }
 
-export interface UpdateTimeEntryInput {
-  clockedInAt?: Date;
-  clockedOutAt?: Date | null;
+/** A fix of a shift by the owner (or a member with all of HR). A reason is always needed. */
+export interface FixTimeInput {
+  clockedInAt: Date;
+  /** Null keeps an open shift open. A closed shift must keep an end. */
+  clockedOutAt: Date | null;
   notes?: string | null;
-  projectId?: string | null;
-  projectName?: string | null;
+  reason: string;
+}
+
+export interface ClockInResult {
+  entry: TimeEntry;
+  /** A shift was already open: it is handed back and no new one is started. */
+  alreadyOpen: boolean;
+}
+
+/** One fix of a shift: who, when, the times before and after, and why. */
+export interface TimeEntryChange {
+  changeId: string;
+  entryId: string;
+  organizationId?: string;
+  userId?: string;
+  changedBy?: string | null;
+  changedByName?: string | null;
+  changedAt: Date;
+  oldClockedInAt: Date | null;
+  newClockedInAt: Date | null;
+  oldClockedOutAt: Date | null;
+  newClockedOutAt: Date | null;
+  reason: string;
 }
 
 const mapEntry = (row: Record<string, unknown>): TimeEntry => ({
@@ -118,17 +142,57 @@ export const getOpenEntryForUser = async (
   return data ? mapEntry(data) : null;
 };
 
+const dateOrNull = (v: unknown): Date | null => (v ? new Date(v as string) : null);
+
+const mapChange = (row: Record<string, unknown>): TimeEntryChange => ({
+  changeId: row.change_id as string,
+  entryId: row.entry_id as string,
+  organizationId: (row.organization_id as string) ?? undefined,
+  userId: (row.user_id as string) ?? undefined,
+  changedBy: (row.changed_by as string) ?? null,
+  changedByName: (row.changed_by_name as string) ?? null,
+  changedAt: new Date(row.changed_at as string),
+  oldClockedInAt: dateOrNull(row.old_clocked_in_at),
+  newClockedInAt: dateOrNull(row.new_clocked_in_at),
+  oldClockedOutAt: dateOrNull(row.old_clocked_out_at),
+  newClockedOutAt: dateOrNull(row.new_clocked_out_at),
+  reason: (row.reason as string) ?? "",
+});
+
+const changesKey = (orgId: string) => `pm_time_entry_changes_${orgId}`;
+
+const readLocalChanges = (orgId: string): TimeEntryChange[] => {
+  try {
+    const raw = localStorage.getItem(changesKey(orgId));
+    if (!raw) return [];
+    return (JSON.parse(raw) as Record<string, unknown>[]).map((c) => ({
+      ...(c as unknown as TimeEntryChange),
+      changedAt: new Date(c.changedAt as string),
+      oldClockedInAt: dateOrNull(c.oldClockedInAt),
+      newClockedInAt: dateOrNull(c.newClockedInAt),
+      oldClockedOutAt: dateOrNull(c.oldClockedOutAt),
+      newClockedOutAt: dateOrNull(c.newClockedOutAt),
+    }));
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * Starts a shift. The time is the database's (now() in hr_clock_in), never the
+ * device's. A shift that is already open is handed back, and no second one is
+ * started.
+ */
 export const clockIn = async (
   organizationId: string,
   userId: string,
   userName: string,
   input: ClockInInput = {},
-): Promise<TimeEntry> => {
-  // If an entry is already open for this user, return it instead of stacking.
-  const existing = await getOpenEntryForUser(organizationId, userId);
-  if (existing) return existing;
-
+): Promise<ClockInResult> => {
   if (isLocalOrg(organizationId)) {
+    // On this device only (no team yet): there is no server to ask the time.
+    const existing = await getOpenEntryForUser(organizationId, userId);
+    if (existing) return { entry: existing, alreadyOpen: true };
     const now = new Date();
     const entry: TimeEntry = {
       entryId: crypto.randomUUID(),
@@ -145,43 +209,41 @@ export const clockIn = async (
       updatedAt: now,
     };
     writeLocal(organizationId, [entry, ...readLocal(organizationId)]);
-    return entry;
+    return { entry, alreadyOpen: false };
   }
 
-  const row = {
-    organization_id: organizationId,
-    user_id: userId,
-    user_name: userName,
-    project_id: input.projectId ?? null,
-    project_name: input.projectName ?? null,
-    notes: input.notes ?? null,
-    clocked_in_at: new Date().toISOString(),
-  };
-
-  const { data, error } = await supabase
-    .from("time_entries")
-    .insert(row)
-    .select()
-    .single();
+  const { data, error } = await supabase.rpc("hr_clock_in", {
+    p_org: organizationId,
+    p_user_name: userName,
+    p_project_id: input.projectId ?? null,
+    p_project_name: input.projectName ?? null,
+    p_notes: input.notes ?? null,
+  });
 
   if (error) {
     logger.error("Failed to clock in:", error);
     throw error;
   }
-  return mapEntry(data);
+  const result = (data ?? {}) as { entry?: Record<string, unknown>; already_open?: boolean };
+  if (!result.entry) throw new Error("Could not clock in. Please try again.");
+  return { entry: mapEntry(result.entry), alreadyOpen: Boolean(result.already_open) };
 };
 
+/**
+ * Ends the person's own open shift. The time is the database's (now() in
+ * hr_clock_out). Null when the shift was already ended (in another tab, or by
+ * the owner).
+ */
 export const clockOut = async (
   organizationId: string,
   entryId: string,
   notes?: string | null,
-): Promise<TimeEntry> => {
-  const now = new Date();
-
+): Promise<TimeEntry | null> => {
   if (isLocalOrg(organizationId)) {
+    const now = new Date();
     const all = readLocal(organizationId);
     const idx = all.findIndex((e) => e.entryId === entryId);
-    if (idx === -1) throw new Error("Entry not found");
+    if (idx === -1 || all[idx].clockedOutAt) return null;
     const updated: TimeEntry = {
       ...all[idx],
       clockedOutAt: now,
@@ -194,23 +256,18 @@ export const clockOut = async (
     return updated;
   }
 
-  const update: Record<string, unknown> = {
-    clocked_out_at: now.toISOString(),
-  };
-  if (notes !== undefined) update.notes = notes;
-
-  const { data, error } = await supabase
-    .from("time_entries")
-    .update(update)
-    .eq("entry_id", entryId)
-    .select()
-    .single();
+  const { data, error } = await supabase.rpc("hr_clock_out", {
+    p_org: organizationId,
+    p_entry: entryId,
+    p_notes: notes ?? null,
+  });
 
   if (error) {
     logger.error("Failed to clock out:", error);
     throw error;
   }
-  return mapEntry(data);
+  const result = (data ?? {}) as { entry?: Record<string, unknown> | null };
+  return result.entry ? mapEntry(result.entry) : null;
 };
 
 export const getOrganizationTimeEntries = async (
@@ -235,62 +292,107 @@ export const getOrganizationTimeEntries = async (
   return (data || []).map(mapEntry);
 };
 
-export const updateTimeEntry = async (
+/**
+ * Puts a shift right (a forgotten clock-out). Only the owner, or a member with
+ * all of HR; never in the future, never before the start, 24 hours at most,
+ * and always with a reason. The database checks all of it again
+ * (hr_fix_time_entry) and keeps the change in time_entry_changes.
+ */
+export const fixTimeEntry = async (
   organizationId: string,
   entryId: string,
-  input: UpdateTimeEntryInput,
-  editorUserId?: string,
+  input: FixTimeInput,
+  editor?: { userId: string; name?: string | null },
 ): Promise<TimeEntry> => {
+  const reason = input.reason.trim();
+  if (!reason) throw new Error(REASON_NEEDED);
+
   if (isLocalOrg(organizationId)) {
     const all = readLocal(organizationId);
     const idx = all.findIndex((e) => e.entryId === entryId);
-    if (idx === -1) throw new Error("Entry not found");
+    if (idx === -1) throw new Error("This shift was not found.");
+    const before = all[idx];
+    const problem = timeFixProblem({
+      clockedInAt: input.clockedInAt,
+      clockedOutAt: input.clockedOutAt,
+      wasOpen: !before.clockedOutAt,
+      reason,
+    });
+    if (problem) throw new Error(problem);
+    const now = new Date();
     const merged: TimeEntry = {
-      ...all[idx],
-      ...(input.clockedInAt ? { clockedInAt: input.clockedInAt } : {}),
-      ...(input.clockedOutAt !== undefined
-        ? { clockedOutAt: input.clockedOutAt }
-        : {}),
+      ...before,
+      clockedInAt: input.clockedInAt,
+      clockedOutAt: input.clockedOutAt,
       ...(input.notes !== undefined ? { notes: input.notes } : {}),
-      ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),
-      ...(input.projectName !== undefined
-        ? { projectName: input.projectName }
-        : {}),
-      editedBy: editorUserId ?? all[idx].editedBy ?? null,
-      editedAt: new Date(),
-      updatedAt: new Date(),
+      editedBy: editor?.userId ?? before.editedBy ?? null,
+      editedAt: now,
+      updatedAt: now,
     };
     merged.durationSeconds = computeDuration(merged);
     all[idx] = merged;
     writeLocal(organizationId, all);
+    const timesMoved =
+      before.clockedInAt.getTime() !== merged.clockedInAt.getTime() ||
+      (before.clockedOutAt?.getTime() ?? null) !== (merged.clockedOutAt?.getTime() ?? null);
+    if (timesMoved) {
+      const change: TimeEntryChange = {
+        changeId: crypto.randomUUID(),
+        entryId,
+        organizationId,
+        userId: before.userId,
+        changedBy: editor?.userId ?? null,
+        changedByName: editor?.name ?? null,
+        changedAt: now,
+        oldClockedInAt: before.clockedInAt,
+        newClockedInAt: merged.clockedInAt,
+        oldClockedOutAt: before.clockedOutAt,
+        newClockedOutAt: merged.clockedOutAt,
+        reason,
+      };
+      localStorage.setItem(changesKey(organizationId), JSON.stringify([change, ...readLocalChanges(organizationId)]));
+    }
     return merged;
   }
 
-  const update: Record<string, unknown> = {
-    edited_by: editorUserId ?? null,
-    edited_at: new Date().toISOString(),
-  };
-  if (input.clockedInAt) update.clocked_in_at = input.clockedInAt.toISOString();
-  if (input.clockedOutAt !== undefined)
-    update.clocked_out_at = input.clockedOutAt
-      ? input.clockedOutAt.toISOString()
-      : null;
-  if (input.notes !== undefined) update.notes = input.notes;
-  if (input.projectId !== undefined) update.project_id = input.projectId;
-  if (input.projectName !== undefined) update.project_name = input.projectName;
-
-  const { data, error } = await supabase
-    .from("time_entries")
-    .update(update)
-    .eq("entry_id", entryId)
-    .select()
-    .single();
+  const { data, error } = await supabase.rpc("hr_fix_time_entry", {
+    p_entry: entryId,
+    p_clocked_in_at: input.clockedInAt.toISOString(),
+    p_clocked_out_at: input.clockedOutAt ? input.clockedOutAt.toISOString() : null,
+    p_notes: input.notes === undefined ? null : input.notes,
+    p_reason: reason,
+  });
 
   if (error) {
-    logger.error("Failed to update time entry:", error);
+    logger.error("Failed to fix time entry:", error);
     throw error;
   }
-  return mapEntry(data);
+  return mapEntry(data as Record<string, unknown>);
+};
+
+/** Every fix of one shift, newest first. Empty when there is none or it cannot be read. */
+export const getTimeEntryChanges = async (
+  organizationId: string,
+  entryId: string,
+): Promise<TimeEntryChange[]> => {
+  if (isLocalOrg(organizationId)) {
+    return readLocalChanges(organizationId)
+      .filter((c) => c.entryId === entryId)
+      .sort((a, b) => b.changedAt.getTime() - a.changedAt.getTime());
+  }
+
+  const { data, error } = await supabase
+    .from("time_entry_changes")
+    .select("*")
+    .eq("organization_id", organizationId)
+    .eq("entry_id", entryId)
+    .order("changed_at", { ascending: false });
+
+  if (error) {
+    logger.warn("Failed to load time entry changes:", error);
+    return [];
+  }
+  return ((data ?? []) as Record<string, unknown>[]).map(mapChange);
 };
 
 export const deleteTimeEntry = async (
@@ -343,6 +445,34 @@ export const subscribeToTimeEntries = (
     )
     .subscribe();
 
+  return () => {
+    channel.unsubscribe();
+  };
+};
+
+/**
+ * Calls back when one of the person's own shifts changes (another tab, the
+ * project page, a fix by the owner). Light: it does not load the team's time.
+ */
+export const subscribeToOwnShifts = (
+  organizationId: string,
+  userId: string,
+  onChange: () => void,
+): (() => void) => {
+  if (isLocalOrg(organizationId)) return () => {};
+  const channel = supabase
+    .channel(`own-shifts-${userId}-${Math.random().toString(36).slice(2, 9)}`)
+    .on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "time_entries",
+        filter: `user_id=eq.${userId}`,
+      },
+      () => onChange(),
+    )
+    .subscribe();
   return () => {
     channel.unsubscribe();
   };
