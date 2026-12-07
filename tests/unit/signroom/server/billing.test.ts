@@ -90,6 +90,14 @@ describe("billingAction", () => {
     ).rejects.toThrow("The due date cannot precede the invoice date.");
   });
 
+  it("saves an invoice in any two-decimal currency, such as Swiss francs", async () => {
+    const { store, draft } = await setup();
+    const out = (await billingAction(store, owner, "POST", draft.id, "save", {
+      revision: draft.revision, currency: "CHF", issueDate: day(0), dueDate: day(1), lines: LINES, taxPercent: "0",
+    })) as Invoice;
+    expect(out.currency).toBe("CHF");
+  });
+
   it("refuses to issue an empty draft", async () => {
     const { store, draft } = await setup();
     await expect(issue(store, draft)).rejects.toMatchObject({
