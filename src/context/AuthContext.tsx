@@ -11,10 +11,7 @@ import {
   refreshTokenIfNeeded,
   ensureValidSession as ensureValidSessionAuth,
 } from '@/services/supabase/auth';
-import {
-  pingLastSeen,
-  pingLastSeenKeepalive,
-} from '@/services/supabase/lastSeen';
+import { useLastSeenHeartbeat } from '@/hooks/useLastSeenHeartbeat';
 import { recordAuditEvent } from '@/services/supabase/auditLog';
 import { User, starterSubscription } from '@/types';
 
@@ -448,46 +445,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; }> = ({ childre
     return () => clearInterval(refreshInterval);
   }, [user]);
 
-  // Last-seen heartbeat. Updates `user_profiles.last_seen_at` every minute
-  // while the tab is visible, on focus/online, and once on pagehide via a
-  // keepalive PATCH. Drives the "Online / Last seen X ago" indicator in DMs
-  // and team panels — live presence handles "currently online".
-  useEffect(() => {
-    if (!user?.userId) return;
-    const userId = user.userId;
-    let cancelled = false;
-
-    const ping = () => {
-      if (cancelled) return;
-      void pingLastSeen(userId);
-    };
-    ping(); // immediate ping on sign-in / app load
-    const interval = setInterval(() => {
-      if (document.visibilityState === 'visible') ping();
-    }, 60_000);
-
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') ping();
-    };
-    const onFocus = () => ping();
-    const onOnline = () => ping();
-    const onPageHide = () => pingLastSeenKeepalive(userId);
-
-    document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('focus', onFocus);
-    window.addEventListener('online', onOnline);
-    window.addEventListener('pagehide', onPageHide);
-    window.addEventListener('beforeunload', onPageHide);
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('focus', onFocus);
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('pagehide', onPageHide);
-      window.removeEventListener('beforeunload', onPageHide);
-    };
-  }, [user?.userId]);
+  // Last-seen heartbeat (every minute while the tab is open, not when you
+  // chose "Appear offline") — see useLastSeenHeartbeat.
+  useLastSeenHeartbeat(user?.userId);
 
   // Closing the tab, refreshing the page or a sleeping laptop does NOT clock a
   // person out: the clock runs until they clock out (or sign out). A shift

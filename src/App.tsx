@@ -3,6 +3,7 @@ import { createBrowserRouter, RouterProvider, Navigate, Outlet, useParams } from
 import { MotionConfig } from 'framer-motion';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { OrganizationProvider } from '@/context/OrganizationContext';
+import { OrgPresenceProvider } from '@/context/OrgPresenceContext';
 import { SubscriptionProvider } from '@/context/SubscriptionContext';
 import { WorkspaceProvider } from '@/context/WorkspaceContext';
 import { useAppVersion } from '@/hooks/useAppVersion';
@@ -518,6 +519,7 @@ export default function App() {
       <MotionGate>
         <AuthProvider>
           <OrganizationProvider>
+            <OrgPresenceProvider>
             <SubscriptionProvider>
               <CallProvider>
                 <ChatDockProvider>
@@ -532,6 +534,7 @@ export default function App() {
                 <CookieBanner />
               </CallProvider>
             </SubscriptionProvider>
+            </OrgPresenceProvider>
           </OrganizationProvider>
         </AuthProvider>
       </MotionGate>

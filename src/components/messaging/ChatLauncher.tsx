@@ -17,6 +17,8 @@ import { DM_RECEIVED_EVENT } from '@/hooks/useIncomingMessageAlerts';
 import { useProjects } from '@/hooks/useProjects';
 import { chatList, threadsOf, unreadTotal, type ChatLine, type ChatPerson, type DmRow } from '@/lib/chatThreads';
 import { cn } from '@/lib/utils';
+import { useOrgPresence } from '@/context/OrgPresenceContext';
+import { presenceStatus } from '@/lib/presenceStatus';
 import { fetchChatPeople, fetchMyDmRows, subscribeToMyDms } from '@/services/supabase/dmThreads';
 import { useChatDock } from './ChatDock';
 import { OPEN_PROJECT_CHAT_EVENT, PROJECT_CHAT_OPEN_KEY, type OpenProjectChatDetail } from './chatEvents';
@@ -33,6 +35,20 @@ const Avatar: React.FC<{ person: ChatPerson }> = ({ person }) => (
     </span>
   )
 );
+
+/** A status dot on the avatar for people who are in the app right now (any page). */
+const LiveDot: React.FC<{ userId: string }> = ({ userId }) => {
+  const { peers, connected } = useOrgPresence();
+  const peer = peers.get(userId);
+  if (!peer) return null;
+  const status = presenceStatus(peer, null, new Date(), connected);
+  return (
+    <span
+      role="img" aria-label={status.label} title={status.label}
+      className={cn('absolute -bottom-px -right-px h-2.5 w-2.5 rounded-full ring-2 ring-card', status.dot)}
+    />
+  );
+};
 
 /** The projects of the person; each leads to that project with its chat open. Its own component, so they are only read when asked for. */
 const ProjectChats: React.FC<{ onPick: (projectId: string) => void }> = ({ onPick }) => {
@@ -220,7 +236,10 @@ const Launcher: React.FC = () => {
                       type="button" onClick={() => pick(line)} aria-label={`Chat with ${line.displayName}${waiting > 0 ? `, ${waiting} unread` : ''}`}
                       className="flex min-h-[3rem] w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     >
-                      <Avatar person={line} />
+                      <span className="relative shrink-0">
+                        <Avatar person={line} />
+                        <LiveDot userId={line.userId} />
+                      </span>
                       <span className="min-w-0 flex-1">
                         <span className={cn('block truncate text-sm text-foreground', waiting > 0 ? 'font-semibold' : 'font-medium')}>{line.displayName}</span>
                         {line.thread?.last && (

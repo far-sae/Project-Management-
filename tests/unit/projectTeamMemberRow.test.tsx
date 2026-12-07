@@ -16,6 +16,7 @@ vi.mock('@/hooks/useCall', () => ({
 vi.mock('@/services/webrtc/mediaUtils', () => ({ isMediaSupported: () => h.mediaSupported }));
 
 import { ProjectTeamMemberRow } from '@/components/project/ProjectTeamMemberRow';
+import { OrgPresenceContext } from '@/context/OrgPresenceContext';
 
 const alice = {
   userId: 'alice',
@@ -129,5 +130,39 @@ describe('Project team member row', () => {
     fireEvent.click(voice);
     fireEvent.click(video);
     expect(h.startCall).not.toHaveBeenCalled();
+  });
+});
+
+describe('Project team member row with organisation presence', () => {
+  const longAgo = new Date(Date.now() - 2 * 3_600_000);
+
+  it('shows a member who is on another page (not this project) as online', () => {
+    const value = {
+      peers: new Map([['alice', { userId: 'alice', displayName: 'Alice Smith', availability: 'online', joinedAt: 1 } as never]]),
+      connected: true,
+    };
+    render(
+      <OrgPresenceContext.Provider value={value}>
+        <ProjectTeamMemberRow
+          member={alice} roleLabel="Member" isSelf={false} peer={undefined}
+          lastSeenAt={longAgo} callsDisabled={false} onMessage={vi.fn()}
+        />
+      </OrgPresenceContext.Provider>,
+    );
+    expect(screen.getByText('Online')).toBeTruthy();
+  });
+
+  it('does not show green from a fresh heartbeat when they are not in the app (e.g. Appear offline)', () => {
+    const value = { peers: new Map(), connected: true };
+    render(
+      <OrgPresenceContext.Provider value={value}>
+        <ProjectTeamMemberRow
+          member={alice} roleLabel="Member" isSelf={false} peer={undefined}
+          lastSeenAt={new Date(Date.now() - 20_000)} callsDisabled={false} onMessage={vi.fn()}
+        />
+      </OrgPresenceContext.Provider>,
+    );
+    expect(screen.queryByText('Online')).toBeNull();
+    expect(screen.getByText('Last seen just now')).toBeTruthy();
   });
 });

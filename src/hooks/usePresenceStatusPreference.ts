@@ -29,8 +29,8 @@ function read(): PresenceStatusPreference {
 }
 
 /**
- * How you appear in project presence: Auto (online when active tab, otherwise
- * offline), manual appear offline, Do not disturb, or Holiday.
+ * How you appear to the organisation: Auto (online while a tab is open),
+ * Appear offline (not shown, no heartbeat), Do not disturb, or Holiday.
  */
 export const usePresenceStatusPreference = () => {
   const [preference, setPreferenceState] =

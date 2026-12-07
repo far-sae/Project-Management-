@@ -4,7 +4,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { useCall } from '@/hooks/useCall';
 import { isMediaSupported } from '@/services/webrtc/mediaUtils';
-import { presenceStatus } from '@/lib/presenceStatus';
+import { usePresenceStatusOf } from '@/context/OrgPresenceContext';
 import { cn } from '@/lib/utils';
 import type { PresencePeer } from '@/hooks/usePresence';
 
@@ -49,7 +49,8 @@ export const ProjectTeamMemberRow: React.FC<ProjectTeamMemberRowProps> = ({
   const { actions: callActions, state: callState } = useCall();
   const name = member.displayName;
   const firstName = name.split(' ')[0] || name;
-  const status = presenceStatus(peer, lastSeenAt);
+  // Organisation presence first (they may be on another page), then the heartbeat.
+  const status = usePresenceStatusOf(member.userId, peer, lastSeenAt);
   const canReach = Boolean(member.userId) && !isSelf;
   const canCall = canReach && isMediaSupported() && callState.status === 'idle';
 

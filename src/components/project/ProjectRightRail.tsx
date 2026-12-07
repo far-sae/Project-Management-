@@ -1153,6 +1153,7 @@ export const ProjectRightRail: React.FC<ProjectRightRailProps> = ({
                         createdAt={createdAt}
                         presence={
                           <PresenceStatusInline
+                            userId={msg.userId}
                             peer={presenceByUserId?.get(msg.userId)}
                             lastSeenAt={lastSeenByUserId.get(msg.userId) ?? null}
                             className="gap-1"
