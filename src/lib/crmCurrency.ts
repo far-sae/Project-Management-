@@ -138,9 +138,21 @@ export function formatMoneyGroups(
   companyCurrency: string,
   opts: { maximumFractionDigits?: number } = {},
 ): string {
+  return formatMoneyGroupsWith(parts, companyCurrency, (amount, code) => formatCurrency(amount, code, opts));
+}
+
+/**
+ * The same as formatMoneyGroups, written with a page's own money formatter
+ * (`fmt(amount, currency)`), so totals look like the amounts beside them.
+ */
+export function formatMoneyGroupsWith(
+  parts: MoneyPart[],
+  companyCurrency: string,
+  fmt: (amount: number, currency: string) => string,
+): string {
   const groups = sumByCurrency(parts, companyCurrency);
-  if (groups.length === 0) return formatCurrency(0, tidyCode(companyCurrency) || DEFAULT_CURRENCY, opts);
-  return groups.map((g) => formatCurrency(g.amount, g.currency, opts)).join(' + ');
+  if (groups.length === 0) return fmt(0, tidyCode(companyCurrency) || DEFAULT_CURRENCY);
+  return groups.map((g) => fmt(g.amount, g.currency)).join(' + ');
 }
 
 /** The older name of formatMoneyGroups. */

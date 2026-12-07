@@ -1,4 +1,4 @@
-// Expenses on a task show in the company currency, like every other money amount.
+// Expenses on a task show in their own currency: an amount is never moved to another currency.
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
@@ -30,10 +30,10 @@ import { TaskExpensesPanel } from '@/components/expenses/TaskExpensesPanel';
 afterEach(cleanup);
 
 describe('Task expenses', () => {
-  it('shows every amount in the company currency, converting the ones entered in another', () => {
+  it('shows every amount in the currency it was entered in', () => {
     render(<TaskExpensesPanel taskId="t1" taskTitle="Launch site" />);
-    expect(screen.getByText('£50.00')).toBeTruthy();
+    expect(screen.getByText('$100.00')).toBeTruthy();
     expect(screen.getByText('£80.00')).toBeTruthy();
-    expect(screen.queryByText(/\$/)).toBeNull();
+    expect(screen.queryByText('£50.00')).toBeNull();
   });
 });

@@ -137,8 +137,8 @@ const GeneralSettings: React.FC = () => {
             showLabels
           />
           <p className="text-xs text-muted-foreground">
-            One currency for the whole company. Changing it here also changes it in HR, payroll,
-            expenses and contracts. Preview: <span className="tabular-nums">{format(1234567)}</span>
+            Default currency for new items. Each deal, invoice, expense or salary can use its own
+            currency. Preview: <span className="tabular-nums">{format(1234567)}</span>
           </p>
         </div>
       </div>

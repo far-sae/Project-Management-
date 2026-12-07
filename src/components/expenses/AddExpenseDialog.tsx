@@ -16,8 +16,8 @@ import { useExpenses } from '@/hooks/useExpenses';
 import { uploadExpenseInvoice } from '@/services/supabase/expenses';
 import { toast } from 'sonner';
 import { useOrgCurrency } from '@/hooks/useOrgCurrency';
+import { CurrencySelect } from '@/components/ui/currency-select';
 
-const CURRENCIES = ['USD', 'GBP', 'EUR', 'INR', 'AED'];
 const CATEGORIES = ['Materials', 'Tools', 'Fuel', 'Travel', 'Subcontractor', 'Other'];
 
 interface Props {
@@ -179,17 +179,11 @@ export const AddExpenseDialog: React.FC<Props> = ({
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="ax-currency">Currency</Label>
-              <Select
+              <CurrencySelect
+                id="ax-currency"
                 value={form.currency}
                 onValueChange={(v) => setForm((f) => ({ ...f, currency: v }))}
-              >
-                <SelectTrigger id="ax-currency"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {CURRENCIES.map((c) => (
-                    <SelectItem key={c} value={c}>{c}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              />
             </div>
           </div>
 

@@ -54,6 +54,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
 import { useEmployees } from '@/hooks/useEmployees';
 import { useOrgCurrency } from '@/hooks/useOrgCurrency';
+import { CurrencySelect } from '@/components/ui/currency-select';
 import { useFormatMoney } from '@/hooks/useFormatMoney';
 import {
   EmployeeProfile, EmployeeStatus, EmploymentType, PayPeriod, PayType,
@@ -67,8 +68,6 @@ import {
   ALL_TIME,
   inRange,
 } from '@/components/common/DateRangeFilter';
-
-const CURRENCIES = ['USD', 'GBP', 'EUR', 'INR', 'AED'];
 
 /** Small square tag (4px corners) for roles and employment type. */
 const TAG =
@@ -780,23 +779,6 @@ export const HR: React.FC = () => {
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="hr-currency">Currency</Label>
-                <Select
-                  value={form.currency}
-                  onValueChange={(v) => setForm((f) => ({ ...f, currency: v }))}
-                >
-                  <SelectTrigger id="hr-currency"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {CURRENCIES.map((c) => (
-                      <SelectItem key={c} value={c}>{c}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
                 <Label htmlFor="hr-paytype">Pay type</Label>
                 <Select
                   value={form.payType}
@@ -825,6 +807,15 @@ export const HR: React.FC = () => {
                     setForm((f) => ({ ...f, payRate: e.target.value }))
                   }
                 />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="hr-currency">Currency</Label>
+                <CurrencySelect
+                  id="hr-currency"
+                  value={form.currency}
+                  onValueChange={(v) => setForm((f) => ({ ...f, currency: v }))}
+                />
+                <p className="text-xs text-muted-foreground">Payslips for this person use it.</p>
               </div>
             </div>
 

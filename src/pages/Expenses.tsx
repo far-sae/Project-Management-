@@ -29,6 +29,8 @@ import { useHrWorkspacePeople } from '@/hooks/useHrWorkspacePeople';
 import { useAuth } from '@/context/AuthContext';
 import { useOrgCurrency } from '@/hooks/useOrgCurrency';
 import { useFormatMoney } from '@/hooks/useFormatMoney';
+import { CurrencySelect } from '@/components/ui/currency-select';
+import { expenseTotals } from '@/lib/expenseTotals';
 import { useProjects } from '@/hooks/useProjects';
 import { useAllTasks } from '@/hooks/useAllTasks';
 import {
@@ -43,7 +45,6 @@ import {
   inRange,
 } from '@/components/common/DateRangeFilter';
 
-const CURRENCIES = ['USD', 'GBP', 'EUR', 'INR', 'AED'];
 const CATEGORIES = ['Materials', 'Tools', 'Fuel', 'Travel', 'Subcontractor', 'Other'];
 
 type FormState = {
@@ -178,25 +179,12 @@ export const Expenses: React.FC<{
     return list;
   }, [expenses, tab, statusFilter, user?.userId, dateRange, recentlyActed, teamWaiting, teamIsScoped, inScope]);
 
-  // Group totals by the *resolved display currency*, not the raw stored
-  // currency. Expenses entered before the org's preferred currency was set
-  // are stamped 'USD' (the legacy default) and our display formatter
-  // re-renders them in the org currency — so the totals strip needs to
-  // bucket them the same way, otherwise you'd see "USD total ₹24,444" which
-  // is the bug the user just hit.
-  const totals = useMemo(() => {
-    const resolveDisplayCurrency = (rowCurrency: string | null | undefined): string => {
-      const trimmed = (rowCurrency ?? '').trim().toUpperCase();
-      return trimmed && trimmed !== 'USD' ? trimmed : orgCurrency;
-    };
-    const byCurrency = new Map<string, number>();
-    visible.forEach((e) => {
-      if (e.status === 'rejected') return;
-      const cur = resolveDisplayCurrency(e.currency);
-      byCurrency.set(cur, (byCurrency.get(cur) ?? 0) + e.amount);
-    });
-    return Array.from(byCurrency.entries());
-  }, [visible, orgCurrency]);
+  // One total for each currency: every expense keeps the currency it was
+  // entered in, and two currencies are never added together.
+  const totals = useMemo(
+    () => expenseTotals(visible, orgCurrency).map((g) => [g.currency, g.amount] as const),
+    [visible, orgCurrency],
+  );
 
   const resetForm = () => {
     // New expenses pre-fill the org's preferred currency. Editing an existing
@@ -548,19 +536,11 @@ export const Expenses: React.FC<{
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="exp-currency">Currency</Label>
-                <Select
+                <CurrencySelect
+                  id="exp-currency"
                   value={form.currency}
                   onValueChange={(v) => setForm((f) => ({ ...f, currency: v }))}
-                >
-                  <SelectTrigger id="exp-currency">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {CURRENCIES.map((c) => (
-                      <SelectItem key={c} value={c}>{c}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                />
               </div>
             </div>
 
