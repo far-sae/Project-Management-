@@ -197,8 +197,8 @@ describe('changing and removing', () => {
     await show();
     fireEvent.click(screen.getByRole('button', { name: 'Edit the payment of 10 Mar 2026' }));
     const dialog = screen.getByRole('dialog', { name: 'Edit payment' });
-    expect((within(dialog).getByLabelText('Amount') as HTMLInputElement).value).toBe('100');
-    fireEvent.change(within(dialog).getByLabelText('Amount'), { target: { value: '80' } });
+    expect((within(dialog).getByLabelText(/^Amount \(/) as HTMLInputElement).value).toBe('100');
+    fireEvent.change(within(dialog).getByLabelText(/^Amount \(/), { target: { value: '80' } });
     fireEvent.change(within(dialog).getByLabelText('Payment date'), { target: { value: '2026-03-11' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save payment' }));
     await waitFor(() => expect(h.updateAccountPayment).toHaveBeenCalledWith('p1', { paidOn: '2026-03-11', amount: 80, notes: 'Bank transfer' }));
@@ -221,7 +221,7 @@ describe('changing and removing', () => {
     await show();
     fireEvent.click(screen.getByRole('button', { name: 'Add payment' }));
     const dialog = screen.getByRole('dialog', { name: 'Record payment' });
-    fireEvent.change(within(dialog).getByLabelText('Amount'), { target: { value: '40' } });
+    fireEvent.change(within(dialog).getByLabelText(/^Amount \(/), { target: { value: '40' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save payment' }));
     await waitFor(() => expect(h.addAccountPayment).toHaveBeenCalledWith(expect.objectContaining({ accountId: 'a1', amount: 40, paidOn: '2026-06-15' })));
   });
@@ -372,7 +372,7 @@ describe('the invoice and receipts of a service', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add payment' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Record payment' }));
     expect(dialog.getByText(/recorded on invoice INV-0007, so its receipt is made/)).toBeTruthy();
-    expect((dialog.getByLabelText('Amount') as HTMLInputElement).value).toBe('100.00');
+    expect((dialog.getByLabelText(/^Amount \(/) as HTMLInputElement).value).toBe('100.00');
     fireEvent.click(dialog.getByRole('button', { name: 'Save payment' }));
     await waitFor(() => expect(docs.call).toHaveBeenCalledWith('billing/inv-7/payment', {
       revision: 3, amount: '100.00', paidOn: '2026-06-15', method: '', reference: '',
@@ -387,7 +387,7 @@ describe('the invoice and receipts of a service', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add payment' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Record payment' }));
     expect(dialog.queryByText(/recorded on invoice/)).toBeNull();
-    fireEvent.change(dialog.getByLabelText('Amount'), { target: { value: '40' } });
+    fireEvent.change(dialog.getByLabelText(/^Amount \(/), { target: { value: '40' } });
     fireEvent.click(dialog.getByRole('button', { name: 'Save payment' }));
     await waitFor(() => expect(h.addAccountPayment).toHaveBeenCalledWith(expect.objectContaining({ accountId: 'a1', amount: 40 })));
     expect(docs.call).not.toHaveBeenCalledWith('billing/inv-7/payment', expect.anything());

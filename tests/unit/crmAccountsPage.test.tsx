@@ -189,7 +189,9 @@ describe('the year, laid out like a payments sheet', () => {
     fireEvent.click(within(table).getByRole('button', { name: 'Record a payment for Elena Rossi, Digital marketing, October 2026' }));
     const dialog = await screen.findByRole('dialog', { name: 'Record a payment' });
     expect((within(dialog).getByLabelText('Pays for the month') as HTMLInputElement).value).toBe('2026-10');
-    expect((within(dialog).getByLabelText('Amount') as HTMLInputElement).value).toBe('500');
+    expect((within(dialog).getByLabelText(/^Amount \(/) as HTMLInputElement).value).toBe('500');
+    // A payment is in its service's currency, and the field says which.
+    expect(within(dialog).getByLabelText('Amount (USD)')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save payment' }));
     await waitFor(() => expect(h.addAccountPayment).toHaveBeenCalledWith(expect.objectContaining({ accountId: 'a1', amount: 500, billingMonth: '2026-10' })));
   });
@@ -242,7 +244,7 @@ describe('recording a payment from a row', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Record a payment for Elena Rossi, Digital marketing' }));
     const dialog = await screen.findByRole('dialog', { name: 'Record a payment' });
     expect(dialog.textContent).toContain('$1,000 is still to collect.');
-    expect((within(dialog).getByLabelText('Amount') as HTMLInputElement).value).toBe('500');
+    expect((within(dialog).getByLabelText(/^Amount \(/) as HTMLInputElement).value).toBe('500');
     expect((within(dialog).getByLabelText('Pays for the month') as HTMLInputElement).value).toBe('2026-11');
     fireEvent.change(within(dialog).getByLabelText('Payment date'), { target: { value: '2026-11-06' } });
     fireEvent.change(within(dialog).getByLabelText('Method'), { target: { value: 'Bank transfer' } });
@@ -273,7 +275,7 @@ describe('recording a payment from a row', () => {
     await show();
     fireEvent.click(screen.getByRole('button', { name: 'Record a payment for Tom Okafor, LinkedIn' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('Amount'), { target: { value: '100' } });
+    fireEvent.change(within(dialog).getByLabelText(/^Amount \(/), { target: { value: '100' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save payment' }));
     await waitFor(() => expect(h.toast.error).toHaveBeenCalledTimes(1));
     expect(String(h.toast.error.mock.calls[0][0])).not.toMatch(/row-level|crm_account/);
@@ -411,7 +413,7 @@ describe('billing and invoices, joined', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Record a payment for Elena Rossi, Digital marketing' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'Record a payment' }));
     expect(dialog.getByText(/recorded on invoice INV-0007, so its receipt is made/)).toBeTruthy();
-    expect((dialog.getByLabelText('Amount') as HTMLInputElement).value).toBe('500.00');
+    expect((dialog.getByLabelText(/^Amount \(/) as HTMLInputElement).value).toBe('500.00');
     expect(dialog.queryByLabelText('Pays for the month')).toBeNull();
     fireEvent.change(dialog.getByLabelText('Payment date'), { target: { value: '2026-11-06' } });
     fireEvent.change(dialog.getByLabelText('Method'), { target: { value: 'Card' } });
