@@ -1,10 +1,12 @@
 // @vitest-environment node
 // The subscription row belongs to the server: a person can no longer write
-// their own plan from the browser. The trial, its end, "choose Starter" and the
-// auto-renew switch go through functions that decide for themselves.
+// their own plan from the browser. The free plan for a new owner, the end of a
+// trial that still runs, "choose Starter" and the auto-renew switch go through
+// functions that decide for themselves. There is no free trial any more (245):
+// a new team starts on Starter; a team already in a trial keeps it until it ends.
 import { describe, expect, it, vi } from 'vitest';
 import type { PGlite } from '@electric-sql/pglite';
-import { asUser, one, openDb } from './harness';
+import { asService, asUser, one, openDb, runFile } from './harness';
 
 // Each test starts a database of its own; a few start several.
 vi.setConfig({ testTimeout: 60_000 });
@@ -16,7 +18,7 @@ const ORG = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 type Row = { user_id: string; status: string; plan: string; trial_ends_at: string | null; cancel_at_period_end: boolean; stripe_subscription_id: string | null } | null;
 
 async function team(): Promise<PGlite> {
-  const db = await openDb('228_credits.sql', '229_subscriptions_server_owned.sql');
+  const db = await openDb('228_credits.sql', '229_subscriptions_server_owned.sql', '245_no_free_trial.sql');
   await db.query(`insert into organizations (organization_id, owner_id, name, members) values ($1, $2, 'Northwind Studio', $3::jsonb)`, [
     ORG, OWNER, JSON.stringify([{ userId: MEMBER, status: 'active', role: 'member' }]),
   ]);
@@ -38,27 +40,42 @@ describe('the subscription row', () => {
     ]) {
       await expect(asUser(db, OWNER, () => db.query(sql)), sql).rejects.toThrow(/permission denied/);
     }
-    expect((await rows(db))[0]).toMatchObject({ status: 'trial', plan: 'advanced', extra_seats: 0 });
+    expect((await rows(db))[0]).toMatchObject({ status: 'starter', plan: 'starter', extra_seats: 0 });
     // Reading stays: the owner their own row, a member their owner's.
-    expect(await asUser(db, MEMBER, () => one(db, `select plan from subscriptions`))).toBe('advanced');
+    expect(await asUser(db, MEMBER, () => one(db, `select plan from subscriptions`))).toBe('starter');
   });
 
-  it('starts a 14-day Advanced trial for a new owner, once', async () => {
+  it('puts a new owner on the free Starter plan, with no trial, once', async () => {
     const db = await team();
     const first = await sync(db, OWNER);
-    expect(first).toMatchObject({ user_id: OWNER, status: 'trial', plan: 'advanced', cancel_at_period_end: false });
-    expect(days(first!.trial_ends_at)).toBeGreaterThan(13.9);
-    expect(days(first!.trial_ends_at)).toBeLessThan(14.1);
-    const again = await sync(db, OWNER);
-    expect(again!.trial_ends_at).toBe(first!.trial_ends_at);
+    expect(first).toMatchObject({ user_id: OWNER, status: 'starter', plan: 'starter', trial_ends_at: null, cancel_at_period_end: false });
+    expect(await sync(db, OWNER)).toMatchObject({ status: 'starter', plan: 'starter', trial_ends_at: null });
     expect(await rows(db)).toHaveLength(1);
   });
 
-  it('turns a left-over default row into the trial', async () => {
+  it('turns a left-over default row into Starter, not a trial', async () => {
     const db = await team();
     await db.query(`insert into subscriptions (user_id, status, plan) values ($1, 'active', 'trial')`, [OWNER]);
-    expect(await sync(db, OWNER)).toMatchObject({ status: 'trial', plan: 'advanced' });
-    expect(days((await rows(db))[0].trial_ends_at)).toBeGreaterThan(13.9);
+    expect(await sync(db, OWNER)).toMatchObject({ status: 'starter', plan: 'starter', trial_ends_at: null });
+    await db.exec(`update subscriptions set status = 'active', plan = null`);
+    expect(await sync(db, OWNER)).toMatchObject({ status: 'starter', plan: 'starter', trial_ends_at: null });
+  });
+
+  it('makes a row the database fills in by itself a Starter row', async () => {
+    const db = await team();
+    await asService(db, () => db.query(`insert into subscriptions (user_id) values ($1)`, [OWNER]));
+    expect((await rows(db))[0]).toMatchObject({ status: 'starter', plan: 'starter', trial_ends_at: null });
+  });
+
+  it('lets a team that is in a trial today keep it, with its days, until it ends', async () => {
+    const db = await team();
+    await db.query(`insert into subscriptions (user_id, status, plan, trial_starts_at, trial_ends_at) values ($1, 'trial', 'advanced', now() - interval '4 days', now() + interval '10 days')`, [OWNER]);
+    await runFile(db, '245_no_free_trial.sql'); // running the file again cuts nobody off
+    const got = await sync(db, OWNER);
+    expect(got).toMatchObject({ status: 'trial', plan: 'advanced' });
+    expect(days(got!.trial_ends_at)).toBeGreaterThan(9.9);
+    expect(days(got!.trial_ends_at)).toBeLessThan(10.1);
+    expect(await sync(db, MEMBER)).toMatchObject({ user_id: OWNER, status: 'trial', plan: 'advanced' });
   });
 
   it('moves an ended trial to Starter', async () => {
@@ -70,10 +87,10 @@ describe('the subscription row', () => {
     expect(await sync(db, OWNER)).toMatchObject({ status: 'trial', plan: 'advanced' });
   });
 
-  it("gives a member their owner's row and starts no trial for them", async () => {
+  it("gives a member their owner's row and makes nothing for them", async () => {
     const db = await team();
     await sync(db, OWNER);
-    expect(await sync(db, MEMBER)).toMatchObject({ user_id: OWNER, status: 'trial' });
+    expect(await sync(db, MEMBER)).toMatchObject({ user_id: OWNER, status: 'starter' });
     expect(await rows(db)).toHaveLength(1);
     // Also when the owner has no row yet: nothing is made for the member.
     await db.exec(`delete from subscriptions`);
@@ -90,13 +107,13 @@ describe('the subscription row', () => {
     await db.query(`insert into subscriptions (user_id, status, plan, stripe_customer_id, stripe_subscription_id) values ($1, 'active', 'premium', 'cus_1', 'sub_1')`, [OWNER]);
     const OUTSIDER = '44444444-4444-4444-8444-444444444444';
     await db.query(`insert into user_profiles (id, organization_id) values ($1, $2)`, [OUTSIDER, ORG]);
-    // Their own row, a trial of their own: nothing of the owner's.
+    // Their own row, on Starter: nothing of the owner's.
     const got = await sync(db, OUTSIDER);
-    expect(got).toMatchObject({ user_id: OUTSIDER, status: 'trial', plan: 'advanced', stripe_subscription_id: null });
+    expect(got).toMatchObject({ user_id: OUTSIDER, status: 'starter', plan: 'starter', stripe_subscription_id: null });
     expect(JSON.stringify(got)).not.toContain('cus_1');
     // A member who was removed is in the same place.
     await db.query(`update organizations set members = $1::jsonb`, [JSON.stringify([{ userId: MEMBER, status: 'removed' }])]);
-    expect(await sync(db, MEMBER)).toMatchObject({ user_id: MEMBER, status: 'trial' });
+    expect(await sync(db, MEMBER)).toMatchObject({ user_id: MEMBER, status: 'starter' });
   });
 
   it('never touches a paid or lifetime row', async () => {

@@ -4,7 +4,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useSubscription } from '@/context/SubscriptionContext';
 import { PricingTiers } from '@/components/subscription/PricingTiers';
 import { CheckoutForm } from '@/components/subscription/CheckoutForm';
-import { SubscriptionTier, BillingCycle } from '@/types';
+import { SubscriptionTier, BillingCycle, FREE_PLAN_SUMMARY } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { ArrowLeft, Shield, Zap, Clock, HeartHandshake, Loader2 } from 'lucide-react';
@@ -161,7 +161,7 @@ export const Pricing: React.FC = () => {
             Choose Your Plan
           </h1>
           <p className="text-xl text-muted-foreground max-w-2xl mx-auto">
-            Start with a 14-day free trial (no credit card required). After 14 days, if you don&apos;t subscribe, you&apos;ll automatically move to the free Starter plan. Use the monthly/yearly switch above the plans to see prices for each billing period. Basic and Advanced are paid through Stripe; you&apos;ll get an email when you buy and when your plan renews. Cancel anytime.
+            Every new team starts free. {FREE_PLAN_SUMMARY}. No card needed. Use the monthly/yearly switch above the plans to see prices for each billing period. Paid plans are paid through Stripe; you&apos;ll get an email when you buy and when your plan renews. Cancel anytime.
             {(subscription?.tier === 'starter' || subscription?.status === 'expired') && subscription?.tier !== undefined && (
               <span className="block text-sm text-primary font-medium mt-3">
                 On Starter or cancelled? Upgrade or re-subscribe to Basic or Advanced below anytime.

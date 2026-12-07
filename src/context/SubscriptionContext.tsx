@@ -15,6 +15,7 @@ import {
   DEFAULT_PRICING,
   TrialInfo,
   SubscriptionTier,
+  starterSubscription,
 } from "@/types";
 import { detectUserCountry, GeoLocation } from "@/services/geolocation";
 import { getPricingForCountry } from "@/services/geolocation/pricing-data";
@@ -36,9 +37,6 @@ interface SubscriptionContextType {
   userLocation: GeoLocation | null;
   refreshPricing: () => Promise<void>;
 }
-
-/** How long the trial is. The server sets the real dates (229); this is for a member whose owner has no row yet. */
-export const TRIAL_DAYS = 14;
 
 const SubscriptionContext = createContext<SubscriptionContextType | undefined>(undefined);
 
@@ -79,8 +77,10 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode; }> = ({
 
     try {
       // The row is the server's: the page never writes it. For the plan's own
-      // holder the server is asked, and it starts the trial or ends it there
-      // (subscription_sync, 229). A team member only reads their owner's row.
+      // holder the server is asked: it puts a new owner on the free Starter plan
+      // (there is no free trial any more) and ends a trial from before whose
+      // last day has passed (subscription_sync, 245). A team member only reads
+      // their owner's row.
       let row: Record<string, any> | null = null;
       let synced = false;
       if (isHolderSelf) {
@@ -105,21 +105,11 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode; }> = ({
         row = fetched ?? null;
       }
 
-      // Member of an org whose owner has no subscription row yet → treat as
-      // trial so we don't lock the team out while the owner finishes setup.
+      // Member of an org whose owner has no subscription row yet: the owner
+      // is on the free Starter plan (which opens every feature) until the
+      // server writes it down on the owner's next visit.
       if (!row && !isHolderSelf) {
-        setSubscription({
-          status: "trial",
-          tier: "advanced",
-          billingCycle: null,
-          stripeCustomerId: null,
-          stripeSubscriptionId: null,
-          currentPeriodStart: null,
-          currentPeriodEnd: null,
-          trialStartDate: new Date(),
-          trialEndDate: new Date(Date.now() + TRIAL_DAYS * 86_400_000),
-          cancelAtPeriodEnd: false,
-        });
+        setSubscription(starterSubscription());
         return;
       }
       if (!row) {
@@ -141,9 +131,9 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode; }> = ({
         effectivePlan = "starter";
       }
 
-      // ── Set subscription state (trial / starter / active from paid plan) ─
+      // ── Set subscription state (starter / active from paid plan / a trial from before) ─
       setSubscription({
-        status: effectiveStatus || "trial",
+        status: effectiveStatus || "starter",
         tier: effectivePlan || null,
         billingCycle: row.billing_cycle || null,
         stripeCustomerId: row.stripe_customer_id || null,
@@ -241,7 +231,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode; }> = ({
     subscription?.status === "active" ? (subscription.tier as SubscriptionTier)
       : subscription?.status === "trial" ? "trial"
         : subscription?.status === "starter" || subscription?.status === "expired" || subscription?.status === "cancelled" ? "starter"
-          : subscription === null ? "trial"
+          : subscription === null ? "starter"
             : null;
 
   // Gate by plan only: app owner gets all features; org owner on Starter gets only Starter features.
@@ -251,14 +241,14 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode; }> = ({
     [currentTier, isAppOwnerUser],
   );
 
-  // ── Trial info ────────────────────────────────────────────────────────
+  // ── Trial info: only for a team still in a trial from before (no new ones start) ──
   const trialEndTs = subscription?.trialEndDate?.getTime() ?? 0;
   const trialInfo: TrialInfo | null =
     subscription?.status === "trial"
       ? {
         isInTrial: trialEndTs > Date.now(),
         daysRemaining: Math.max(0, Math.ceil((trialEndTs - Date.now()) / 86_400_000)),
-        trialEndDate: new Date(trialEndTs > 0 ? trialEndTs : Date.now() + TRIAL_DAYS * 86_400_000),
+        trialEndDate: new Date(trialEndTs > 0 ? trialEndTs : Date.now()),
       }
       : null;
 

@@ -1,6 +1,6 @@
 import { googleClientId, startGoogleSignIn } from "./googleSignIn";
 import { supabase } from "./config";
-import { User, UserSubscription } from "@/types";
+import { User, UserSubscription, starterSubscription } from "@/types";
 import { logger } from "@/lib/logger";
 
 export const getUserCountry = async (): Promise<string> => {
@@ -18,22 +18,9 @@ export const getUserCountry = async (): Promise<string> => {
   }
 };
 
-const createInitialSubscription = (): UserSubscription => {
-  const now = new Date();
-  const trialEnd = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000); // 14 days, as the server sets it (229)
-  return {
-    status: "trial",
-    tier: null,
-    billingCycle: null,
-    stripeCustomerId: null,
-    stripeSubscriptionId: null,
-    currentPeriodStart: null,
-    currentPeriodEnd: null,
-    trialStartDate: now,
-    trialEndDate: trialEnd,
-    cancelAtPeriodEnd: false,
-  };
-};
+// A new team is on the free Starter plan: there is no free trial any more. The
+// real row is the server's (subscription_sync, 245).
+const createInitialSubscription = (): UserSubscription => starterSubscription();
 
 // Helper function to detect provider from Supabase user
 const getProviderFromSupabaseUser = (
@@ -129,8 +116,8 @@ export const createUserProfile = async (
     };
 
     try {
-      // The server starts the 14-day trial (and puts right a row the database
-      // made with its defaults). The page cannot write the row itself.
+      // The server puts a new owner on the free Starter plan (and puts right a
+      // row the database made with its defaults). The page cannot write the row itself.
       const { error: syncError } = await supabase.rpc("subscription_sync");
       if (syncError) {
         logger.error("❌ Subscription setup failed:", syncError.code ?? "unknown");
@@ -348,18 +335,7 @@ export const getUserProfile = async (userId: string): Promise<User | null> => {
           organizationRole: null,
           createdAt: new Date(),
           lastLoginAt: new Date(),
-          subscription: {
-            status: "trial",
-            tier: null,
-            billingCycle: null,
-            stripeCustomerId: null,
-            stripeSubscriptionId: null,
-            currentPeriodStart: null,
-            currentPeriodEnd: null,
-            trialStartDate: new Date(),
-            trialEndDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-            cancelAtPeriodEnd: false,
-          },
+          subscription: createInitialSubscription(),
           metrics: {
             projectsCreated: 0,
             tasksCreated: 0,
@@ -389,18 +365,7 @@ export const getUserProfile = async (userId: string): Promise<User | null> => {
       organizationRole: null,
       createdAt: new Date(data.created_at),
       lastLoginAt: new Date(data.updated_at),
-      subscription: {
-        status: "trial",
-        tier: null,
-        billingCycle: null,
-        stripeCustomerId: null,
-        stripeSubscriptionId: null,
-        currentPeriodStart: null,
-        currentPeriodEnd: null,
-        trialStartDate: new Date(),
-        trialEndDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-        cancelAtPeriodEnd: false,
-      },
+      subscription: createInitialSubscription(),
       metrics: {
         projectsCreated: 0,
         tasksCreated: 0,

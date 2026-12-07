@@ -787,7 +787,7 @@ export const Team: React.FC = () => {
     }
   };
 
-  // ✅ FEATURE GATE — shown if trial or basic plan
+  // Shown only when the plan does not open team work.
   if (!canUseTeam) {
     return (
       <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">

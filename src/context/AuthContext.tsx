@@ -20,7 +20,7 @@ import {
   pingLastSeenKeepalive,
 } from '@/services/supabase/lastSeen';
 import { recordAuditEvent } from '@/services/supabase/auditLog';
-import { User } from '@/types';
+import { User, starterSubscription } from '@/types';
 
 interface AuthContextType {
   user: User | null;
@@ -106,8 +106,8 @@ const ensureOrganizationExists = async (
 
     // 2b. Already a MEMBER (not owner) of an existing org — invited from elsewhere.
     // Without this branch, step 3 creates a brand-new org with this user as owner,
-    // which (a) makes them bypass the clock-in gate and (b) starts a fresh
-    // subscription trial for them instead of inheriting the inviting org's plan.
+    // which (a) makes them bypass the clock-in gate and (b) puts them on a plan
+    // of their own instead of inheriting the inviting org's plan.
     const { data: memberOrgs, error: memberLookupError } = await supabase
       .from('organizations')
       .select('organization_id')
@@ -305,30 +305,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; }> = ({ childre
               createdAt: sameUser ? prev?.createdAt || new Date() : new Date(),
               lastLoginAt: new Date(),
               subscription: sameUser
-                ? prev?.subscription || {
-                    status: 'trial',
-                    tier: null,
-                    billingCycle: null,
-                    stripeCustomerId: null,
-                    stripeSubscriptionId: null,
-                    currentPeriodStart: null,
-                    currentPeriodEnd: null,
-                    trialStartDate: new Date(),
-                    trialEndDate: new Date(Date.now() + 28 * 24 * 60 * 60 * 1000),
-                    cancelAtPeriodEnd: false,
-                  }
-                : {
-                    status: 'trial',
-                    tier: null,
-                    billingCycle: null,
-                    stripeCustomerId: null,
-                    stripeSubscriptionId: null,
-                    currentPeriodStart: null,
-                    currentPeriodEnd: null,
-                    trialStartDate: new Date(),
-                    trialEndDate: new Date(Date.now() + 28 * 24 * 60 * 60 * 1000),
-                    cancelAtPeriodEnd: false,
-                  },
+                ? prev?.subscription || starterSubscription()
+                : starterSubscription(),
               metrics: sameUser
                 ? prev?.metrics || {
                     projectsCreated: 0,

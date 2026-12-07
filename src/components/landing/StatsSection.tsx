@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { motion, useInView } from "framer-motion";
 import { CheckCircle, Users, FolderKanban, Coins, type LucideIcon } from "lucide-react";
+import { DEFAULT_PRICING, FREE_PLAN_SUMMARY } from "@/types/subscription";
 
 interface Stat {
   icon: LucideIcon;
@@ -34,10 +35,10 @@ const stats: Stat[] = [
   },
   {
     icon: CheckCircle,
-    value: 28,
-    suffix: ' day',
-    label: 'Full feature trial',
-    description: 'No credit card. Every feature, the CRM too, from day one.',
+    value: DEFAULT_PRICING.tiers.starter.credits,
+    suffix: ' AI credits',
+    label: 'Free plan, every feature',
+    description: `${FREE_PLAN_SUMMARY}. No card needed.`,
   },
 ];
 

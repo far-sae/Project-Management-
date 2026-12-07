@@ -1,5 +1,7 @@
-// The page no longer writes the subscription row. The trial, its end, the free
-// plan and the auto-renew switch are asked of the server; the page only reads.
+// The page no longer writes the subscription row. The free plan for a new team,
+// the end of a trial that still runs, Starter and the auto-renew switch are
+// asked of the server; the page only reads. There is no free trial any more: a
+// new team is on Starter; a team already in a trial sees it until it ends.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
@@ -43,11 +45,17 @@ const row = (over: Record<string, unknown> = {}) => ({
 });
 
 const Show = () => {
-  const { currentTier, subscription, loading } = useSubscription();
-  return <p data-testid="tier">{loading ? 'loading' : `${currentTier}|${subscription?.status ?? 'none'}|${subscription?.tier ?? 'none'}`}</p>;
+  const { currentTier, subscription, loading, trialInfo } = useSubscription();
+  return (
+    <>
+      <p data-testid="tier">{loading ? 'loading' : `${currentTier}|${subscription?.status ?? 'none'}|${subscription?.tier ?? 'none'}`}</p>
+      <p data-testid="trial">{trialInfo ? `${trialInfo.isInTrial}|${trialInfo.daysRemaining}` : 'no trial'}</p>
+    </>
+  );
 };
 const show = () => render(<SubscriptionProvider><Show /></SubscriptionProvider>);
 const tier = () => screen.getByTestId('tier').textContent;
+const trial = () => screen.getByTestId('trial').textContent;
 
 beforeEach(() => {
   state.user = { userId: 'u-owner' };
@@ -60,11 +68,21 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('the subscription, as the page gets it', () => {
-  it('asks the server for the row (which starts the trial) and writes nothing itself', async () => {
+  it('asks the server for the row (a new owner is on Starter) and writes nothing itself', async () => {
+    state.rpc.mockResolvedValue({ data: row({ status: 'starter', plan: 'starter', trial_starts_at: null, trial_ends_at: null }), error: null });
     show();
-    await waitFor(() => expect(tier()).toBe('trial|trial|advanced'));
+    await waitFor(() => expect(tier()).toBe('starter|starter|starter'));
+    expect(trial()).toBe('no trial');
     expect(state.rpc).toHaveBeenCalledWith('subscription_sync');
     expect(state.writes).toEqual([]);
+  });
+
+  it('still shows a team that is in a trial its days left, until it ends', async () => {
+    const ends = new Date(Date.now() + 5 * 86_400_000 - 60_000).toISOString();
+    state.rpc.mockResolvedValue({ data: row({ trial_ends_at: ends }), error: null });
+    show();
+    await waitFor(() => expect(tier()).toBe('trial|trial|advanced'));
+    expect(trial()).toBe('true|5');
   });
 
   it('shows a paid plan from the row the server gives', async () => {
@@ -99,10 +117,21 @@ describe('the subscription, as the page gets it', () => {
     expect(state.writes).toEqual([]);
   });
 
-  it('treats an owner with no row at all as on trial, and writes nothing', async () => {
+  it('treats an owner with no row at all as on Starter, not a trial, and writes nothing', async () => {
     state.rpc.mockResolvedValue({ data: null, error: { code: 'PGRST202', message: 'Could not find the function' } });
     show();
-    await waitFor(() => expect(tier()).toBe('trial|none|none'));
+    await waitFor(() => expect(tier()).toBe('starter|none|none'));
+    expect(trial()).toBe('no trial');
+    expect(state.writes).toEqual([]);
+  });
+
+  it('treats a member whose owner has no row yet as on Starter, not a trial', async () => {
+    state.user = { userId: 'u-member' };
+    state.selected = null;
+    show();
+    await waitFor(() => expect(tier()).toBe('starter|starter|starter'));
+    expect(trial()).toBe('no trial');
+    expect(state.rpc).not.toHaveBeenCalled();
     expect(state.writes).toEqual([]);
   });
 });

@@ -200,7 +200,7 @@ export const OrganizationProvider: React.FC<{ children: ReactNode; }> = ({ child
           seats: 1,
           startDate: new Date(),
           endDate: null,
-          status: 'trial',
+          status: 'active',
           autoRenew: true,
         },
         settings: {

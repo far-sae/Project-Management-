@@ -157,13 +157,14 @@ const TermsPage = () => {
         </p>
 
         <h2 className="text-xl font-semibold text-foreground mt-10 mb-3">
-          7. Subscriptions, trials, and fees
+          7. Subscriptions, the free plan, and fees
         </h2>
         <p className="text-muted-foreground mb-4 leading-relaxed">
           Certain features may require a paid subscription. Fees, billing cycles, and taxes (if any)
           are presented at purchase or in your order flow. Unless we state otherwise, subscriptions
-          renew automatically until cancelled in accordance with the instructions we provide. We may
-          offer trials; when a trial ends, access to paid features may end unless you subscribe. We use
+          renew automatically until cancelled in accordance with the instructions we provide. New
+          accounts start on our free plan, which has limits on people, projects and credits; a paid
+          plan raises those limits. We use
           third-party payment processors; their terms may also apply.
         </p>
 

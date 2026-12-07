@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useSubscription } from '@/context/SubscriptionContext';
 import { useAuth } from '@/context/AuthContext';
-import { SubscriptionTier, BillingCycle, priceText } from '@/types/subscription';
+import { SubscriptionTier, BillingCycle, priceText, FREE_PLAN_SUMMARY } from '@/types/subscription';
 import { chooseStarterPlan } from '@/services/supabase/auth';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -254,9 +254,8 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({ onSelectPlan, loadin
       </div>
 
       <p className="text-center text-sm text-muted-foreground mt-8 max-w-2xl mx-auto">
-        🎁 <strong className="text-foreground">14-day free trial</strong> for all new users. No credit card required.
-        After 14 days, you&apos;ll automatically move to the free Starter plan if you don&apos;t subscribe. Subscribe in monthly or
-        yearly billing using the toggle above; move to a bigger plan anytime.
+        <strong className="text-foreground">{FREE_PLAN_SUMMARY}.</strong> No card needed.
+        Pay monthly or yearly with the switch above. Move to a bigger plan any time.
       </p>
     </div>
   );

@@ -2,23 +2,17 @@ import { useSubscription } from "@/context/SubscriptionContext";
 import { SubscriptionTier } from "@/types/subscription";
 // import { INDIA_PRICING, DEFAULT_PRICING } from "@/types/subscription";
 
-// Trial gets Advanced limits for 28 days
-const TRIAL_LIMITS = {
-  projects: null,
-  workspaces: 10,
-  teamMembers: 10,
-  tasksPerProject: null,
-  storageGB: 20,
-};
-
 export function usePlanLimits() {
   const { currentTier, pricing } = useSubscription();
 
   const getLimits = () => {
-    if (!currentTier || currentTier === "trial") return TRIAL_LIMITS;
+    // A team still in a trial from before has Advanced's limits until it ends.
+    // There are no new trials: a new team is on Starter.
+    if (currentTier === "trial") return pricing.tiers.advanced.limits;
+    if (!currentTier) return pricing.tiers.starter.limits;
 
     const tierPricing = pricing.tiers[currentTier as SubscriptionTier];
-    return tierPricing?.limits ?? TRIAL_LIMITS;
+    return tierPricing?.limits ?? pricing.tiers.starter.limits;
   };
 
   const limits = getLimits();
