@@ -48,9 +48,9 @@ export const Income: React.FC<{
   /** Inside the HR page: without the page's own top bar. */
   embedded?: boolean;
 }> = ({ embedded = false }) => {
-  const { organization, isAdmin, hrAccess } = useOrganization();
+  const { organization, isOwner, hrAccess } = useOrganization();
   // Income is pay: the owner, admins, and a member the owner gave all of HR to.
-  const maySee = hrRights({ isAdmin, hrAccess }).seeIncome;
+  const maySee = hrRights({ isOwner, hrAccess }).seeIncome;
   const { workspaceId } = useSignroom();
   const companyCurrency = useOrgCurrency();
   const organizationId = organization?.organizationId ?? '';
@@ -71,7 +71,7 @@ export const Income: React.FC<{
     />
   );
 
-  if (!maySee) return shell(<>{header()}<EmptyState>Only the owner and admins can see income.</EmptyState></>);
+  if (!maySee) return shell(<>{header()}<EmptyState>Only the owner and the people given all of HR can see income.</EmptyState></>);
   if (!workspaceId) return shell(<>{header()}<PickWorkspace what="its income" /></>);
   return shell(<IncomeBody key={workspaceId} organizationId={organizationId} workspaceId={workspaceId} companyCurrency={companyCurrency} header={header} />);
 };

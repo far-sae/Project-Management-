@@ -141,6 +141,8 @@ vi.mock('@/hooks/useEmployeeDocuments', () => ({ useEmployeeDocuments: () => h.d
 vi.mock('@/hooks/useOrgCurrency', () => ({ useOrgCurrency: () => 'USD' }));
 vi.mock('@/hooks/useFormatMoney', () => ({ useFormatMoney: () => h.money }));
 vi.mock('@/components/hr/TimeFixRequestsBox', () => ({ TimeFixRequestsBox: () => null }));
+vi.mock('@/components/myHr/MyHrPanel', () => ({ MyHrPanel: () => <p>my-own-hr</p> }));
+vi.mock('@/services/supabase/hrLeavers', () => ({ listHrLeavers: vi.fn().mockResolvedValue([]), markAsLeft: vi.fn() }));
 vi.mock('@/pages/TimeTracking', () => ({ TimeTracking: () => <p>time-tracking-screen</p> }));
 vi.mock('@/pages/Expenses', () => ({ Expenses: () => <p>expenses-screen</p> }));
 // The payroll screen is stood in for by one that reads the same hook, to show

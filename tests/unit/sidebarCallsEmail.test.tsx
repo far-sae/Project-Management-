@@ -122,7 +122,7 @@ describe('sidebar: Calls and Email', () => {
       const names = all.map((l) => l.text);
       expect(all.find((l) => l.text === 'Social')?.href).toBe('/social');
       expect(names).toContain('My Tasks');
-      for (const hidden of ['CRM', 'Calls', 'Email', 'Team', 'HR', 'Reports', 'Inbox']) expect(names).not.toContain(hidden);
+      for (const hidden of ['CRM', 'Calls', 'Email', 'Team', 'Reports', 'Inbox']) expect(names).not.toContain(hidden);
       cleanup();
     }
   });
@@ -132,9 +132,9 @@ describe('sidebar: Calls and Email', () => {
     expect(hrefOf('Social')).toBeNull();
   });
 
-  it('gives a member every page the owner switched on, in the order of the full menu, and never HR', () => {
+  it('gives a member every page the owner switched on, in the order of the full menu, and their own HR last', () => {
     state.organization = member({ dashboard: 'use', projects_analytics: 'use', inbox: 'use', crm: 'use', calls: 'use', email: 'use', social: 'manage', reports: 'use' });
-    expect(menu()).toEqual(['Project Management', 'Projects analytics', 'My Tasks', 'Inbox', 'CRM', 'Calls', 'Email', 'Social', 'Calendar', 'Workload', 'Reports']);
+    expect(menu()).toEqual(['Project Management', 'Projects analytics', 'My Tasks', 'Inbox', 'CRM', 'Calls', 'Email', 'Social', 'Calendar', 'Workload', 'Reports', 'HR']);
   });
 
   it('shows HR to a member the owner gave it to, at either level', () => {
@@ -149,18 +149,18 @@ describe('sidebar: Calls and Email', () => {
 
   it('leaves a page out that the owner switched off, also a standard one, and keeps My Tasks and Calendar', () => {
     state.organization = member({ workload: 'off', crm: 'off', email: 'use' });
-    expect(menu()).toEqual(['My Tasks', 'Email', 'Calendar']);
+    expect(menu()).toEqual(['My Tasks', 'Email', 'Calendar', 'HR']);
   });
 
   it('gives a member nothing new while the owner chose nothing', () => {
     state.organization = member();
-    expect(menu()).toEqual(['My Tasks', 'Calendar', 'Workload']);
+    expect(menu()).toEqual(['My Tasks', 'Calendar', 'Workload', 'HR']);
   });
 
   it('follows the plan for a member too: a page that was switched on needs its feature', () => {
     state.features = new Set(['team_collaboration']);
     state.organization = member({ crm: 'use', calls: 'use', email: 'use', social: 'use' });
-    expect(menu()).toEqual(['My Tasks', 'Social', 'Calendar', 'Workload']);
+    expect(menu()).toEqual(['My Tasks', 'Social', 'Calendar', 'Workload', 'HR']);
   });
 
   it('goes with the CRM in a workspace that chose its own menu', () => {

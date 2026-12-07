@@ -37,6 +37,20 @@ describe('HR among the pages the owner gives', () => {
     expect(page({ hr: 'use' })).toBe('edit');
     expect(page({ hr: 'manage' })).toBe('edit');
   });
+
+  it('opens the HR pages for an admin only when the owner gave HR, and starts off on the Team page', () => {
+    const page = (access?: Record<string, 'off' | 'use' | 'manage'>) => resolvePagePermissions({ isOwner: false, builtinRole: 'admin', customRole: null, access }).hr;
+    expect(page()).toBe('none');
+    expect(page({ hr: 'off' })).toBe('none');
+    expect(page({ hr: 'use' })).toBe('edit');
+    expect(page({ hr: 'manage' })).toBe('edit');
+    // Every other page of an admin stays open until the owner closes it.
+    expect(resolvePagePermissions({ isOwner: false, builtinRole: 'admin', customRole: null }).reports).toBe('edit');
+    expect(pagesFor(undefined, { admin: true }).hr).toBe('off');
+    expect(pagesFor({ hr: 'use' }, { admin: true }).hr).toBe('use');
+    expect(pagesFor({ hr: 'manage' }, { admin: true }).hr).toBe('manage');
+    expect(pagesFor(undefined, { admin: true }).reports).toBe('manage');
+  });
 });
 
 describe('what a level lets somebody do', () => {
@@ -54,11 +68,14 @@ describe('what a level lets somebody do', () => {
     });
   });
 
-  it('leaves an admin with what admins had: no changing of employee details or time entries', () => {
-    expect(hrRights({ isAdmin: true, hrAccess: 'none' })).toEqual({
-      seePeople: true, editPeople: false, assignWorkspaces: true, seeAllTime: true, editTime: false,
-      payroll: true, payrollDraftsOnly: false, manageExpenses: true, seeIncome: true,
-    });
+  // HR is the owner's (254): an admin is like a member there, unless the owner gave them HR.
+  it('gives an admin without HR nothing of anybody else’s', () => {
+    expect(Object.values(hrRights({ isAdmin: true, hrAccess: 'none' })).some(Boolean)).toBe(false);
+  });
+
+  it('gives an admin with HR what the level gives, like a member', () => {
+    expect(hrRights({ isAdmin: true, hrAccess: 'use' })).toEqual(hrRights({ hrAccess: 'use' }));
+    expect(hrRights({ isAdmin: true, hrAccess: 'manage' })).toEqual(hrRights({ hrAccess: 'manage' }));
   });
 
   it('gives "HR without pay" the people, their time and workspaces, and nothing about pay', () => {

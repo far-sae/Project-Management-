@@ -30,7 +30,6 @@ import {
   Mail,
   Megaphone,
   UserSearch,
-  IdCard,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { isAppOwner } from '@/lib/app-owner';
@@ -85,17 +84,18 @@ const QUICK_ITEMS_FULL = [
   { icon: Activity, label: 'Workload', href: '/workload', page: 'workload' as PageKey },
   { icon: BarChart3, label: 'Reports', href: '/reports', page: 'reports' as PageKey },
   { icon: Users, label: 'Team', href: '/team', feature: 'team_collaboration' as const, page: 'team' as PageKey },
-  { icon: UserCheck, label: 'HR', href: '/hr', page: 'hr' as PageKey },
 ];
 
-// A person's own HR (hours, leave, payslips, documents, expenses). Everybody who works in
-// the team has it, whatever the role or the workspace's menu: it shows only their own.
-const MY_HR_ITEM = { icon: IdCard, label: 'My HR', href: '/my-hr', page: 'my_hr' as PageKey };
+// HR: one item for everybody who works in the team, whatever the role or the workspace's
+// menu. The owner and the people given HR (Team page) see all of HR there; everybody else
+// sees only their own hours, leave, payslips, documents and expenses ("Me"), which can never
+// be closed. See src/pages/HrEntry.tsx.
+const HR_ITEM = { icon: UserCheck, label: 'HR', href: '/hr', page: 'my_hr' as PageKey };
 
 // Which of the owner's per-person choices (Team page, "Pages") opens which menu item.
 const AREA_OF_HREF: Record<string, AccessArea> = {
   '/dashboard': 'dashboard', '/dashboard/projects': 'projects_analytics', '/inbox': 'inbox', '/crm': 'crm', '/calls': 'calls',
-  '/email': 'email', '/social': 'social', '/workload': 'workload', '/reports': 'reports', '/hr': 'hr',
+  '/email': 'email', '/social': 'social', '/workload': 'workload', '/reports': 'reports',
 };
 
 // Members get a deliberately small surface: just the personal-productivity
@@ -134,8 +134,6 @@ export const Sidebar: React.FC = () => {
         return (area && !canAccessPage(area)) || (i.href === '/find-leads' && !partOpen('crm_find_leads'));
       }).map((i) => i.href).join(',')
     : '';
-  // HR is owner-only for now.
-  const canSeeHr = isOrgOwner || isAppOwner(user?.userId);
   const navigate = useNavigate();
   const location = useLocation();
   // Owner + admin see HR / Payroll / Time / Expenses; members must use the
@@ -197,8 +195,7 @@ export const Sidebar: React.FC = () => {
             (i.href !== '/crm' || hasFeature('crm')) &&
             (i.href !== '/find-leads' || hasFeature('crm')) &&
             (i.href !== '/calls' || hasFeature('crm')) &&
-            (i.href !== '/email' || hasFeature('email_campaigns')) &&
-            (i.href !== '/hr' || canSeeHr),
+            (i.href !== '/email' || hasFeature('email_campaigns')),
         )
       : isViewer
         ? QUICK_ITEMS_VIEWER
@@ -214,10 +211,10 @@ export const Sidebar: React.FC = () => {
       : roleItems.filter((item) => !['email', 'social'].includes(item.page));
     const menu = resolveWorkspaceMenu(flowItems, menuPages);
     // A viewer (a client looking at projects) has no HR of their own.
-    const withHr = isViewer && !canSeePeopleOps ? menu : [...menu, MY_HR_ITEM];
+    const withHr = isViewer && !canSeePeopleOps ? menu : [...menu, HR_ITEM];
     // The AI page comes first, for everybody the owner did not close it for (Team page → AI agents).
     return aiOpen ? [{ icon: Sparkles, label: 'AI', href: '/ai', page: 'my_tasks' as PageKey }, ...withHr] : withHr;
-  }, [aiOpen, canSeePeopleOps, canSeeHr, isViewer, managesProjects, givenPages, closedPages, closedForAdmin, hasFeature, isAll, isUnassigned, menuPages, projects.length, visibleProjects.length]);
+  }, [aiOpen, canSeePeopleOps, isViewer, managesProjects, givenPages, closedPages, closedForAdmin, hasFeature, isAll, isUnassigned, menuPages, projects.length, visibleProjects.length]);
 
   const [footerExpanded, setFooterExpanded] = useState(false);
   const [projectsSectionOpen, setProjectsSectionOpen] = useState(true);

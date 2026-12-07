@@ -1,6 +1,7 @@
-// The sidebar: My HR is in the menu of everybody who works in the team (the
-// owner, admins and members), also when a workspace chose its own menu. A
-// viewer (a client looking at projects) has no HR of their own.
+// The sidebar: one "HR" item for everybody who works in the team (the owner,
+// admins and members), also when a workspace chose its own menu. The owner
+// and the people given HR see all of HR there; everybody else sees their own
+// ("Me"). A viewer (a client looking at projects) has no HR of their own.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
@@ -61,25 +62,43 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe('sidebar: My HR', () => {
-  it('is there for the owner, an admin and a member, and goes to /my-hr', () => {
-    expect(hrefOf('My HR')).toBe('/my-hr');
+describe('sidebar: one HR item', () => {
+  const hrLinks = () => labels().filter((l) => l.text === 'HR' || l.text === 'My HR');
+
+  it('is one "HR" for the owner, an admin and a member, and goes to /hr', () => {
+    expect(hrLinks()).toEqual([{ text: 'HR', href: '/hr' }]);
     cleanup();
     state.organization = { ...OWNER, isOwner: false };
-    expect(hrefOf('My HR')).toBe('/my-hr');
+    expect(hrLinks()).toEqual([{ text: 'HR', href: '/hr' }]);
     cleanup();
     state.organization = member();
-    expect(hrefOf('My HR')).toBe('/my-hr');
+    expect(hrLinks()).toEqual([{ text: 'HR', href: '/hr' }]);
+    cleanup();
+    state.organization = member({ hr: 'manage' });
+    expect(hrLinks()).toEqual([{ text: 'HR', href: '/hr' }]);
   });
 
-  it('stays when a workspace chose its own menu', () => {
+  it('stays when a workspace chose its own menu, also for the owner', () => {
     state.organization = member();
     state.scope = { ...state.scope, menuPages: ['my_tasks'] };
-    expect(hrefOf('My HR')).toBe('/my-hr');
+    expect(hrefOf('HR')).toBe('/hr');
+    cleanup();
+    state.organization = OWNER;
+    expect(hrefOf('HR')).toBe('/hr');
+  });
+
+  it('stays when the owner closed HR for a member: their own part can never be closed', () => {
+    state.organization = member({ hr: 'off' });
+    expect(hrefOf('HR')).toBe('/hr');
   });
 
   it('is not there for a viewer', () => {
     state.organization = { isAdmin: false, isViewer: true, isOwner: false, areaLevel: () => 'none', canAccessPage: () => true };
-    expect(hrefOf('My HR')).toBeNull();
+    expect(hrLinks()).toEqual([]);
+  });
+
+  it('is the last item of the menu', () => {
+    state.organization = member();
+    expect(menu().at(-1)).toBe('HR');
   });
 });

@@ -105,10 +105,18 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
     try {
       if (admin) {
         // An admin keeps a row only for what is closed: a page or part without a row is open for them.
-        const shut = [...offered.filter((p) => pages[p.area] === 'off').map((p) => p.area as string), ...Object.keys(closed)];
-        const open = [...offered.filter((p) => pages[p.area] !== 'off').map((p) => p.area as string), ...ACCESS_PARTS.map((p) => p.key).filter((k) => !closed[k])];
-        await saveAdminPages(organizationId, member.userId, shut, open, grantedBy);
-        const next: MemberAccess = {};
+        // HR is the other way round: it is the owner's, so an admin has it only with a row that gives it.
+        const hrLevel = pages.hr;
+        const given: Partial<Record<AccessArea, AccessLevel>> = hrLevel === 'use' || hrLevel === 'manage' ? { hr: hrLevel } : {};
+        const others = offered.filter((p) => p.area !== 'hr');
+        const shut = [...others.filter((p) => pages[p.area] === 'off').map((p) => p.area as string), ...Object.keys(closed)];
+        const open = [
+          ...others.filter((p) => pages[p.area] !== 'off').map((p) => p.area as string),
+          ...(given.hr ? [] : ['hr']),
+          ...ACCESS_PARTS.map((p) => p.key).filter((k) => !closed[k]),
+        ];
+        await saveAdminPages(organizationId, member.userId, shut, open, grantedBy, given);
+        const next: MemberAccess = { ...given };
         for (const key of shut) next[key] = 'off';
         onSaved(Object.keys(next).length ? next : undefined);
       } else {
@@ -145,7 +153,7 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
 
   const allOn = () => setPages((old) => {
     const next = { ...old };
-    for (const page of offered) if (next[page.area] === 'off') next[page.area] = admin ? 'manage' : 'use';
+    for (const page of offered) if (next[page.area] === 'off') next[page.area] = admin && page.area !== 'hr' ? 'manage' : 'use';
     return next;
   });
   const allOff = () => setPages((old) => {
@@ -207,10 +215,10 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
                               <label htmlFor={id} className="text-sm font-semibold text-foreground">{page.label}</label>
                               <p className="text-xs text-muted-foreground">{page.hint}</p>
                             </div>
-                            <Switch id={id} checked={on} onCheckedChange={(next) => set(page.area, next ? (admin ? 'manage' : 'use') : 'off')} />
+                            <Switch id={id} checked={on} onCheckedChange={(next) => set(page.area, next ? (admin && page.area !== 'hr' ? 'manage' : 'use') : 'off')} />
                           </div>
-                          {/* An admin has all of a page that is open: there is no "how much" to choose. */}
-                          {page.manage && on && !admin && (
+                          {/* An admin has all of a page that is open: there is no "how much" to choose. HR is given to an admin like to a member. */}
+                          {page.manage && on && (!admin || page.area === 'hr') && (
                             <div className="px-4 pb-3">
                               <select
                                 aria-label={`How much of ${page.label}`} value={level} onChange={(e) => set(page.area, e.target.value as AccessLevel)}
@@ -236,7 +244,7 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
               <DialogTitle className="text-xl">What {name} can see</DialogTitle>
               <DialogDescription>
                 {admin
-                  ? <>{name} is an admin and sees everything. Switch off any page, part or action {name} should not have.</>
+                  ? <>{name} is an admin and sees everything but the HR of other people. Switch off any page, part or action {name} should not have. Switch HR on to give it.</>
                   : <>Switch a page on and {name} sees it in the menu and can work in it. Inside a page, switch off any part they should not open.</>}
                 {' '}My Tasks, Calendar and their own projects are always on.
               </DialogDescription>
@@ -260,7 +268,7 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
           {!own && (
             <p role="status" className="mb-5 rounded-md border border-border bg-surface-2 px-3 py-2 text-sm text-muted-foreground">
               {admin
-                ? `Nothing was closed for ${name} yet. Every switch is on, as for every admin.`
+                ? `Nothing was closed for ${name} yet. Every switch is on, as for every admin, but HR.`
                 : `Nothing was chosen for ${name} yet. The switches show what a member has in the menu today. Press Save to keep exactly these pages.`}
             </p>
           )}

@@ -88,32 +88,31 @@ export const hrGiven = (level: AreaAccess | undefined | null): { use: boolean; m
 });
 
 /**
- * Who may do what in HR, in one place. The owner: everything. An admin: what
- * admins had (they see people and time, and do payroll, expenses and income).
- * A member the owner gave HR to: the HR work without pay at 'use', all of it
- * at 'manage', except finalising and paying a pay run. The database says the
- * same: supabase/migrations/224_hr_area_access.sql.
+ * Who may do what in HR, in one place. The owner: everything. A member or an
+ * admin the owner gave HR to: the HR work without pay at 'use', all of it at
+ * 'manage', except finalising and paying a pay run. Anybody else (an admin
+ * too) sees only their own. The database says the same:
+ * supabase/migrations/224_hr_area_access.sql and 254_hr_leavers.sql.
  */
 export function hrRights(who: { isOwner?: boolean; isAdmin?: boolean; hrAccess?: AreaAccess | null }): {
   seePeople: boolean; editPeople: boolean; assignWorkspaces: boolean; seeAllTime: boolean; editTime: boolean;
   payroll: boolean; payrollDraftsOnly: boolean; manageExpenses: boolean; seeIncome: boolean;
 } {
   const owner = Boolean(who.isOwner);
-  const admin = owner || Boolean(who.isAdmin);
   const hr = hrGiven(who.hrAccess);
   return {
-    seePeople: admin || hr.use,
-    /** Employee details hold pay: the owner, and a member with all of HR. Not an admin. */
+    seePeople: owner || hr.use,
+    /** Employee details hold pay: the owner, and somebody with all of HR. */
     editPeople: owner || hr.manage,
-    assignWorkspaces: admin || hr.use,
-    seeAllTime: admin || hr.use,
-    /** Changing and deleting anybody's time entries. Not an admin. */
+    assignWorkspaces: owner || hr.use,
+    seeAllTime: owner || hr.use,
+    /** Changing and deleting anybody's time entries. */
     editTime: owner || hr.manage,
-    payroll: admin || hr.manage,
+    payroll: owner || hr.manage,
     /** True for somebody who is in payroll only through HR: they work on draft runs, and do not finalise or pay. */
-    payrollDraftsOnly: !admin && hr.manage,
-    manageExpenses: admin || hr.manage,
-    seeIncome: admin || hr.manage,
+    payrollDraftsOnly: !owner && hr.manage,
+    manageExpenses: owner || hr.manage,
+    seeIncome: owner || hr.manage,
   };
 }
 
@@ -130,7 +129,9 @@ export function pagesFor(access: MemberAccess | undefined, who: { admin?: boolea
   for (const page of ACCESS_PAGES) {
     const row = access?.[page.area];
     // An admin has every page until the owner closes one: only 'off' says anything for an admin.
-    if (who.admin) out[page.area] = row === 'off' ? 'off' : 'manage';
+    // Except HR: it is the owner's, and an admin has it only when the owner gives it, like a member.
+    if (who.admin && page.area === 'hr') out[page.area] = row === 'use' || row === 'manage' ? row : 'off';
+    else if (who.admin) out[page.area] = row === 'off' ? 'off' : 'manage';
     else out[page.area] = row ?? (page.standard ? 'use' : 'off');
   }
   return out;

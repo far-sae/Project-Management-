@@ -374,7 +374,8 @@ export const OrganizationProvider: React.FC<{ children: ReactNode; }> = ({ child
       // An admin has all of a page until the owner closes it for them.
       areaLevel: (area: AccessArea): AreaAccess =>
         (isOwner ? 'manage' : isAdmin ? (access[area] === 'off' ? 'none' : 'manage') : role === 'member' ? givenIn(access, area) : 'none'),
-      hrAccess: (isOwner ? 'manage' : role === 'member' ? givenIn(access, 'hr') : 'none') as AreaAccess,
+      // HR is the owner's. A member or an admin has what the owner gave them on the Team page, nothing more.
+      hrAccess: (isOwner ? 'manage' : role === 'member' || role === 'admin' ? givenIn(access, 'hr') : 'none') as AreaAccess,
       partOpen,
     };
   }, [organization, loading, error, isOwner, isAdmin, isViewer, canInviteMembers, canManageBilling, canManageSettings, role, user?.userId, access, accessLoading]);
