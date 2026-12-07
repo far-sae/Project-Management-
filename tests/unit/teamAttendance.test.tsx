@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 const now = new Date();
 // Two hours ago, but never before today's midnight: the page only counts
@@ -8,7 +8,15 @@ const clockedInToday = () => {
   const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   return new Date(Math.max(now.getTime() - 2 * 3600_000, midnight));
 };
-const h = vi.hoisted(() => ({ entries: [] as unknown[], settings: {} as Record<string, unknown> }));
+const h = vi.hoisted(() => ({
+  entries: [] as unknown[],
+  settings: {} as Record<string, unknown>,
+  isOwner: true,
+  leavers: [] as unknown[],
+  fixTimeEntry: vi.fn(),
+}));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/services/supabase/hrLeavers', () => ({ listHrLeavers: async () => h.leavers }));
 vi.mock('@/context/OrganizationContext', () => ({
   useOrganization: () => ({
     organization: {
@@ -18,8 +26,10 @@ vi.mock('@/context/OrganizationContext', () => ({
         { userId: 'ana', displayName: 'Ana', email: 'a@x.io', status: 'active', role: 'member' },
         { userId: 'ben', displayName: 'Ben', email: 'b@x.io', status: 'active', role: 'member' },
         { userId: 'old', displayName: 'Gone', email: 'g@x.io', status: 'removed', role: 'member' },
+        { userId: 'dana', displayName: 'Dana', email: 'd@x.io', status: 'removed', role: 'member' },
       ],
     },
+    isOwner: h.isOwner,
   }),
 }));
 vi.mock('@/services/supabase/timeEntries', async (orig) => {
@@ -30,6 +40,7 @@ vi.mock('@/services/supabase/timeEntries', async (orig) => {
       cb(h.entries);
       return () => {};
     },
+    fixTimeEntry: h.fixTimeEntry,
   };
 });
 
@@ -38,6 +49,9 @@ import { TeamAttendance } from '@/components/hr/TeamAttendance';
 afterEach(() => {
   cleanup();
   h.settings = {};
+  h.isOwner = true;
+  h.leavers = [];
+  h.fixTimeEntry.mockReset();
 });
 
 describe('TeamAttendance', () => {
@@ -154,5 +168,74 @@ describe('TeamAttendance', () => {
     render(<TeamAttendance />);
     expect((screen.getByLabelText('Day') as HTMLInputElement).value).toBe(ymd);
     expect(screen.getByText(/Times are in Pacific\/Kiritimati/)).toBeTruthy();
+  });
+});
+
+// Somebody who left is never "On the clock", whatever shift is still open.
+describe('TeamAttendance: people who left', () => {
+  const openShift = (userId: string, entryId: string) => {
+    const start = clockedInToday();
+    return {
+      entryId, organizationId: 'o1', userId, userName: userId === 'dana' ? 'Dana' : undefined,
+      clockedInAt: start, clockedOutAt: null, durationSeconds: null,
+      createdAt: start, updatedAt: start,
+    };
+  };
+  const onClockNow = () => screen.getByText('On the clock now').nextElementSibling?.textContent;
+
+  it('shows the owner a note and Fix time instead of "On the clock", and does not count them', () => {
+    // Dana left the team with her shift still open.
+    h.entries = [openShift('dana', 'e-dana')];
+    render(<TeamAttendance />);
+    const dana = screen.getAllByRole('row').find((r) => within(r).queryByText('Dana'))!;
+    expect(within(dana).queryByText('On the clock')).toBeNull();
+    expect(within(dana).getByText('Left the company — shift still open')).toBeTruthy();
+    expect(within(dana).getByRole('button', { name: 'Fix time of Dana' })).toBeTruthy();
+    expect(onClockNow()).toBe('0');
+    expect(screen.getByText('0 / 2')).toBeTruthy();
+  });
+
+  it('does the same for somebody the owner said has left who is still on the member list', async () => {
+    h.entries = [openShift('ana', 'e-ana'), openShift('ben', 'e-ben')];
+    h.leavers = [{ userId: 'ben', displayName: 'Ben', recordedAt: new Date() }];
+    render(<TeamAttendance />);
+    await waitFor(() => expect(onClockNow()).toBe('1'));
+    const ben = screen.getAllByRole('row').find((r) => within(r).queryByText('Ben'))!;
+    expect(within(ben).getByText('Left the company — shift still open')).toBeTruthy();
+    expect(within(ben).queryByText('On the clock')).toBeNull();
+  });
+
+  it('shows the row to the owner only', () => {
+    h.isOwner = false;
+    h.entries = [openShift('dana', 'e-dana')];
+    render(<TeamAttendance />);
+    expect(screen.queryByText('Dana')).toBeNull();
+    expect(onClockNow()).toBe('0');
+  });
+
+  it('Fix time asks when the shift ended, with nothing filled in, and keeps "Left the company" as the reason', async () => {
+    h.entries = [openShift('dana', 'e-dana')];
+    h.fixTimeEntry.mockResolvedValue({});
+    render(<TeamAttendance />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix time of Dana' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('Dana left the company.');
+    const end = within(dialog).getByLabelText('Shift ended at') as HTMLInputElement;
+    expect(end.value).toBe('');
+    const save = within(dialog).getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    const start = (h.entries[0] as { clockedInAt: Date }).clockedInAt;
+    const endAt = new Date(Math.min(start.getTime() + 30 * 60_000, Date.now() - 60_000));
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const value = `${endAt.getFullYear()}-${pad(endAt.getMonth() + 1)}-${pad(endAt.getDate())}T${pad(endAt.getHours())}:${pad(endAt.getMinutes())}`;
+    fireEvent.change(end, { target: { value } });
+    if (save.disabled) return; // started under a minute ago: no valid end yet
+    fireEvent.click(save);
+    await waitFor(() => expect(h.fixTimeEntry).toHaveBeenCalled());
+    const [org, entryId, input] = h.fixTimeEntry.mock.calls[0];
+    expect(org).toBe('o1');
+    expect(entryId).toBe('e-dana');
+    expect(input.reason).toBe('Left the company');
+    expect(input.clockedInAt).toEqual(start);
   });
 });

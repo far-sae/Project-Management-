@@ -21,6 +21,7 @@ const h = vi.hoisted(() => {
     },
   ];
   return {
+    leavers: [] as unknown[],
     updateEntry: vi.fn(),
     time: {
       loading: false,
@@ -55,12 +56,16 @@ vi.mock('@/hooks/useTimeTracking', () => ({ useTimeTracking: () => h.time }));
 vi.mock('@/hooks/useHrWorkspacePeople', () => ({ useHrWorkspacePeople: () => h.scope }));
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: { userId: 'tom', displayName: 'Tom Okafor' } }) }));
 vi.mock('@/context/OrganizationContext', () => ({ useOrganization: () => h.org }));
+vi.mock('@/services/supabase/hrLeavers', () => ({ listHrLeavers: async () => h.leavers }));
 
 import { TimeTracking } from '@/pages/TimeTracking';
 
 const openTab = (name: string) => fireEvent.mouseDown(screen.getByRole('tab', { name }));
 
 beforeEach(() => {
+  h.leavers = [];
+  h.time.isOwner = true;
+  h.org.isOwner = true;
   h.updateEntry.mockReset().mockResolvedValue(undefined);
   window.history.replaceState(null, '', '/hr?tab=time-tracking');
 });
@@ -103,5 +108,38 @@ describe('Time tracking hours', () => {
     expect(id).toBe('e2');
     // 18:00 in Kolkata is 12:30 UTC.
     expect(payload.clockedOutAt.toISOString()).toBe('2026-12-01T12:30:00.000Z');
+  });
+});
+
+// Priya Nair left the company with her shift still open. She is never shown
+// as on the clock, and her open shift adds no hours.
+describe('Time tracking: somebody who left with a shift still open', () => {
+  beforeEach(() => {
+    h.leavers = [{ userId: 'priya', displayName: 'Priya Nair', recordedAt: new Date() }];
+  });
+
+  it('shows the owner a note and Fix time, never "on the clock"', async () => {
+    render(<TimeTracking />);
+    openTab('Everyone');
+    const row = await waitFor(() => {
+      const found = screen.getAllByRole('row').find((r) => within(r).queryByText('Left the company — shift still open'));
+      if (!found) throw new Error('not yet');
+      return found;
+    });
+    expect(within(row).getByText('Priya Nair')).toBeTruthy();
+    expect(within(row).queryByText('on the clock')).toBeNull();
+    expect(within(row).getByRole('button', { name: 'Fix time of Priya Nair' })).toBeTruthy();
+    // The open shift adds no hours: Priya is not in the totals with hours up to now.
+    expect(screen.queryByText('Currently on the clock')).toBeNull();
+    expect(screen.queryByText('open')).toBeNull();
+  });
+
+  it('hides the row from everybody but the owner', async () => {
+    h.time.isOwner = false;
+    h.org.isOwner = false;
+    render(<TimeTracking />);
+    openTab('Everyone');
+    await waitFor(() => expect(screen.queryByText('Priya Nair')).toBeNull());
+    expect(screen.getAllByText('Sam').length).toBeGreaterThan(0);
   });
 });

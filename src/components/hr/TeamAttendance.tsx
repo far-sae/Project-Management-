@@ -17,12 +17,16 @@ import { buildAttendance, summarizeAttendance, type AttendanceStatus } from '@/l
 import { LEAVE_TYPE_LABEL, addDaysYmd, leaveOnDate, type LeaveLike } from '@/lib/leave';
 import { useCompanyTimeZone } from '@/hooks/useCompanyTimeZone';
 import { shortDayText, timeInZone, ymdInZone } from '@/lib/companyTime';
+import { useFormerStaff } from '@/hooks/useFormerStaff';
+import { LEFT_OPEN_NOTE } from '@/lib/formerStaff';
+import { CloseLeftShiftDialog, type LeftShift } from '@/components/hr/leavers/CloseLeftShiftDialog';
 
 const STATUS: Record<AttendanceStatus, { label: string; tone: StatusTone }> = {
   on_clock: { label: 'On the clock', tone: 'success' },
   out: { label: 'Clocked out', tone: 'neutral' },
   auto_out: { label: 'Clocked out automatically', tone: 'warning' },
   absent: { label: 'Not clocked in', tone: 'muted' },
+  left_open: { label: LEFT_OPEN_NOTE, tone: 'muted' },
 };
 
 /** Previous / next button inside the joined day navigator. */
@@ -57,8 +61,11 @@ export const TeamAttendance: React.FC<{
   /** What to say when `inScope` leaves nobody to list. */
   emptyTitle?: string;
 }> = ({ leaveRequests, inScope, emptyTitle }) => {
-  const { organization } = useOrganization();
+  const { organization, isOwner } = useOrganization();
   const orgId = organization?.organizationId ?? '';
+  // People who left are never "On the clock" (formerStaff.ts).
+  const isFormer = useFormerStaff();
+  const [fixing, setFixing] = useState<LeftShift | null>(null);
   // Days are the company's days, in its time zone (HR settings).
   const { timeZone } = useCompanyTimeZone();
   const [entries, setEntries] = useState<TimeEntry[] | null>(null);
@@ -98,11 +105,21 @@ export const TeamAttendance: React.FC<{
     [entries, inScope],
   );
 
+  const allRows = useMemo(
+    () => (scopedEntries ? buildAttendance(scopedEntries, people, day, now, timeZone, { isFormer }) : []),
+    [scopedEntries, people, day, now, timeZone, isFormer],
+  );
+  // The still-open shift of somebody who left: the owner alone sees it, to fix it.
   const rows = useMemo(
-    () => (scopedEntries ? buildAttendance(scopedEntries, people, day, now, timeZone) : []),
-    [scopedEntries, people, day, now, timeZone],
+    () => (isOwner ? allRows : allRows.filter((r) => r.status !== 'left_open')),
+    [allRows, isOwner],
   );
   const summary = useMemo(() => summarizeAttendance(rows), [rows]);
+  /** The open shift (the latest) of a person, for "Fix time". */
+  const openShiftOf = (userId: string): TimeEntry | undefined =>
+    (scopedEntries ?? [])
+      .filter((e) => e.userId === userId && !e.clockedOutAt)
+      .sort((a, b) => b.clockedInAt.getTime() - a.clockedInAt.getTime())[0];
 
   const shiftDay = (delta: number) => {
     const next = addDaysYmd(day, delta);
@@ -202,6 +219,8 @@ export const TeamAttendance: React.FC<{
               <tbody>
                 {rows.map((r) => {
                   const absent = r.status === 'absent';
+                  const leftOpen = r.status === 'left_open';
+                  const shift = leftOpen ? openShiftOf(r.userId) : undefined;
                   const onLeave =
                     absent && leaveRequests ? leaveOnDate(leaveRequests, r.userId, day) : undefined;
                   return (
@@ -209,7 +228,7 @@ export const TeamAttendance: React.FC<{
                       key={r.userId}
                       className={cn(
                         'h-12 border-b border-border/60 transition-colors last:border-0 hover:bg-surface-2',
-                        absent && 'text-muted-foreground',
+                        (absent || leftOpen) && 'text-muted-foreground',
                       )}
                     >
                       <td className="px-4">
@@ -223,7 +242,7 @@ export const TeamAttendance: React.FC<{
                           <span
                             className={cn(
                               'max-w-[16rem] truncate font-medium',
-                              absent ? 'text-muted-foreground' : 'text-foreground',
+                              absent || leftOpen ? 'text-muted-foreground' : 'text-foreground',
                             )}
                             title={r.name}
                           >
@@ -232,7 +251,22 @@ export const TeamAttendance: React.FC<{
                         </div>
                       </td>
                       <td className="px-4">
-                        {onLeave ? (
+                        {leftOpen ? (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs text-muted-foreground">{LEFT_OPEN_NOTE}</span>
+                            {shift && orgId && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setFixing({ entryId: shift.entryId, clockedInAt: shift.clockedInAt, name: r.name })}
+                                aria-label={`Fix time of ${r.name}`}
+                              >
+                                Fix time
+                              </Button>
+                            )}
+                          </div>
+                        ) : onLeave ? (
                           <StatusPill tone="info" title={LEAVE_TYPE_LABEL[onLeave.leaveType]}>
                             On leave
                           </StatusPill>
@@ -244,12 +278,13 @@ export const TeamAttendance: React.FC<{
                       </td>
                       <td className="px-4 tabular-nums">{time(r.firstIn, day, timeZone)}</td>
                       <td className="px-4 tabular-nums">
-                        {r.status === 'on_clock' ? <span className="text-muted-foreground">—</span> : time(r.lastOut, day, timeZone)}
+                        {r.status === 'on_clock' || leftOpen ? <span className="text-muted-foreground">—</span> : time(r.lastOut, day, timeZone)}
                         {r.sessions > 1 && (
                           <span className="ml-1.5 text-xs text-muted-foreground">({r.sessions} sessions)</span>
                         )}
                       </td>
-                      <td className={cn('px-4 text-right font-medium tabular-nums', !absent && 'text-foreground')}>
+                      <td className={cn('px-4 text-right font-medium tabular-nums', !absent && !leftOpen && 'text-foreground')}>
+                        {/* The open shift of somebody who left adds no hours (attendance.ts). */}
                         {hours(r.daySeconds)}
                       </td>
                       <td className="px-4 text-right tabular-nums text-muted-foreground">{hours(r.weekSeconds)}</td>
@@ -261,6 +296,15 @@ export const TeamAttendance: React.FC<{
           </div>
         )}
       </div>
+
+      {isOwner && orgId && (
+        <CloseLeftShiftDialog
+          organizationId={orgId}
+          shift={fixing}
+          timeZone={timeZone}
+          onOpenChange={(open) => { if (!open) setFixing(null); }}
+        />
+      )}
     </div>
   );
 };

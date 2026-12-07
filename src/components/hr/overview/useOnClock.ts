@@ -3,6 +3,7 @@ import { useOrganization } from '@/context/OrganizationContext';
 import { subscribeToTimeEntries, type TimeEntry } from '@/services/supabase/timeEntries';
 import { buildAttendance, summarizeAttendance } from '@/lib/attendance';
 import { companyTimeZone } from '@/lib/companyTime';
+import { useFormerStaff } from '@/hooks/useFormerStaff';
 import type { HrPerson } from '../types';
 
 /**
@@ -11,7 +12,8 @@ import type { HrPerson } from '../types';
  *
  * `inScope` limits it to the people in the selected workspace. Anyone with
  * time this week is counted even if they are not in `people`, so the entries
- * are limited too, not only the list of people.
+ * are limited too, not only the list of people. People who left are never
+ * counted as on the clock (formerStaff.ts).
  */
 export function useOnClock(people: HrPerson[], inScope?: (userId: string) => boolean) {
   const { organization } = useOrganization();
@@ -19,6 +21,7 @@ export function useOnClock(people: HrPerson[], inScope?: (userId: string) => boo
   // Today is the company's today, in its time zone.
   const timeZone = companyTimeZone(organization?.settings);
   const [entries, setEntries] = useState<TimeEntry[] | null>(null);
+  const isFormer = useFormerStaff();
 
   useEffect(() => {
     if (!orgId) return;
@@ -35,7 +38,8 @@ export function useOnClock(people: HrPerson[], inScope?: (userId: string) => boo
       now,
       now,
       timeZone,
+      { isFormer },
     );
     return summarizeAttendance(rows);
-  }, [entries, people, inScope, timeZone]);
+  }, [entries, people, inScope, timeZone, isFormer]);
 }
