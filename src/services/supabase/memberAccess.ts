@@ -79,17 +79,26 @@ export async function clearMemberPages(organizationId: string, userId: string): 
 /**
  * Keeps what the owner closed for one admin. An admin has every page and part
  * until one is closed, so only the closed ones get a row ('off'); the rows of
- * those that are open again are taken away. Only the owner is let through.
+ * those that are open again are taken away. HR is the other way round: an
+ * admin has it only with a row that gives it (`given`), like a member. Only
+ * the owner is let through.
  */
-export async function saveAdminPages(organizationId: string, userId: string, closed: string[], open: string[], grantedBy?: string): Promise<void> {
+export async function saveAdminPages(
+  organizationId: string, userId: string, closed: string[], open: string[], grantedBy?: string,
+  given: Partial<Record<string, AccessLevel>> = {},
+): Promise<void> {
   const now = new Date().toISOString();
   const shut = [...new Set(closed.filter(isAccessKey))];
-  if (shut.length) {
-    const rows = shut.map((area) => ({ organization_id: organizationId, user_id: userId, area, level: 'off' as AccessLevel, granted_by: grantedBy ?? null, updated_at: now }));
+  const giving = Object.entries(given).filter(([key, level]) => isAccessKey(key) && (level === 'use' || level === 'manage') && !shut.includes(key)) as Array<[string, AccessLevel]>;
+  if (shut.length || giving.length) {
+    const rows = [
+      ...shut.map((area) => ({ organization_id: organizationId, user_id: userId, area, level: 'off' as AccessLevel, granted_by: grantedBy ?? null, updated_at: now })),
+      ...giving.map(([area, level]) => ({ organization_id: organizationId, user_id: userId, area, level, granted_by: grantedBy ?? null, updated_at: now })),
+    ];
     const { error } = await supabase.from('org_member_access').upsert(rows, { onConflict: 'organization_id,user_id,area' });
     if (error) throw failure(error);
   }
-  const opened = [...new Set(open.filter((key) => isAccessKey(key) && !shut.includes(key)))];
+  const opened = [...new Set(open.filter((key) => isAccessKey(key) && !shut.includes(key) && !giving.some(([g]) => g === key)))];
   if (opened.length) {
     const { error } = await supabase.from('org_member_access').delete().eq('organization_id', organizationId).eq('user_id', userId).in('area', opened);
     if (error) throw failure(error);

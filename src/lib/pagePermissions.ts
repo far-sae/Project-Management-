@@ -64,6 +64,9 @@ export const resolvePagePermissions = (input: {
     for (const area of ACCESS_AREAS) {
       if (input.access?.[area] === 'off') out[pageOfArea(area)] = 'none';
     }
+    // HR is the owner's: an admin has it only when the owner gave it (Team page), like a member.
+    const hr = input.access?.hr;
+    out.hr = hr === 'use' || hr === 'manage' ? 'edit' : 'none';
   } else if (input.builtinRole === 'viewer') {
     for (const k of VIEWER_VIEW_PAGES) out[k] = 'view';
   } else {

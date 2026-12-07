@@ -15,7 +15,7 @@ const h = vi.hoisted(() => {
   return {
     call, upload,
     signroom: { client: { call, pdf: vi.fn(), upload }, workspaceId: 'ws-1' as string | null },
-    org: { organization: { organizationId: 'org-1' }, isAdmin: true },
+    org: { organization: { organizationId: 'org-1' }, isOwner: true, isAdmin: true },
     listClientAccounts: vi.fn(), listAccountPayments: vi.fn(),
     listIncomeEntries: vi.fn(), createIncomeEntry: vi.fn(), updateIncomeEntry: vi.fn(), deleteIncomeEntry: vi.fn(),
     toast: { success: vi.fn(), error: vi.fn() },
@@ -79,6 +79,7 @@ beforeEach(() => {
   for (const fn of [h.call, h.upload, h.listClientAccounts, h.listAccountPayments, h.listIncomeEntries, h.createIncomeEntry, h.updateIncomeEntry, h.deleteIncomeEntry, h.toast.success, h.toast.error]) fn.mockReset();
   h.signroom.workspaceId = 'ws-1';
   h.org.isAdmin = true;
+  h.org.isOwner = true;
   h.call.mockImplementation(async (path: string) => {
     if (path === 'billing') return INVOICES;
     if (path === 'clients') return [customer()];
@@ -249,10 +250,10 @@ describe('changing and removing other income', () => {
 });
 
 describe('who and when', () => {
-  it('is for the owner and admins only, and asks for nothing otherwise', async () => {
-    h.org.isAdmin = false;
+  it('is for the owner and the people given all of HR only, also not for an admin, and asks for nothing otherwise', async () => {
+    h.org.isOwner = false;
     render(<MemoryRouter><Income /></MemoryRouter>);
-    expect(screen.getByText('Only the owner and admins can see income.')).toBeTruthy();
+    expect(screen.getByText('Only the owner and the people given all of HR can see income.')).toBeTruthy();
     expect(h.call).not.toHaveBeenCalled();
     expect(h.listIncomeEntries).not.toHaveBeenCalled();
   });

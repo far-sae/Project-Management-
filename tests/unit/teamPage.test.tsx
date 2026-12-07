@@ -188,23 +188,41 @@ describe('the pages of one person, chosen by the owner', () => {
     expect(h.loadOrgAccess).not.toHaveBeenCalled();
   });
 
-  it('opens with everything on for an admin, and keeps only what the owner closes', async () => {
+  it('opens with everything on for an admin but HR, and keeps only what the owner closes', async () => {
     const dialog = await openPages('Tom');
-    expect(dialog.textContent).toContain('Tom is an admin and sees everything.');
-    for (const page of ['Project Management', 'Reports', 'CRM', 'Calls', 'Email', 'Social media', 'HR']) expect(isOn(dialog, page)).toBe(true);
+    expect(dialog.textContent).toContain('Tom is an admin and sees everything but the HR of other people.');
+    for (const page of ['Project Management', 'Reports', 'CRM', 'Calls', 'Email', 'Social media']) expect(isOn(dialog, page)).toBe(true);
+    // HR is the owner's: an admin sees only their own until the owner gives it.
+    expect(isOn(dialog, 'HR')).toBe(false);
     // An admin has all of an open page: there is no "how much".
     expect(within(dialog).queryByLabelText('How much of Social media')).toBeNull();
     fireEvent.click(toggle(dialog, 'CRM'));
     fireEvent.click(toggle(dialog, 'Actions: Delete'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(h.saveAdminPages).toHaveBeenCalledTimes(1));
-    const [org, who, shut, open, by] = h.saveAdminPages.mock.calls[0];
+    const [org, who, shut, open, by, given] = h.saveAdminPages.mock.calls[0];
     expect([org, who, by]).toEqual(['org1', 'tom', 'me']);
     expect(shut).toEqual(['crm', 'action_delete']);
     expect(open).toContain('reports');
+    expect(open).toContain('hr');
     expect(open).not.toContain('crm');
+    expect(given).toEqual({});
     expect(h.saveMemberPages).not.toHaveBeenCalled();
-    await waitFor(() => expect(pagesButton('Tom')?.textContent).toBe('Pages: 9 on'));
+    await waitFor(() => expect(pagesButton('Tom')?.textContent).toBe('Pages: 8 on'));
+  });
+
+  it('gives HR to an admin, without pay or with everything, like to a member', async () => {
+    const dialog = await openPages('Tom');
+    fireEvent.click(toggle(dialog, 'HR'));
+    const hr = within(dialog).getByLabelText('How much of HR') as HTMLSelectElement;
+    expect(hr.value).toBe('use');
+    fireEvent.change(hr, { target: { value: 'manage' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.saveAdminPages).toHaveBeenCalledTimes(1));
+    const [, , shut, open, , given] = h.saveAdminPages.mock.calls[0];
+    expect(given).toEqual({ hr: 'manage' });
+    expect(shut).not.toContain('hr');
+    expect(open).not.toContain('hr');
   });
 
   it('opens with what a member has in the menu today: only Workload on', async () => {

@@ -90,10 +90,10 @@ export const usePayrollRuns = () => {
       // gated), so this is belt-and-suspenders for direct callers.
       if (
         (input.status === "finalized" || input.status === "paid") &&
-        !(isOwner || isAdmin)
+        !isOwner
       ) {
         throw new Error(
-          "Only owner or admin can change payroll run status.",
+          "Only the owner can finalise a pay run or mark it paid.",
         );
       }
       return updatePayrollRun(orgId, runId, input, {
@@ -239,6 +239,6 @@ export const usePayrollRunDetail = (runId: string | null | undefined) => {
     // Owner + admin safety hatch: revert a paid run back to finalized (e.g. a
     // payment was reversed, the wrong batch was marked, etc.). Doesn't touch
     // payslips — just the run status.
-    canUnmarkPaid: (isOwner || isAdmin) && run?.status === "paid",
+    canUnmarkPaid: isOwner && run?.status === "paid",
   };
 };
