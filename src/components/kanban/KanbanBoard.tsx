@@ -1217,7 +1217,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
             </Button>
           </div>
         )}
-        <div className="flex min-h-[320px] min-w-max flex-1 gap-4 px-1 pb-3">
+        <div className="kanban-columns flex min-h-[320px] min-w-max flex-1 gap-4 px-1 pb-3">
           <SortableContext
             items={columnSortIds}
             strategy={horizontalListSortingStrategy}

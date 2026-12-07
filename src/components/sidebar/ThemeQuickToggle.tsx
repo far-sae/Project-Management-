@@ -11,6 +11,9 @@ const MODES = [
 
 export const ThemeQuickToggle: React.FC = () => {
   const { mode, setMode, density, setDensity } = useTheme();
+  const compact = density === 'compact';
+  // The button says what a press gives you.
+  const densityLabel = compact ? 'Comfortable view' : 'Compact view';
 
   return (
     <div className="flex items-center gap-1.5">
@@ -43,22 +46,15 @@ export const ThemeQuickToggle: React.FC = () => {
       </div>
       <button
         type="button"
-        onClick={() =>
-          setDensity(density === 'compact' ? 'comfortable' : 'compact')
-        }
-        aria-pressed={density === 'compact'}
-        aria-label={
-          density === 'compact'
-            ? 'Switch to comfortable density'
-            : 'Switch to compact density'
-        }
-        title={density === 'compact' ? 'Compact' : 'Comfortable'}
+        onClick={() => setDensity(compact ? 'comfortable' : 'compact')}
+        aria-label={densityLabel}
+        title={densityLabel}
         className={cn(
           'h-7 w-7 flex items-center justify-center rounded-md border border-border bg-background transition-colors hover:bg-secondary',
-          density === 'compact' && 'text-primary border-primary/40',
+          compact && 'text-primary border-primary/40',
         )}
       >
-        {density === 'compact' ? (
+        {compact ? (
           <Rows3 className="w-3.5 h-3.5" />
         ) : (
           <Rows className="w-3.5 h-3.5" />
