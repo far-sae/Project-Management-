@@ -6,7 +6,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { PGlite } from '@electric-sql/pglite';
 import { asService, one, openDb, runFile } from './harness';
 
-vi.setConfig({ testTimeout: 60_000 });
+// Each plan is a database of its own: slow when many tests run at once.
+vi.setConfig({ testTimeout: 240_000 });
 
 const OWNER = '11111111-1111-4111-8111-111111111111';
 const ORG = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
