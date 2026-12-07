@@ -56,9 +56,9 @@ import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
 import { TimeFixRequestsBox } from '@/components/hr/TimeFixRequestsBox';
 import { MyHrPanel } from '@/components/myHr/MyHrPanel';
-import { HasLeftDialog } from '@/components/hr/leavers/HasLeftDialog';
+import { HasLeftDialog, type HasLeftInput } from '@/components/hr/leavers/HasLeftDialog';
 import { FormerStaffList, FormerStaffRecord } from '@/components/hr/leavers/FormerStaff';
-import { listHrLeavers, markAsLeft, type HrLeaver } from '@/services/supabase/hrLeavers';
+import { findOpenShift, listHrLeavers, markAsLeft, type HrLeaver, type OpenShiftOf } from '@/services/supabase/hrLeavers';
 import { recordAuditEvent } from '@/services/supabase/auditLog';
 import { todayYmd } from '@/lib/leave';
 import { useEmployees } from '@/hooks/useEmployees';
@@ -217,6 +217,29 @@ export const HR: React.FC = () => {
   const [leaving, setLeaving] = useState<{ userId: string; displayName: string } | null>(null);
   const [leavingBusy, setLeavingBusy] = useState(false);
   const [openLeaver, setOpenLeaver] = useState<HrLeaver | null>(null);
+  // Their shift with no clock-out: the owner says when it ended before they leave.
+  const [leavingShift, setLeavingShift] = useState<OpenShiftOf | null>(null);
+  const [leavingShiftState, setLeavingShiftState] = useState<'checking' | 'ready' | 'failed'>('ready');
+  const leavingId = leaving?.userId ?? null;
+
+  useEffect(() => {
+    setLeavingShift(null);
+    if (!leavingId || !organizationId) return;
+    let cancelled = false;
+    setLeavingShiftState('checking');
+    findOpenShift(organizationId, leavingId)
+      .then((shift) => {
+        if (cancelled) return;
+        setLeavingShift(shift);
+        setLeavingShiftState('ready');
+      })
+      .catch(() => {
+        if (!cancelled) setLeavingShiftState('failed');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [leavingId, organizationId]);
 
   const loadLeavers = useCallback(async () => {
     if (!organizationId) return;
@@ -234,11 +257,20 @@ export const HR: React.FC = () => {
     void loadLeavers();
   }, [loadLeavers]);
 
-  const handleLeft = async (input: { leftOn: string; note: string }) => {
+  const handleLeft = async (input: HasLeftInput) => {
     if (!leaving || !organizationId) return;
+    // Still on the clock: the owner must say when the shift ended.
+    if (leavingShift && !input.shiftEnd) return;
     setLeavingBusy(true);
     try {
-      await markAsLeft(organizationId, leaving.userId, input);
+      const { shiftEnd, ...rest } = input;
+      await markAsLeft(
+        organizationId,
+        leaving.userId,
+        leavingShift && shiftEnd
+          ? { ...rest, openShift: { entryId: leavingShift.entryId, clockedInAt: leavingShift.clockedInAt, clockedOutAt: shiftEnd } }
+          : rest,
+      );
       void recordAuditEvent(
         organizationId,
         { userId: user?.userId ?? null, displayName: user?.displayName ?? null },
@@ -247,7 +279,12 @@ export const HR: React.FC = () => {
           targetType: 'user',
           targetId: leaving.userId,
           targetLabel: leaving.displayName,
-          metadata: { scope: 'organization', reason: 'left', leftOn: input.leftOn },
+          metadata: {
+            scope: 'organization',
+            reason: 'left',
+            leftOn: input.leftOn,
+            ...(shiftEnd ? { shiftEndedAt: shiftEnd.toISOString() } : {}),
+          },
         },
       );
       toast.success(`${leaving.displayName} has left. Their records are kept under Former staff.`);
@@ -1037,6 +1074,10 @@ export const HR: React.FC = () => {
         person={leaving}
         today={todayYmd(new Date(), timeZone)}
         busy={leavingBusy}
+        timeZone={timeZone}
+        openShift={leavingShift}
+        checkingShift={leavingShiftState !== 'ready'}
+        error={leavingShiftState === 'failed' ? 'Could not check if they are still on the clock. Close this window and try again.' : null}
         onOpenChange={(open) => { if (!open) setLeaving(null); }}
         onConfirm={(input) => void handleLeft(input)}
       />

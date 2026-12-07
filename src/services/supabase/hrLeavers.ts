@@ -5,6 +5,8 @@
 // never deleted: the law asks a company to keep payroll records.
 import { supabase } from './config';
 import { removeOrganizationMember, type RemoveOrganizationMemberSummary } from './organizations';
+import { fixTimeEntry } from './timeEntries';
+import { LEFT_REASON } from '@/lib/formerStaff';
 
 type Row = Record<string, unknown>;
 
@@ -52,17 +54,51 @@ export async function listHrLeavers(organizationId: string): Promise<HrLeaver[]>
   }));
 }
 
+/** A shift of a person with no clock-out yet. */
+export interface OpenShiftOf {
+  entryId: string;
+  clockedInAt: Date;
+}
+
 /**
- * The owner says a person has left: first their row is kept (so their name is
- * kept while they are still in the team), then they are taken out of the team
- * with the same call as "Remove from organization" on the Team page. When the
- * row cannot be kept, nobody is taken out.
+ * The person's shift in this team that has no clock-out, the latest if there
+ * are more; null when there is none. Throws when it cannot be read, so the
+ * owner is never told "no open shift" by mistake.
+ */
+export async function findOpenShift(organizationId: string, userId: string): Promise<OpenShiftOf | null> {
+  const { data, error } = await supabase
+    .from('time_entries')
+    .select('entry_id, clocked_in_at')
+    .eq('organization_id', organizationId)
+    .eq('user_id', userId)
+    .is('clocked_out_at', null)
+    .order('clocked_in_at', { ascending: false })
+    .limit(1);
+  if (error) throw error;
+  const row = ((data ?? []) as Row[])[0];
+  return row ? { entryId: String(row.entry_id), clockedInAt: new Date(String(row.clocked_in_at)) } : null;
+}
+
+/**
+ * The owner says a person has left. When they are still on the clock, their
+ * shift is closed first at the time the owner chose (hr_fix_time_entry, the
+ * reason "Left the company"; nothing is ever closed by itself). Then their row
+ * is kept (so their name is kept while they are still in the team), then they
+ * are taken out of the team with the same call as "Remove from organization"
+ * on the Team page. When a step fails, nothing after it happens.
  */
 export async function markAsLeft(
   organizationId: string,
   userId: string,
-  input: { leftOn: string; note: string },
+  input: { leftOn: string; note: string; openShift?: { entryId: string; clockedInAt: Date; clockedOutAt: Date } },
 ): Promise<RemoveOrganizationMemberSummary> {
+  if (input.openShift) {
+    await fixTimeEntry(organizationId, input.openShift.entryId, {
+      clockedInAt: input.openShift.clockedInAt,
+      clockedOutAt: input.openShift.clockedOutAt,
+      reason: LEFT_REASON,
+    });
+  }
   const { error } = await supabase.rpc('record_hr_leaver', {
     p_org: organizationId,
     p_user: userId,

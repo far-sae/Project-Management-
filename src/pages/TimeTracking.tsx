@@ -30,6 +30,9 @@ import { toast } from 'sonner';
 import { useCompanyTimeZone } from '@/hooks/useCompanyTimeZone';
 import { formatInZone, instantFromZonedInput, ymdInZone, zonedInputValue } from '@/lib/companyTime';
 import { hoursPerPersonPerDay } from '@/lib/workHours';
+import { useFormerStaff } from '@/hooks/useFormerStaff';
+import { LEFT_OPEN_NOTE } from '@/lib/formerStaff';
+import { CloseLeftShiftDialog, type LeftShift } from '@/components/hr/leavers/CloseLeftShiftDialog';
 import {
   DateRangeFilter,
   DateRangeValue,
@@ -115,13 +118,35 @@ export const TimeTracking: React.FC<{
   const hrScope = useHrWorkspacePeople();
   const { inScope } = hrScope;
   const teamIsScoped = hrScope.scopedUserIds !== null;
-  const teamEntries = useMemo(
+  // Somebody who left is never "on the clock". Their shift that is still open
+  // is shown to the owner alone, to fix it, and adds no hours anywhere.
+  const isFormer = useFormerStaff();
+  const leftOpen = useMemo(
+    () => (e: TimeEntry) => !e.clockedOutAt && isFormer(e.userId),
+    [isFormer],
+  );
+  const [fixingLeft, setFixingLeft] = useState<LeftShift | null>(null);
+  const scopedTeamEntries = useMemo(
     () => (teamIsScoped ? entries.filter((e) => inScope(e.userId)) : entries),
     [entries, teamIsScoped, inScope],
   );
+  const teamEntries = useMemo(
+    () => scopedTeamEntries.filter((e) => !leftOpen(e)),
+    [scopedTeamEntries, leftOpen],
+  );
+  /** People who left with a shift still open (the owner sees a note by their name). */
+  const leftOpenIds = useMemo(
+    () => new Set(scopedTeamEntries.filter((e) => leftOpen(e)).map((e) => e.userId)),
+    [scopedTeamEntries, leftOpen],
+  );
+  /** The list of entries: for the owner also the open shifts of people who left. */
+  const listedTeamEntries = useMemo(
+    () => (isOwner ? scopedTeamEntries : teamEntries),
+    [isOwner, scopedTeamEntries, teamEntries],
+  );
   const filteredEntries = useMemo(
-    () => teamEntries.filter(inPickedDays),
-    [teamEntries, inPickedDays],
+    () => listedTeamEntries.filter(inPickedDays),
+    [listedTeamEntries, inPickedDays],
   );
   const [editing, setEditing] = useState<TimeEntry | null>(null);
   const [editForm, setEditForm] = useState({
@@ -284,6 +309,7 @@ export const TimeTracking: React.FC<{
   const renderEntryRow = (e: TimeEntry) => {
     const userIsSelf = e.userId === user?.userId;
     const canEdit = mayEdit;
+    const leftStillOpen = leftOpen(e);
     return (
       <tr key={e.entryId} className="min-h-12 border-b border-border/60 last:border-0 text-sm hover:bg-surface-2">
         <td className="px-4 py-2">
@@ -310,7 +336,9 @@ export const TimeTracking: React.FC<{
           {formatInZone(e.clockedInAt, timeZone)}
         </td>
         <td className="px-4 py-2">
-          {e.clockedOutAt ? formatInZone(e.clockedOutAt, timeZone) : (
+          {e.clockedOutAt ? formatInZone(e.clockedOutAt, timeZone) : leftStillOpen ? (
+            <span className="text-xs text-muted-foreground">{LEFT_OPEN_NOTE}</span>
+          ) : (
             <StatusPill tone="success" dot={false}>
               <Timer className="h-3 w-3" /> on the clock
             </StatusPill>
@@ -319,10 +347,21 @@ export const TimeTracking: React.FC<{
         <td className="px-4 py-2 font-mono tabular-nums">
           {e.clockedOutAt
             ? formatDurationSeconds(e.durationSeconds)
-            : <LiveDuration start={e.clockedInAt} />}
+            : leftStillOpen
+              ? <span className="text-muted-foreground">—</span>
+              : <LiveDuration start={e.clockedInAt} />}
         </td>
         <td className="px-4 py-2 text-right">
-          {canEdit ? (
+          {leftStillOpen && isOwner ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setFixingLeft({ entryId: e.entryId, clockedInAt: e.clockedInAt, name: e.userName ?? 'This person' })}
+              aria-label={`Fix time of ${e.userName ?? 'this person'}`}
+            >
+              Fix time
+            </Button>
+          ) : canEdit ? (
             <div className="inline-flex gap-1">
               <Button
                 size="icon" variant="ghost"
@@ -509,6 +548,9 @@ export const TimeTracking: React.FC<{
                                   Currently on the clock
                                 </p>
                               )}
+                              {isOwner && leftOpenIds.has(m.userId) && (
+                                <p className="text-xs text-muted-foreground">{LEFT_OPEN_NOTE}</p>
+                              )}
                             </div>
                             {m.open && (
                               <StatusPill tone="success" dot={false} title="No clock-out yet: hours up to now">
@@ -538,7 +580,7 @@ export const TimeTracking: React.FC<{
                   <CardContent className="p-0">
                     {filteredEntries.length === 0 ? (
                       <p className="text-sm text-muted-foreground text-center py-6">
-                        {teamEntries.length === 0
+                        {listedTeamEntries.length === 0
                           ? 'No entries yet.'
                           : 'No entries in this date range.'}
                       </p>
@@ -568,6 +610,15 @@ export const TimeTracking: React.FC<{
         </div>
         </div>
       </main>
+
+      {isOwner && organization?.organizationId && (
+        <CloseLeftShiftDialog
+          organizationId={organization.organizationId}
+          shift={fixingLeft}
+          timeZone={timeZone}
+          onOpenChange={(open) => { if (!open) setFixingLeft(null); }}
+        />
+      )}
 
       {/* Fix time: the owner, or a member with all of HR. Every fix is kept. */}
       <Dialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)}>

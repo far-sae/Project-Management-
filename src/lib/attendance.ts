@@ -3,7 +3,11 @@ import { addDaysYmd } from '@/lib/leave';
 import { browserTimeZone, mondayOf, startOfDayInZone, ymdInZone } from '@/lib/companyTime';
 import { hoursPerPersonPerDay } from '@/lib/workHours';
 
-export type AttendanceStatus = 'on_clock' | 'out' | 'auto_out' | 'absent';
+/**
+ * `left_open`: somebody who left the company (formerStaff.ts) with a shift
+ * that is still open. Never "On the clock", and never counted as such.
+ */
+export type AttendanceStatus = 'on_clock' | 'out' | 'auto_out' | 'absent' | 'left_open';
 
 export interface AttendancePerson {
   userId: string;
@@ -24,6 +28,13 @@ export interface AttendanceRow extends AttendancePerson {
   sessions: number;
   /** A shift with no clock-out is part of the day: its hours are up to now. */
   open: boolean;
+  /** The person left the company (not in the team any more, or "Has left"). */
+  former: boolean;
+}
+
+export interface AttendanceOptions {
+  /** True for somebody who left the company (formerStaffCheck in formerStaff.ts). */
+  isFormer?: (userId: string) => boolean;
 }
 
 /**
@@ -48,7 +59,7 @@ function touches(e: TimeEntry, from: number, to: number, now: Date): boolean {
   return start >= from || endOf(e, now) > from;
 }
 
-const ORDER: Record<AttendanceStatus, number> = { on_clock: 0, auto_out: 1, out: 1, absent: 2 };
+const ORDER: Record<AttendanceStatus, number> = { on_clock: 0, auto_out: 1, out: 1, absent: 2, left_open: 3 };
 
 /**
  * One row per teammate for `day`: status, first clock-in, last clock-out,
@@ -62,6 +73,9 @@ const ORDER: Record<AttendanceStatus, number> = { on_clock: 0, auto_out: 1, out:
  * its own part of the hours (the shared count in workHours.ts, which Time
  * tracking and Payroll use too), so nobody on the clock at 02:00 shows as
  * absent.
+ *
+ * Somebody who left (`options.isFormer`) with a shift still open is
+ * `left_open`, never `on_clock`.
  */
 export function buildAttendance(
   entries: TimeEntry[],
@@ -69,6 +83,7 @@ export function buildAttendance(
   day: Date | string,
   now: Date,
   timeZone: string = browserTimeZone(),
+  options: AttendanceOptions = {},
 ): AttendanceRow[] {
   const tz = timeZone;
   const ymd = typeof day === 'string' ? day : ymdInZone(day, tz);
@@ -80,7 +95,10 @@ export function buildAttendance(
   const weekEnd = startOfDayInZone(addDaysYmd(weekFirst, 7), tz).getTime();
 
   const inWeek = entries.filter((e) => touches(e, weekStart, weekEnd, now));
-  const hours = hoursPerPersonPerDay(inWeek, { timeZone: tz, now });
+  // The open shift of somebody who left adds no hours: nobody knows yet when it
+  // ended, and no end is ever made up for them.
+  const counted = options.isFormer ? inWeek.filter((e) => e.clockedOutAt || !options.isFormer!(e.userId)) : inWeek;
+  const hours = hoursPerPersonPerDay(counted, { timeZone: tz, now });
 
   const byUser = new Map<string, AttendancePerson>();
   for (const p of people) byUser.set(p.userId, p);
@@ -99,6 +117,7 @@ export function buildAttendance(
     const todayHours = myHours.find((h) => h.day === ymd);
 
     const open = today.some((e) => !e.clockedOutAt);
+    const former = options.isFormer?.(person.userId) ?? false;
     const lastOut = open
       ? null
       : today.reduce<Date | null>(
@@ -109,7 +128,9 @@ export function buildAttendance(
       today.length === 0
         ? 'absent'
         : open
-          ? 'on_clock'
+          ? former
+            ? 'left_open'
+            : 'on_clock'
           : // Said on the day the shift was closed for them, not on the day it started.
             today.some((e) => e.autoClosed && e.clockedOutAt !== null && e.clockedOutAt !== undefined && e.clockedOutAt.getTime() <= dayEnd)
             ? 'auto_out'
@@ -126,6 +147,7 @@ export function buildAttendance(
         .reduce((sum, h) => sum + h.seconds, 0),
       sessions: today.length,
       open: todayHours?.open ?? false,
+      former,
     });
   }
 
@@ -137,11 +159,16 @@ export function buildAttendance(
   });
 }
 
+/**
+ * The figures above the list. People who left are not part of the team and
+ * are not counted (their hours that are known still add up).
+ */
 export function summarizeAttendance(rows: AttendanceRow[]) {
+  const team = rows.filter((r) => !r.former);
   return {
-    teamSize: rows.length,
-    onClock: rows.filter((r) => r.status === 'on_clock').length,
-    clockedIn: rows.filter((r) => r.status !== 'absent').length,
+    teamSize: team.length,
+    onClock: team.filter((r) => r.status === 'on_clock').length,
+    clockedIn: team.filter((r) => r.status !== 'absent').length,
     totalSeconds: rows.reduce((sum, r) => sum + r.daySeconds, 0),
   };
 }

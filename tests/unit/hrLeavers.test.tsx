@@ -19,6 +19,8 @@ const h = vi.hoisted(() => ({
   listMyDocuments: vi.fn(),
   rpc: vi.fn(),
   removeOrganizationMember: vi.fn(),
+  findOpenShift: vi.fn(),
+  fixTimeEntry: vi.fn(),
 }));
 
 vi.mock('sonner', () => ({ toast: h.toast }));
@@ -84,11 +86,13 @@ describe('markAsLeft (the service)', () => {
     vi.resetModules();
     h.rpc.mockReset();
     h.removeOrganizationMember.mockReset();
+    h.fixTimeEntry.mockReset();
   });
 
   const load = async () => {
     vi.doMock('@/services/supabase/config', () => ({ supabase: { rpc: h.rpc } }));
     vi.doMock('@/services/supabase/organizations', () => ({ removeOrganizationMember: h.removeOrganizationMember }));
+    vi.doMock('@/services/supabase/timeEntries', () => ({ fixTimeEntry: h.fixTimeEntry }));
     return (await vi.importActual<typeof import('@/services/supabase/hrLeavers')>('@/services/supabase/hrLeavers'));
   };
 
@@ -109,12 +113,51 @@ describe('markAsLeft (the service)', () => {
     await expect(markAsLeft('o1', 'sam', { leftOn: '2026-12-04', note: '' })).rejects.toThrow(/only the owner/i);
     expect(h.removeOrganizationMember).not.toHaveBeenCalled();
   });
+
+  // Dana clocked in on Wednesday at 14:58 and never clocked out.
+  const openShift = {
+    entryId: 'e-dana',
+    clockedInAt: new Date(2026, 11, 2, 14, 58),
+    clockedOutAt: new Date(2026, 11, 2, 18, 0),
+  };
+
+  it('closes a shift that is still open first, at the time the owner chose, then keeps the leaver, then takes them out', async () => {
+    const order: string[] = [];
+    h.fixTimeEntry.mockImplementation(async () => { order.push('fix'); return {}; });
+    h.rpc.mockImplementation(async () => { order.push('record'); return { data: {}, error: null }; });
+    h.removeOrganizationMember.mockImplementation(async () => { order.push('remove'); return { projects: 0 }; });
+    const { markAsLeft } = await load();
+    await markAsLeft('o1', 'dana', { leftOn: '2026-12-02', note: '', openShift });
+    expect(h.fixTimeEntry).toHaveBeenCalledWith('o1', 'e-dana', {
+      clockedInAt: openShift.clockedInAt,
+      clockedOutAt: openShift.clockedOutAt,
+      reason: 'Left the company',
+    });
+    expect(order).toEqual(['fix', 'record', 'remove']);
+  });
+
+  it('does nothing else when the shift could not be closed', async () => {
+    h.fixTimeEntry.mockRejectedValue(new Error('A shift can be 24 hours at most.'));
+    const { markAsLeft } = await load();
+    await expect(markAsLeft('o1', 'dana', { leftOn: '2026-12-02', note: '', openShift })).rejects.toThrow('A shift can be 24 hours at most.');
+    expect(h.rpc).not.toHaveBeenCalled();
+    expect(h.removeOrganizationMember).not.toHaveBeenCalled();
+  });
+
+  it('closes no shift when there is none open', async () => {
+    h.rpc.mockResolvedValue({ data: {}, error: null });
+    h.removeOrganizationMember.mockResolvedValue({ projects: 0 });
+    const { markAsLeft } = await load();
+    await markAsLeft('o1', 'sam', { leftOn: '2026-12-04', note: '' });
+    expect(h.fixTimeEntry).not.toHaveBeenCalled();
+  });
 });
 
 vi.mock('@/services/supabase/hrLeavers', () => ({
   listHrLeavers: h.listHrLeavers,
   markAsLeft: h.markAsLeft,
   listPayslipsOf: h.listPayslipsOf,
+  findOpenShift: h.findOpenShift,
 }));
 
 import { HR } from '@/pages/HR';
@@ -136,7 +179,8 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 11, 7, 12, 0));
   h.isOwner = true;
   h.hrAccess = 'manage';
-  for (const f of [h.toast.success, h.toast.error, h.refreshOrganization, h.listHrLeavers, h.markAsLeft, h.listPayslipsOf, h.listMyShifts, h.listMyDocuments]) f.mockReset();
+  for (const f of [h.toast.success, h.toast.error, h.refreshOrganization, h.listHrLeavers, h.markAsLeft, h.listPayslipsOf, h.listMyShifts, h.listMyDocuments, h.findOpenShift]) f.mockReset();
+  h.findOpenShift.mockResolvedValue(null);
   h.listHrLeavers.mockResolvedValue([]);
   h.markAsLeft.mockResolvedValue({ projects: 1 });
   h.listPayslipsOf.mockResolvedValue([]);
@@ -174,7 +218,11 @@ describe('Has left (HR → People)', () => {
     expect(day.value).toBe('2026-12-07');
     fireEvent.change(day, { target: { value: '2026-12-04' } });
     fireEvent.change(within(dialog).getByLabelText('Note (optional)'), { target: { value: 'Moved abroad' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Yes, Sam has left' }));
+    const yes = within(dialog).getByRole('button', { name: 'Yes, Sam has left' }) as HTMLButtonElement;
+    // It first looks for a shift that is still open.
+    await waitFor(() => expect(yes.disabled).toBe(false));
+    expect(within(dialog).queryByLabelText('Shift ended at')).toBeNull();
+    fireEvent.click(yes);
     await waitFor(() => expect(h.markAsLeft).toHaveBeenCalledWith('o1', 'sam', { leftOn: '2026-12-04', note: 'Moved abroad' }));
     await waitFor(() => expect(h.toast.success).toHaveBeenCalled());
     expect(h.refreshOrganization).toHaveBeenCalled();
@@ -186,10 +234,89 @@ describe('Has left (HR → People)', () => {
     renderPeople();
     fireEvent.click(within(rowOf('Sam')).getByRole('button', { name: 'Sam has left' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Yes, Sam has left' }));
+    const yes = within(dialog).getByRole('button', { name: 'Yes, Sam has left' }) as HTMLButtonElement;
+    await waitFor(() => expect(yes.disabled).toBe(false));
+    fireEvent.click(yes);
     await waitFor(() => expect(h.toast.error).toHaveBeenCalled());
     expect(String(h.toast.error.mock.calls[0][0])).not.toMatch(/relation|hr_leavers/);
     expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+});
+
+// Sam clocked in on Wednesday at 14:58 and never clocked out. Nothing ever
+// closes a shift by itself: the owner says when it ended, or nothing happens.
+describe('Has left, while the person is still on the clock', () => {
+  const clockedInAt = new Date(2026, 11, 2, 14, 58); // Wed 2 Dec
+  const openDialog = async () => {
+    renderPeople();
+    fireEvent.click(within(rowOf('Sam')).getByRole('button', { name: 'Sam has left' }));
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByLabelText('Shift ended at');
+    return dialog;
+  };
+
+  beforeEach(() => {
+    vi.setSystemTime(new Date(2026, 11, 3, 10, 35)); // Thu, 19h 37m later
+    h.findOpenShift.mockResolvedValue({ entryId: 'e-sam', clockedInAt });
+  });
+
+  it('asks when that shift ended, with nothing filled in, and waits for an answer', async () => {
+    const dialog = await openDialog();
+    expect(h.findOpenShift).toHaveBeenCalledWith('o1', 'sam');
+    expect(dialog.textContent).toContain('Sam is still on the clock since Wed 14:58. When did that shift end?');
+    expect((within(dialog).getByLabelText('Shift ended at') as HTMLInputElement).value).toBe('');
+    const yes = within(dialog).getByRole('button', { name: 'Yes, Sam has left' }) as HTMLButtonElement;
+    expect(yes.disabled).toBe(true);
+    fireEvent.click(yes);
+    expect(h.markAsLeft).not.toHaveBeenCalled();
+  });
+
+  it('closes the shift at the chosen time as part of saying they left', async () => {
+    const dialog = await openDialog();
+    fireEvent.change(within(dialog).getByLabelText('Shift ended at'), { target: { value: '2026-12-02T18:00' } });
+    const yes = within(dialog).getByRole('button', { name: 'Yes, Sam has left' }) as HTMLButtonElement;
+    expect(yes.disabled).toBe(false);
+    fireEvent.click(yes);
+    await waitFor(() =>
+      expect(h.markAsLeft).toHaveBeenCalledWith('o1', 'sam', {
+        leftOn: '2026-12-03',
+        note: '',
+        openShift: { entryId: 'e-sam', clockedInAt, clockedOutAt: new Date(2026, 11, 2, 18, 0) },
+      }),
+    );
+  });
+
+  it('says the database’s own sentence for a shift over 24 hours and lets the owner pick again', async () => {
+    vi.setSystemTime(new Date(2026, 11, 7, 12, 0)); // the next Monday
+    const dialog = await openDialog();
+    const end = within(dialog).getByLabelText('Shift ended at');
+    const yes = within(dialog).getByRole('button', { name: 'Yes, Sam has left' }) as HTMLButtonElement;
+    fireEvent.change(end, { target: { value: '2026-12-04T09:00' } });
+    expect(within(dialog).getByText('A shift can be 24 hours at most.')).toBeTruthy();
+    expect(yes.disabled).toBe(true);
+    fireEvent.change(end, { target: { value: '2026-12-02T23:30' } });
+    expect(within(dialog).queryByText('A shift can be 24 hours at most.')).toBeNull();
+    expect(yes.disabled).toBe(false);
+  });
+
+  it('keeps the window open with the reason when the shift could not be closed', async () => {
+    h.markAsLeft.mockRejectedValue(new Error('A shift cannot end in the future.'));
+    const dialog = await openDialog();
+    fireEvent.change(within(dialog).getByLabelText('Shift ended at'), { target: { value: '2026-12-02T18:00' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Yes, Sam has left' }));
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith('A shift cannot end in the future.'));
+    expect(h.toast.success).not.toHaveBeenCalled();
+    expect(h.refreshOrganization).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  it('lets nobody confirm when it cannot tell if the person is still on the clock', async () => {
+    h.findOpenShift.mockRejectedValue(new Error('Failed to fetch'));
+    renderPeople();
+    fireEvent.click(within(rowOf('Sam')).getByRole('button', { name: 'Sam has left' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText(/Could not check if they are still on the clock/)).toBeTruthy();
+    expect((within(dialog).getByRole('button', { name: 'Yes, Sam has left' }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
 

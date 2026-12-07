@@ -184,3 +184,39 @@ describe('the company time zone', () => {
     expect(r.daySeconds).toBe(2 * 3600);
   });
 });
+
+// Somebody who left the company is never "on the clock", even with a shift
+// nobody closed. Nothing closes it for them; it waits for the owner.
+describe('a person who left with a shift still open', () => {
+  const team = [
+    { userId: 'sam', name: 'Sam' },
+    { userId: 'dana', name: 'Dana' },
+  ];
+  const shifts = [
+    entry('sam', local(9), null),
+    // Dana left the company; her shift since 08:00 was never closed.
+    entry('dana', local(8), null),
+  ];
+  const isFormer = (userId: string) => userId === 'dana';
+
+  it('is not on the clock, is not counted, and adds no hours', () => {
+    const rows = buildAttendance(shifts, team, day, now, undefined, { isFormer });
+    const dana = rows.find((r) => r.userId === 'dana')!;
+    expect(dana.status).toBe('left_open');
+    expect(dana.former).toBe(true);
+    expect(dana.daySeconds).toBe(0);
+    expect(rows.find((r) => r.userId === 'sam')!.status).toBe('on_clock');
+    const s = summarizeAttendance(rows);
+    expect(s.onClock).toBe(1);
+    expect(s.teamSize).toBe(1);
+    expect(s.clockedIn).toBe(1);
+    expect(s.totalSeconds).toBe(6 * 3600);
+  });
+
+  it('keeps the hours of a shift that was closed', () => {
+    const rows = buildAttendance([entry('dana', local(8), local(12))], team, day, now, undefined, { isFormer });
+    const dana = rows.find((r) => r.userId === 'dana')!;
+    expect(dana.status).toBe('out');
+    expect(dana.daySeconds).toBe(4 * 3600);
+  });
+});
