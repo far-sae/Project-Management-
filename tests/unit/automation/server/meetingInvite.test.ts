@@ -42,8 +42,7 @@ describe("the words of an invite", () => {
     const text = inviteText(p);
     expect(text.startsWith("Hi Elena,")).toBe(true);
     expect(text).toContain("Studio has invited you to a video meeting.");
-    expect(text).toContain("Website review
-Wednesday 2 December 2026 · 15:00 – 15:30 (Europe/London)");
+    expect(text).toContain("Website review\nWednesday 2 December 2026 · 15:00 – 15:30 (Europe/London)");
     expect(text).toContain("Join the meeting: https://taskcalendar.co.uk/m/abc-defg-hij");
     expect(text).toContain("Bring the login details.");
     expect(text).toMatch(/No app or account needed/);
@@ -51,8 +50,7 @@ Wednesday 2 December 2026 · 15:00 – 15:30 (Europe/London)");
   });
 
   it("has a page with a Join meeting button, and nothing in it can break the page", () => {
-    const html = inviteHtml({ firstName: "Elena", from: "Studio <b>", title: "Review <script>", when: "W", joinUrl: "https://taskcalendar.co.uk/m/abc-defg-hij", message: "Line one
-Line two" });
+    const html = inviteHtml({ firstName: "Elena", from: "Studio <b>", title: "Review <script>", when: "W", joinUrl: "https://taskcalendar.co.uk/m/abc-defg-hij", message: "Line one\nLine two" });
     expect(html).toContain('href="https://taskcalendar.co.uk/m/abc-defg-hij"');
     expect(html).toContain(">Join meeting<");
     expect(html).toContain("Review &lt;script&gt;");
