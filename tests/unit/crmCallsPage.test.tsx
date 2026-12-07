@@ -44,11 +44,12 @@ vi.mock('@/services/voice/client', () => ({
   errorSentence: (e: unknown) => (e instanceof Error && e.message ? e.message : 'The request could not be completed. Please try again.'),
 }));
 vi.mock('@/components/crmHub/CallDialog', () => ({
-  CallDialog: ({ open, name, phone, target, onLogged }: { open: boolean; name: string; phone: string; target: Record<string, string>; onLogged?: () => void }) =>
+  CallDialog: ({ open, name, phone, target, onLogged, onBuyNumber }: { open: boolean; name: string; phone: string; target: Record<string, string>; onLogged?: () => void; onBuyNumber?: () => void }) =>
     (open ? (
       <div role="dialog" aria-label="Call window">
         {name} · {phone} · {JSON.stringify(target)}
         <button type="button" onClick={onLogged}>finish call</button>
+        {onBuyNumber && <button type="button" onClick={onBuyNumber}>Buy a number</button>}
       </div>
     ) : null),
 }));
@@ -456,6 +457,15 @@ describe('calls that come in', () => {
     expect(screen.queryByRole('dialog', { name: 'Numbers window' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Numbers' }));
     expect(screen.getByRole('dialog', { name: 'Numbers window' }).textContent).toContain("the team's numbers · ws-1");
+  });
+
+  it('lets the owner and admins buy a number straight from the call window', async () => {
+    await renderPage();
+    await screen.findByText('Send the quote on Friday');
+    fireEvent.click(screen.getByRole('button', { name: 'Dialer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Buy a number' }));
+    expect(screen.queryByRole('dialog', { name: 'Call window' })).toBeNull();
+    expect(screen.getByRole('dialog', { name: 'Numbers window' })).toBeTruthy();
   });
 });
 

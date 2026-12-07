@@ -8,11 +8,15 @@
  * one is rung. A call nobody took is logged as missed, and the owner and
  * admins are told.
  *
- * Whose call it is: the provider's numbers are one set for the whole site, so
- * the caller's number is looked up in the calls that were placed. The
- * organisation that called that number last gets the call. A caller nobody
- * has called goes to the one organisation that has call-backs switched on, or
- * hears that nobody is available when there are several.
+ * Whose call it is: a number a team bought for itself is that team's, and
+ * only that team's. The site owner's own numbers (TWILIO_NUMBER_US / _UK) are
+ * for the site owner's own teams only: a call to one of them is never routed
+ * to another team. Among those teams, the one that called the caller last gets
+ * it; a caller none of them has called goes to the one of them that has
+ * call-backs switched on, or hears that nobody is available.
+ *
+ * A team that has used up the day's minutes is not put through, and a call
+ * lasts no longer than the minutes the team has left that day.
  *
  * Taking a call: a mobile's voicemail answers like a person does, and the call
  * would end there. So (unless switched off) the person who picks up hears who
@@ -33,7 +37,7 @@ import { AppError } from "../_signroom/errors.js";
 import type { Call } from "./store.js";
 import { formatNumber, type CallCountry } from "./shared/numbers.js";
 import { identityOf } from "./token.js";
-import { MAX_CALL_SECONDS, callbackUrl, emptyTwiml, hangupTwiml, xml } from "./twiml.js";
+import { callSeconds, callbackUrl, emptyTwiml, hangupTwiml, xml } from "./twiml.js";
 
 export type ForwardPerson = { name: string; number: string };
 export type Forwarding = { enabled: boolean; people: ForwardPerson[]; ringSeconds: number; screen: boolean };
@@ -114,13 +118,13 @@ export const RECORDED_NOTICE = "This call may be recorded.";
 export const NOBODY_FREE = "Thank you for calling. Nobody can take your call right now. We will call you back.";
 
 /** Ring one person's phone. The caller keeps hearing ringing until somebody has taken the call. */
-export function ringTwiml(a: { base: string; callId: string; index: number; person: ForwardPerson; callerId: string; seconds: number; screen: boolean; notice: boolean }): string {
+export function ringTwiml(a: { base: string; callId: string; index: number; person: ForwardPerson; callerId: string; seconds: number; screen: boolean; notice: boolean; timeLimit?: number }): string {
   const at = `&i=${a.index}`;
   return (
     HEAD +
     "<Response>" +
     (a.notice ? `<Say>${xml(RECORDED_NOTICE)}</Say>` : "") +
-    `<Dial callerId="${xml(a.callerId)}" answerOnBridge="true" timeout="${dialSeconds(a.seconds, a.person.number, a.callerId)}" timeLimit="${MAX_CALL_SECONDS}"` +
+    `<Dial callerId="${xml(a.callerId)}" answerOnBridge="true" timeout="${dialSeconds(a.seconds, a.person.number, a.callerId)}" timeLimit="${callSeconds(a.timeLimit)}"` +
     ` record="record-from-answer-dual" recordingStatusCallback="${xml(callbackUrl(a.base, "recording", a.callId))}" recordingStatusCallbackEvent="completed"` +
     ` action="${xml(callbackUrl(a.base, "next", a.callId, at))}" method="POST">` +
     (a.screen
@@ -138,7 +142,7 @@ export type AppRing = { userIds: string[]; who: string; from: string };
  * Ring the team's browsers, on their own and before any phone. The step's own
  * address (`app=1`) is what later tells that the call was taken in the app.
  */
-export function appTwiml(a: { base: string; callId: string; callerId: string; seconds: number; notice: boolean; app: AppRing }): string {
+export function appTwiml(a: { base: string; callId: string; callerId: string; seconds: number; notice: boolean; app: AppRing; timeLimit?: number }): string {
   const browsers = a.app.userIds.map((userId) =>
     // A browser has no voicemail: answering takes the call, and the provider asks "take" who did.
     `<Client url="${xml(callbackUrl(a.base, "take", a.callId, `&u=${encodeURIComponent(userId)}`))}" method="POST">` +
@@ -151,7 +155,7 @@ export function appTwiml(a: { base: string; callId: string; callerId: string; se
     HEAD +
     "<Response>" +
     (a.notice ? `<Say>${xml(RECORDED_NOTICE)}</Say>` : "") +
-    `<Dial callerId="${xml(a.callerId)}" answerOnBridge="true" timeout="${Math.max(a.seconds, APP_RING_SECONDS)}" timeLimit="${MAX_CALL_SECONDS}"` +
+    `<Dial callerId="${xml(a.callerId)}" answerOnBridge="true" timeout="${Math.max(a.seconds, APP_RING_SECONDS)}" timeLimit="${callSeconds(a.timeLimit)}"` +
     ` record="record-from-answer-dual" recordingStatusCallback="${xml(callbackUrl(a.base, "recording", a.callId))}" recordingStatusCallbackEvent="completed"` +
     ` action="${xml(callbackUrl(a.base, "next", a.callId, "&app=1"))}" method="POST">` +
     browsers +
@@ -227,6 +231,10 @@ export type InboundDeps = {
   credits?: Credits;
   /** Whether this organisation may call at all (the site's list of organisations): only then is the app rung. No browser when left out. */
   inApp?: (organizationId: string) => boolean | Promise<boolean>;
+  /** Whether this is one of the site owner's own teams (`usesHouseNumbers`): the only teams a call to the site's own numbers may reach. */
+  house: (organizationId: string) => Promise<boolean>;
+  /** The minutes the team has left today. Null when they cannot be counted: the call is then not held back. No cap when left out. */
+  minutesLeft?: (organizationId: string) => Promise<number | null>;
 };
 
 export type InboundRequest = { what: InboundWebhook; base: string; query: Record<string, string>; params: Record<string, string> };
@@ -318,26 +326,66 @@ async function appRing(d: InboundDeps, call: Call): Promise<AppRing | undefined>
   return { userIds: takers.map((p) => p.userId), who, from: formatNumber(call.fromNumber) };
 }
 
+/** Whether this is one of the site owner's own teams. When it cannot be told: no. */
+const isHouse = async (d: InboundDeps, organizationId: string): Promise<boolean> => {
+  try {
+    return (await d.house(organizationId)) === true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * How long a call of this team may last, in seconds: the minutes it has left
+ * today, and never more than the longest call. Zero once they are used up.
+ * Not held back when they cannot be counted (a lead is not turned away for that).
+ */
+async function secondsLeft(d: InboundDeps, organizationId: string): Promise<number | undefined> {
+  if (!d.minutesLeft) return undefined;
+  try {
+    const left = await d.minutesLeft(organizationId);
+    return typeof left === "number" && Number.isFinite(left) ? Math.max(0, left) * 60 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+type Last = Pick<Call, "organizationId" | "workspaceId" | "userId" | "contactId" | "companyId">;
+
+/**
+ * Whose call it is, and the lead it is about. A number a team bought goes to
+ * that team. A call to the site owner's own numbers goes only to the site
+ * owner's own teams: the one that rang this person last, or else the one of
+ * them that takes call-backs. Null: nobody's.
+ */
+async function whoseCall(d: InboundDeps, team: { organizationId: string } | null, from: string): Promise<{ organizationId: string; last: Last | null } | null> {
+  if (team) {
+    const found = from ? await d.store.lastCallTo(from, team.organizationId) : null;
+    // Another team's lead and workspace are never handed to the team that was called.
+    return { organizationId: team.organizationId, last: found && found.organizationId === team.organizationId ? found : null };
+  }
+  const found = from ? await d.store.lastCallTo(from) : null;
+  if (found && (await isHouse(d, found.organizationId))) return { organizationId: found.organizationId, last: found };
+  // Nobody of the site owner's teams rang this person last. With one of them taking call-backs, it is theirs.
+  const house: string[] = [];
+  for (const organizationId of await d.store.forwardingOrgs()) if (await isHouse(d, organizationId)) house.push(organizationId);
+  if (house.length !== 1) return null;
+  const organizationId = house[0];
+  const theirs = from ? await d.store.lastCallTo(from, organizationId) : null;
+  return { organizationId, last: theirs && theirs.organizationId === organizationId ? theirs : null };
+}
+
 /** Answers one request of the provider about a call that came in. The caller has already checked the signature. */
 export async function inboundWebhook(d: InboundDeps, r: InboundRequest): Promise<string> {
   if (r.what === "incoming") {
-    // A number a team bought is that team's. The site's own numbers are shared: there the call
-    // goes to whoever rang this person last.
     const called = typeof r.params.To === "string" && E164.test(r.params.To) ? r.params.To : "";
     const team = called && d.store.numberTeam ? await d.store.numberTeam(called).catch(() => null) : null;
     const ours = team ? { number: called, country: team.country } : ourNumber(d.numbers, r.params.To);
     if (!ours) return hangupTwiml();
     const from = callerOf(r.params.From);
-    const found = from ? await d.store.lastCallTo(from, team?.organizationId) : null;
-    // Another team's lead and workspace are never handed to the team that was called.
-    const last = team && found && found.organizationId !== team.organizationId ? null : found;
-    let organizationId = team?.organizationId ?? last?.organizationId ?? null;
-    if (!organizationId) {
-      // Nobody has called this number. With one organisation taking call-backs, it is theirs.
-      const orgs = await d.store.forwardingOrgs();
-      organizationId = orgs.length === 1 ? orgs[0] : null;
-    }
-    if (!organizationId) return hangupTwiml(NOBODY_FREE);
+    const whose = await whoseCall(d, team, from);
+    if (!whose) return hangupTwiml(NOBODY_FREE);
+    const { organizationId, last } = whose;
     const forwarding = await d.store.forwarding(organizationId);
     const userId = last?.userId ?? (await d.store.orgOwner(organizationId));
     const sid = typeof r.params.CallSid === "string" && /^CA[0-9a-fA-F]{32}$/.test(r.params.CallSid) ? r.params.CallSid : null;
@@ -357,16 +405,19 @@ export async function inboundWebhook(d: InboundDeps, r: InboundRequest): Promise
     if (!forwarding.enabled) return call ? missed(d, call) : hangupTwiml(NOBODY_FREE);
     // A team that cannot pay for a minute is not put through: the call is missed, and the team is told.
     if (!(await teamCanPay(d, organizationId, last?.workspaceId ?? null, userId))) return call ? missed(d, call) : hangupTwiml(NOBODY_FREE);
+    // Nor is a team that has used up the day's minutes; otherwise the call lasts no longer than what is left.
+    const timeLimit = await secondsLeft(d, organizationId);
+    if (timeLimit === 0) return call ? missed(d, call) : hangupTwiml(NOBODY_FREE);
     // Without a row there is nothing for the later steps to hold on to: the first person is rung, with no second try.
     if (!call) {
       if (forwarding.people.length === 0) return hangupTwiml(NOBODY_FREE);
-      return `${HEAD}<Response><Dial callerId="${xml(ours.number)}" answerOnBridge="true" timeout="${dialSeconds(forwarding.ringSeconds, forwarding.people[0].number, ours.number)}" timeLimit="${MAX_CALL_SECONDS}"><Number>${xml(forwarding.people[0].number)}</Number></Dial></Response>`;
+      return `${HEAD}<Response><Dial callerId="${xml(ours.number)}" answerOnBridge="true" timeout="${dialSeconds(forwarding.ringSeconds, forwarding.people[0].number, ours.number)}" timeLimit="${callSeconds(timeLimit)}"><Number>${xml(forwarding.people[0].number)}</Number></Dial></Response>`;
     }
     // The app first, on its own; with nobody there, the phones straight away.
     const app = await appRing(d, call);
-    if (app) return appTwiml({ base: r.base, callId: call.id, callerId: ours.number, seconds: forwarding.ringSeconds, notice: true, app });
+    if (app) return appTwiml({ base: r.base, callId: call.id, callerId: ours.number, seconds: forwarding.ringSeconds, notice: true, app, timeLimit });
     if (forwarding.people.length === 0) return missed(d, call);
-    return ringTwiml({ base: r.base, callId: call.id, index: 0, person: forwarding.people[0], callerId: ours.number, seconds: forwarding.ringSeconds, screen: forwarding.screen, notice: true });
+    return ringTwiml({ base: r.base, callId: call.id, index: 0, person: forwarding.people[0], callerId: ours.number, seconds: forwarding.ringSeconds, screen: forwarding.screen, notice: true, timeLimit });
   }
 
   const call = UUID.test(r.query.call ?? "") ? await d.store.getCall(r.query.call) : null;
@@ -403,7 +454,9 @@ export async function inboundWebhook(d: InboundDeps, r: InboundRequest): Promise
     // Nobody answered in the app: the phones, in their order.
     const first = forwarding.enabled ? forwarding.people[0] : undefined;
     if (!first) return missed(d, again);
-    return ringTwiml({ base: r.base, callId: call.id, index: 0, person: first, callerId: call.toNumber, seconds: forwarding.ringSeconds, screen: forwarding.screen, notice: false });
+    const timeLimit = await secondsLeft(d, call.organizationId);
+    if (timeLimit === 0) return missed(d, again);
+    return ringTwiml({ base: r.base, callId: call.id, index: 0, person: first, callerId: call.toNumber, seconds: forwarding.ringSeconds, screen: forwarding.screen, notice: false, timeLimit });
   }
   const answered = forwarding.screen ? Boolean(again.answeredBy) : ["completed", "answered"].includes(r.params.DialCallStatus);
   // A phone took it: the price of where that phone is (the leg we pay the most for).
@@ -412,7 +465,9 @@ export async function inboundWebhook(d: InboundDeps, r: InboundRequest): Promise
   if (CALLER_GONE.includes(r.params.CallStatus)) return missed(d, again);
   const next = forwarding.people[index + 1];
   if (forwarding.enabled && next) {
-    return ringTwiml({ base: r.base, callId: call.id, index: index + 1, person: next, callerId: call.toNumber, seconds: forwarding.ringSeconds, screen: forwarding.screen, notice: false });
+    const timeLimit = await secondsLeft(d, call.organizationId);
+    if (timeLimit === 0) return missed(d, again);
+    return ringTwiml({ base: r.base, callId: call.id, index: index + 1, person: next, callerId: call.toNumber, seconds: forwarding.ringSeconds, screen: forwarding.screen, notice: false, timeLimit });
   }
   return missed(d, again);
 }
@@ -420,25 +475,38 @@ export async function inboundWebhook(d: InboundDeps, r: InboundRequest): Promise
 // ── Pointing the numbers at this server ──────────────────────────────────
 
 /**
- * Tells the provider to ask this server what to do when one of our numbers is
- * called. True when every number we have was set. The owner can also do this
- * by hand in the provider's console (the screen says how when this fails).
+ * Tells the provider to ask this server what to do when a number is called.
+ * `numbers`: numbers looked up by the number itself (the site owner's own, for
+ * the site owner's team only). `sids`: numbers a team bought, by the
+ * provider's own id for each. Nothing else is touched. True when every number
+ * given was set. The owner can also do this by hand in the provider's console
+ * (the screen says how when this fails).
  */
-export async function linkNumbers(a: { fetch: typeof fetch; accountSid: string; authToken: string; numbers: Partial<Record<CallCountry, string>>; base: string }): Promise<boolean> {
+export async function linkNumbers(a: { fetch: typeof fetch; accountSid: string; authToken: string; numbers: Partial<Record<CallCountry, string>>; sids?: string[]; base: string }): Promise<boolean> {
   const auth = { Authorization: "Basic " + Buffer.from(`${a.accountSid}:${a.authToken}`).toString("base64") };
   const root = `https://api.twilio.com/2010-04-01/Accounts/${a.accountSid}/IncomingPhoneNumbers`;
   const numbers = [...new Set(Object.values(a.numbers).filter((n): n is string => Boolean(n)))];
-  if (numbers.length === 0) return false;
+  const sids = [...new Set(a.sids ?? [])];
+  if (numbers.length === 0 && sids.length === 0) return false;
   let all = true;
+  const point = async (sid: string | undefined): Promise<void> => {
+    if (!sid || !/^PN[0-9a-fA-F]{32}$/.test(sid)) { all = false; return; }
+    const body = new URLSearchParams({ VoiceUrl: incomingAddress(a.base), VoiceMethod: "POST", VoiceApplicationSid: "" });
+    const set = await a.fetch(`${root}/${sid}.json`, { method: "POST", headers: { ...auth, "Content-Type": "application/x-www-form-urlencoded" }, body: body.toString() });
+    if (!set.ok) all = false;
+  };
+  for (const sid of sids) {
+    try {
+      await point(sid);
+    } catch {
+      all = false;
+    }
+  }
   for (const number of numbers) {
     try {
       const found = await a.fetch(`${root}.json?PhoneNumber=${encodeURIComponent(number)}`, { headers: { ...auth, Accept: "application/json" } });
       const list = found.ok ? ((await found.json()) as { incoming_phone_numbers?: Array<{ sid?: string }> }) : {};
-      const sid = list.incoming_phone_numbers?.[0]?.sid;
-      if (!sid || !/^PN[0-9a-fA-F]{32}$/.test(sid)) { all = false; continue; }
-      const body = new URLSearchParams({ VoiceUrl: `${a.base}/api/voice?path=incoming`, VoiceMethod: "POST", VoiceApplicationSid: "" });
-      const set = await a.fetch(`${root}/${sid}.json`, { method: "POST", headers: { ...auth, "Content-Type": "application/x-www-form-urlencoded" }, body: body.toString() });
-      if (!set.ok) all = false;
+      await point(list.incoming_phone_numbers?.[0]?.sid);
     } catch {
       all = false;
     }

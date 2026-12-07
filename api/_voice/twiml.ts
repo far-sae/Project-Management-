@@ -14,6 +14,10 @@ const HEAD = '<?xml version="1.0" encoding="UTF-8"?>';
 export const RING_SECONDS = 30;
 export const MAX_CALL_SECONDS = 2 * 60 * 60;
 
+/** The longest one call may last: no more than `limit` (the minutes left today), and never more than two hours. */
+export const callSeconds = (limit?: number): number =>
+  typeof limit === "number" && Number.isFinite(limit) ? Math.max(1, Math.min(MAX_CALL_SECONDS, Math.floor(limit))) : MAX_CALL_SECONDS;
+
 /** What the person called hears as soon as they answer, before they are connected. */
 export const RECORDING_NOTICE = "This call is being recorded.";
 
@@ -26,13 +30,13 @@ export const callbackUrl = (base: string, what: string, callId: string, extra = 
  * The call is recorded from the moment it is answered (both sides, one channel
  * each), after the person called has heard the notice.
  */
-export function dialTwiml(a: { base: string; callId: string; to: string; callerId: string; country: CallCountry }): string {
+export function dialTwiml(a: { base: string; callId: string; to: string; callerId: string; country: CallCountry; timeLimit?: number }): string {
   const notice = callbackUrl(a.base, "notice", a.callId, `&country=${a.country}`);
   return (
     HEAD +
     "<Response>" +
     // ringTone: the caller hears that country's ringing straight away, also when the other side's phone company sends none.
-    `<Dial callerId="${xml(a.callerId)}" answerOnBridge="true" ringTone="${a.country === "GB" ? "uk" : "us"}" timeout="${RING_SECONDS}" timeLimit="${MAX_CALL_SECONDS}"` +
+    `<Dial callerId="${xml(a.callerId)}" answerOnBridge="true" ringTone="${a.country === "GB" ? "uk" : "us"}" timeout="${RING_SECONDS}" timeLimit="${callSeconds(a.timeLimit)}"` +
     ` record="record-from-answer-dual" recordingStatusCallback="${xml(callbackUrl(a.base, "recording", a.callId))}"` +
     ` recordingStatusCallbackEvent="completed" action="${xml(callbackUrl(a.base, "done", a.callId))}" method="POST">` +
     `<Number url="${xml(notice)}" method="POST">${xml(a.to)}</Number>` +

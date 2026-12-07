@@ -16,7 +16,11 @@ export type VoiceConfig = {
   apiKeySecret: string;
   /** The provider's "TwiML app": where it asks what to do with a call from a browser. */
   appSid: string;
-  /** The numbers calls come from, by the country they ring. */
+  /**
+   * The site owner's own numbers (TWILIO_NUMBER_US / TWILIO_NUMBER_UK), by the country they ring.
+   * For the site owner's own teams only (see `usesHouseNumbers`): never used by, shown to or
+   * routed to another team. Every other team calls from the numbers it bought for itself.
+   */
   numbers: Partial<Record<CallCountry, string>>;
   /**
    * The organisations that may place calls before credits are switched on
@@ -46,6 +50,31 @@ export const APP_OWNER_SETTINGS = ["APP_OWNER_USER_IDS", "VITE_APP_OWNER_USER_ID
 export const orgMayCall = (config: Pick<VoiceConfig, "allowedOrgs">, organizationId: string): boolean =>
   config.allowedOrgs.includes(organizationId.toLowerCase());
 
+/**
+ * True for the site owner's own teams: the only ones that may use the site's own numbers
+ * (`config.numbers`). The same teams that may call before credits are switched on:
+ *   - an organisation on TWILIO_ALLOWED_ORGS;
+ *   - with no list set, an organisation owned by one of the people who run the site
+ *     (APP_OWNER_USER_IDS / VITE_APP_OWNER_USER_IDS).
+ * When it cannot be told, the answer is no.
+ */
+export async function usesHouseNumbers(
+  config: Pick<VoiceConfig, "allowedOrgs" | "appOwners">,
+  organizationId: string,
+  roleOf?: (userId: string) => Promise<string | null>,
+): Promise<boolean> {
+  if (orgMayCall(config, organizationId)) return true;
+  if (config.allowedOrgs.length > 0 || !roleOf) return false;
+  for (const owner of config.appOwners ?? []) {
+    try {
+      if ((await roleOf(owner)) === "owner") return true;
+    } catch {
+      /* not known: not the site owner's */
+    }
+  }
+  return false;
+}
+
 export type CallingAccess = {
   /** The usual wallet, for an organisation the site lets call (charging nothing when left out). */
   usual?: Credits;
@@ -71,16 +100,7 @@ export async function callingWallet(
   organizationId: string,
   a: CallingAccess = {},
 ): Promise<Credits | null> {
-  if (orgMayCall(config, organizationId)) return a.usual ?? FREE;
-  if (config.allowedOrgs.length === 0 && a.roleOf) {
-    for (const owner of config.appOwners ?? []) {
-      try {
-        if ((await a.roleOf(owner)) === "owner") return a.usual ?? FREE;
-      } catch {
-        /* not known: not the site owner's */
-      }
-    }
-  }
+  if (await usesHouseNumbers(config, organizationId, a.roleOf)) return a.usual ?? FREE;
   if (!a.everyTeam) return null;
   try {
     return (await a.everyTeam.on()) === true ? a.everyTeam.credits : null;
@@ -139,7 +159,7 @@ export function readConfig(env: Record<string, string | undefined> = process.env
     if (!n || !n.ok || n.country !== country) return { configured: true, config: null, problem: wrongSetting(name, shape) };
     numbers[country] = n.e164;
   }
-  if (!numbers.US && !numbers.GB) return { configured: true, config: null, problem: missingSetting("TWILIO_NUMBER_US or TWILIO_NUMBER_UK") };
+  // No number of the site owner's own is needed: a team calls from the numbers it bought for itself.
   // Only proper ids count; anything else in the list is ignored, never matched by accident.
   const allowedOrgs = value(ALLOWED_ORGS_SETTING)
     .split(",")

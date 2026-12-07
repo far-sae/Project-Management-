@@ -68,8 +68,13 @@ export type VoiceSetup = {
   ready: boolean;
   /** What is still missing, as one sentence, when configured but not ready. */
   problem: string | null;
-  /** Which countries have a number to call from. */
+  /**
+   * Which countries this team can call from: its own numbers in use (and the site's own numbers
+   * only for the site owner's own team). All false when no team was named.
+   */
   numbers: Record<CallCountry, boolean>;
+  /** Countries where the team's own number is paused until its month is paid. Absent on an older server. */
+  paused?: Record<CallCountry, boolean>;
 };
 
 /** POST /api/voice/calls */

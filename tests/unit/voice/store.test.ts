@@ -13,14 +13,22 @@ type Rows = Record<string, Array<Record<string, unknown>> | "missing">;
 function fakeDb(tables: Rows) {
   const from = (table: string) => {
     const filters: Array<(row: Record<string, unknown>) => boolean> = [];
+    let columns: string[] | null = null;
     const result = () => {
       const rows = tables[table];
       if (rows === "missing" || rows === undefined) return { data: null, error: { code: "42P01", message: `relation ${table} does not exist` } };
-      return { data: rows.filter((r) => filters.every((f) => f(r))), error: null };
+      // Like the database: a column that is not there is an error, and only the columns asked for come back.
+      const known = new Set(rows.flatMap((r) => Object.keys(r)));
+      const unknown = columns?.find((c) => rows.length > 0 && !known.has(c));
+      if (unknown) return { data: null, error: { code: "42703", message: `column ${table}.${unknown} does not exist` } };
+      const found = rows.filter((r) => filters.every((f) => f(r)));
+      return { data: columns ? found.map((r) => Object.fromEntries((columns as string[]).map((c) => [c, r[c]]))) : found, error: null };
     };
     const q = {
-      select: () => q,
+      select: (cols?: string) => { columns = cols && cols !== "*" ? cols.split(",").map((c) => c.trim()) : null; return q; },
       limit: () => q,
+      order: () => q,
+      neq: (column: string, value: unknown) => { filters.push((r) => r[column] !== value); return q; },
       eq: (column: string, value: unknown) => { filters.push((r) => r[column] === value); return q; },
       gte: (column: string, value: unknown) => { filters.push((r) => String(r[column]) >= String(value)); return q; },
       in: (column: string, values: unknown[]) => { filters.push((r) => values.includes(r[column])); return q; },
@@ -89,11 +97,12 @@ describe("a team's calls of the last day, for the daily limits", () => {
   it("counts the calls it placed, and the started minutes both ways, since the time asked", async () => {
     const OTHER = "33333333-3333-4333-8333-333333333333";
     const store = supabaseStore(fakeDb({ crm_calls: [
-      { organization_id: ORG, direction: "out", seconds: 61, created_at: "2026-11-25T10:00:00Z" },
-      { organization_id: ORG, direction: null, seconds: 0, created_at: "2026-11-25T11:00:00Z" },
-      { organization_id: ORG, direction: "in", seconds: 120, created_at: "2026-11-25T12:00:00Z" },
-      { organization_id: ORG, direction: "out", seconds: 600, created_at: "2026-11-24T08:00:00Z" },
-      { organization_id: OTHER, direction: "out", seconds: 600, created_at: "2026-11-25T12:00:00Z" },
+      // The length of a call is kept in duration_seconds (188).
+      { organization_id: ORG, direction: "out", duration_seconds: 61, created_at: "2026-11-25T10:00:00Z" },
+      { organization_id: ORG, direction: null, duration_seconds: 0, created_at: "2026-11-25T11:00:00Z" },
+      { organization_id: ORG, direction: "in", duration_seconds: 120, created_at: "2026-11-25T12:00:00Z" },
+      { organization_id: ORG, direction: "out", duration_seconds: 600, created_at: "2026-11-24T08:00:00Z" },
+      { organization_id: OTHER, direction: "out", duration_seconds: 600, created_at: "2026-11-25T12:00:00Z" },
     ] }));
     expect(await store.orgCallsSince(ORG, "2026-11-25T00:00:00Z")).toEqual({ calls: 2, minutes: 4 });
   });
@@ -101,5 +110,29 @@ describe("a team's calls of the last day, for the daily limits", () => {
   it("does not let a call through when the calls cannot be counted", async () => {
     const store = supabaseStore(fakeDb({ crm_calls: "missing" }));
     await expect(store.orgCallsSince(ORG, "2026-11-25T00:00:00Z")).rejects.toThrow();
+  });
+});
+
+describe("a team's own phone numbers", () => {
+  const OTHER = "33333333-3333-4333-8333-333333333333";
+  const SID = `PN${"c".repeat(32)}`;
+  const rows = [
+    { organization_id: ORG, number: "+12125550147", country: "US", status: "active", provider_sid: SID, bought_at: "2026-11-01T00:00:00Z" },
+    { organization_id: ORG, number: "+442071234567", country: "GB", status: "unpaid", provider_sid: null, bought_at: "2026-11-02T00:00:00Z" },
+    { organization_id: ORG, number: "+12125550148", country: "US", status: "released", provider_sid: "x", bought_at: "2026-10-01T00:00:00Z" },
+    { organization_id: ORG, number: "+12125550149", country: "US", status: "pending", provider_sid: null, bought_at: "2026-11-03T00:00:00Z" },
+    { organization_id: OTHER, number: "+12125550150", country: "US", status: "active", provider_sid: SID, bought_at: "2026-11-01T00:00:00Z" },
+  ];
+
+  it("are the ones in use or paused, with the phone company's id of each", async () => {
+    const store = supabaseStore(fakeDb({ org_phone_numbers: rows }));
+    expect(await store.orgNumbers?.(ORG)).toEqual([
+      { number: "+12125550147", country: "US", status: "active", providerSid: SID },
+      { number: "+442071234567", country: "GB", status: "unpaid", providerSid: null },
+    ]);
+  });
+
+  it("are none when they cannot be read", async () => {
+    expect(await supabaseStore(fakeDb({ org_phone_numbers: "missing" })).orgNumbers?.(ORG)).toEqual([]);
   });
 });

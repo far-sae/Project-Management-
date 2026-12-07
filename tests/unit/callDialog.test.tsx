@@ -165,9 +165,30 @@ describe('call window', () => {
     expect(callButton().hasAttribute('disabled')).toBe(true);
   });
 
-  it('says when there is no number to call that country from', () => {
+  it('says when the team has no number to call that country from, and where to buy one', () => {
     show({ setup: { ...READY, numbers: { US: true, GB: false } } });
-    expect(screen.getByRole('alert').textContent).toContain('You have no United Kingdom number to call from yet.');
+    expect(screen.getByRole('alert').textContent).toContain('Your team has no United Kingdom number yet. Buy one in Calls → Phone numbers.');
+    expect(callButton().hasAttribute('disabled')).toBe(true);
+    // No button to buy one unless the page can open the phone numbers.
+    expect(screen.queryByRole('button', { name: 'Buy a number' })).toBeNull();
+  });
+
+  it('opens the phone numbers from the call window when the page can', () => {
+    const onBuyNumber = vi.fn();
+    show({ setup: { ...READY, numbers: { US: true, GB: false } }, onBuyNumber });
+    fireEvent.click(screen.getByRole('button', { name: 'Buy a number' }));
+    expect(onBuyNumber).toHaveBeenCalledTimes(1);
+  });
+
+  it("says when the team's number of that country is paused, with a way to top up", () => {
+    setCanTopUp(true);
+    render(
+      <MemoryRouter>
+        <CallDialog open onOpenChange={vi.fn()} name="Elena Rossi" phone="07700 900123" target={{ contactId: LEAD }} setup={{ ...READY, numbers: { US: true, GB: false }, paused: { US: false, GB: true } }} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('alert').textContent).toContain('Your United Kingdom number is paused until the monthly credits are paid. Top up to use it again.');
+    expect(screen.getByRole('link', { name: 'Top up' })).toBeTruthy();
     expect(callButton().hasAttribute('disabled')).toBe(true);
   });
 
