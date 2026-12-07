@@ -1,13 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { Download, Loader2 } from 'lucide-react';
 import { useOrganization } from '@/context/OrganizationContext';
-import { useCrmCurrency } from '@/context/CrmCurrencyContext';
 import {
   useCrmActivities, useCrmContacts, useCrmDeals, useCrmDealStages,
 } from '@/hooks/useCrmHub';
 import { useDealMoney } from '@/hooks/useDealMoney';
 import {
-  PERIODS, periodRange, reportCsv, salesReport, type PeriodKey,
+  PERIODS, periodRange, reportCsv, salesReport, type PeriodKey, type ReportMoneyText,
 } from '@/lib/crmReports';
 import { PageHeader } from '@/components/common/PageHeader';
 import { StatStrip } from '@/components/common/StatStrip';
@@ -45,8 +44,7 @@ const Table: React.FC<{ title: string; empty: string; hasRows: boolean; children
 
 export const CrmReportsPage: React.FC = () => {
   const { organization } = useOrganization();
-  const { format: money } = useCrmCurrency();
-  const { inCompany } = useDealMoney();
+  const { inCompany, perCurrency, formatResults } = useDealMoney();
   const { items: leads, loading: leadsLoading } = useCrmContacts();
   const { items: deals, loading: dealsLoading } = useCrmDeals();
   const { items: stages } = useCrmDealStages();
@@ -65,7 +63,7 @@ export const CrmReportsPage: React.FC = () => {
   const report = useMemo(() => salesReport(
     {
       leads,
-      // Deals can be in different currencies; a report adds them up in the company's own.
+      // Counts take every deal. These converted values only put people in order; no total shows them.
       deals: deals.map((d) => ({ ...d, value: inCompany(d) })),
       activities,
       stages,
@@ -75,12 +73,28 @@ export const CrmReportsPage: React.FC = () => {
     who === EVERYONE ? null : who,
   ), [leads, deals, activities, stages, people, periodKey, who, inCompany]);
 
+  // Money is added up one currency at a time: "£5,000 + $2,000".
+  const moneyText = useMemo<ReportMoneyText>(() => {
+    const range = periodRange(periodKey, new Date());
+    const byCurrency = perCurrency(deals, (list) => salesReport(
+      { leads, deals: list, activities, stages, people },
+      range,
+      who === EVERYONE ? null : who,
+    ));
+    return {
+      won: formatResults(byCurrency, (r) => r.wonValue),
+      open: formatResults(byCurrency, (r) => r.openValue),
+      person: (userId) => formatResults(byCurrency, (r) => r.byPerson.find((p) => p.userId === userId)?.wonValue ?? 0),
+      stage: (stageId) => formatResults(byCurrency, (r) => r.byStage.find((s) => s.stageId === stageId)?.value ?? 0),
+    };
+  }, [leads, deals, activities, stages, people, periodKey, who, perCurrency, formatResults]);
+
   const periodLabel = PERIODS.find((p) => p.key === periodKey)?.label ?? '';
   const whoLabel = who === EVERYONE ? 'Everyone' : people.find((p) => p.userId === who)?.name ?? 'One person';
 
   const mayExport = usePartOpen()('action_export'); // the owner can close Export and download for one person
   const download = () => {
-    const blob = new Blob([reportCsv(report, periodLabel, whoLabel)], { type: 'text/csv;charset=utf-8' });
+    const blob = new Blob([reportCsv(report, periodLabel, whoLabel, moneyText)], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -127,10 +141,10 @@ export const CrmReportsPage: React.FC = () => {
             <StatStrip
               items={[
                 { label: 'Leads added', value: report.leadsAdded, note: `${report.becameDeal} became a deal (${pct(report.leadToDealPercent)})` },
-                { label: 'Deals won', value: report.dealsWon, note: money(report.wonValue), tone: report.dealsWon > 0 ? 'success' : 'default' },
+                { label: 'Deals won', value: report.dealsWon, note: moneyText.won, tone: report.dealsWon > 0 ? 'success' : 'default' },
                 { label: 'Win rate', value: pct(report.winRatePercent), note: `${report.dealsWon} won, ${report.dealsLost} lost` },
                 { label: 'Days to win', value: report.daysToWin ?? '—', note: 'From a deal being opened to won' },
-                { label: 'Open pipeline', value: money(report.openValue), note: `${report.openDeals} open deal${report.openDeals === 1 ? '' : 's'} today` },
+                { label: 'Open pipeline', value: moneyText.open, note: `${report.openDeals} open deal${report.openDeals === 1 ? '' : 's'} today` },
               ]}
             />
 
@@ -154,7 +168,7 @@ export const CrmReportsPage: React.FC = () => {
                     <td className={`${TD} font-medium`}>{p.name}</td>
                     <td className={TD_NUM}>{p.leadsAdded}</td>
                     <td className={TD_NUM}>{p.dealsWon}</td>
-                    <td className={TD_NUM}>{money(p.wonValue)}</td>
+                    <td className={TD_NUM}>{moneyText.person(p.userId)}</td>
                     <td className={TD_NUM}>{p.dealsLost}</td>
                     <td className={TD_NUM}>{p.calls}</td>
                     <td className={TD_NUM}>{p.emails}</td>
@@ -218,7 +232,7 @@ export const CrmReportsPage: React.FC = () => {
                   <tr key={s.stageId} className="border-b border-border/60 last:border-0">
                     <td className={`${TD} font-medium`}>{s.name}</td>
                     <td className={TD_NUM}>{s.deals}</td>
-                    <td className={TD_NUM}>{money(s.value)}</td>
+                    <td className={TD_NUM}>{moneyText.stage(s.stageId)}</td>
                   </tr>
                 ))}
               </tbody>

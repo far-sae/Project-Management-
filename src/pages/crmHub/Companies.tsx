@@ -6,7 +6,6 @@ import { Building2, Download, Loader2, MoreHorizontal, Plus, Search, Upload } fr
 import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
-import { useCrmCurrency } from '@/context/CrmCurrencyContext';
 import { useCrmActivities, useCrmCompanies, useCrmContacts, useCrmDeals } from '@/hooks/useCrmHub';
 import { useDealMoney } from '@/hooks/useDealMoney';
 import { deleteCompany } from '@/services/supabase/crmHub/companies';
@@ -45,8 +44,7 @@ export const CrmCompaniesPage: React.FC = () => {
   const { items: contacts } = useCrmContacts();
   const { items: deals } = useCrmDeals();
   const { items: activities } = useCrmActivities(500);
-  const { format: money } = useCrmCurrency();
-  const { allInCompany } = useDealMoney();
+  const { allInCompany, perCurrency, formatResults } = useDealMoney();
   const meId = user?.userId ?? null;
 
   const [search, setSearch] = useState('');
@@ -70,11 +68,18 @@ export const CrmCompaniesPage: React.FC = () => {
     return memberById.get(ownerId)?.displayName ?? null;
   };
 
-  /** Leads, deals and latest activity per company. Deal values are in the company currency. */
+  /** Leads, deals and latest activity per company. These values are converted only to sort by; none is shown. */
   const rollups = useMemo(
     () => companyRollups({ contacts, deals: allInCompany(deals), activities }),
     [contacts, deals, activities, allInCompany],
   );
+  /** The same, worked out one currency at a time, for the money that is shown. */
+  const rollupsByCurrency = useMemo(
+    () => perCurrency(deals, (list) => companyRollups({ contacts, deals: list, activities })),
+    [contacts, deals, activities, perCurrency],
+  );
+  const companyMoney = (companyId: string, pick: 'openValue' | 'wonValue'): string =>
+    formatResults(rollupsByCurrency, (r) => r.get(companyId)?.[pick] ?? 0);
 
   /** Everything except the type filter, so the type chips can show their counts. */
   const scoped = useMemo(
@@ -100,15 +105,18 @@ export const CrmCompaniesPage: React.FC = () => {
   const totals = useMemo(() => {
     let customers = 0;
     let withOpenDeals = 0;
-    let openValue = 0;
     for (const c of companies) {
       const rollup = rollups.get(c.id);
       if (companyRelationship(c, rollup).label === 'Customer') customers += 1;
       if (rollup && rollup.openDeals > 0) withOpenDeals += 1;
-      openValue += rollup?.openValue ?? 0;
     }
+    // Each currency on its own: "£12,000 + $20,000".
+    const openValue = formatResults(
+      rollupsByCurrency,
+      (r) => companies.reduce((sum, c) => sum + (r.get(c.id)?.openValue ?? 0), 0),
+    );
     return { customers, withOpenDeals, openValue };
-  }, [companies, rollups]);
+  }, [companies, rollups, rollupsByCurrency, formatResults]);
 
   const handleDelete = async (company: CrmCompany) => {
     setBusy(true);
@@ -147,8 +155,8 @@ export const CrmCompaniesPage: React.FC = () => {
         annual_revenue: c.annualRevenue ?? '',
         leads: rollup?.leads ?? 0,
         open_deals: rollup?.openDeals ?? 0,
-        open_pipeline: Math.round(rollup?.openValue ?? 0),
-        won_value: Math.round(rollup?.wonValue ?? 0),
+        open_pipeline: companyMoney(c.id, 'openValue'),
+        won_value: companyMoney(c.id, 'wonValue'),
       };
     }));
     downloadCSV('companies.csv', csv);
@@ -195,7 +203,7 @@ export const CrmCompaniesPage: React.FC = () => {
               { label: 'Companies', value: companies.length },
               { label: 'Customers', value: totals.customers, note: 'Won at least one deal, or marked as a customer' },
               { label: 'With open deals', value: totals.withOpenDeals },
-              { label: 'Open pipeline', value: money(totals.openValue), note: 'Across all companies' },
+              { label: 'Open pipeline', value: totals.openValue, note: 'Across all companies' },
             ]}
           />
         )}
@@ -327,7 +335,7 @@ export const CrmCompaniesPage: React.FC = () => {
                       <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
                         {rollup && rollup.openDeals > 0 ? (
                           <>
-                            <span className="font-medium text-foreground">{money(rollup.openValue)}</span>
+                            <span className="font-medium text-foreground">{companyMoney(c.id, 'openValue')}</span>
                             <span className="ml-1.5 text-xs text-muted-foreground">
                               {plural(rollup.openDeals, 'deal', 'deals')}
                             </span>

@@ -164,11 +164,11 @@ describe('a deal in another currency', () => {
     expect(within(details).getByText('≈ £8,000')).toBeTruthy();
   });
 
-  it('forecasts in the company currency', async () => {
+  it('forecasts in the deal’s own currency', async () => {
     await show({ value: 10000, currency: 'USD' });
     const details = screen.getByRole('heading', { name: 'Details' }).closest('section') as HTMLElement;
-    // $10,000 is £8,000, at the stage's 60%.
-    expect(within(details).getByText('£4,800')).toBeTruthy();
+    // $10,000 at the stage's 60%.
+    expect(within(details).getByText('$6,000')).toBeTruthy();
   });
 
   it('shows no second amount for a deal in the company currency', async () => {

@@ -160,11 +160,10 @@ describe('Companies list', () => {
     expect(within(row('Harbour Dental')).getByText('Priya Nair')).toBeTruthy();
   });
 
-  it('adds up deals in other currencies in the company currency', () => {
+  it('shows deals in another currency in that currency, and never adds two currencies together', () => {
     openList();
-    // $20,000 at 0.5 is £10,000.
-    expect(within(row('Fieldway Logistics')).getByText('£10,000')).toBeTruthy();
-    expect(screen.getByText('£22,000')).toBeTruthy();
+    expect(within(row('Fieldway Logistics')).getByText('$20,000')).toBeTruthy();
+    expect(screen.getByText('£12,000 + $20,000')).toBeTruthy();
   });
 
   it('filters by kind of company, with a count on each', () => {

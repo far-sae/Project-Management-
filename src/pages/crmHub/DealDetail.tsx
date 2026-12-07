@@ -75,8 +75,8 @@ export const CrmDealDetailPage: React.FC = () => {
   const { user } = useAuth();
   const { organization } = useOrganization();
   const orgId = organization?.organizationId ?? null;
-  const { format: fmtCurrency, code: companyCode } = useCrmCurrency();
-  const { formatDeal, formatDealConverted, allInCompany } = useDealMoney();
+  const { code: companyCode } = useCrmCurrency();
+  const { formatDeal, formatDealConverted, formatTotal } = useDealMoney();
 
   const [deal, setDeal] = useState<CrmDeal | null>(null);
   const [stages, setStages] = useState<CrmDealStage[]>([]);
@@ -186,9 +186,9 @@ export const CrmDealDetailPage: React.FC = () => {
   const wonStage = stages.find((s) => s.status === 'won');
   const lostStage = stages.find((s) => s.status === 'lost');
   const needsHandoff = dealNeedsHandoff(deal);
-  // The deal is shown in its own currency; the forecast is in the company currency, like every total.
+  // The deal and its forecast are both in the deal's own currency.
   const converted = formatDealConverted(deal);
-  const forecast = allInCompany([deal]).reduce((sum, d) => sum + weightedDealValue(d, stageById), 0);
+  const forecast = formatTotal([deal], (d) => weightedDealValue(d, stageById));
 
   return (
     <main className="min-w-0 flex-1 overflow-y-auto bg-background">
@@ -372,7 +372,7 @@ export const CrmDealDetailPage: React.FC = () => {
                 <>
                   <Field label="Chance of winning"><span className="tabular-nums">{chance}%</span></Field>
                   <Field label="Forecast">
-                    <span className="tabular-nums">{fmtCurrency(forecast)}</span>
+                    <span className="tabular-nums">{forecast}</span>
                   </Field>
                 </>
               )}

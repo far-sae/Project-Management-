@@ -1,4 +1,4 @@
-// Deals in their own currency: each deal shows its own money, every total is in the company currency.
+// Deals in their own currency: each deal shows its own money, and totals keep each currency apart.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -119,22 +119,21 @@ describe('Deals board', () => {
     expect(within(plain).queryByText(/≈/)).toBeNull();
   });
 
-  it('adds each column up in the company currency', () => {
+  it('adds each column up one currency at a time', () => {
     render(<MemoryRouter><CrmDealsPage /></MemoryRouter>);
-    // $10,000 is £8,000, plus £2,000.
-    expect(within(column('Qualified')).getByText('£10,000')).toBeTruthy();
-    // $5,000 is £4,000, plus £6,000.
-    expect(within(column('Won')).getByText('£10,000')).toBeTruthy();
+    // £2,000 and $10,000 are never added together.
+    expect(within(column('Qualified')).getByText('£2,000 + $10,000')).toBeTruthy();
+    expect(within(column('Won')).getByText('£6,000 + $5,000')).toBeTruthy();
     expect(within(column('Lost')).getByText('£0')).toBeTruthy();
   });
 
-  it('works out the pipeline, the forecast and what was won in the company currency', () => {
+  it('works out the pipeline, the forecast and what was won one currency at a time', () => {
     render(<MemoryRouter><CrmDealsPage /></MemoryRouter>);
-    // £4,000 + £8,000 + £2,000
-    expect(figure('Open pipeline')).toBe('£14,000');
-    // £4,000 × 10% + £8,000 × 25% + £2,000 × 25%
-    expect(figure('Forecast')).toBe('£2,900');
-    expect(figure('Won')).toBe('£10,000');
+    // £4,000 + £2,000, and $10,000 on its own.
+    expect(figure('Open pipeline')).toBe('£6,000 + $10,000');
+    // £4,000 × 10% + £2,000 × 25%, and $10,000 × 25%.
+    expect(figure('Forecast')).toBe('£900 + $2,500');
+    expect(figure('Won')).toBe('£6,000 + $5,000');
   });
 
   it('shows the same in the list view', () => {
@@ -238,20 +237,20 @@ describe('Convert a lead to a deal', () => {
 });
 
 describe('CRM overview', () => {
-  it('adds every figure up in the company currency', () => {
+  it('adds every figure up one currency at a time', () => {
     render(<MemoryRouter><CrmDashboardPage /></MemoryRouter>);
-    expect(figure('Open pipeline')).toBe('£14,000');
-    expect(figure('Forecast')).toBe('£2,900');
-    expect(figure('Won this month')).toBe('£10,000');
-    expect(screen.getByText('£14,000 in the pipeline')).toBeTruthy();
+    expect(figure('Open pipeline')).toBe('£6,000 + $10,000');
+    expect(figure('Forecast')).toBe('£900 + $2,500');
+    expect(figure('Won this month')).toBe('£6,000 + $5,000');
+    expect(screen.getByText('£6,000 + $10,000 in the pipeline')).toBeTruthy();
   });
 
-  it('breaks the pipeline down by stage in the company currency', () => {
+  it('breaks the pipeline down by stage, one currency at a time', () => {
     render(<MemoryRouter><CrmDashboardPage /></MemoryRouter>);
     const qualified = screen.getByRole('rowheader', { name: 'Qualified' }).closest('tr') as HTMLElement;
-    expect(within(qualified).getByText('£10,000')).toBeTruthy();
-    expect(within(qualified).getByText('£2,500')).toBeTruthy();
-    // £10,000 of the £14,000 that is open.
+    expect(within(qualified).getByText('£2,000 + $10,000')).toBeTruthy();
+    expect(within(qualified).getByText('£500 + $2,500')).toBeTruthy();
+    // The bar is only a rough share: $10,000 is about £8,000, so £10,000 of about £14,000 that is open.
     expect(within(qualified).getByText('71%')).toBeTruthy();
   });
 

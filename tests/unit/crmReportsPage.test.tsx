@@ -34,13 +34,17 @@ const h = vi.hoisted(() => {
   ]);
   const activities = list([{ userId: 'u1', type: 'call', createdAt: day(1) }, { userId: 'u1', type: 'call', createdAt: day(1) }]);
   const currency = { code: 'GBP', format: (n: number) => `£${n.toLocaleString('en-GB')}` };
-  const dealMoney = { inCompany: (d: { value: number }) => d.value };
-  return { organization, leads, deals, stages, activities, currency, dealMoney, activityLimit: 0 };
+  // 1 USD = 0.8 GBP
+  const fx = { rates: { USD: 1, GBP: 0.8 } as Record<string, number>, usingFallback: false, fetchedAt: 1 };
+  return { organization, leads, deals, stages, activities, currency, fx, activityLimit: 0 };
 });
 
 vi.mock('@/context/OrganizationContext', () => ({ useOrganization: () => h.organization }));
 vi.mock('@/context/CrmCurrencyContext', () => ({ useCrmCurrency: () => h.currency }));
-vi.mock('@/hooks/useDealMoney', () => ({ useDealMoney: () => h.dealMoney }));
+vi.mock('@/lib/fxRates', async (original) => ({
+  ...(await original<typeof import('@/lib/fxRates')>()),
+  useFxRates: () => h.fx,
+}));
 vi.mock('@/hooks/useCrmHub', () => ({
   useCrmContacts: () => h.leads,
   useCrmDeals: () => h.deals,
@@ -92,6 +96,25 @@ describe('CRM reports page', () => {
     expect(screen.getByText('No deal was lost in this period.')).toBeTruthy();
     // The open pipeline is today's, whatever the period.
     expect(table('Open pipeline today, by stage').getByText('£3,000')).toBeTruthy();
+  });
+
+  it('never adds two currencies together', () => {
+    const before = h.deals.items;
+    const today = new Date();
+    const day = new Date(today.getFullYear(), today.getMonth(), 1, 9, 0, 0);
+    h.deals.items = [
+      ...before,
+      { id: 'd4', ownerId: 'u1', contactId: 'l1', stageId: 'sw', status: 'won', lostReason: null, createdAt: day, closedAt: day, value: 2000, currency: 'USD' },
+      { id: 'd5', ownerId: 'u2', contactId: null, stageId: 's1', status: 'open', lostReason: null, createdAt: day, closedAt: null, value: 700, currency: 'USD' },
+    ];
+    try {
+      render(<CrmReportsPage />);
+      expect(screen.getAllByText('£5,000 + $2,000').length).toBeGreaterThan(0);
+      expect(table('By person').getAllByRole('row')[1]!.textContent).toBe('Sam12£5,000 + $2,00002000');
+      expect(table('Open pipeline today, by stage').getByText('£3,000 + $700')).toBeTruthy();
+    } finally {
+      h.deals.items = before;
+    }
   });
 
   it('exports what is shown as a file', () => {

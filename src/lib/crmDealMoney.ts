@@ -73,3 +73,24 @@ export function dealsInCompanyCurrency<T extends DealMoney>(
   const currency = tidy(companyCurrency);
   return deals.map((deal) => ({ ...deal, value: dealValueInCompany(deal, companyCurrency, rates), currency }));
 }
+
+/**
+ * The deals split by the currency they are in, the company currency first,
+ * so each can be added up on its own. Money in two currencies is never added.
+ */
+export function dealsByCurrency<T extends Pick<DealMoney, 'currency'>>(
+  deals: T[],
+  companyCurrency: string,
+): { currency: string; deals: T[] }[] {
+  const company = tidy(companyCurrency);
+  const groups = new Map<string, T[]>();
+  for (const deal of deals) {
+    const code = dealCurrency(deal, companyCurrency);
+    const list = groups.get(code);
+    if (list) list.push(deal);
+    else groups.set(code, [deal]);
+  }
+  return [...groups.entries()]
+    .sort(([a], [b]) => (a === company ? -1 : b === company ? 1 : a.localeCompare(b)))
+    .map(([currency, list]) => ({ currency, deals: list }));
+}
