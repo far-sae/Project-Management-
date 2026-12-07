@@ -53,6 +53,23 @@ const rows = (db: PGlite, sql: string, params: unknown[] = []) =>
   db.query<Record<string, unknown>>(sql, params).then((r) => r.rows);
 
 describe('252 currency per item', () => {
+  it('still fills in old deals that a check of the table would refuse to change', async () => {
+    const db = await openDb();
+    await db.exec(TABLES);
+    await db.query(`insert into organizations (organization_id, name, settings) values ($1, 'Northwind Studio', '{"currency":"GBP"}')`, [GBP_ORG]);
+    await db.query(`insert into crm_deals (organization_id, value, currency) values ($1, 1200, null)`, [GBP_ORG]);
+    // Like crm_validate_related_workspace: a deal linked to a lead of another workspace may not be changed.
+    await db.exec(`
+      create function refuse_change() returns trigger language plpgsql as $$
+      begin raise exception 'Related CRM records must belong to the same workspace' using errcode = '23514'; end $$;
+      create trigger refuse_change before update on public.crm_deals for each row execute function refuse_change();
+    `);
+    await runFile(db, FILE);
+    expect(await rows(db, `select currency from crm_deals`)).toEqual([{ currency: 'GBP' }]);
+    // The check is back on afterwards.
+    await expect(db.query(`update crm_deals set value = 1`)).rejects.toThrow(/same workspace/);
+  });
+
   it('works out the company currency: its own setting, else its country, else dollars', async () => {
     const db = await company();
     expect(await one(db, `select public.company_currency($1)`, [GBP_ORG])).toBe('GBP');

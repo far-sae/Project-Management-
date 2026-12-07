@@ -102,9 +102,15 @@ begin
     end if;
 
     -- Old rows without a currency: the company currency. Amounts stay as they are.
+    -- Only the currency is filled in, so the table's own checks are switched off
+    -- for this one step: an old row that a check would refuse for another reason
+    -- (a deal linked to a lead of another workspace) must not stop the file.
+    -- (The same is done in 204. If anything fails, all of it is undone.)
+    execute format('alter table public.%I disable trigger user', t);
     execute format(
       'update public.%I set currency = public.company_currency(organization_id) where currency is null or btrim(currency) = %L',
       t, '');
+    execute format('alter table public.%I enable trigger user', t);
 
     -- New rows without a currency: the company currency, not a fixed default.
     execute format('drop trigger if exists %I on public.%I', t || '_company_currency', t);
@@ -119,11 +125,13 @@ end $$;
 do $$
 begin
   if to_regclass('public.sr_invoices') is not null and to_regclass('public.workspaces') is not null then
+    alter table public.sr_invoices disable trigger user;
     update public.sr_invoices i
        set currency = public.company_currency(w.organization_id)
       from public.workspaces w
      where w.workspace_id = i.workspace_id
        and (i.currency is null or btrim(i.currency) = '');
+    alter table public.sr_invoices enable trigger user;
   end if;
 end $$;
 
