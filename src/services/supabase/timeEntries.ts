@@ -1,5 +1,9 @@
 import { supabase } from "./config";
 import { logger } from "@/lib/logger";
+import { allRows } from "./crmHub/allRows";
+
+/** Where reading all time entries stops whatever happens (a guard against a mistake, far above real use). */
+const MAX_TIME_ROWS = 200_000;
 
 export interface TimeEntry {
   entryId: string;
@@ -222,17 +226,28 @@ export const getOrganizationTimeEntries = async (
     );
   }
 
-  const { data, error } = await supabase
-    .from("time_entries")
-    .select("*")
-    .eq("organization_id", organizationId)
-    .order("clocked_in_at", { ascending: false });
-
-  if (error) {
+  // The database hands out at most 1,000 rows per request: read every page,
+  // or totals quietly come out short. Sorted by something that never ties.
+  try {
+    const rows = await allRows<Record<string, unknown>>(
+      (from, to) =>
+        supabase
+          .from("time_entries")
+          .select("*")
+          .eq("organization_id", organizationId)
+          .order("clocked_in_at", { ascending: false })
+          .order("entry_id", { ascending: false })
+          .range(from, to),
+      MAX_TIME_ROWS,
+    );
+    if (rows.length >= MAX_TIME_ROWS) {
+      logger.warn(`Time entries: stopped reading at ${MAX_TIME_ROWS} rows.`);
+    }
+    return rows.map(mapEntry);
+  } catch (error) {
     logger.error("Failed to load time entries:", error);
     return [];
   }
-  return (data || []).map(mapEntry);
 };
 
 export const updateTimeEntry = async (

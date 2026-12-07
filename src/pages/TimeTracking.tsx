@@ -1,5 +1,5 @@
 import { publicMessage } from '@/lib/publicError';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { StatusPill } from '@/components/common/StatusPill';
@@ -26,11 +26,13 @@ import { useOrganization } from '@/context/OrganizationContext';
 import { TimeEntry, formatDurationSeconds, type UpdateTimeEntryInput } from '@/services/supabase/timeEntries';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
+import { useCompanyTimeZone } from '@/hooks/useCompanyTimeZone';
+import { formatInZone, instantFromZonedInput, ymdInZone, zonedInputValue } from '@/lib/companyTime';
+import { hoursPerPersonPerDay } from '@/lib/workHours';
 import {
   DateRangeFilter,
   DateRangeValue,
   ALL_TIME,
-  inRange,
 } from '@/components/common/DateRangeFilter';
 
 /** Live counter for the currently-open entry. */
@@ -44,9 +46,13 @@ const LiveDuration: React.FC<{ start: Date }> = ({ start }) => {
   return <span>{formatDurationSeconds(seconds)}</span>;
 };
 
-const toDatetimeLocal = (d: Date) => {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+/** The shift a payroll warning's "Fix it" link names (`?fix=<entry id>`). */
+const shiftToFix = (): string | null => {
+  try {
+    return new URLSearchParams(window.location.search).get('fix');
+  } catch {
+    return null;
+  }
 };
 
 export const TimeTracking: React.FC<{
@@ -67,10 +73,39 @@ export const TimeTracking: React.FC<{
   const [notes, setNotes] = useState('');
   const [activeTab, setActiveTab] = useState<'me' | 'team'>('me');
   const [dateRange, setDateRange] = useState<DateRangeValue>(ALL_TIME);
+  // Days start and end in the company time zone, the same as Attendance and Payroll.
+  const { timeZone } = useCompanyTimeZone();
+  // Open shifts count up to now: keep the totals moving.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // The picked range as company days (yyyy-MM-dd), or null for all time.
+  const rangeDays = useMemo(
+    () =>
+      dateRange.start && dateRange.end
+        ? { from: format(dateRange.start, 'yyyy-MM-dd'), to: format(dateRange.end, 'yyyy-MM-dd') }
+        : null,
+    [dateRange],
+  );
+  /** True when a shift has a part on one of the picked days. */
+  const inPickedDays = useMemo(
+    () => (e: TimeEntry) => {
+      if (!rangeDays) return true;
+      const first = ymdInZone(e.clockedInAt, timeZone);
+      // A shift that ended at midnight on the dot is not part of the next day.
+      const end = Math.max(e.clockedInAt.getTime(), (e.clockedOutAt ?? now).getTime() - 1);
+      const last = ymdInZone(new Date(end), timeZone);
+      return first <= rangeDays.to && last >= rangeDays.from;
+    },
+    [rangeDays, timeZone, now],
+  );
 
   const filteredOwnEntries = useMemo(
-    () => ownEntries.filter((e) => inRange(e.clockedInAt, dateRange)),
-    [ownEntries, dateRange],
+    () => ownEntries.filter(inPickedDays),
+    [ownEntries, inPickedDays],
   );
   // The team view follows the workspace picked in the sidebar: only the
   // people in it are listed and totalled. "My hours" is the person's own time
@@ -83,8 +118,8 @@ export const TimeTracking: React.FC<{
     [entries, teamIsScoped, inScope],
   );
   const filteredEntries = useMemo(
-    () => teamEntries.filter((e) => inRange(e.clockedInAt, dateRange)),
-    [teamEntries, dateRange],
+    () => teamEntries.filter(inPickedDays),
+    [teamEntries, inPickedDays],
   );
   const [editing, setEditing] = useState<TimeEntry | null>(null);
   const [editForm, setEditForm] = useState({
@@ -124,11 +159,26 @@ export const TimeTracking: React.FC<{
   const openEdit = (entry: TimeEntry) => {
     setEditing(entry);
     setEditForm({
-      clockedInAt: toDatetimeLocal(entry.clockedInAt),
-      clockedOutAt: entry.clockedOutAt ? toDatetimeLocal(entry.clockedOutAt) : '',
+      clockedInAt: zonedInputValue(entry.clockedInAt, timeZone),
+      clockedOutAt: entry.clockedOutAt ? zonedInputValue(entry.clockedOutAt, timeZone) : '',
       notes: entry.notes ?? '',
     });
   };
+
+  // A payroll warning's "Fix it" link opens that shift for editing, once.
+  const fixHandled = useRef(false);
+  useEffect(() => {
+    if (fixHandled.current || loading) return;
+    const id = shiftToFix();
+    if (!id) return;
+    const entry = entries.find((e) => e.entryId === id) ?? ownEntries.find((e) => e.entryId === id);
+    if (!entry) return;
+    fixHandled.current = true;
+    if (canViewAll) setActiveTab('team');
+    if (mayEdit) openEdit(entry);
+    // openEdit only reads the time zone; it does not need to be listed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entries, ownEntries, loading, canViewAll, mayEdit]);
 
   const saveEdit = async () => {
     if (!editing) return;
@@ -138,15 +188,15 @@ export const TimeTracking: React.FC<{
     }
     setEditBusy(true);
     try {
+      // The boxes show the company's clock, so they are read on it too.
       const payload: UpdateTimeEntryInput = {
         clockedOutAt: editForm.clockedOutAt
-          ? new Date(editForm.clockedOutAt)
+          ? instantFromZonedInput(editForm.clockedOutAt, timeZone)
           : null,
         notes: editForm.notes,
       };
-      if (editForm.clockedInAt.trim()) {
-        payload.clockedInAt = new Date(editForm.clockedInAt);
-      }
+      const clockedIn = editForm.clockedInAt.trim() ? instantFromZonedInput(editForm.clockedInAt, timeZone) : null;
+      if (clockedIn) payload.clockedInAt = clockedIn;
       await updateEntry(editing.entryId, payload);
       toast.success('Time entry updated');
       setEditing(null);
@@ -171,26 +221,22 @@ export const TimeTracking: React.FC<{
     }
   };
 
-  // Per-user totals for the team view (owner + admin only). Reflects the
-  // active date range so totals match what's in the table below.
+  // Per-user totals for the team view (owner + admin only), for the picked
+  // days. The same count as Attendance and Payroll: hours per person per day
+  // in the company time zone, a night shift split at midnight, a shift with
+  // no clock-out counted up to now and marked open.
   const memberTotals = useMemo(() => {
-    const map = new Map<
-      string,
-      { userId: string; userName: string; total: number; openCount: number }
-    >();
-    filteredEntries.forEach((e) => {
-      const cur = map.get(e.userId) ?? {
-        userId: e.userId,
-        userName: e.userName ?? e.userId,
-        total: 0,
-        openCount: 0,
-      };
-      cur.total += e.durationSeconds ?? 0;
-      if (!e.clockedOutAt) cur.openCount += 1;
-      map.set(e.userId, cur);
-    });
+    const names = new Map(teamEntries.map((e) => [e.userId, e.userName ?? e.userId]));
+    const map = new Map<string, { userId: string; userName: string; total: number; open: boolean }>();
+    for (const d of hoursPerPersonPerDay(teamEntries, { timeZone, now })) {
+      if (rangeDays && (d.day < rangeDays.from || d.day > rangeDays.to)) continue;
+      const cur = map.get(d.userId) ?? { userId: d.userId, userName: names.get(d.userId) ?? d.userId, total: 0, open: false };
+      cur.total += d.seconds;
+      cur.open = cur.open || d.open;
+      map.set(d.userId, cur);
+    }
     return Array.from(map.values()).sort((a, b) => b.total - a.total);
-  }, [filteredEntries]);
+  }, [teamEntries, timeZone, now, rangeDays]);
 
   const memberPhoto = (uid: string) =>
     organization?.members?.find((m) => m.userId === uid)?.photoURL ?? '';
@@ -221,10 +267,10 @@ export const TimeTracking: React.FC<{
           </div>
         </td>
         <td className="px-4 py-2">
-          {format(e.clockedInAt, 'MMM d, p')}
+          {formatInZone(e.clockedInAt, timeZone)}
         </td>
         <td className="px-4 py-2">
-          {e.clockedOutAt ? format(e.clockedOutAt, 'MMM d, p') : (
+          {e.clockedOutAt ? formatInZone(e.clockedOutAt, timeZone) : (
             <StatusPill tone="success" dot={false}>
               <Timer className="h-3 w-3" /> on the clock
             </StatusPill>
@@ -299,7 +345,7 @@ export const TimeTracking: React.FC<{
             <CardContent className="space-y-3">
               {openEntry && (
                 <div className="rounded-lg border border-success/30 bg-success-soft p-3 text-sm">
-                  Started {format(openEntry.clockedInAt, 'MMM d, p')} — running for{' '}
+                  Started {formatInZone(openEntry.clockedInAt, timeZone)} — running for{' '}
                   <span className="font-mono font-semibold">
                     <LiveDuration start={openEntry.clockedInAt} />
                   </span>
@@ -417,12 +463,17 @@ export const TimeTracking: React.FC<{
                               <p className="text-sm font-medium truncate">
                                 {m.userName}
                               </p>
-                              {m.openCount > 0 && (
+                              {m.open && (
                                 <p className="text-xs text-success">
                                   Currently on the clock
                                 </p>
                               )}
                             </div>
+                            {m.open && (
+                              <StatusPill tone="success" dot={false} title="No clock-out yet: hours up to now">
+                                open
+                              </StatusPill>
+                            )}
                             <span className="text-sm font-mono tabular-nums">
                               {formatDurationSeconds(m.total)}
                             </span>
@@ -483,8 +534,7 @@ export const TimeTracking: React.FC<{
           <DialogHeader>
             <DialogTitle>Edit time entry</DialogTitle>
             <DialogDescription>
-              Adjust clock-in / clock-out times. This is restricted to the
-              organization owner.
+              Change the clock-in and clock-out times. Times are in {timeZone}.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">

@@ -32,6 +32,8 @@ import { HrDocumentsTab } from '@/components/hr/HrDocumentsTab';
 import { errorText } from '@/components/hr/overview/errorText';
 import { HrScopeLine } from '@/components/hr/HrScopeLine';
 import { HrUnassignedNotice } from '@/components/hr/HrUnassignedNotice';
+import { HrSettingsButton } from '@/components/hr/HrSettingsDialog';
+import { useCompanyTimeZone } from '@/hooks/useCompanyTimeZone';
 import { hrTabsFor, isHrTab, type HrPerson, type HrTab } from '@/components/hr/types';
 import { useLeave, type UseLeave } from '@/hooks/useLeave';
 import { useEmployeeDocuments, type UseEmployeeDocuments } from '@/hooks/useEmployeeDocuments';
@@ -164,6 +166,8 @@ export const HR: React.FC = () => {
   const { selectedId, selected: selectedWorkspace, workspaces } = useSelectedWorkspace();
   const hrScope = useHrWorkspacePeople();
   const { inScope } = hrScope;
+  // Days ("today", leave, attendance) are the company's days, in its time zone.
+  const { timeZone } = useCompanyTimeZone();
 
   // The open tab lives in the address (?tab=leave) so it can be linked to.
   const [searchParams, setSearchParams] = useSearchParams();
@@ -408,6 +412,7 @@ export const HR: React.FC = () => {
               {canView && <HrScopeLine scope={hrScope} />}
             </div>
           }
+          right={canView ? <HrSettingsButton /> : undefined}
         />
         {showUnassignedNotice && selectedWorkspace && (
           <div className="shrink-0 px-4 pt-4 lg:px-6">
@@ -444,6 +449,7 @@ export const HR: React.FC = () => {
                   docs={scopedDocs}
                   onOpenTab={openTab}
                   inScope={scoped ? inScope : undefined}
+                  timeZone={timeZone}
                 />,
               )}
             </div>
@@ -462,11 +468,11 @@ export const HR: React.FC = () => {
           </TabsContent>
 
           <TabsContent value="leave" className={TAB_PANEL}>
-            <div className={TAB_BODY}>{tabBody(<HrLeaveTab people={people} leave={scopedLeave} />)}</div>
+            <div className={TAB_BODY}>{tabBody(<HrLeaveTab people={people} leave={scopedLeave} timeZone={timeZone} />)}</div>
           </TabsContent>
 
           <TabsContent value="documents" className={TAB_PANEL}>
-            <div className={TAB_BODY}>{tabBody(<HrDocumentsTab people={people} docs={scopedDocs} />)}</div>
+            <div className={TAB_BODY}>{tabBody(<HrDocumentsTab people={people} docs={scopedDocs} timeZone={timeZone} />)}</div>
           </TabsContent>
 
           <TabsContent value="people" className={TAB_PANEL}>

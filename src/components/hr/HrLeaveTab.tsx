@@ -19,6 +19,8 @@ import { leaveFigures, leaveYears } from './leave/leaveView';
 export interface HrLeaveTabProps {
   people: HrPerson[];
   leave: UseLeave;
+  /** The company time zone: which day "today" is. Left out, the viewer's own. */
+  timeZone?: string;
 }
 
 type Section = 'requests' | 'balances' | 'holidays';
@@ -35,8 +37,8 @@ const TabCount: React.FC<{ value: number }> = ({ value }) => (
  * leave for everyone, decides requests, sets allowances and keeps the list of
  * public holidays.
  */
-export const HrLeaveTab: React.FC<HrLeaveTabProps> = ({ people, leave }) => {
-  const today = todayYmd();
+export const HrLeaveTab: React.FC<HrLeaveTabProps> = ({ people, leave, timeZone }) => {
+  const today = todayYmd(new Date(), timeZone);
   const currentYear = Number(today.slice(0, 4));
 
   const [section, setSection] = useState<Section>('requests');
@@ -157,7 +159,7 @@ export const HrLeaveTab: React.FC<HrLeaveTabProps> = ({ people, leave }) => {
         </>
       )}
 
-      <AddLeaveDialog open={addingLeave} onOpenChange={setAddingLeave} people={people} leave={leave} />
+      <AddLeaveDialog open={addingLeave} onOpenChange={setAddingLeave} people={people} leave={leave} timeZone={timeZone} />
       <AddHolidayDialog
         open={addingHoliday}
         onOpenChange={setAddingHoliday}

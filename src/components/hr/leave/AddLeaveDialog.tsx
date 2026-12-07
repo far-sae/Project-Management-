@@ -35,10 +35,12 @@ interface AddLeaveDialogProps {
   onOpenChange: (open: boolean) => void;
   people: HrPerson[];
   leave: UseLeave;
+  /** The company time zone: which day "today" is. Left out, the viewer's own. */
+  timeZone?: string;
 }
 
 /** Record leave for anyone on the team: approved straight away, or as a pending request. */
-export const AddLeaveDialog: React.FC<AddLeaveDialogProps> = ({ open, onOpenChange, people, leave }) => {
+export const AddLeaveDialog: React.FC<AddLeaveDialogProps> = ({ open, onOpenChange, people, leave, timeZone }) => {
   const [saving, setSaving] = useState(false);
 
   const save = async (form: LeaveFormValues, days: number, name: string) => {
@@ -60,6 +62,7 @@ export const AddLeaveDialog: React.FC<AddLeaveDialogProps> = ({ open, onOpenChan
         <AddLeaveForm
           people={people}
           leave={leave}
+          timeZone={timeZone}
           saving={saving}
           onCancel={() => onOpenChange(false)}
           onSave={(form, days, name) => void save(form, days, name)}
@@ -72,13 +75,14 @@ export const AddLeaveDialog: React.FC<AddLeaveDialogProps> = ({ open, onOpenChan
 interface AddLeaveFormProps {
   people: HrPerson[];
   leave: UseLeave;
+  timeZone?: string;
   saving: boolean;
   onCancel: () => void;
   onSave: (form: LeaveFormValues, days: number, name: string) => void;
 }
 
 /** Mounted with the dialog, so it starts blank every time it opens. */
-const AddLeaveForm: React.FC<AddLeaveFormProps> = ({ people, leave, saving, onCancel, onSave }) => {
+const AddLeaveForm: React.FC<AddLeaveFormProps> = ({ people, leave, timeZone, saving, onCancel, onSave }) => {
   const id = useId();
   const ids = {
     person: `${id}-person`,
@@ -91,7 +95,7 @@ const AddLeaveForm: React.FC<AddLeaveFormProps> = ({ people, leave, saving, onCa
 
   // With one person on the team there is nothing to choose.
   const [form, setForm] = useState<LeaveFormValues>(() =>
-    blankLeaveForm(todayYmd(), people.length === 1 ? people[0].userId : ''),
+    blankLeaveForm(todayYmd(new Date(), timeZone), people.length === 1 ? people[0].userId : ''),
   );
   const change = (patch: Partial<LeaveFormValues>) => setForm((f) => updateLeaveForm(f, patch));
 

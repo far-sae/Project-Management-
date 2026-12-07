@@ -1,4 +1,7 @@
 import type { TimeEntry } from '@/services/supabase/timeEntries';
+import { addDaysYmd } from '@/lib/leave';
+import { browserTimeZone, mondayOf, startOfDayInZone, ymdInZone } from '@/lib/companyTime';
+import { hoursPerPersonPerDay } from '@/lib/workHours';
 
 export type AttendanceStatus = 'on_clock' | 'out' | 'auto_out' | 'absent';
 
@@ -19,9 +22,9 @@ export interface AttendanceRow extends AttendancePerson {
   /** Hours worked in the Monday–Sunday week containing the day. */
   weekSeconds: number;
   sessions: number;
+  /** A shift with no clock-out is part of the day: its hours are up to now. */
+  open: boolean;
 }
-
-const DAY_MS = 86_400_000;
 
 /**
  * The clock stops only when the person clocks out. Nothing closes a shift for
@@ -31,25 +34,8 @@ const DAY_MS = 86_400_000;
  */
 export const CLOCK_STOPS_BY_ITSELF = false;
 
-function startOfLocalDay(d: Date): Date {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
-}
-
-function startOfLocalWeek(d: Date): Date {
-  const start = startOfLocalDay(d);
-  const offset = (start.getDay() + 6) % 7; // Monday = 0
-  return new Date(start.getFullYear(), start.getMonth(), start.getDate() - offset);
-}
-
 /** When the shift ended, or now while it is still running. */
 const endOf = (e: TimeEntry, now: Date): number => (e.clockedOutAt ?? now).getTime();
-
-/** The seconds of a shift that fall between `from` and `to`. */
-function secondsWithin(e: TimeEntry, from: number, to: number, now: Date): number {
-  const start = Math.max(e.clockedInAt.getTime(), from);
-  const end = Math.min(endOf(e, now), to);
-  return Math.max(0, Math.round((end - start) / 1000));
-}
 
 /**
  * True when the shift belongs to the time between `from` and `to`: it started
@@ -65,39 +51,52 @@ function touches(e: TimeEntry, from: number, to: number, now: Date): boolean {
 const ORDER: Record<AttendanceStatus, number> = { on_clock: 0, auto_out: 1, out: 1, absent: 2 };
 
 /**
- * One row per teammate for `day` (local time): status, first clock-in, last
- * clock-out, hours that day and hours that week.
+ * One row per teammate for `day`: status, first clock-in, last clock-out,
+ * hours that day and hours that week.
+ *
+ * `day` is a company day (`yyyy-MM-dd`), or a moment whose day in the company
+ * zone is meant. `timeZone` is the company zone; left out, the browser's own.
  *
  * A shift may go over midnight (a night shift, or one nobody clocked out of).
  * It is listed on every day it touches, and each day and each week gets only
- * its own part of the hours, so nobody on the clock at 02:00 shows as absent.
+ * its own part of the hours (the shared count in workHours.ts, which Time
+ * tracking and Payroll use too), so nobody on the clock at 02:00 shows as
+ * absent.
  */
 export function buildAttendance(
   entries: TimeEntry[],
   people: AttendancePerson[],
-  day: Date,
+  day: Date | string,
   now: Date,
+  timeZone: string = browserTimeZone(),
 ): AttendanceRow[] {
-  const dayStart = startOfLocalDay(day).getTime();
-  const dayEnd = dayStart + DAY_MS;
-  const weekStart = startOfLocalWeek(day).getTime();
-  const weekEnd = weekStart + 7 * DAY_MS;
+  const tz = timeZone;
+  const ymd = typeof day === 'string' ? day : ymdInZone(day, tz);
+  const dayStart = startOfDayInZone(ymd, tz).getTime();
+  const dayEnd = startOfDayInZone(addDaysYmd(ymd, 1), tz).getTime();
+  const weekFirst = mondayOf(ymd);
+  const weekLast = addDaysYmd(weekFirst, 6);
+  const weekStart = startOfDayInZone(weekFirst, tz).getTime();
+  const weekEnd = startOfDayInZone(addDaysYmd(weekFirst, 7), tz).getTime();
+
+  const inWeek = entries.filter((e) => touches(e, weekStart, weekEnd, now));
+  const hours = hoursPerPersonPerDay(inWeek, { timeZone: tz, now });
 
   const byUser = new Map<string, AttendancePerson>();
   for (const p of people) byUser.set(p.userId, p);
-  for (const e of entries) {
-    if (!byUser.has(e.userId) && touches(e, weekStart, weekEnd, now)) {
+  for (const e of inWeek) {
+    if (!byUser.has(e.userId)) {
       byUser.set(e.userId, { userId: e.userId, name: e.userName?.trim() || 'Unknown member' });
     }
   }
 
   const rows: AttendanceRow[] = [];
   for (const person of byUser.values()) {
-    const mine = entries.filter((e) => e.userId === person.userId);
-    const today = mine
-      .filter((e) => touches(e, dayStart, dayEnd, now))
+    const today = inWeek
+      .filter((e) => e.userId === person.userId && touches(e, dayStart, dayEnd, now))
       .sort((a, b) => a.clockedInAt.getTime() - b.clockedInAt.getTime());
-    const week = mine.filter((e) => touches(e, weekStart, weekEnd, now));
+    const myHours = hours.filter((h) => h.userId === person.userId);
+    const todayHours = myHours.find((h) => h.day === ymd);
 
     const open = today.some((e) => !e.clockedOutAt);
     const lastOut = open
@@ -121,9 +120,12 @@ export function buildAttendance(
       status,
       firstIn: today[0]?.clockedInAt ?? null,
       lastOut,
-      daySeconds: today.reduce((sum, e) => sum + secondsWithin(e, dayStart, dayEnd, now), 0),
-      weekSeconds: week.reduce((sum, e) => sum + secondsWithin(e, weekStart, weekEnd, now), 0),
+      daySeconds: todayHours?.seconds ?? 0,
+      weekSeconds: myHours
+        .filter((h) => h.day >= weekFirst && h.day <= weekLast)
+        .reduce((sum, h) => sum + h.seconds, 0),
       sessions: today.length,
+      open: todayHours?.open ?? false,
     });
   }
 

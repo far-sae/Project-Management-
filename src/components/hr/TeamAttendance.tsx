@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Loader2, Users } from 'lucide-react';
-import { format, isSameDay, isToday } from 'date-fns';
+import { format } from 'date-fns';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -14,7 +14,9 @@ import {
   type TimeEntry,
 } from '@/services/supabase/timeEntries';
 import { buildAttendance, summarizeAttendance, type AttendanceStatus } from '@/lib/attendance';
-import { LEAVE_TYPE_LABEL, leaveOnDate, todayYmd, type LeaveLike } from '@/lib/leave';
+import { LEAVE_TYPE_LABEL, addDaysYmd, leaveOnDate, type LeaveLike } from '@/lib/leave';
+import { useCompanyTimeZone } from '@/hooks/useCompanyTimeZone';
+import { shortDayText, timeInZone, ymdInZone } from '@/lib/companyTime';
 
 const STATUS: Record<AttendanceStatus, { label: string; tone: StatusTone }> = {
   on_clock: { label: 'On the clock', tone: 'success' },
@@ -28,8 +30,20 @@ const STEP_BUTTON =
   'flex w-11 shrink-0 items-center justify-center bg-background text-foreground transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 md:w-8';
 
 const hours = (s: number) => (s > 0 ? formatDurationSeconds(s) : '—');
-/** A time of the day shown; a time on another day (a shift over midnight) says which day. */
-const time = (d: Date | null, day: Date) => (d ? format(d, isSameDay(d, day) ? 'HH:mm' : 'EEE HH:mm') : '—');
+/**
+ * A time on the company's clock; a time on another day (a shift over
+ * midnight) says which day.
+ */
+const time = (d: Date | null, day: string, tz: string) => {
+  if (!d) return '—';
+  const at = timeInZone(d, tz);
+  return ymdInZone(d, tz) === day ? at : `${shortDayText(d, tz).split(' ')[0]} ${at}`;
+};
+/** A company day (yyyy-MM-dd) as a local date, only for writing it out. */
+const asLocalDate = (ymd: string) => {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return new Date(y, m - 1, d);
+};
 
 /** Team clock-in / clock-out for one day, with this week's totals. */
 export const TeamAttendance: React.FC<{
@@ -45,9 +59,13 @@ export const TeamAttendance: React.FC<{
 }> = ({ leaveRequests, inScope, emptyTitle }) => {
   const { organization } = useOrganization();
   const orgId = organization?.organizationId ?? '';
+  // Days are the company's days, in its time zone (HR settings).
+  const { timeZone } = useCompanyTimeZone();
   const [entries, setEntries] = useState<TimeEntry[] | null>(null);
-  const [day, setDay] = useState(() => new Date());
   const [now, setNow] = useState(() => new Date());
+  const today = ymdInZone(now, timeZone);
+  const [pickedDay, setDay] = useState<string | null>(null);
+  const day = pickedDay ?? today;
 
   useEffect(() => {
     if (!orgId) return;
@@ -81,24 +99,26 @@ export const TeamAttendance: React.FC<{
   );
 
   const rows = useMemo(
-    () => (scopedEntries ? buildAttendance(scopedEntries, people, day, now) : []),
-    [scopedEntries, people, day, now],
+    () => (scopedEntries ? buildAttendance(scopedEntries, people, day, now, timeZone) : []),
+    [scopedEntries, people, day, now, timeZone],
   );
   const summary = useMemo(() => summarizeAttendance(rows), [rows]);
 
-  const shiftDay = (delta: number) =>
-    setDay((d) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + delta));
-  const viewingToday = isToday(day);
+  const shiftDay = (delta: number) => {
+    const next = addDaysYmd(day, delta);
+    setDay(next >= today ? null : next);
+  };
+  const viewingToday = day === today;
 
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Attendance"
-        description="When your team clocked in and out. The clock runs until the person clocks out, also over midnight and for as long as it takes. Nothing clocks anybody out for them."
+        description={`When your team clocked in and out. The clock runs until the person clocks out, also over midnight and for as long as it takes. Nothing clocks anybody out for them. Times are in ${timeZone}.`}
         actions={
           <>
             {!viewingToday && (
-              <Button type="button" variant="ghost" onClick={() => setDay(new Date())}>
+              <Button type="button" variant="ghost" onClick={() => setDay(null)}>
                 Today
               </Button>
             )}
@@ -114,11 +134,11 @@ export const TeamAttendance: React.FC<{
               <input
                 type="date"
                 aria-label="Day"
-                value={format(day, 'yyyy-MM-dd')}
-                max={format(new Date(), 'yyyy-MM-dd')}
+                value={day}
+                max={today}
                 onChange={(e) => {
-                  const [y, m, d] = e.target.value.split('-').map(Number);
-                  if (y && m && d) setDay(new Date(y, m - 1, d));
+                  const v = e.target.value;
+                  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) setDay(v >= today ? null : v);
                 }}
                 className="h-full min-w-0 border-0 bg-background px-2.5 text-base font-medium tabular-nums text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring md:text-sm"
               />
@@ -144,7 +164,7 @@ export const TeamAttendance: React.FC<{
             tone: viewingToday ? 'default' : 'muted',
           },
           {
-            label: viewingToday ? 'Clocked in today' : `Clocked in on ${format(day, 'EEE d MMM')}`,
+            label: viewingToday ? 'Clocked in today' : `Clocked in on ${format(asLocalDate(day), 'EEE d MMM')}`,
             value: `${summary.clockedIn} / ${summary.teamSize}`,
           },
           { label: 'Team hours', value: hours(summary.totalSeconds) },
@@ -183,7 +203,7 @@ export const TeamAttendance: React.FC<{
                 {rows.map((r) => {
                   const absent = r.status === 'absent';
                   const onLeave =
-                    absent && leaveRequests ? leaveOnDate(leaveRequests, r.userId, todayYmd(day)) : undefined;
+                    absent && leaveRequests ? leaveOnDate(leaveRequests, r.userId, day) : undefined;
                   return (
                     <tr
                       key={r.userId}
@@ -222,9 +242,9 @@ export const TeamAttendance: React.FC<{
                           </StatusPill>
                         )}
                       </td>
-                      <td className="px-4 tabular-nums">{time(r.firstIn, day)}</td>
+                      <td className="px-4 tabular-nums">{time(r.firstIn, day, timeZone)}</td>
                       <td className="px-4 tabular-nums">
-                        {r.status === 'on_clock' ? <span className="text-muted-foreground">—</span> : time(r.lastOut, day)}
+                        {r.status === 'on_clock' ? <span className="text-muted-foreground">—</span> : time(r.lastOut, day, timeZone)}
                         {r.sessions > 1 && (
                           <span className="ml-1.5 text-xs text-muted-foreground">({r.sessions} sessions)</span>
                         )}
