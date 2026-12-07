@@ -102,4 +102,18 @@ describe('the price of an answer, and recording the AI use', () => {
     for (const f of ['step', 'web', 'assistant', 'test', 'project_ai', 'ai_chat']) await d.query(`insert into auto_usage (feature) values ($1)`, [f]);
     await expect(d.query(`insert into auto_usage (feature) values ('other')`)).rejects.toThrow();
   });
+
+  it('248 can be run again after the AI page has recorded its use (the whole set-up file, run twice)', async () => {
+    const d = await openDb();
+    await d.exec(`create table public.credit_costs (action text primary key, credits numeric)`);
+    await d.exec(`create table public.auto_usage (id uuid primary key default gen_random_uuid(), feature text not null check (feature in ('step', 'web', 'assistant', 'test')))`);
+    await runFile(d, '248_project_ai.sql');
+    await runFile(d, '253_ai_chat.sql');
+    await d.query(`insert into auto_usage (feature) values ('ai_chat')`);
+    // The set-up file again: 248 comes before 253.
+    await runFile(d, '248_project_ai.sql');
+    await runFile(d, '253_ai_chat.sql');
+    for (const f of ['step', 'web', 'assistant', 'test', 'project_ai', 'ai_chat']) await d.query(`insert into auto_usage (feature) values ($1)`, [f]);
+    await expect(d.query(`insert into auto_usage (feature) values ('other')`)).rejects.toThrow();
+  });
 });

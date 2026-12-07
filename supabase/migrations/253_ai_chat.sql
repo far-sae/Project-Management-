@@ -126,7 +126,9 @@ begin
   end loop;
   execute $q$
     alter table public.auto_usage add constraint auto_usage_feature_check
-      check (feature in ('step', 'web', 'assistant', 'test', 'project_ai', 'ai_chat'))
+      -- Every kind known today, also the later ones (253's 'ai_chat'), so running this file again after
+      -- them never refuses rows they wrote. 'not valid': only new rows are checked; an old row never stops the file.
+      check (feature in ('step', 'web', 'assistant', 'test', 'project_ai', 'ai_chat')) not valid
   $q$;
 end
 $do$;
