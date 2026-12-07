@@ -1,6 +1,14 @@
 import { publicMessage } from '@/lib/publicError';
 import React, { useEffect, useMemo, useState } from 'react';
 import { PayrollFigures } from '@/components/payroll/PayrollFigures';
+import { OpenShiftsWarning } from '@/components/payroll/OpenShiftsWarning';
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { useCompanyTimeZone } from '@/hooks/useCompanyTimeZone';
+import { ymdInZone } from '@/lib/companyTime';
+import { addDaysYmd } from '@/lib/leave';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -11,7 +19,7 @@ import {
 } from '@/components/ui/dialog';
 import {
   Wallet, Plus, Loader2, ChevronLeft, Lock, ShieldAlert, CheckCircle2,
-  Trash2, AlertTriangle, XCircle, FileDown, Download,
+  Trash2, AlertTriangle, XCircle, FileDown, Download, RefreshCw,
 } from 'lucide-react';
 import { AppHeader } from '@/components/layout/AppHeader';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -29,7 +37,7 @@ import { yearStartFor } from '@/lib/payLines';
 import { dayText, paymentListCsv, payslipOf, runChecks, runSummary, variance, type PayProfile } from '@/lib/payRun';
 import { payslipPdf } from '@/lib/payslipPdf';
 import {
-  PayrollItem, PayrollRun, PayrollStatus, computeRunTotals, getPayrollRun,
+  PayrollItem, PayrollRun, PayrollStatus, computeRunTotals, getPayrollRun, type OpenShift,
 } from '@/services/supabase/payroll';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
@@ -41,21 +49,47 @@ const statusBadge = (s: PayrollStatus) => {
   return <StatusPill tone="warning">Draft</StatusPill>;
 };
 
-const todayIso = () => new Date().toISOString().slice(0, 10);
-const daysAgoIso = (days: number) =>
-  new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+/**
+ * A run's dates are plain days, kept as midnight UTC. Read in the viewer's
+ * zone they could show the day before, so they are read as the day they are.
+ */
+const runDay = (d: Date) => new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+
+/** Today in the company time zone, as `yyyy-MM-dd`. */
+const todayIn = (timeZone: string) => ymdInZone(new Date(), timeZone);
 
 const NewRunDialog: React.FC<{
   open: boolean;
   onOpenChange: (o: boolean) => void;
   onCreated: (runId: string) => void;
 }> = ({ open, onOpenChange, onCreated }) => {
-  const { create } = usePayrollRuns();
+  const { create, findOpenShifts } = usePayrollRuns();
   const { profiles } = useEmployees();
+  const { timeZone } = useCompanyTimeZone();
   // A run is one record for the whole company, whichever workspace is showing.
   const showingPartOfCompany = useHrWorkspacePeople().scopedUserIds !== null;
-  const [periodStart, setPeriodStart] = useState(daysAgoIso(13));
-  const [periodEnd, setPeriodEnd] = useState(todayIso());
+  // The period is in company days: the last two weeks up to today.
+  const [periodStart, setPeriodStart] = useState(() => addDaysYmd(todayIn(timeZone), -13));
+  const [periodEnd, setPeriodEnd] = useState(() => todayIn(timeZone));
+  // Shifts with no clock-out in the period: they are named before the run is made.
+  const [openShifts, setOpenShifts] = useState<OpenShift[]>([]);
+  useEffect(() => {
+    if (!open || !findOpenShifts || !/^\d{4}-\d{2}-\d{2}$/.test(periodEnd)) {
+      setOpenShifts([]);
+      return;
+    }
+    let cancelled = false;
+    findOpenShifts(new Date(periodEnd))
+      .then((list) => {
+        if (!cancelled) setOpenShifts(list ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setOpenShifts([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, periodEnd, findOpenShifts]);
   const [payDate, setPayDate] = useState('');
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false);
@@ -134,6 +168,7 @@ const NewRunDialog: React.FC<{
               onChange={(e) => setPayDate(e.target.value)}
             />
           </div>
+          <OpenShiftsWarning shifts={openShifts} timeZone={timeZone} />
           <div className="space-y-1.5">
             <Label htmlFor="pr-notes">Notes</Label>
             <Textarea
@@ -186,9 +221,13 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
   onBack,
 }) => {
   const {
-    run, items, loading, reload, updateItem,
+    run, items, loading, reload, updateItem, openShifts, pullHours,
     canEdit, canFinalize, canMarkPaid, canUnmarkPaid, isOwner,
   } = usePayrollRunDetail(runId);
+  const { timeZone } = useCompanyTimeZone();
+  // "Pull hours again": after a time fix, read the hours of a draft again.
+  const [confirmPull, setConfirmPull] = useState(false);
+  const [pulling, setPulling] = useState(false);
   const { runs, updateRun, remove } = usePayrollRuns();
   const { organization } = useOrganization();
   const { profiles } = useEmployees();
@@ -316,6 +355,21 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
     }
   };
 
+  const mayPull = run.status === 'draft' && canEdit && typeof pullHours === 'function';
+  const pullAgain = async () => {
+    if (!pullHours) return;
+    setPulling(true);
+    try {
+      await pullHours(profiles);
+      toast.success('Hours updated from Time tracking');
+      setConfirmPull(false);
+    } catch (e) {
+      toast.error(publicMessage(e, 'The hours could not be read again. Please try again.'));
+    } finally {
+      setPulling(false);
+    }
+  };
+
   const errors = checks.filter((c) => c.level === 'error');
   const previousNet = new Map((shownPrevious ?? []).map((i) => [i.userId, i.netPay]));
   const changeFor = (i: PayrollItem): number | null | 'new' => {
@@ -323,7 +377,7 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
     if (!previousNet.has(i.userId)) return 'new';
     return variance(i.netPay, previousNet.get(i.userId));
   };
-  const periodName = format(run.periodEnd, 'yyyy-MM');
+  const periodName = format(runDay(run.periodEnd), 'yyyy-MM');
 
   /** Payslips as a PDF: one person, or everyone shown on the run. */
   const makePayslips = async (who: PayrollItem[], key: string) => {
@@ -375,13 +429,13 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
         <PageHeader
           title={
             <span className="tabular-nums">
-              {format(run.periodStart, 'MMM d')} – {format(run.periodEnd, 'MMM d, yyyy')}
+              {format(runDay(run.periodStart), 'MMM d')} – {format(runDay(run.periodEnd), 'MMM d, yyyy')}
             </span>
           }
           description={
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
               {statusBadge(run.status)}
-              {run.payDate && <span>Pay {format(run.payDate, 'MMM d, yyyy')}</span>}
+              {run.payDate && <span>Pay {format(runDay(run.payDate), 'MMM d, yyyy')}</span>}
               {run.finalizedAt && (
                 <span>Finalized {format(run.finalizedAt, 'MMM d')} by {run.finalizedByName ?? '—'}</span>
               )}
@@ -409,6 +463,12 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
                   onClick={() => setConfirmDelete(true)}
                 >
                   <Trash2 aria-hidden /> Delete
+                </Button>
+              )}
+              {mayPull && (
+                <Button variant="outline" onClick={() => setConfirmPull(true)} disabled={pulling}>
+                  {pulling ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
+                  Pull hours again
                 </Button>
               )}
               {mayExport && shownItems.length > 0 && (
@@ -465,6 +525,13 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
           </p>
         )}
       </div>
+
+      {run.status === 'draft' && (
+        <OpenShiftsWarning
+          shifts={(openShifts ?? []).filter((s) => !scoped || inScope(s.userId))}
+          timeZone={timeZone}
+        />
+      )}
 
       {run.status === 'draft' && shownItems.length > 0 && (
         <section aria-label="Checks before finalizing" className="rounded-lg border border-border">
@@ -777,6 +844,25 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
         </DialogContent>
       </Dialog>
 
+      <AlertDialog open={confirmPull} onOpenChange={(o) => !pulling && setConfirmPull(o)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Pull hours again?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The hours on this draft are read again from Time tracking. Hours you typed in by hand on this run are
+              replaced. Rates, bonuses and deductions stay the same.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={pulling}>Cancel</AlertDialogCancel>
+            <Button onClick={() => void pullAgain()} disabled={pulling}>
+              {pulling && <Loader2 className="animate-spin" aria-hidden />}
+              Pull hours again
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <Dialog open={confirmUnmark} onOpenChange={setConfirmUnmark}>
         <DialogContent>
           <DialogHeader>
@@ -875,14 +961,14 @@ export const Payroll: React.FC<{
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium tabular-nums">
-              {format(r.periodStart, 'MMM d')} – {format(r.periodEnd, 'MMM d, yyyy')}
+              {format(runDay(r.periodStart), 'MMM d')} – {format(runDay(r.periodEnd), 'MMM d, yyyy')}
             </span>
             {statusBadge(r.status)}
           </div>
           <div className="mt-0.5 text-xs text-muted-foreground">
             Created by {r.createdByName ?? 'Unknown'} on{' '}
             {format(r.createdAt, 'MMM d')}
-            {r.payDate && ` · Pay date ${format(r.payDate, 'MMM d')}`}
+            {r.payDate && ` · Pay date ${format(runDay(r.payDate), 'MMM d')}`}
           </div>
         </div>
         <div className="shrink-0 text-right">

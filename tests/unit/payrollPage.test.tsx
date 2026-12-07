@@ -36,6 +36,9 @@ const h = vi.hoisted(() => ({
   payslipPdf: vi.fn(),
   downloadCSV: vi.fn(),
   loadYearToDate: vi.fn(),
+  openShifts: [] as Array<{ entryId: string; userId: string; userName: string | null; clockedInAt: Date }>,
+  pullHours: vi.fn(),
+  findOpenShifts: vi.fn(),
 }));
 vi.mock('@/hooks/usePayRunExtras', () => ({
   usePayRunExtras: () => ({ previousRun: null, previousItems: h.previousItems, linesByItem: h.lines, loadYearToDate: h.loadYearToDate }),
@@ -43,7 +46,7 @@ vi.mock('@/hooks/usePayRunExtras', () => ({
 vi.mock('@/lib/payslipPdf', () => ({ payslipPdf: h.payslipPdf }));
 vi.mock('@/lib/csv', async (orig) => ({ ...(await orig<typeof import('@/lib/csv')>()), downloadCSV: h.downloadCSV }));
 vi.mock('@/context/OrganizationContext', () => {
-  const org = { organization: { name: 'Fieldway Logistics Ltd', country: 'GB', settings: {} } };
+  const org = { organization: { name: 'Fieldway Logistics Ltd', country: 'GB', settings: { companyTimeZone: 'UTC' } } };
   return { useOrganization: () => org };
 });
 
@@ -57,6 +60,7 @@ vi.mock('@/hooks/usePayroll', () => ({
     create: vi.fn(),
     updateRun: h.updateRun,
     remove: vi.fn(),
+    findOpenShifts: h.findOpenShifts,
   }),
   usePayrollRunDetail: () => ({
     run: h.detail,
@@ -69,6 +73,8 @@ vi.mock('@/hooks/usePayroll', () => ({
     canMarkPaid: false,
     canUnmarkPaid: false,
     isOwner: true,
+    openShifts: h.openShifts,
+    pullHours: h.pullHours,
   }),
 }));
 vi.mock('@/hooks/useEmployees', () => ({ useEmployees: () => ({ profiles: [] }) }));
@@ -123,7 +129,10 @@ beforeEach(() => {
   h.items = [alice()];
   h.previousItems = null;
   h.lines = new Map();
-  for (const f of [h.updateRun, h.payslipPdf, h.downloadCSV, h.loadYearToDate]) f.mockReset();
+  for (const f of [h.updateRun, h.payslipPdf, h.downloadCSV, h.loadYearToDate, h.pullHours, h.findOpenShifts]) f.mockReset();
+  h.openShifts = [];
+  h.pullHours.mockResolvedValue(undefined);
+  h.findOpenShifts.mockResolvedValue([]);
   h.payslipPdf.mockResolvedValue(new Uint8Array([37, 80, 68, 70]));
   h.loadYearToDate.mockResolvedValue(new Map([['u1', { gross: 2000, tax: 50, net: 1900 }]]));
   h.updateRun.mockResolvedValue(undefined);
@@ -246,5 +255,58 @@ describe('A pay run, run like payroll tools run it', () => {
     await waitFor(() => expect(h.payslipPdf).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole('button', { name: 'Payment list' }));
     expect(h.downloadCSV).toHaveBeenCalledWith(expect.stringMatching(/^payment-list-.*\.csv$/), expect.stringContaining('Alice,860.00,USD'));
+  });
+});
+
+describe('Hours on a pay run', () => {
+  const openRun = () => {
+    render(<Payroll />);
+    fireEvent.click(within(screen.getAllByRole('listitem')[0]).getByRole('button'));
+  };
+  const priya = { entryId: 't9', userId: 'u2', userName: 'Priya Nair', clockedInAt: new Date('2026-12-01T09:00:00Z') };
+
+  it('warns about a shift with no clock-out on a draft, with a link to fix it', () => {
+    h.openShifts = [priya];
+    openRun();
+    const box = screen.getByRole('region', { name: 'Shifts with no clock-out' });
+    expect(
+      within(box).getByText('Priya Nair has a shift with no clock-out (Tue 1 Dec). Fix it first or it will not be paid.'),
+    ).toBeTruthy();
+    const link = within(box).getByRole('link', { name: /fix it/i });
+    expect(link.getAttribute('href')).toBe('/hr?tab=time-tracking&fix=t9');
+  });
+
+  it('shows no warning when every shift has a clock-out', () => {
+    openRun();
+    expect(screen.queryByRole('region', { name: 'Shifts with no clock-out' })).toBeNull();
+  });
+
+  it('"Pull hours again" reads the hours again on a draft, after asking', async () => {
+    openRun();
+    fireEvent.click(screen.getByRole('button', { name: 'Pull hours again' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(/hours you typed in by hand/i)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Pull hours again' }));
+    await waitFor(() => expect(h.pullHours).toHaveBeenCalledTimes(1));
+  });
+
+  it('has no "Pull hours again" on a finalised or paid run', () => {
+    h.detail = { ...run('r1', 'finalized', '2026-11-14', 800) };
+    openRun();
+    expect(screen.queryByRole('button', { name: 'Pull hours again' })).toBeNull();
+    cleanup();
+    h.detail = { ...run('r1', 'paid', '2026-11-14', 800) };
+    openRun();
+    expect(screen.queryByRole('button', { name: 'Pull hours again' })).toBeNull();
+  });
+
+  it('warns about shifts with no clock-out before a new run is made', async () => {
+    h.findOpenShifts.mockResolvedValue([priya]);
+    render(<Payroll />);
+    fireEvent.click(screen.getByRole('button', { name: /new payroll/i }));
+    expect(
+      await screen.findByText('Priya Nair has a shift with no clock-out (Tue 1 Dec). Fix it first or it will not be paid.'),
+    ).toBeTruthy();
+    expect(h.findOpenShifts).toHaveBeenCalled();
   });
 });
