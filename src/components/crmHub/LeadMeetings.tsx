@@ -87,7 +87,7 @@ export const LeadMeetings: React.FC<Props> = ({ organizationId, workspaceId, lea
     setBusyId(meeting.id);
     try {
       const sent = await emailMeetingInvite(workspaceId, meeting.id, { timeZone: timeZone() });
-      toast.success(`The invite was emailed to ${sent.sentTo}.`);
+      toast.success(sent.queued ? `The invite to ${sent.sentTo} waits. ${sent.when ?? ''}`.trim() : `The invite was emailed to ${sent.sentTo}.`);
       await load();
       onChanged?.();
     } catch (error) {
@@ -266,7 +266,7 @@ const PlanMeetingDialog: React.FC<{
       if (sendEmail && lead.email) {
         try {
           const sent = await emailMeetingInvite(workspaceId, meeting.id, { timeZone: timeZone(), message: message.trim() });
-          toast.success(`Meeting planned. The link was emailed to ${sent.sentTo}.`);
+          toast.success(sent.queued ? `Meeting planned. The invite to ${sent.sentTo} waits. ${sent.when ?? ''}`.trim() : `Meeting planned. The link was emailed to ${sent.sentTo}.`);
         } catch (error) {
           toast.error(`The meeting is planned, but the invite was not emailed. ${errorSentence(error)}`);
         }

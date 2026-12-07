@@ -13,6 +13,7 @@ import { mailFrom, type MailDeps } from "./_signroom/mail.js";
 import { readKey } from "./_signroom/mailbox/crypto.js";
 import { systemLookup } from "./_signroom/mailbox/ssrf.js";
 import { nodemailerTransport } from "./_signroom/mailbox/transport.js";
+import { imapflowReader } from "./_signroom/crmImap.js";
 import { supabaseStore as documentsStore } from "./_signroom/store.js";
 import { contactUnsubscribeUrl } from "./_lib/unsubscribe";
 import { claudeClient } from "./_automation/ai.js";
@@ -149,6 +150,8 @@ function buildDeps(keepAlive?: (work: Promise<unknown>) => void): AutoDeps | nul
     key: readKey(process.env.SIGNROOM_MAIL_KEY),
     transport: nodemailerTransport,
     lookup: systemLookup,
+    // So a lead email knows whether its CRM mailbox's replies are read (CRM Settings -> Email).
+    imap: imapflowReader,
     jobKey: readJobKey(process.env.SIGNROOM_JOB_KEY),
     evidenceKey: readEvidenceKey(process.env),
   };

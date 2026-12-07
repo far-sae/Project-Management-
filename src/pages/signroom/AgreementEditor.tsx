@@ -97,6 +97,7 @@ const DraftEditor: React.FC<{
   me: { name: string; email: string };
 }> = ({ initial, forClient, client, me }) => {
   const navigate = useNavigate();
+  const { workspaceId } = useSignroom();
   const [params, setParams] = useSearchParams();
   const { draft, saveState, update, save: saveDraft, adopt, latest, clearApproved } = useAgreementDraft(initial, client);
   const { ask, dialog: confirmDialog } = useConfirm();
@@ -106,6 +107,8 @@ const DraftEditor: React.FC<{
   const [eligible, setEligible] = useState(false);
   // The signing link always goes; a copy of the PDF goes with it unless this is unticked.
   const [attachPdf, setAttachPdf] = useState(true);
+  /** The CRM mailbox chosen in From ('' : the default one). */
+  const [fromMailbox, setFromMailbox] = useState('');
   const [special, setSpecial] = useState(false);
   const [writeInstead, setWriteInstead] = useState(false);
   const [sendError, setSendError] = useState('');
@@ -265,6 +268,7 @@ const DraftEditor: React.FC<{
         revision: saved.revision,
         eligible,
         attachPdf,
+        ...(fromMailbox ? { fromMailbox } : {}),
         specialRequirements: special,
         idempotencyKey: sendKey.current,
       });
@@ -394,6 +398,9 @@ const DraftEditor: React.FC<{
             onEligible={setEligible}
             attachPdf={attachPdf}
             onAttachPdf={setAttachPdf}
+            workspaceId={workspaceId}
+            fromMailbox={fromMailbox}
+            onFromMailbox={setFromMailbox}
             special={special}
             onSpecial={setSpecial}
             blockers={blockers}

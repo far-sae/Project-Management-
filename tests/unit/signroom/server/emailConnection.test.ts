@@ -409,7 +409,7 @@ describe("the routes", () => {
 
     expect(await callback({ state, code: "c1-synthetic-authorization-code" }, started.setOAuthBrowser)).toEqual({ status: 303, redirect: OAUTH_CONNECTED_PATH, clearOAuthBrowser: true });
     expect(t.store.oauthRows()[0].status).toBe("authenticated");
-    expect([OAUTH_CONNECTED_PATH, OAUTH_FAILED_PATH]).toEqual(["/crm/document-settings?emailConnection=connected", "/crm/document-settings?emailConnection=error"]);
+    expect([OAUTH_CONNECTED_PATH, OAUTH_FAILED_PATH]).toEqual(["/crm/settings?section=email&emailConnection=connected", "/crm/settings?section=email&emailConnection=error"]);
     // Used once.
     expect(await callback({ state, code: "c1-synthetic-authorization-code" }, started.setOAuthBrowser)).toEqual(failed);
     // The log names a status or an error name only.

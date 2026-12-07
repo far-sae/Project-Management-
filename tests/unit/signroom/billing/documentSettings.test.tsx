@@ -217,45 +217,37 @@ describe('Document settings page', () => {
     expect(screen.getByRole('button', { name: 'Italic body text' }).getAttribute('aria-pressed')).toBe('false');
     expect((screen.getByLabelText('Footer') as HTMLInputElement).value).toBe('samstudio.example');
     expect((screen.getByLabelText('How to pay (shown on invoices)') as HTMLTextAreaElement).value).toBe('Pay by bank transfer within 30 days.');
-    expect((screen.getByLabelText('Sender name') as HTMLInputElement).value).toBe('Sam Studio');
-    expect((screen.getByLabelText('Reply-to email address') as HTMLInputElement).value).toBe('hello@samstudio.example');
     expect((screen.getByLabelText('Days to keep a completed agreement') as HTMLInputElement).value).toBe('365');
     expect((screen.getByRole('button', { name: 'Save document look' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('is split into four sections and shows one at a time', async () => {
+  it('is split into three sections and shows one at a time', async () => {
     serve();
     await open();
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Company & look', 'Letterhead', 'Emails', 'Records']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Company & look', 'Letterhead', 'Records']);
     expect(panel(/Company & look/).hidden).toBe(false);
-    expect(panel(/Emails/).hidden).toBe(true);
+    expect(panel(/Records/).hidden).toBe(true);
     // The look is saved from the two sections that change it, and previewed there too.
     expect(screen.getByRole('button', { name: 'Save document look' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Preview PDF/ })).toBeTruthy();
 
-    openTab(/Emails/);
+    openTab(/Records/);
     expect(panel(/Company & look/).hidden).toBe(true);
-    expect(panel(/Emails/).hidden).toBe(false);
-    expect(screen.getByRole('button', { name: 'Save sender details' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Save document look' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Preview PDF/ })).toBeNull();
-
-    openTab(/Records/);
     expect(screen.getByRole('button', { name: 'Save retention period' })).toBeTruthy();
     openTab(/Letterhead/);
     expect(panel(/Letterhead/).hidden).toBe(false);
     expect(screen.getByRole('button', { name: 'Save document look' })).toBeTruthy();
   });
 
-  it('keeps the sender details in a card of their own in the emails section', async () => {
+  it('keeps only the look of documents, and says where email is set: CRM Settings, Email', async () => {
     serve();
     await open();
-    openTab(/Emails/);
-    const card = screen.getByRole('region', { name: 'Sender details' });
-    expect(within(card).getByLabelText('Sender name')).toBeTruthy();
-    expect(within(card).getByLabelText('Reply-to email address')).toBeTruthy();
-    expect(within(card).getByRole('button', { name: 'Save sender details' })).toBeTruthy();
-    expect(panel(/Emails/).contains(card)).toBe(true);
+    expect(screen.getByText(/Email for documents and the CRM is set in/).textContent).toBe('Email for documents and the CRM is set in CRM Settings → Email.');
+    expect(screen.getByRole('link', { name: 'CRM Settings → Email' }).getAttribute('href')).toBe('/crm/settings?section=email');
+    expect(screen.queryByLabelText('Sender name')).toBeNull();
+    expect(sr.call.mock.calls.some((c) => c[0] === 'email-connection')).toBe(false);
   });
 
   it('saves the look once something has changed', async () => {
@@ -302,19 +294,6 @@ describe('Document settings page', () => {
     expect(sr.call.mock.calls.some((c) => c[0] === 'workspaces/branding')).toBe(false);
   });
 
-  it('saves the sender name and reply-to address', async () => {
-    serve();
-    await open();
-    openTab(/Emails/);
-    type('Sender name', 'Sam at Sam Studio');
-    type('Reply-to email address', 'accounts@samstudio.example');
-    fireEvent.click(screen.getByRole('button', { name: 'Save sender details' }));
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Sender details saved. They apply to emails sent from now on.'));
-    expect(bodyOf('workspaces/email-settings')).toEqual({
-      senderName: 'Sam at Sam Studio', senderEmail: 'billing@samstudio.example', replyTo: 'accounts@samstudio.example',
-    });
-  });
-
   it('saves the retention period on its own', async () => {
     serve();
     await open();
@@ -328,11 +307,11 @@ describe('Document settings page', () => {
   it('keeps what was typed in one section while another is open', async () => {
     serve();
     await open();
-    openTab(/Emails/);
-    type('Sender name', 'Sam at Sam Studio');
     openTab(/Records/);
-    openTab(/Emails/);
-    expect((screen.getByLabelText('Sender name') as HTMLInputElement).value).toBe('Sam at Sam Studio');
+    type('Days to keep a completed agreement', '400');
+    openTab(/Letterhead/);
+    openTab(/Records/);
+    expect((screen.getByLabelText('Days to keep a completed agreement') as HTMLInputElement).value).toBe('400');
   });
 
   it('shows the server sentence when a change is refused', async () => {
@@ -365,8 +344,6 @@ describe('Document settings page', () => {
     expect(sr.pdf).not.toHaveBeenCalled();
     expect(screen.getByText('our-letterhead.pdf')).toBeTruthy();
 
-    openTab(/Emails/);
-    expect((screen.getByRole('button', { name: 'Save sender details' }) as HTMLButtonElement).disabled).toBe(true);
     openTab(/Records/);
     expect((screen.getByRole('button', { name: 'Save retention period' }) as HTMLButtonElement).disabled).toBe(true);
   });

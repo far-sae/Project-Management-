@@ -308,8 +308,8 @@ async function userRoute(deps: RouteDeps, r: RouteRequest, user: NonNullable<Rou
 }
 
 /** Where the browser lands after the provider's redirect: the document settings page, told how it went. */
-export const OAUTH_CONNECTED_PATH = "/crm/document-settings?emailConnection=connected";
-export const OAUTH_FAILED_PATH = "/crm/document-settings?emailConnection=error";
+export const OAUTH_CONNECTED_PATH = "/crm/settings?section=email&emailConnection=connected";
+export const OAUTH_FAILED_PATH = "/crm/settings?section=email&emailConnection=error";
 
 /**
  * The provider's redirect (GET email-connection/callback): no sign-in, the

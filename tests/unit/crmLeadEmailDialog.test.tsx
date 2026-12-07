@@ -4,13 +4,20 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
-const h = vi.hoisted(() => ({ call: vi.fn(), toast: { success: vi.fn(), error: vi.fn() }, clientFor: vi.fn() }));
+const h = vi.hoisted(() => ({ call: vi.fn(), toast: { success: vi.fn(), error: vi.fn() }, clientFor: vi.fn(), mailboxes: [] as unknown[], plan: { now: true, sentence: 'It goes now.' } as Record<string, unknown> }));
 vi.mock('sonner', () => ({ toast: h.toast }));
 // Our company name for the sign-off, and no saved templates.
-vi.mock('@/services/signroom/client', () => ({ signroomClient: () => ({ call: async () => ({ workspace: { name: 'Sam Studio' } }) }) }));
+// The CRM's mailboxes, for the From choice.
+vi.mock('@/services/signroom/client', () => ({
+  signroomClient: () => ({ call: async (path: string) => (path === 'crm-email' ? { mailboxes: h.mailboxes, settings: {}, canChange: false, available: true } : { workspace: { name: 'Sam Studio' } }) }),
+}));
 vi.mock('@/services/supabase/crmHub/emailTemplates', () => ({ listEmailTemplates: async () => [], createEmailTemplate: vi.fn() }));
 vi.mock('@/services/automation/client', () => ({
-  automationClient: (workspaceId: string) => { h.clientFor(workspaceId); return { call: h.call }; },
+  automationClient: (workspaceId: string) => {
+    h.clientFor(workspaceId);
+    // When it would go: the confirm step asks first.
+    return { call: (path: string, body?: unknown) => (path === 'crm-email/plan' ? Promise.resolve(h.plan) : h.call(path, body)) };
+  },
   errorSentence: (e: unknown) => (e instanceof Error ? e.message : 'The request could not be completed. Please try again.'),
 }));
 
@@ -31,6 +38,8 @@ beforeAll(() => {
 beforeEach(() => {
   for (const fn of [h.call, h.clientFor, h.toast.success, h.toast.error, onOpenChange, onSent]) fn.mockReset();
   h.call.mockResolvedValue({ sentTo: 'elena@northwind.example', tracked: true });
+  h.mailboxes = [];
+  h.plan = { now: true, sentence: 'It goes now.' };
 });
 afterEach(cleanup);
 
@@ -42,7 +51,8 @@ describe('an email to a lead', () => {
     expect(dialog.textContent).toContain('sent from your connected mailbox');
     // Where the answer will show: the CRM's own inbox, not the Email area's.
     // Honest before sending: the server only knows afterwards whether the answer can be caught.
-    expect(dialog.textContent).toContain('If your team’s mailbox is connected on the Email page, their answer shows in the CRM inbox and on this lead’s timeline.');
+    expect(dialog.textContent).toContain('Their answer shows in the CRM inbox and on this lead’s timeline when your CRM mailbox reads replies (CRM Settings → Email).');
+    expect(dialog.textContent).not.toContain('Email page');
     expect(dialog.textContent).not.toContain('arrives in your mailbox');
     expect((within(dialog).getByRole('button', { name: 'Send email' }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -126,5 +136,45 @@ describe('an email to a lead: ready words', () => {
     expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value.startsWith('Hello Elena,')).toBe(true);
     expect(screen.getByRole('combobox', { name: 'Template' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Write with AI' })).toBeTruthy();
+  });
+});
+
+describe('when it goes, and from which mailbox', () => {
+  const writeAndCheck = async () => {
+    type('Subject', 'Your website');
+    type('Message', 'Hello.');
+    fireEvent.click(screen.getByRole('button', { name: 'Send email' }));
+    return screen.findByRole('alertdialog');
+  };
+
+  it('says in the confirm step when it goes outside the sending hours, and says it again once it waits', async () => {
+    h.plan = { now: false, at: '2026-12-07T09:00:00.000Z', sentence: 'It goes on Monday at 09:00 (Europe/London).' };
+    h.call.mockResolvedValue({ sentTo: 'elena@northwind.example', tracked: false, queued: true, at: '2026-12-07T09:00:00.000Z', when: 'It goes on Monday at 09:00 (Europe/London).' });
+    show();
+    const check = await writeAndCheck();
+    await waitFor(() => expect(check.textContent).toContain('It goes on Monday at 09:00 (Europe/London).'));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, send it' }));
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('The email to elena@northwind.example waits. It goes on Monday at 09:00 (Europe/London).'));
+  });
+
+  it('offers From when the CRM has two mailboxes that can send, with the default chosen, and sends from the one chosen', async () => {
+    h.mailboxes = [
+      { id: 'main', kind: 'smtp', email: 'sam@northwind.example', ready: true, isDefault: true, reading: 'on' },
+      { id: '5e000000-0000-4000-8000-000000000001', kind: 'smtp', email: 'sales@northwind.example', ready: true, isDefault: false, reading: 'off' },
+    ];
+    show();
+    const from = (await screen.findByLabelText('From')) as HTMLSelectElement;
+    await waitFor(() => expect(from.value).toBe('main'));
+    fireEvent.change(from, { target: { value: '5e000000-0000-4000-8000-000000000001' } });
+    await writeAndCheck();
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, send it' }));
+    await waitFor(() => expect(h.call).toHaveBeenCalledWith('leads/lead-1/email', { subject: 'Your website', body: 'Hello.', fromMailbox: '5e000000-0000-4000-8000-000000000001' }));
+  });
+
+  it('shows no From choice with one mailbox', async () => {
+    h.mailboxes = [{ id: 'main', kind: 'smtp', email: 'sam@northwind.example', ready: true, isDefault: true, reading: 'on' }];
+    show();
+    await screen.findByLabelText('Subject');
+    expect(screen.queryByLabelText('From')).toBeNull();
   });
 });

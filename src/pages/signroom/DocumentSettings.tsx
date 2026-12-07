@@ -1,6 +1,8 @@
-// How invoices, receipts and agreements look, the letterhead, who the emails come from, and how long records are kept.
+// How invoices, receipts and agreements look, the letterhead, and how long records are kept.
+// Email (mailboxes, sender, signature, hours) is set in CRM Settings -> Email.
 import React, { useEffect, useId, useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import type { LetterheadDesign, TemplateFile, Workspace } from '../../../api/_signroom/shared/types';
 import { useSignroom } from '@/hooks/useSignroom';
@@ -25,8 +27,6 @@ import { LetterheadUploadCard } from '@/components/signroom/branding/LetterheadU
 import { LookCard } from '@/components/signroom/branding/LookCard';
 import { PreviewCard } from '@/components/signroom/branding/PreviewCard';
 import { RetentionCard } from '@/components/signroom/branding/RetentionCard';
-import { SenderCard } from '@/components/signroom/branding/SenderCard';
-import { EmailConnectionPanel } from '@/components/signroom/email/EmailConnectionPanel';
 import { useDesignHistory } from '@/components/signroom/branding/useDesignHistory';
 import { useLetterheadImage } from '@/components/signroom/branding/useLetterheadImage';
 
@@ -34,13 +34,15 @@ import { useLetterheadImage } from '@/components/signroom/branding/useLetterhead
 interface SessionView { workspace: Workspace; role: 'Owner' | 'Member' }
 
 /** The sections of the page. The first two change the document look and share one save. */
-type Section = 'look' | 'letterhead' | 'emails' | 'records';
+type Section = 'look' | 'letterhead' | 'records';
 const SECTIONS: Array<{ id: Section; label: string }> = [
   { id: 'look', label: 'Company & look' },
   { id: 'letterhead', label: 'Letterhead' },
-  { id: 'emails', label: 'Emails' },
   { id: 'records', label: 'Records' },
 ];
+
+/** Where the email that carries documents is set now. */
+export const EMAIL_SETTINGS_PATH = '/crm/settings?section=email';
 
 export const DocumentSettingsPage: React.FC = () => {
   const { client, workspaceId } = useSignroom();
@@ -63,8 +65,12 @@ export const DocumentSettingsPage: React.FC = () => {
       <div className="flex w-full flex-col gap-6 px-4 py-6 lg:px-6">
         <PageHeader
           title="Document settings"
-          description="How your invoices, receipts and agreements look, and who the emails that carry them come from."
+          description="How your invoices, receipts and agreements look."
         />
+        <p className="text-sm text-muted-foreground">
+          Email for documents and the CRM is set in{' '}
+          <Link to={EMAIL_SETTINGS_PATH} className="font-medium text-foreground underline underline-offset-4 hover:text-primary">CRM Settings → Email</Link>.
+        </p>
         {!workspaceId ? (
           <PickWorkspace what="its document settings" />
         ) : error ? (
@@ -264,14 +270,6 @@ const Settings: React.FC<{
                   />
                 </div>
               </Card>
-            </TabsContent>
-
-            <TabsContent {...panelProps('emails')}>
-              <div className="flex max-w-3xl flex-col gap-4">
-                <SenderCard workspace={workspace} readOnly={readOnly} onSaved={onSaved} onRefused={refuse} />
-                {/* Sending from the workspace's own mailbox instead of from TaskCalendar. */}
-                <EmailConnectionPanel readOnly={readOnly} />
-              </div>
             </TabsContent>
 
             <TabsContent {...panelProps('records')}>

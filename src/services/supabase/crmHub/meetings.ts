@@ -99,8 +99,11 @@ export async function cancelMeeting(id: string): Promise<void> {
  * Emails the link to the lead. The server reads the meeting and the lead's
  * address itself; only the organiser's time zone and a short note go along.
  */
-export async function emailMeetingInvite(workspaceId: string, meetingId: string, input: { timeZone: string; message?: string }): Promise<{ sentTo: string }> {
-  return automationClient(workspaceId).call<{ sentTo: string }>(`meetings/${encodeURIComponent(meetingId)}/invite`, {
+/** Who it went to; `queued` with `when` when it waits for the company's sending hours or for tomorrow's limit. */
+export type InviteSent = { sentTo: string; queued?: boolean; when?: string };
+
+export async function emailMeetingInvite(workspaceId: string, meetingId: string, input: { timeZone: string; message?: string }): Promise<InviteSent> {
+  return automationClient(workspaceId).call<InviteSent>(`meetings/${encodeURIComponent(meetingId)}/invite`, {
     timeZone: input.timeZone, message: input.message ?? '',
   });
 }
