@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { orgRoleOf, type OrgRole } from "../_signroom/context.js";
 import { StoreError } from "../_signroom/errors.js";
+import { startedMinutes } from "../_credits/shared/actions.js";
 import type { CallCountry } from "./shared/numbers.js";
 import type { CallActivityMeta, CallOutcome, CallStatus } from "./shared/types.js";
 import { forwardingOf, type Forwarding, type InboundStore } from "./inbound.js";
@@ -87,6 +88,8 @@ export interface VoiceStore extends InboundStore {
   company(id: string): Promise<Target | null>;
   /** How many calls this person has started since `since`. */
   callsSince(userId: string, since: string): Promise<number>;
+  /** An organisation's calls since a time: how many it placed, and the started minutes on the phone both ways. */
+  orgCallsSince(organizationId: string, since: string): Promise<{ calls: number; minutes: number }>;
   insertCall(call: NewCall): Promise<Call>;
   getCall(id: string): Promise<Call | null>;
   patchCall(id: string, patch: CallPatch): Promise<Call | null>;
@@ -107,6 +110,8 @@ export interface VoiceStore extends InboundStore {
 
 type Row = Record<string, any>;
 
+/** The most calls of one organisation's day that are read to count them: well above the daily limits. */
+export const ORG_DAY_ROWS = 2000;
 /** Calls of one lead read at once. */
 export const PERSON_CALLS_LIMIT = 1000;
 /** Leads looked at when a dialled number is matched to its lead. */
@@ -264,6 +269,16 @@ export function supabaseStore(sb: SupabaseClient): VoiceStore {
       const { count, error } = await sb.from("crm_calls").select("id", { count: "exact", head: true }).eq("user_id", userId).gte("created_at", since);
       if (error) throw new StoreError(error.message ?? "database error");
       return count ?? 0;
+    },
+
+    async orgCallsSince(organizationId, since) {
+      const { data, error } = await sb.from("crm_calls").select("direction, seconds").eq("organization_id", organizationId).gte("created_at", since).limit(ORG_DAY_ROWS);
+      if (error) throw new StoreError(error.message ?? "database error");
+      const rows = (data as Row[] | null) ?? [];
+      return {
+        calls: rows.filter((row) => row.direction !== "in").length,
+        minutes: rows.reduce((sum, row) => sum + startedMinutes(Number(row.seconds) || 0), 0),
+      };
     },
 
     async insertCall(c) {

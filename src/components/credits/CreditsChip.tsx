@@ -4,6 +4,7 @@ import { Coins } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useCredits, type CreditsDrop } from '@/hooks/useCredits';
 import { wholeCredits } from '@/services/credits';
+import { setCanTopUp } from '@/lib/outOfCredits';
 
 /** How long "−4" stays next to the balance after it went down. */
 export const DROP_SHOWN_MS = 6_000;
@@ -37,6 +38,10 @@ export const CreditsChip: React.FC<{ className?: string; canManage?: boolean; va
 }) => {
   const { credits, drop } = useCredits();
   const recent = useRecentDrop(drop);
+  // The side menu knows whether this person is the owner or an admin: they are offered a Top up when out of credits.
+  useEffect(() => {
+    if (variant === 'menu') setCanTopUp(canManage);
+  }, [variant, canManage]);
   if (!credits) return null;
 
   const left = Math.max(0, Math.floor(credits.balance));

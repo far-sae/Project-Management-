@@ -59,7 +59,7 @@ const TermsPage = () => {
             comments, mentions, presence, notifications, mind-map view.
           </li>
           <li>
-            <strong className="text-foreground">CRM Hub</strong> (Advanced and Premium tiers) —
+            <strong className="text-foreground">CRM Hub</strong> (every plan) —
             Contacts, Companies, Deals with kanban + list views, CRM Tasks, per-contact / per-
             company / per-deal notes and activity timeline, Tags, CSV import + export, reports
             (pipeline value, forecast, win rate, monthly revenue, top open deals, lead source),

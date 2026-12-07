@@ -78,10 +78,10 @@ describe('the team\'s numbers', () => {
     expect(row.textContent).toContain('It is given back on 11 Dec 2026 unless your team has the credits by then.');
   });
 
-  it('tell a team whose plan sells no numbers which plans do, and offer nothing to buy', async () => {
+  it('tell a team that may not buy numbers so plainly, name no plan, and offer nothing to buy', async () => {
     await open(overview({ mayBuy: false, included: 0 }));
-    expect(screen.getByText('Phone numbers come with the Advanced and Premium plans.')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'See plans' }).getAttribute('href')).toBe('/pricing');
+    expect(screen.getByText('Phone numbers cannot be bought for this team.')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'See plans' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Search' })).toBeNull();
   });
 

@@ -431,7 +431,7 @@ describe("what a call-back costs the team", () => {
     // Priya's phone is in India.
     await s.ask("accept", { call: id, i: "0" });
     await s.ask("next", { call: id, i: "0" }, { DialCallStatus: "completed", DialCallDuration: "61" });
-    expect(wallet.entries).toEqual([
+    expect(wallet.of("settle")).toEqual([
       expect.objectContaining({ verb: "settle", action: "call_minute_abroad", units: 2, ref: `call:${id}`, organizationId: ORG, workspaceId: "ws-1", userId: "u-caller" }),
     ]);
   });
@@ -456,8 +456,8 @@ describe("what a call-back costs the team", () => {
     expect(wallet.of("settle")).toEqual([expect.objectContaining({ action: "call_minute_abroad", units: 1 })]);
   });
 
-  it("rings a call that comes in also for a team out of credits, and charges nothing for a missed one", async () => {
-    const wallet = fakeCredits({ empty: true });
+  it("charges nothing for a missed one", async () => {
+    const wallet = fakeCredits();
     const s = setUp({ credits: wallet.credits });
     const twiml = await s.ring();
     expect(numbersRung(twiml)).toEqual([PRIYA.number]);
@@ -465,7 +465,7 @@ describe("what a call-back costs the team", () => {
     await s.ask("next", { call: id, i: "0" }, { DialCallStatus: "no-answer" });
     await s.ask("next", { call: id, i: "1" }, { DialCallStatus: "busy" });
     // A voicemail that picked up (no key pressed) is not a conversation either.
-    expect(wallet.entries).toEqual([]);
+    expect(wallet.of("settle")).toEqual([]);
   });
 });
 
@@ -648,17 +648,54 @@ describe("the app rings too", () => {
     expect(onPhone.of("settle")).toEqual([expect.objectContaining({ action: "call_minute_abroad", units: 1 })]);
   });
 
-  it("rings browsers only for a team on the site's list of organisations, through the provider's requests", async () => {
+  it("rings browsers only for a team that may call, through the provider's requests", async () => {
     const s = setUp({ app: TEAM });
     const ENVCONFIG = { accountSid: "AC1", authToken: "tok", apiKeySid: "SK", apiKeySecret: "s", appSid: "AP", numbers: { US, GB: "+442079460958" } };
-    const ask = (allowedOrgs: string[]) => webhook(
-      { store: s.store as unknown as VoiceStore, config: () => ({ configured: true, problem: null, config: { ...ENVCONFIG, allowedOrgs } }) as never, token: () => "t", fetch: (async () => new Response()) as never, now: () => NOW },
+    const store = { ...s.store, orgRole: async (_org: string, user: string) => (user === "u-site-owner" ? "owner" : null) } as unknown as VoiceStore;
+    const ask = (allowedOrgs: string[], over: { appOwners?: string[]; creditsOn?: boolean } = {}) => webhook(
+      {
+        store, config: () => ({ configured: true, problem: null, config: { ...ENVCONFIG, allowedOrgs, appOwners: over.appOwners ?? [] } }) as never, token: () => "t", fetch: (async () => new Response()) as never, now: () => NOW,
+        ...(over.creditsOn === undefined ? {} : { everyTeam: { on: async () => over.creditsOn as boolean, credits: fakeCredits().credits } }),
+      },
       { what: "incoming", base: BASE, query: {}, params: { AccountSid: "AC1", From: CALLER, To: US, CallSid: `CA${"a".repeat(32)}` } },
     );
-    expect(appsRung(await ask([]))).toEqual(["u_u_owner", "u_u_admin", "u_u_caller"]);
-    const refused = await ask(["33333333-3333-4333-8333-333333333333"]);
+    // No list, nobody who runs the site owns this team, credits off: no browsers, the phones only.
+    const refused = await ask([]);
     expect(appsRung(refused)).toEqual([]);
     expect(numbersRung(refused)).toEqual([PRIYA.number]);
-    expect(appsRung(await ask([ORG]))).toHaveLength(3);
+    expect(appsRung(await ask(["33333333-3333-4333-8333-333333333333"]))).toEqual([]);
+    expect(appsRung(await ask([ORG]))).toEqual(["u_u_owner", "u_u_admin", "u_u_caller"]);
+    expect(appsRung(await ask([], { appOwners: ["u-site-owner"] }))).toHaveLength(3);
+    expect(appsRung(await ask([], { creditsOn: false }))).toEqual([]);
+    expect(appsRung(await ask([], { creditsOn: true }))).toHaveLength(3);
+  });
+});
+
+describe("a call-back for a team out of credits", () => {
+  it("is not put through: it is written down as missed and the owner and admins are told", async () => {
+    const wallet = fakeCredits({ empty: true });
+    const s = setUp({ app: [{ userId: "u-owner", name: "Dana", reach: "all" }] as AppPerson[], credits: wallet.credits });
+    const twiml = await s.ring();
+    expect(numbersRung(twiml)).toEqual([]);
+    expect(appsRung(twiml)).toEqual([]);
+    expect(twiml).toContain(NOBODY_FREE);
+    expect(s.only()).toMatchObject({ status: "no_answer", seconds: 0 });
+    expect(s.notices).toEqual([expect.objectContaining({ title: "Missed call", users: ["u-owner", "u-admin"] })]);
+    expect(wallet.of("check")).toEqual([expect.objectContaining({ action: "call_minute_home", units: 1, organizationId: ORG })]);
+    expect(wallet.of("settle")).toEqual([]);
+  });
+
+  it("is put through as always while the team can pay", async () => {
+    const wallet = fakeCredits();
+    const s = setUp({ credits: wallet.credits });
+    expect(numbersRung(await s.ring())).toEqual([PRIYA.number]);
+    expect(wallet.of("check")).toHaveLength(1);
+  });
+
+  it("is put through when nobody could be written down, but not when the team cannot pay", async () => {
+    expect(numbersRung(await setUp({ insertFails: true, credits: fakeCredits().credits }).ring())).toEqual([PRIYA.number]);
+    const out = await setUp({ insertFails: true, credits: fakeCredits({ empty: true }).credits }).ring();
+    expect(numbersRung(out)).toEqual([]);
+    expect(out).toContain(NOBODY_FREE);
   });
 });

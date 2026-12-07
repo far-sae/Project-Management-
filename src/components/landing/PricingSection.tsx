@@ -1,28 +1,33 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
-import { Check, Grid3X3, Zap, Users, Star, Mail } from "lucide-react";
+import { Check, Grid3X3, Zap, Users, Star } from "lucide-react";
 import { Link } from "react-router-dom";
+import { DEFAULT_PRICING } from "@/types/subscription";
+
+// The plans as the pricing page has them (one price list, src/types/subscription.ts).
+// Every plan opens every feature: plans differ only in people, projects and credits.
+const tiers = DEFAULT_PRICING.tiers;
+const symbol = DEFAULT_PRICING.currencySymbol;
+const money = (amount: number) => `${symbol}${amount.toLocaleString("en-GB", { maximumFractionDigits: 2 })}`;
+const paid = (tier: "basic" | "advanced" | "premium") => ({
+  price: { monthly: money(tiers[tier].monthly), yearly: money(tiers[tier].yearly ?? tiers[tier].monthly * 10) },
+  period: "/month",
+  extraNote: tiers[tier].extraUserPrice ? `+${money(tiers[tier].extraUserPrice as number)} for each extra person a month` : null,
+  features: tiers[tier].features,
+});
 
 const plans = [
   {
     icon: Grid3X3,
     name: "Starter",
-    subtitle: "Free forever, limited features",
+    subtitle: "Free for ever",
     price: { monthly: "Free", yearly: "Free" },
     period: "forever",
-    originalPrice: null,
     badge: null,
     offer: null,
     extraNote: null,
-    features: [
-      "3 Projects",
-      "20 Tasks per project",
-      "1 Workspace",
-      "1 Team member (solo)",
-      "Basic task management",
-      "Community support",
-    ],
+    features: tiers.starter.features,
     cta: "Use Free Plan",
     ctaVariant: "outline" as const,
     ctaLink: "/signup",
@@ -32,25 +37,10 @@ const plans = [
   {
     icon: Zap,
     name: "Basic",
-    subtitle: "For students & individuals",
-    price: { monthly: "£5", yearly: "£63.90" },
-    period: "/month",
-    // Monthly: £7.99 base with first 3 months at £5; Yearly: £63.90 (12 months with discount)
-    originalPrice: { monthly: "£7.99", yearly: "£95.88" },
+    subtitle: "For small teams",
     badge: null,
-    offer: "🎉 First 3 months offer",
-    extraNote: null,
-    features: [
-      "15 Projects",
-      "Unlimited tasks",
-      "3 Workspaces",
-      "Up to 3 team members",
-      "5GB File storage",
-      "AI assistant (project tasks)",
-      "Time tracking & tags",
-      "Task dependencies & subtasks",
-      "Email support",
-    ],
+    offer: null,
+    ...paid("basic"),
     cta: "Get Started",
     ctaVariant: "outline" as const,
     ctaLink: "/signup",
@@ -60,59 +50,28 @@ const plans = [
   {
     icon: Users,
     name: "Advanced",
-    subtitle: "For growing teams up to 10",
-    price: { monthly: "£45", yearly: "£480" },
-    period: "/month",
-    // Monthly: £50 base with first month at £45; Yearly: £480 (12 months)
-    originalPrice: { monthly: "£50", yearly: "£600" },
+    subtitle: "For growing teams",
     badge: "Most Popular",
-    offer: "🎉 First month offer",
-    extraNote: "+£2.99/member beyond 10",
-    features: [
-      "Unlimited projects",
-      "Unlimited tasks",
-      "10 Workspaces",
-      "Up to 10 team members",
-      "20GB File storage",
-      "Everything in Basic",
-      "Team collaboration",
-      "Advanced analytics",
-      "Timeline & Contracts",
-      "CRM: Contacts, Companies, Deals + Reports",
-      "Deal-Won → workspace/project handoff",
-      "Priority support",
-    ],
+    offer: null,
+    ...paid("advanced"),
     cta: "Get Started",
     ctaVariant: "default" as const,
     ctaLink: "/signup",
     highlighted: true,
-    bottomNote: "Need more than 10 members? Upgrade to Premium",
+    bottomNote: null,
   },
   {
     icon: Star,
     name: "Premium",
-    subtitle: "For large teams & enterprises",
-    price: { monthly: "Custom", yearly: "Custom" },
-    period: "contact us",
-    originalPrice: null,
+    subtitle: "For large teams",
     badge: null,
     offer: null,
-    extraNote: null,
-    features: [
-      "Unlimited everything",
-      "Unlimited workspaces",
-      "Unlimited team members",
-      "Unlimited storage",
-      "Everything in Advanced",
-      "API access",
-      "Custom integrations",
-    ],
-    cta: "Talk to Us",
-    ctaVariant: "secondary" as const,
-    ctaLink: "mailto:info@securovix.com",
+    ...paid("premium"),
+    cta: "Get Started",
+    ctaVariant: "outline" as const,
+    ctaLink: "/signup",
     highlighted: false,
-    bottomNote: "Email us at info@securovix.com",
-    ctaIcon: Mail,
+    bottomNote: null,
   },
 ];
 
@@ -185,11 +144,6 @@ const PricingSection = () => {
 
               <div className="text-center mb-6">
                 <div className="flex items-baseline justify-center gap-1">
-                  {plan.originalPrice && (
-                    <span className="text-sm text-muted-foreground line-through">
-                      {yearly ? plan.originalPrice.yearly : plan.originalPrice.monthly}
-                    </span>
-                  )}
                   <span className="text-4xl font-extrabold text-foreground">
                     {yearly ? plan.price.yearly : plan.price.monthly}
                   </span>
@@ -216,26 +170,13 @@ const PricingSection = () => {
                 ))}
               </ul>
 
-              {plan.ctaLink.startsWith("mailto:") ? (
-                <Button
-                  variant={plan.ctaVariant}
-                  className={`w-full ${plan.ctaVariant === "secondary" ? "bg-foreground text-background hover:bg-foreground/90" : ""}`}
-                  asChild
-                >
-                  <a href={plan.ctaLink}>
-                    {"ctaIcon" in plan && <Mail size={16} className="mr-2" />}
-                    {plan.cta}
-                  </a>
-                </Button>
-              ) : (
-                <Button
-                  variant={plan.ctaVariant}
-                  className={`w-full ${plan.highlighted ? "bg-primary text-primary-foreground hover:bg-primary/90" : ""} ${plan.ctaVariant === "secondary" ? "bg-foreground text-background hover:bg-foreground/90" : ""}`}
-                  asChild
-                >
-                  <Link to={plan.ctaLink}>{plan.cta}</Link>
-                </Button>
-              )}
+              <Button
+                variant={plan.ctaVariant}
+                className={`w-full ${plan.highlighted ? "bg-primary text-primary-foreground hover:bg-primary/90" : ""}`}
+                asChild
+              >
+                <Link to={plan.ctaLink}>{plan.cta}</Link>
+              </Button>
 
               {plan.bottomNote && (
                 <p className="text-xs text-muted-foreground text-center mt-3">{plan.bottomNote}</p>

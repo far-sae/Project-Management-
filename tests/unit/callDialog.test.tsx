@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { NO_REASON_DETAIL, type VoiceSetup } from '../../api/_voice/shared/types';
 import { setInternalsVisible } from '@/lib/publicError';
+import { setCanTopUp } from '@/lib/outOfCredits';
+import { MemoryRouter } from 'react-router-dom';
+import { OUT_OF_CREDITS_MESSAGE } from '../../api/_credits/shared/actions';
 
 const h = vi.hoisted(() => ({
   startCall: vi.fn(),
@@ -175,6 +178,23 @@ describe('call window', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('Only the owner and admins can place calls.');
     expect(h.openLine).not.toHaveBeenCalled();
     expect(callButton()).toBeTruthy();
+  });
+
+  it('says the team is out of credits, with a Top up link for the owner and admins and who to ask for the rest', async () => {
+    h.startCall.mockRejectedValue(new Error(OUT_OF_CREDITS_MESSAGE));
+    setCanTopUp(true);
+    render(<MemoryRouter><CallDialog open onOpenChange={vi.fn()} name="Elena Rossi" phone="07700 900123" target={{ contactId: LEAD }} setup={READY} onLogged={vi.fn()} /></MemoryRouter>);
+    fireEvent.click(callButton());
+    expect((await screen.findByRole('alert')).textContent).toBe(OUT_OF_CREDITS_MESSAGE);
+    expect(screen.getByRole('link', { name: 'Top up' }).getAttribute('href')).toBe('/settings?tab=subscription');
+    expect(h.openLine).not.toHaveBeenCalled();
+    cleanup();
+    setCanTopUp(false);
+    show();
+    fireEvent.click(callButton());
+    await screen.findByRole('alert');
+    expect(screen.queryByRole('link', { name: 'Top up' })).toBeNull();
+    expect(screen.getByText('Ask the owner of your team to top up.')).toBeTruthy();
   });
 
   it('goes back to the start, and logs nothing, when the line fails before the other phone rings', async () => {

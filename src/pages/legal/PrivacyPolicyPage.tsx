@@ -72,7 +72,7 @@ const PrivacyPolicyPage = () => {
             notifications, and other content you or your colleagues submit to the Service.
           </li>
           <li>
-            <strong className="text-foreground">CRM Hub data</strong> (Advanced and Premium tiers).
+            <strong className="text-foreground">CRM Hub data</strong> (every plan).
             Contacts, Companies, Deals, CRM Tasks, notes, activity events (calls, emails,
             meetings, deal stage changes, task completions), tags, deal-pipeline configuration,
             and a chosen display currency. CRM records typically include third-party personal

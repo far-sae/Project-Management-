@@ -1,4 +1,4 @@
-import { FREE, type Credits } from "../_credits/credits.js";
+import { FREE, type Credits, type EveryTeam } from "../_credits/credits.js";
 
 /**
  * The settings for finding leads, read from Vercel's environment variables.
@@ -42,13 +42,8 @@ export function readProspectConfig(env: Record<string, string | undefined> = pro
 export const orgMayProspect = (config: ProspectConfig, organizationId: string): boolean =>
   config.allowedOrgs.includes(organizationId.toLowerCase());
 
-/**
- * Every team may find leads, because credits are switched on: `on` says so, and
- * `credits` is the wallet such a team pays from. It must be the strict one
- * (`creditsOf(sb, { strict: true })`): a team that is let in only because it
- * pays gets nothing while its wallet cannot be asked.
- */
-export type EveryTeam = { on: () => Promise<boolean>; credits: Credits };
+/** Every team may find leads once credits are switched on (see `EveryTeam`). */
+export type { EveryTeam };
 
 /**
  * The wallet this team finds leads with, or null when it may not find leads.

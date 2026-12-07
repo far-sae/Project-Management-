@@ -11,7 +11,14 @@
 --
 -- It also opens Find leads: from then on every team can use Find leads and
 -- pays with its own credits. Before, only the teams named in the server
--- setting LEADS_ALLOWED_ORGS could. (Calling is not changed by this.)
+-- setting LEADS_ALLOWED_ORGS could.
+--
+-- And it opens calling (and buying phone numbers): from then on every team can
+-- call the US and the UK, paying with its own credits. A call starts only when
+-- the team holds the credits for its first 5 minutes, and a team makes at most
+-- 100 calls and 300 minutes in a day. Before, only the teams named in the
+-- server setting TWILIO_ALLOWED_ORGS could (with no list, only the teams of the
+-- people who run the site).
 --
 -- Not a part of crm_setup.sql: it is run by itself, on purpose.
 -- Safe to run more than once: the second time it changes nothing.
@@ -29,6 +36,6 @@ begin
   update public.credit_wallets set period_end = now(), updated_at = now();
   insert into public.credit_settings (id, enforce) values (1, true)
     on conflict (id) do update set enforce = true;
-  raise notice 'Done: every team starts a full month of plan credits, an action that cannot be paid for is now refused, and every team can use Find leads with its own credits.';
+  raise notice 'Done: every team starts a full month of plan credits, an action that cannot be paid for is now refused, every team can use Find leads with its own credits, and every team can call.';
 end
 $do$;

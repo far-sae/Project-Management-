@@ -29,6 +29,7 @@
  */
 import { FREE, type Credits } from "../_credits/credits.js";
 import { callAction, startedMinutes } from "../_credits/shared/actions.js";
+import { AppError } from "../_signroom/errors.js";
 import type { Call } from "./store.js";
 import { formatNumber, type CallCountry } from "./shared/numbers.js";
 import { identityOf } from "./token.js";
@@ -225,7 +226,7 @@ export type InboundDeps = {
   /** The team's credits: the minutes of an answered call-back are charged to them. Nothing is charged when left out. */
   credits?: Credits;
   /** Whether this organisation may call at all (the site's list of organisations): only then is the app rung. No browser when left out. */
-  inApp?: (organizationId: string) => boolean;
+  inApp?: (organizationId: string) => boolean | Promise<boolean>;
 };
 
 export type InboundRequest = { what: InboundWebhook; base: string; query: Record<string, string>; params: Record<string, string> };
@@ -284,9 +285,23 @@ async function settled(d: InboundDeps, call: Call, params: Record<string, string
   return hangupTwiml();
 }
 
+/**
+ * Whether the team could pay for the first minute of a call-back. Only a clear
+ * "this team cannot pay" (refusing for credits is switched on, and the wallet
+ * is empty) says no; a wallet that cannot be asked lets the call through.
+ */
+async function teamCanPay(d: InboundDeps, organizationId: string, workspaceId: string | null, userId: string | null): Promise<boolean> {
+  try {
+    await (d.credits ?? FREE).check({ organizationId, workspaceId, userId, action: "call_minute_home", units: 1 });
+    return true;
+  } catch (e) {
+    return !(e instanceof AppError && e.status === 402);
+  }
+}
+
 /** The people whose browsers may take this call. Nobody when the team may not call, or they cannot be read. */
 async function appTakers(d: InboundDeps, call: Pick<Call, "organizationId" | "userId">): Promise<AppPerson[]> {
-  if (!d.store.appPeople || !d.inApp?.(call.organizationId)) return [];
+  if (!d.store.appPeople || !d.inApp || !(await d.inApp(call.organizationId))) return [];
   try {
     const people = await d.store.appPeople(call.organizationId);
     return people.filter((p) => p.reach === "all" || p.userId === call.userId);
@@ -340,6 +355,8 @@ export async function inboundWebhook(d: InboundDeps, r: InboundRequest): Promise
       }
     }
     if (!forwarding.enabled) return call ? missed(d, call) : hangupTwiml(NOBODY_FREE);
+    // A team that cannot pay for a minute is not put through: the call is missed, and the team is told.
+    if (!(await teamCanPay(d, organizationId, last?.workspaceId ?? null, userId))) return call ? missed(d, call) : hangupTwiml(NOBODY_FREE);
     // Without a row there is nothing for the later steps to hold on to: the first person is rung, with no second try.
     if (!call) {
       if (forwarding.people.length === 0) return hangupTwiml(NOBODY_FREE);

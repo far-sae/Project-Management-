@@ -37,7 +37,7 @@ export const STALE_PENDING_MS = 10 * 60_000;
 export const MANAGE_ONLY_MESSAGE = "Only the owner and admins can manage phone numbers.";
 export const ORG_NOT_ALLOWED_MESSAGE = "Calling is not switched on for this organisation.";
 export const OWNER_RELEASE_MESSAGE = "Only the owner can give a phone number back.";
-export const PLAN_NEEDED_MESSAGE = "Phone numbers can be bought on the Advanced and Premium plans.";
+export const PLAN_NEEDED_MESSAGE = "Phone numbers cannot be bought for this team.";
 export const TOO_MANY_NUMBERS_MESSAGE = `You can have ${NUMBERS_MAX} phone numbers. Give one back to buy another.`;
 export const BAD_NUMBER_MESSAGE = "Choose a number from the list.";
 export const BAD_COUNTRY_MESSAGE = "Choose the United States or the United Kingdom.";
@@ -134,8 +134,10 @@ export type NumbersDeps = {
   site: () => string | null;
   /** The approved bundle the phone company asks for with a United Kingdom number, when the site has one. */
   ukBundleSid?: string | null;
-  /** The organisations that may use the site's phone account. Empty: every organisation may. */
+  /** The organisations that may use the site's phone account. Empty: every organisation may. Not read when `mayCall` is given. */
   allowedOrgs?: string[];
+  /** Whether this organisation may use the site's phone account: the calling rule (see `callingWallet`). */
+  mayCall?: (organizationId: string) => Promise<boolean>;
   /** So many tries an hour for one person. Throws an AppError (429) when there were too many. Nothing is counted when left out. */
   limit?: (userId: string, what: "buy" | "search" | "address") => Promise<void>;
 };
@@ -155,9 +157,13 @@ async function manager(d: NumbersDeps, r: NumbersRequest): Promise<{ organizatio
   const organizationId = isUuid(workspaceId) ? await d.store.workspaceOrg(workspaceId as string) : null;
   const role = organizationId ? await d.store.orgRole(organizationId, r.user.id) : null;
   if (!organizationId || (role !== "owner" && role !== "admin")) throw new AppError(MANAGE_ONLY_MESSAGE, 403);
-  // The phone account is one for the whole site: when a list of organisations is set, only they may use it.
-  const allowed = d.allowedOrgs ?? [];
-  if (allowed.length > 0 && !allowed.includes(organizationId.toLowerCase())) throw new AppError(ORG_NOT_ALLOWED_MESSAGE, 403);
+  // The phone account is one for the whole site: only the teams that may call may use it.
+  if (d.mayCall) {
+    if (!(await d.mayCall(organizationId))) throw new AppError(ORG_NOT_ALLOWED_MESSAGE, 403);
+  } else {
+    const allowed = d.allowedOrgs ?? [];
+    if (allowed.length > 0 && !allowed.includes(organizationId.toLowerCase())) throw new AppError(ORG_NOT_ALLOWED_MESSAGE, 403);
+  }
   if (!(await d.store.ready())) throw new AppError(NUMBERS_NOT_SET_UP_MESSAGE, 503);
   return { organizationId, role };
 }

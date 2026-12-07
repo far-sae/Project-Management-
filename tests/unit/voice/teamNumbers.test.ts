@@ -265,6 +265,19 @@ describe('buying a number', () => {
     expect((await w.buy()).status).toBe(200);
   });
 
+  it('follows the calling rule when it is given: the same teams that may call may buy numbers', async () => {
+    const w = world();
+    const asked: string[] = [];
+    let may = false;
+    w.d.mayCall = async (org) => { asked.push(org); return may; };
+    expect(await w.buy()).toMatchObject({ status: 403, json: { error: ORG_NOT_ALLOWED_MESSAGE } });
+    expect(asked).toEqual([ORG]);
+    may = true;
+    // The rule decides, not the list.
+    w.d.allowedOrgs = ['cccccccc-cccc-4ccc-8ccc-cccccccccccc'];
+    expect((await w.buy()).status).toBe(200);
+  });
+
   it('is slowed down for one person: so many tries an hour, and no more', async () => {
     const w = world();
     w.state.limited = 'buy';

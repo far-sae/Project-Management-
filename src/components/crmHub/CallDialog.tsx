@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils';
 import { publicText } from '@/lib/publicError';
 import { callResult, endCall, errorSentence, startCall } from '@/services/voice/client';
 import { openLine, type Line } from '@/services/voice/device';
+import { OutOfCreditsHint } from '@/components/credits/OutOfCreditsHint';
 import {
   COUNTRY_NAME, dialable, formatNumber, guessCountry, type CallCountry,
 } from '../../../api/_voice/shared/numbers';
@@ -341,6 +342,7 @@ export const CallDialog: React.FC<CallDialogProps> = ({ open, onOpenChange, name
               </p>
             )}
             {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
+            <OutOfCreditsHint message={problem} />
           </div>
         )}
 

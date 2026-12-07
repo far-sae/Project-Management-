@@ -8,7 +8,7 @@ import { refuseSignedOut } from "./_signroom/host/auth.js";
 import { refuseOversize } from "./_signroom/host/bodySize.js";
 import { refuseForeign } from "./_signroom/host/origin.js";
 import { accountChecker } from "./_voice/check.js";
-import { readConfig } from "./_voice/config.js";
+import { callingWallet, readConfig, type VoiceConfig } from "./_voice/config.js";
 import { claudeClient } from "./_automation/ai.js";
 import { AppError } from "./_signroom/errors.js";
 import { refuseVerdict, spend, userLimitKey } from "./_signroom/host/rateLimit.js";
@@ -272,7 +272,7 @@ const check = accountChecker(fetch, siteOrigin);
 
 function buildDeps(): VoiceDeps | null {
   const sb = adminClient();
-  return sb ? { store: supabaseStore(sb), config: () => readConfig(), token: callToken, answerToken, fetch, check, site: siteOrigin, credits: creditsOf(sb) } : null;
+  return sb ? { store: supabaseStore(sb), config: () => readConfig(), token: callToken, answerToken, fetch, check, site: siteOrigin, credits: creditsOf(sb), everyTeam: everyTeamPays(sb) } : null;
 }
 
 /**
@@ -310,8 +310,9 @@ function numbersDeps(): NumbersDeps | null {
   if (!sb) return null;
   const config = readConfig().config;
   const account = config ? { fetch, accountSid: config.accountSid, authToken: config.authToken } : null;
+  const store = supabaseNumbersStore(sb);
   return {
-    store: supabaseNumbersStore(sb),
+    store,
     provider: account
       ? {
           search: (q) => searchNumbers(account, q),
@@ -325,6 +326,10 @@ function numbersDeps(): NumbersDeps | null {
     site: siteOrigin,
     ukBundleSid: config?.ukBundleSid ?? null,
     allowedOrgs: config?.allowedOrgs ?? [],
+    // The teams that may call may have numbers: the same rule, also once credits are switched on.
+    mayCall: async (organizationId) => Boolean(config) && (await callingWallet(config as VoiceConfig, organizationId, {
+      usual: creditsOf(sb), everyTeam: everyTeamPays(sb), roleOf: (userId) => store.orgRole(organizationId, userId),
+    })) !== null,
     // Each of these asks the phone company something on the site's account: so many an hour for one person.
     limit: async (userId, what) => {
       refuseVerdict(await spend(sb, `numbers_${what}`, userLimitKey(userId), NUMBER_TRIES_AN_HOUR[what], 60), numbersLimitMessage);

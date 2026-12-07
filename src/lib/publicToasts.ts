@@ -1,5 +1,6 @@
 import { toast } from 'sonner';
 import { publicNotice, publicText } from '@/lib/publicError';
+import { isOutOfCredits, withTopUp } from '@/lib/outOfCredits';
 
 /**
  * A safety net under every error and warning pop-up in the app.
@@ -33,7 +34,10 @@ export function installPublicToasts(): void {
     if (typeof original !== 'function') continue;
     const check: Check = kind === 'error' || kind === 'warning' ? (text) => publicText(text) : publicNotice;
     toast[kind] = ((message: unknown, options?: unknown, ...rest: unknown[]) => {
-      const args = [typeof message === 'string' ? check(message) : message, ...(options === undefined ? [] : [checked(options, check)]), ...rest];
+      const text = typeof message === 'string' ? check(message) : message;
+      // Out of credits: the owner and admins get a Top up button with the sentence.
+      const extra = kind === 'error' && isOutOfCredits(text) ? withTopUp(options) : options;
+      const args = [text, ...(extra === undefined ? [] : [checked(extra, check)]), ...rest];
       return (original as (...a: unknown[]) => unknown)(...args);
     }) as typeof original;
   }

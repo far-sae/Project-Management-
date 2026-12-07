@@ -6,6 +6,10 @@ import { getExpectedTwilioSignature } from "twilio/lib/webhooks/webhooks";
 import { readConfig, type VoiceConfig } from "../../../api/_voice/config";
 import {
   CALLS_OWNER_ONLY_MESSAGE,
+  CALL_HOLD_MINUTES,
+  DAILY_CAP_MESSAGE,
+  ORG_CALLS_PER_DAY,
+  ORG_CALL_MINUTES_PER_DAY,
   callReach,
   LEAD_NOT_FOUND_MESSAGE,
   ORG_NOT_ALLOWED_MESSAGE,
@@ -61,6 +65,8 @@ const ENV = {
   TWILIO_TWIML_APP_SID: "AP" + HEX,
   TWILIO_NUMBER_US: "+14155550100",
   TWILIO_NUMBER_UK: "+442079460000",
+  // The person who runs the site owns ORG: with no list of organisations, ORG may call.
+  VITE_APP_OWNER_USER_IDS: "0c000000-0000-4000-8000-000000000001",
 };
 const CONFIG = readConfig(ENV).config as VoiceConfig;
 const CALL_SID = "CA" + HEX;
@@ -117,6 +123,10 @@ function fakeStore() {
     contact: async (id) => (targets[id]?.kind === "contact" ? targets[id] : null),
     company: async (id) => (targets[id]?.kind === "company" ? targets[id] : null),
     callsSince: async (user, since) => [...calls.values()].filter((c) => c.userId === user && c.createdAt >= since).length,
+    orgCallsSince: async (org, since) => {
+      const mine = [...calls.values()].filter((c) => c.organizationId === org && c.createdAt >= since);
+      return { calls: mine.filter((c) => c.direction !== "in").length, minutes: mine.reduce((sum, c) => sum + Math.ceil(Math.max(0, c.seconds) / 60), 0) };
+    },
     insertCall: async (c) => {
       n += 1;
       const id = `0f000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -1009,10 +1019,48 @@ describe("calling: the dialer (a number that is not on a record)", () => {
 });
 
 describe("calling: only the organisations that are listed", () => {
-  it("lets every organisation call while no list is set, as before", async () => {
+  it("lets only the site owner's own organisations call while no list is set and credits are off", async () => {
     const w = world();
     expect(readConfig(ENV).config?.allowedOrgs).toEqual([]);
+    expect(readConfig(ENV).config?.appOwners).toEqual([OWNER]);
     expect((await w.as(OWNER).post("calls", { contactId: LEAD, to: "+44 7700 900123" })).status).toBe(200);
+    // Somebody else's organisation (the site owner is not its owner): no.
+    w.deps.config = () => readConfig({ ...ENV, VITE_APP_OWNER_USER_IDS: ADMIN });
+    expect(await w.as(OWNER).post("calls", { contactId: LEAD, to: "+44 7700 900123" })).toEqual({ status: 403, json: { error: ORG_NOT_ALLOWED_MESSAGE } });
+    // No list and nobody named: nobody. An empty list no longer opens calling to everybody.
+    w.deps.config = () => readConfig({ ...ENV, VITE_APP_OWNER_USER_IDS: "" });
+    expect(await w.as(OWNER).post("calls", { contactId: LEAD, to: "+44 7700 900123" })).toEqual({ status: 403, json: { error: ORG_NOT_ALLOWED_MESSAGE } });
+    expect(w.calls.size).toBe(1);
+  });
+
+  it("opens calling to every organisation once credits are switched on, paid from the strict wallet", async () => {
+    const w = world();
+    w.deps.config = () => readConfig({ ...ENV, VITE_APP_OWNER_USER_IDS: "", TWILIO_ALLOWED_ORGS: "0b000000-0000-4000-8000-0000000000ff" });
+    const strict = fakeCredits();
+    const usual = fakeCredits();
+    w.deps.credits = usual.credits;
+    let on: boolean | Error = false;
+    w.deps.everyTeam = { on: async () => { if (on instanceof Error) throw on; return on; }, credits: strict.credits };
+    expect((await w.as(OWNER).post("calls", { contactId: LEAD, to: "+44 7700 900123" })).status).toBe(403);
+    on = new Error("down");
+    expect((await w.as(OWNER).post("calls", { contactId: LEAD, to: "+44 7700 900123" })).status).toBe(403);
+    on = true;
+    expect((await w.as(OWNER).post("calls", { contactId: LEAD, to: "+44 7700 900123" })).status).toBe(200);
+    expect(strict.of("check")).toEqual([expect.objectContaining({ action: "call_minute_home", units: CALL_HOLD_MINUTES, organizationId: ORG })]);
+    expect(usual.of("check")).toEqual([]);
+    // Out of credits: refused before anything is dialled.
+    strict.setEmpty(true);
+    expect(await w.as(OWNER).post("calls", { contactId: LEAD, to: "+44 7700 900123" })).toEqual({ status: 402, json: { error: OUT_OF_CREDITS_MESSAGE } });
+    expect(w.calls.size).toBe(1);
+  });
+
+  it("opens the call-backs line by the same rule", async () => {
+    const w = world();
+    w.deps.answerToken = (_config, userId) => `answer-pass-for-${userId}`;
+    w.deps.config = () => readConfig({ ...ENV, VITE_APP_OWNER_USER_IDS: "" });
+    expect(await w.as(OWNER).get("line", { organizationId: ORG })).toEqual({ status: 403, json: { error: ORG_NOT_ALLOWED_MESSAGE } });
+    w.deps.everyTeam = { on: async () => true, credits: fakeCredits().credits };
+    expect((await w.as(OWNER).get("line", { organizationId: ORG })).status).toBe(200);
   });
 
   it("refuses an organisation that is not on the list, before anything is dialled", async () => {
@@ -1352,10 +1400,11 @@ describe("calling: what a call costs the team", () => {
     return { w, wallet };
   };
 
-  it("looks whether the team can pay for a minute before the call is written down", async () => {
+  it("looks whether the team can pay for five minutes before the call is written down", async () => {
     const { w, wallet } = paid();
     const id = await w.startCall();
-    expect(wallet.entries).toEqual([expect.objectContaining({ verb: "check", action: "call_minute_home", units: 1, organizationId: ORG, workspaceId: WS, userId: OWNER })]);
+    expect(CALL_HOLD_MINUTES).toBe(5);
+    expect(wallet.entries).toEqual([expect.objectContaining({ verb: "check", action: "call_minute_home", units: 5, organizationId: ORG, workspaceId: WS, userId: OWNER })]);
     expect(w.calls.has(id)).toBe(true);
 
     wallet.setEmpty(true);
@@ -1425,6 +1474,56 @@ describe("calling: what a call costs the team", () => {
     const id = await w.startCall();
     await w.hook("done", { DialCallStatus: "completed", DialCallDuration: "60" }, { call: id });
     expect(w.calls.get(id)).toMatchObject({ status: "completed", seconds: 60 });
+  });
+});
+
+describe("calling: the most a team may call in a day", () => {
+  const earlier = (w: ReturnType<typeof world>, n: number, over: Partial<Call> = {}, hoursAgo = 1) => {
+    for (let i = 0; i < n; i++) {
+      const id = `0f100000-0000-4000-8000-${String(w.calls.size + 1).padStart(12, "0")}`;
+      w.calls.set(id, {
+        id, organizationId: ORG, workspaceId: WS, userId: ADMIN, contactId: LEAD, companyId: null, toNumber: "+447700900123", fromNumber: "+442079460000",
+        country: "GB", status: "completed", callSid: null, seconds: 0, recordingSid: null, recordingSeconds: 0, outcome: null, note: "",
+        createdAt: new Date(w.state.now.getTime() - hoursAgo * 3600_000).toISOString(), endedAt: null, updatedAt: "t0", ...over,
+      } as Call);
+    }
+  };
+  const call = (w: ReturnType<typeof world>) => w.as(OWNER).post("calls", { contactId: LEAD, to: "+44 7700 900123" });
+
+  it("are 100 calls and 300 minutes", () => {
+    expect(ORG_CALLS_PER_DAY).toBe(100);
+    expect(ORG_CALL_MINUTES_PER_DAY).toBe(300);
+    expect(DAILY_CAP_MESSAGE).toBe("Your team has made the most calls allowed today. Try again tomorrow.");
+  });
+
+  it("refuses the 101st call of the last 24 hours, and counts neither older calls nor calls that came in", async () => {
+    const w = world();
+    earlier(w, ORG_CALLS_PER_DAY - 1);
+    earlier(w, 5, {}, 25);
+    earlier(w, 5, { direction: "in" });
+    expect((await call(w)).status).toBe(200);
+    expect(await call(w)).toEqual({ status: 429, json: { error: DAILY_CAP_MESSAGE } });
+    expect(w.calls.size).toBe(ORG_CALLS_PER_DAY + 10);
+  });
+
+  it("refuses a call once the team talked 300 minutes in the last 24 hours, calls that came in too", async () => {
+    const w = world();
+    earlier(w, 4, { seconds: 70 * 60 }); // 280 minutes
+    earlier(w, 1, { seconds: 19 * 60 + 1, direction: "in" }); // 20 started minutes: 300
+    const wallet = fakeCredits();
+    w.deps.credits = wallet.credits;
+    expect(await call(w)).toEqual({ status: 429, json: { error: DAILY_CAP_MESSAGE } });
+    // Refused before the wallet is asked or anything is written.
+    expect(wallet.entries).toEqual([]);
+    expect(w.calls.size).toBe(5);
+  });
+
+  it("lets a team call again when the oldest calls are more than a day old", async () => {
+    const w = world();
+    earlier(w, ORG_CALLS_PER_DAY, {}, 23);
+    expect((await call(w)).status).toBe(429);
+    w.state.now = new Date(w.state.now.getTime() + 2 * 3600_000);
+    expect((await call(w)).status).toBe(200);
   });
 });
 
