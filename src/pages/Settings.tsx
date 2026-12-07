@@ -20,6 +20,8 @@ import { Switch } from "@/components/ui/switch";
 import { AppHeader } from "@/components/layout/AppHeader";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { usePartOpen } from '@/hooks/usePartOpen';
+import { partForTab } from '@/lib/memberAccess';
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
@@ -64,7 +66,13 @@ const NOTIFICATIONS_KEY = "user_notification_prefs";
 export const Settings: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab = searchParams.get('tab') || 'profile';
+  // The tabs the owner closed for this person (Team page, "Pages") are not shown, nor opened by their address.
+  const partOpen = usePartOpen();
+  const tabOpen = (tab: string) => partOpen(partForTab('settings', tab));
+  const SETTINGS_TABS = ['profile', 'appearance', 'notifications', 'security', 'subscription', 'capacity', 'organization', 'audit-log', 'mfa'];
+  const asked = searchParams.get('tab') || 'profile';
+  const initialTab = tabOpen(asked) ? asked : SETTINGS_TABS.find(tabOpen) ?? asked;
+  const noTabOpen = !SETTINGS_TABS.some(tabOpen);
   const { user, refreshUser } = useAuth();
   const {
     subscription,
@@ -476,14 +484,14 @@ export const Settings: React.FC = () => {
             >
               {/* ───── Account ───── */}
               <SettingsSectionLabel>Account</SettingsSectionLabel>
-              <SettingsTab value="profile" icon={User}>Profile</SettingsTab>
-              <SettingsTab value="appearance" icon={Palette}>Appearance</SettingsTab>
-              <SettingsTab value="notifications" icon={Bell}>Notifications</SettingsTab>
-              <SettingsTab value="security" icon={Shield}>Security</SettingsTab>
+              {tabOpen('profile') && <SettingsTab value="profile" icon={User}>Profile</SettingsTab>}
+              {tabOpen('appearance') && <SettingsTab value="appearance" icon={Palette}>Appearance</SettingsTab>}
+              {tabOpen('notifications') && <SettingsTab value="notifications" icon={Bell}>Notifications</SettingsTab>}
+              {tabOpen('security') && <SettingsTab value="security" icon={Shield}>Security</SettingsTab>}
 
               {/* ───── Billing ───── (admin/owner only — members
                   shouldn't see plan / payment details) */}
-              {canManageSettings && (
+              {canManageSettings && tabOpen('subscription') && (
                 <>
                   <SettingsSectionLabel>Billing</SettingsSectionLabel>
                   <SettingsTab value="subscription" icon={CreditCard}>Subscription</SettingsTab>
@@ -492,51 +500,56 @@ export const Settings: React.FC = () => {
 
               {/* ───── Workspace ───── */}
               <SettingsSectionLabel>Workspace</SettingsSectionLabel>
-              <SettingsTab value="capacity" icon={Activity}>Capacity</SettingsTab>
-              {canManageSettings && (
+              {tabOpen('capacity') && <SettingsTab value="capacity" icon={Activity}>Capacity</SettingsTab>}
+              {canManageSettings && tabOpen('organization') && (
                 <SettingsTab value="organization" icon={Building2}>Organization</SettingsTab>
               )}
-              {canManageSettings && (
+              {canManageSettings && tabOpen('audit-log') && (
                 <SettingsTab value="audit-log" icon={Shield}>Audit log</SettingsTab>
               )}
-              <SettingsTab value="mfa" icon={Shield}>Two-factor</SettingsTab>
+              {tabOpen('mfa') && <SettingsTab value="mfa" icon={Shield}>Two-factor</SettingsTab>}
 
             </TabsList>
           </div>
 
           <div className="min-w-0 max-w-5xl [&>[role=tabpanel]]:mt-0">
+          {noTabOpen && (
+            <p role="status" className="rounded-lg border border-border px-4 py-6 text-sm text-muted-foreground">
+              Settings are not open for you. Ask the owner of your organisation if you need them.
+            </p>
+          )}
 
           {/* APPEARANCE TAB */}
-          <TabsContent value="appearance">
+          {tabOpen('appearance') && <TabsContent value="appearance">
             <AppearanceSettings />
-          </TabsContent>
+          </TabsContent>}
 
           {/* CAPACITY TAB */}
-          <TabsContent value="capacity">
+          {tabOpen('capacity') && <TabsContent value="capacity">
             <CapacitySettings />
-          </TabsContent>
+          </TabsContent>}
 
           {/* AUDIT LOG TAB — admin/owner only. */}
-          {canManageSettings && (
+          {canManageSettings && tabOpen('audit-log') && (
             <TabsContent value="audit-log">
               <AuditLogSettingsTab />
             </TabsContent>
           )}
 
           {/* MFA TAB */}
-          <TabsContent value="mfa">
+          {tabOpen('mfa') && <TabsContent value="mfa">
             <MfaSettingsTab />
-          </TabsContent>
+          </TabsContent>}
 
           {/* ORGANIZATION TAB — owner/admin only */}
-          {canManageSettings && (
+          {canManageSettings && tabOpen('organization') && (
             <TabsContent value="organization">
               <OrganizationSettings />
             </TabsContent>
           )}
 
           {/* PROFILE TAB */}
-          <TabsContent value="profile">
+          {tabOpen('profile') && <TabsContent value="profile">
             <Card>
               <CardHeader>
                 <CardTitle>Profile Information</CardTitle>
@@ -621,10 +634,10 @@ export const Settings: React.FC = () => {
                 </Button>
               </CardContent>
             </Card>
-          </TabsContent>
+          </TabsContent>}
 
           {/* NOTIFICATIONS TAB */}
-          <TabsContent value="notifications">
+          {tabOpen('notifications') && <TabsContent value="notifications">
             <Card>
               <CardHeader className="flex flex-row items-start justify-between gap-3">
                 <div>
@@ -766,13 +779,13 @@ export const Settings: React.FC = () => {
                 </p>
               </CardContent>
             </Card>
-          </TabsContent>
+          </TabsContent>}
 
           {/* SUBSCRIPTION TAB — admin/owner only. Wrapping the panel
               (not just the tab trigger) so deep-links like
               /settings?tab=subscription show nothing for members
               instead of leaking plan + payment details. */}
-          {canManageSettings && (
+          {canManageSettings && tabOpen('subscription') && (
           <TabsContent value="subscription" className="space-y-3">
             {/* What the team has left to spend, and what things cost. Not shown until credits exist. */}
             <CreditsCard
@@ -884,7 +897,7 @@ export const Settings: React.FC = () => {
           )}
 
           {/* SECURITY TAB */}
-          <TabsContent value="security">
+          {tabOpen('security') && <TabsContent value="security">
             <Card>
               <CardHeader>
                 <CardTitle>Security Settings</CardTitle>
@@ -953,7 +966,7 @@ export const Settings: React.FC = () => {
                 </div>
               </CardContent>
             </Card>
-          </TabsContent>
+          </TabsContent>}
           </div>
         </Tabs>
         </div>

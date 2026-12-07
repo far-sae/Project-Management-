@@ -45,6 +45,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 const PRIORITY_LABEL: Record<TaskPriority, string> = {
   low: 'Low',
@@ -172,6 +173,7 @@ export const CrmTasksPage: React.FC = () => {
   const [whose, setWhose] = useState<'all' | 'mine'>('all');
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<CrmTask | null>(null);
+  const mayDelete = usePartOpen()('action_delete'); // the owner can close Delete for one person
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [statusBusyId, setStatusBusyId] = useState<string | null>(null);
@@ -640,16 +642,18 @@ export const CrmTasksPage: React.FC = () => {
                                 >
                                   <Pencil aria-hidden />
                                 </Button>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  className={cn(ROW_ICON_BUTTON, 'hover:bg-destructive-soft hover:text-destructive')}
-                                  onClick={() => setConfirmDelete(t.id)}
-                                  title="Delete"
-                                  aria-label={`Delete ${t.title}`}
-                                >
-                                  <Trash2 aria-hidden />
-                                </Button>
+                                {mayDelete && (
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    className={cn(ROW_ICON_BUTTON, 'hover:bg-destructive-soft hover:text-destructive')}
+                                    onClick={() => setConfirmDelete(t.id)}
+                                    title="Delete"
+                                    aria-label={`Delete ${t.title}`}
+                                  >
+                                    <Trash2 aria-hidden />
+                                  </Button>
+                                )}
                               </div>
                             </td>
                           </tr>

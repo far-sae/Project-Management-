@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 /**
  * The CRM's reports: how a period went, for everyone or for one person. Where
@@ -77,6 +78,7 @@ export const CrmReportsPage: React.FC = () => {
   const periodLabel = PERIODS.find((p) => p.key === periodKey)?.label ?? '';
   const whoLabel = who === EVERYONE ? 'Everyone' : people.find((p) => p.userId === who)?.name ?? 'One person';
 
+  const mayExport = usePartOpen()('action_export'); // the owner can close Export and download for one person
   const download = () => {
     const blob = new Blob([reportCsv(report, periodLabel, whoLabel)], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -111,7 +113,7 @@ export const CrmReportsPage: React.FC = () => {
                   {people.map((p) => <SelectItem key={p.userId} value={p.userId}>{p.name}</SelectItem>)}
                 </SelectContent>
               </Select>
-              <Button variant="outline" onClick={download}><Download aria-hidden />Export</Button>
+              {mayExport && <Button variant="outline" onClick={download}><Download aria-hidden />Export</Button>}
             </>
           }
         />

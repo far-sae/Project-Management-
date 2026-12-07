@@ -25,6 +25,7 @@ import { PdfDialog, PdfFrame } from './PdfFrame';
 import { RecordPaymentDialog, type PaymentInput } from './RecordPaymentDialog';
 import { Card, HEAD_ROW, ROW, TD, TD_DATE, TD_MONEY, TH, TH_RIGHT, savePdf } from './shared';
 import { useServerData, type DeliveryInfo } from './useBilling';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 interface Props {
   invoice: Invoice;
@@ -54,7 +55,10 @@ export const InvoiceRecord: React.FC<Props> = ({ invoice, delivery, startWithPay
   const today = billingToday();
   const owed = balance(invoice);
   const voided = invoice.status === 'Voided';
-  const canPay = invoice.status === 'Issued' || invoice.status === 'Part paid';
+  // What the owner closed for this person (Team page, "Pages").
+  const partOpen = usePartOpen();
+  const may = { pay: partOpen('action_record_payment'), send: partOpen('action_send_invoice'), export: partOpen('action_export') };
+  const canPay = may.pay && (invoice.status === 'Issued' || invoice.status === 'Part paid');
   const canVoid = invoice.status === 'Issued' && invoice.payments.length === 0;
   const email = invoice.customer?.email ?? '';
   const money = (minor: number) => formatMinor(minor, invoice.currency);
@@ -142,7 +146,7 @@ export const InvoiceRecord: React.FC<Props> = ({ invoice, delivery, startWithPay
 
       <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-4">
         <div className="flex flex-wrap items-center gap-2">
-          {!voided && (
+          {!voided && may.send && (
             <Button onClick={() => setAsking({ payment: null })} disabled={busy || !email}>
               {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}
               {invoice.sentAt ? 'Send invoice again' : 'Send invoice'}
@@ -157,9 +161,11 @@ export const InvoiceRecord: React.FC<Props> = ({ invoice, delivery, startWithPay
             {showPdf ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
             {showPdf ? 'Hide PDF' : 'Preview PDF'}
           </Button>
-          <Button variant="outline" onClick={() => void download(`billing/${invoice.id}/artifact`, `${invoice.number}.pdf`)}>
-            <Download aria-hidden /> Download PDF
-          </Button>
+          {may.export && (
+            <Button variant="outline" onClick={() => void download(`billing/${invoice.id}/artifact`, `${invoice.number}.pdf`)}>
+              <Download aria-hidden /> Download PDF
+            </Button>
+          )}
           {invoice.lines.length > 0 && (
             <Button variant="outline" onClick={() => void copy()} disabled={busy || copying}>
               {copying ? <Loader2 className="animate-spin" aria-hidden /> : <Copy aria-hidden />} New invoice from this one
@@ -314,20 +320,24 @@ export const InvoiceRecord: React.FC<Props> = ({ invoice, delivery, startWithPay
                         <Button size="sm" variant="ghost" onClick={() => setReceipt(p)} aria-label={`Preview receipt ${p.receiptNumber}`}>
                           Preview
                         </Button>
-                        <Button
-                          size="sm" variant="ghost"
-                          onClick={() => void download(receiptPath(p), `${p.receiptNumber}.pdf`)}
-                          aria-label={`Download receipt ${p.receiptNumber}`}
-                        >
-                          Download
-                        </Button>
-                        <Button
-                          size="sm" variant="outline" disabled={busy || !email}
-                          onClick={() => setAsking({ payment: p })}
-                          aria-label={`Send receipt ${p.receiptNumber}`}
-                        >
-                          Send receipt
-                        </Button>
+                        {may.export && (
+                          <Button
+                            size="sm" variant="ghost"
+                            onClick={() => void download(receiptPath(p), `${p.receiptNumber}.pdf`)}
+                            aria-label={`Download receipt ${p.receiptNumber}`}
+                          >
+                            Download
+                          </Button>
+                        )}
+                        {may.send && (
+                          <Button
+                            size="sm" variant="outline" disabled={busy || !email}
+                            onClick={() => setAsking({ payment: p })}
+                            aria-label={`Send receipt ${p.receiptNumber}`}
+                          >
+                            Send receipt
+                          </Button>
+                        )}
                       </div>
                     </td>
                   </tr>

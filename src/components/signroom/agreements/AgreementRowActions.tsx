@@ -15,6 +15,7 @@ import {
 import type { Agreement, AgreementSummary } from '../../../../api/_signroom/shared/types';
 import { downloadAgreementPdf, messageOf } from './files';
 import { DeleteAgreementDialog } from './DeleteAgreement';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 export const TRASH_BLOCKED_NOTE =
   'Active signing must be cancelled or completed before deletion. Legal holds prevent deletion.';
@@ -37,6 +38,7 @@ interface AgreementRowActionsProps {
 export const AgreementRowActions: React.FC<AgreementRowActionsProps> = ({ agreement: a, onView, onChange, onDeleted }) => {
   const { client } = useSignroom();
   const [busy, setBusy] = useState(false);
+  const mayExport = usePartOpen()('action_export'); // the owner can close Export and download for one person
   const [confirmTrash, setConfirmTrash] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -79,7 +81,7 @@ export const AgreementRowActions: React.FC<AgreementRowActionsProps> = ({ agreem
             <Link to={agreementPath(a)}>{a.status === 'Draft' && !a.trashedAt ? 'Continue editing' : 'Open agreement'}</Link>
           </DropdownMenuItem>
           {/* The signed copy once everyone signed; before that, the PDF as it was sent or prepared. */}
-          {a.status === 'Completed' ? (
+          {!mayExport ? null : a.status === 'Completed' ? (
             <DropdownMenuItem onClick={() => void save('final')}>Download signed PDF</DropdownMenuItem>
           ) : a.documentHash ? (
             <DropdownMenuItem onClick={() => void save('source')}>Download PDF</DropdownMenuItem>

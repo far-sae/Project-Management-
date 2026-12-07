@@ -36,6 +36,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PDL_ID_FIELD, PDL_SOURCE, pdlLeadOf } from '../../../../api/_prospect/shared/lead';
 import type { EmailCheck, ProspectFilters, RevealedPerson } from '../../../../api/_prospect/shared/types';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 const BOX = 'rounded-lg border border-border bg-card';
 const NO_FILTER = 'Add at least one thing to search by: a job title, a place, a company or a keyword.';
@@ -205,6 +206,7 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
     }
   };
 
+  const mayExport = usePartOpen()('action_export'); // the owner can close Export and download for one person
   const downloadFound = () => {
     const rows = shown.map((p) => ({
       'First name': p.firstName, 'Last name': p.lastName, 'Job title': p.title, Company: p.company?.name ?? '', 'Company website': p.company?.website ?? '',
@@ -275,7 +277,7 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
                   <span className="font-medium text-foreground">{plural(total, 'person', 'people')} found</span>
                   {' · '}{shown.length.toLocaleString('en-GB')} shown
                 </p>
-                <Button variant="outline" size="sm" onClick={downloadFound}><Download aria-hidden /> Download CSV</Button>
+                {mayExport && <Button variant="outline" size="sm" onClick={downloadFound}><Download aria-hidden /> Download CSV</Button>}
               </div>
 
               <div className="overflow-x-auto rounded-xl border border-border bg-card">

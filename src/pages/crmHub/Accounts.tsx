@@ -37,6 +37,7 @@ import { billingToday, errorSentence, invoiceForService } from '@/lib/signroom/b
 import type { CrmAccountPayment, CrmClientAccount } from '@/types/crmHub';
 import { balance } from '../../../api/_signroom/shared/invoiceMath';
 import type { Invoice } from '../../../api/_signroom/shared/types';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 const SELECT = 'h-11 md:h-8 rounded-md border border-input bg-background px-2 text-sm';
 const HEAD = 'h-10 border-b border-border bg-surface-2 text-xs text-muted-foreground';
@@ -146,6 +147,10 @@ export const CrmAccountsPage: React.FC = () => {
     [invoices, month],
   );
 
+  // What the owner closed for this person (Team page, "Pages").
+  const partOpen = usePartOpen();
+  const may = { pay: partOpen('action_record_payment'), send: partOpen('action_send_invoice') };
+
   /** Emails an issued invoice to the client, or one of its receipts, from the row. */
   const sendInvoice = async (id: string, number: string, choice: SendChoice, paymentId?: string) => {
     setSending(paymentId ?? id);
@@ -174,7 +179,7 @@ export const CrmAccountsPage: React.FC = () => {
         </Button>
       );
     }
-    const canSend = made.status === 'Issued' || made.status === 'Part paid';
+    const canSend = may.send && (made.status === 'Issued' || made.status === 'Part paid');
     return (
       <span className="inline-flex items-center gap-1.5">
         <Link to={`/crm/invoices/${made.id}`} aria-label={`Open invoice ${made.number} for ${label}`} className="font-medium tabular-nums text-foreground hover:underline">
@@ -187,7 +192,7 @@ export const CrmAccountsPage: React.FC = () => {
           </Button>
         )}
         {/* Each payment on it has its own receipt, to send from here too. */}
-        {made.payments.map((p) => (
+        {may.send && made.payments.map((p) => (
           <Button
             key={p.id} variant="outline" size="sm" disabled={sending !== null}
             onClick={() => setAskSend({ id: made.id, number: p.receiptNumber, label, paymentId: p.id })}
@@ -253,6 +258,7 @@ export const CrmAccountsPage: React.FC = () => {
     URL.revokeObjectURL(link.href);
   };
 
+  const mayExport = partOpen('action_export'); // the owner can close Export and download for one person
   const exportCsv = () => {
     if (view === 'year') {
       saveFile(sheetCsv(yearRows, year, clientOf, (account) => accountCurrency(account, companyCurrency)), `accounts-${year}.csv`);
@@ -277,7 +283,7 @@ export const CrmAccountsPage: React.FC = () => {
           description="What each client is charged, what they paid, and what is still to collect. “The year” is the payments sheet: one row for each service, one column for each month."
           actions={
             <>
-              <Button variant="outline" onClick={exportCsv} disabled={shown.length === 0}><Download aria-hidden />Export</Button>
+              {mayExport && <Button variant="outline" onClick={exportCsv} disabled={shown.length === 0}><Download aria-hidden />Export</Button>}
               <Button onClick={() => setService({ account: null })} disabled={!workspaceId}><Plus aria-hidden />Add service</Button>
             </>
           }
@@ -368,9 +374,11 @@ export const CrmAccountsPage: React.FC = () => {
                       </td>
                       <td className="px-4 py-2 text-right">
                         <span className="inline-flex gap-1.5">
-                          <Button variant="outline" size="sm" onClick={() => setPaying(row)} aria-label={`Record a payment for ${client.name}, ${row.account.serviceName}`}>
-                            <CreditCard aria-hidden />Payment
-                          </Button>
+                          {may.pay && (
+                            <Button variant="outline" size="sm" onClick={() => setPaying(row)} aria-label={`Record a payment for ${client.name}, ${row.account.serviceName}`}>
+                              <CreditCard aria-hidden />Payment
+                            </Button>
+                          )}
                           {invoiceCell(row, `${client.name}, ${row.account.serviceName}`)}
                         </span>
                       </td>
@@ -437,7 +445,9 @@ export const CrmAccountsPage: React.FC = () => {
                         return (
                           <td key={SHORT[at]} className="px-0.5 py-1 text-right tabular-nums">
                             {/* A month is pressed to write down what was paid for it. */}
-                            <button
+                            {!may.pay ? (
+                              <span className={`block px-1.5 py-1 text-right ${amount > 0 ? 'text-foreground' : 'text-muted-foreground/60'}`}>{amount > 0 ? money(amount) : '–'}</span>
+                            ) : <button
                               type="button"
                               aria-label={`Record a payment for ${label}, ${monthLabel(key)}`}
                               title={`Record a payment for ${monthLabel(key)}`}
@@ -445,7 +455,7 @@ export const CrmAccountsPage: React.FC = () => {
                               className={`w-full rounded px-1.5 py-1 text-right hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${amount > 0 ? 'text-foreground' : 'text-muted-foreground/60'}`}
                             >
                               {amount > 0 ? money(amount) : '–'}
-                            </button>
+                            </button>}
                           </td>
                         );
                       })}

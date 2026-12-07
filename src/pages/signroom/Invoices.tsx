@@ -30,6 +30,7 @@ import {
   EmptyState, HEAD_ROW, InvoiceStatus, PickWorkspace, ROW, TD, TD_DATE, TD_MONEY, TH, TH_RIGHT, savePdf,
 } from '@/components/signroom/billing/shared';
 import { customerName, useBillingClients, useInvoices } from '@/components/signroom/billing/useBilling';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
@@ -50,6 +51,9 @@ export const InvoicesPage: React.FC = () => {
   const [companyFilter, setCompanyFilter] = useState('');
   const [creating, setCreating] = useState(false);
   const [receipting, setReceipting] = useState(false);
+  // What the owner closed for this person (Team page, "Pages").
+  const partOpen = usePartOpen();
+  const may = { pay: partOpen('action_record_payment'), send: partOpen('action_send_invoice'), export: partOpen('action_export') };
   const [preview, setPreview] = useState<Preview | null>(null);
   const [sending, setSending] = useState<string | null>(null);
   /** The receipt waiting for "Yes, send it": an email goes out only after the check. */
@@ -206,12 +210,16 @@ export const InvoicesPage: React.FC = () => {
               <Button asChild variant="outline">
                 <Link to="/crm/document-settings"><Palette aria-hidden /> Logo and look</Link>
               </Button>
-              <Button variant="outline" onClick={exportCsv} disabled={!workspaceId}>
-                <Download aria-hidden /> Export
-              </Button>
-              <Button variant="outline" onClick={() => setReceipting(true)} disabled={!workspaceId}>
-                <Receipt aria-hidden /> New receipt
-              </Button>
+              {may.export && (
+                <Button variant="outline" onClick={exportCsv} disabled={!workspaceId}>
+                  <Download aria-hidden /> Export
+                </Button>
+              )}
+              {may.pay && (
+                <Button variant="outline" onClick={() => setReceipting(true)} disabled={!workspaceId}>
+                  <Receipt aria-hidden /> New receipt
+                </Button>
+              )}
               <Button onClick={() => setCreating(true)} disabled={!workspaceId}>
                 <Plus aria-hidden /> New invoice
               </Button>
@@ -355,15 +363,17 @@ export const InvoicesPage: React.FC = () => {
                                   {/* Pay, send or carry on editing, from the row: only what fits its status. */}
                                   <InvoiceActions invoice={i} download={false} onChanged={() => void reload()} />
                                   {/* The PDF with one press. A draft without lines has nothing to print yet. */}
-                                  <Button
-                                    size="sm" variant="outline"
-                                    aria-label={`Download the PDF of ${i.number}`}
-                                    title={i.status === 'Draft' && i.lines.length === 0 ? 'Add a line to this draft first' : i.status === 'Draft' ? 'Download this draft as a PDF' : 'Download the PDF'}
-                                    disabled={downloading === i.id || (i.status === 'Draft' && i.lines.length === 0)}
-                                    onClick={() => void downloadInvoice(i)}
-                                  >
-                                    {downloading === i.id ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />} PDF
-                                  </Button>
+                                  {may.export && (
+                                    <Button
+                                      size="sm" variant="outline"
+                                      aria-label={`Download the PDF of ${i.number}`}
+                                      title={i.status === 'Draft' && i.lines.length === 0 ? 'Add a line to this draft first' : i.status === 'Draft' ? 'Download this draft as a PDF' : 'Download the PDF'}
+                                      disabled={downloading === i.id || (i.status === 'Draft' && i.lines.length === 0)}
+                                      onClick={() => void downloadInvoice(i)}
+                                    >
+                                      {downloading === i.id ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />} PDF
+                                    </Button>
+                                  )}
                                   <DropdownMenu>
                                     <DropdownMenuTrigger asChild>
                                       <Button size="icon" variant="ghost" aria-label={`More actions for ${i.number}`}>
@@ -447,11 +457,13 @@ export const InvoicesPage: React.FC = () => {
                                     <DropdownMenuItem onClick={() => setPreview({ heading: `Receipt ${p.receiptNumber}`, path, filename: `${p.receiptNumber}.pdf` })}>
                                       Preview PDF
                                     </DropdownMenuItem>
-                                    <DropdownMenuItem onClick={() => void download(path, `${p.receiptNumber}.pdf`)}>Download PDF</DropdownMenuItem>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuItem disabled={sending !== null} onClick={() => setAskReceipt({ invoice: i, paymentId: p.id, number: p.receiptNumber })}>
-                                      Send receipt
-                                    </DropdownMenuItem>
+                                    {may.export && <DropdownMenuItem onClick={() => void download(path, `${p.receiptNumber}.pdf`)}>Download PDF</DropdownMenuItem>}
+                                    {may.send && <DropdownMenuSeparator />}
+                                    {may.send && (
+                                      <DropdownMenuItem disabled={sending !== null} onClick={() => setAskReceipt({ invoice: i, paymentId: p.id, number: p.receiptNumber })}>
+                                        Send receipt
+                                      </DropdownMenuItem>
+                                    )}
                                   </DropdownMenuContent>
                                 </DropdownMenu>
                               </td>

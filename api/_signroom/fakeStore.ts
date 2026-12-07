@@ -53,6 +53,8 @@ export function fakeStore(): Store & {
   setOrgMember(workspaceId: string, userId: string, role: OrgRole, status?: string): void;
   /** Test helper: an organisation admin ("Owner") or member ("Member") of the workspace's organisation. */
   addMember(workspaceId: string, userId: string, role: "Owner" | "Member"): void;
+  /** Test helper: the owner closes these parts and actions for one person (rows 'off' of org_member_access). */
+  closeParts(workspaceId: string, userId: string, keys: string[]): void;
   /** Test helpers: what crm_companies, crm_contacts and crm_deals hold. Seeding an id again replaces that row. */
   seedCompany(c: { id: string; workspaceId: string | null; organizationId?: string; name: string; email?: string; address?: string; city?: string; state?: string; postalCode?: string; country?: string }): void;
   seedContact(c: { companyId: string; firstName: string; lastName?: string; email?: string; created?: string }): void;
@@ -64,6 +66,8 @@ export function fakeStore(): Store & {
   /** TaskCalendar's own tables: workspaces, organizations (owner_id and the members list) and the CRM. */
   const tcWorkspaces = new Map<string, { id: string; organizationId: string; name: string }>();
   const orgs = new Map<string, { owner_id: string | null; members: { userId: string; role: string; status?: string }[] }>();
+  /** org_member_access rows that say 'off', by organisation and person. */
+  const closed = new Map<string, string[]>();
   const companies = new Map<string, { workspaceId: string | null; row: Omit<CrmCompany, "contacts"> }>();
   const contacts: { companyId: string; name: string; email: string; created: string }[] = [];
   const deals = new Map<string, { workspaceId: string | null; companyId: string | null }>();
@@ -196,6 +200,12 @@ export function fakeStore(): Store & {
       const org = w && orgs.get(w.organizationId);
       const role = org ? orgRoleOf(org, userId) : null;
       return w && role ? { workspaceId: w.id, name: w.name, role } : null;
+    },
+    async closedParts(workspaceId, userId) {
+      const w = tcWorkspaces.get(workspaceId.toLowerCase());
+      const org = w && orgs.get(w.organizationId);
+      if (!w || !org || org.owner_id === userId) return [];
+      return [...(closed.get(`${w.organizationId}:${userId}`) ?? [])];
     },
     async ensureWorkspace(workspaceId, name, userId) {
       const existing = workspaces.get(workspaceId);
@@ -926,6 +936,11 @@ export function fakeStore(): Store & {
     },
     addMember(workspaceId, userId, role) {
       this.setOrgMember(workspaceId, userId, role === "Owner" ? "admin" : "member");
+    },
+    closeParts(workspaceId, userId, keys) {
+      const w = tcWorkspaces.get(workspaceId.toLowerCase());
+      if (!w) throw new Error("Seed the workspace first.");
+      closed.set(`${w.organizationId}:${userId}`, [...keys]);
     },
     seedCompany(c) {
       companies.set(c.id, {

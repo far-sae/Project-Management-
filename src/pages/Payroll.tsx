@@ -33,6 +33,7 @@ import {
 } from '@/services/supabase/payroll';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 const statusBadge = (s: PayrollStatus) => {
   if (s === 'paid') return <StatusPill tone="success">Paid</StatusPill>;
@@ -239,6 +240,7 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
   const summary = useMemo(() => runSummary(shownItems, extras.linesByItem), [shownItems, extras.linesByItem]);
   const [confirmFinalize, setConfirmFinalize] = useState(false);
   const [making, setMaking] = useState<string | null>(null);
+  const mayExport = usePartOpen()('action_export'); // the owner can close Export and download for one person
 
   if (loading || !run || hrScope.waiting) {
     return (
@@ -409,7 +411,7 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
                   <Trash2 aria-hidden /> Delete
                 </Button>
               )}
-              {shownItems.length > 0 && (
+              {mayExport && shownItems.length > 0 && (
                 <>
                   <Button variant="outline" onClick={() => void makePayslips(shownItems, 'all')} disabled={making !== null}>
                     {making === 'all' ? <Loader2 className="animate-spin" aria-hidden /> : <FileDown aria-hidden />}
@@ -566,12 +568,14 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
                       <ChangeCell change={changeFor(i)} />
                     </td>
                     <td className="whitespace-nowrap px-4 text-right">
-                      <Button
-                        size="sm" variant="ghost" aria-label={`Payslip for ${i.userName ?? 'Unknown'}`} title="Payslip (PDF)"
-                        disabled={making !== null} onClick={() => void makePayslips([i], i.itemId)}
-                      >
-                        {making === i.itemId ? <Loader2 className="animate-spin" aria-hidden /> : <FileDown aria-hidden />}
-                      </Button>
+                      {mayExport && (
+                        <Button
+                          size="sm" variant="ghost" aria-label={`Payslip for ${i.userName ?? 'Unknown'}`} title="Payslip (PDF)"
+                          disabled={making !== null} onClick={() => void makePayslips([i], i.itemId)}
+                        >
+                          {making === i.itemId ? <Loader2 className="animate-spin" aria-hidden /> : <FileDown aria-hidden />}
+                        </Button>
+                      )}
                       {canEdit ? (
                         <Button size="sm" variant="ghost" onClick={() => openEdit(i)}>
                           Edit

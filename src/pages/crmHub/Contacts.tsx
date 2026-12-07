@@ -54,6 +54,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { toCSV, downloadCSV } from '@/lib/csv';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 const NONE = '__none__';
 /** Select value standing in for "nobody" in the bulk owner change. */
@@ -85,6 +86,7 @@ export const CrmContactsPage: React.FC = () => {
   const [sort, setSort] = useState<LeadSort | null>(null);
   /** The leads ticked in the list, for doing one thing to many. */
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const mayDelete = usePartOpen()('action_delete'); // the owner can close Delete for one person
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   /** The window that puts the ticked leads in a category: the name being typed, or null while it is shut. */
   const [bulkCategoryName, setBulkCategoryName] = useState<string | null>(null);
@@ -303,6 +305,7 @@ export const CrmContactsPage: React.FC = () => {
     </th>
   );
 
+  const mayExport = usePartOpen()('action_export'); // the owner can close Export and download for one person
   const handleExportCsv = () => {
     if (!filtered.length) { toast.error('Nothing to export'); return; }
     // Every custom field in use becomes a column, so no lead loses one in the file.
@@ -435,9 +438,11 @@ export const CrmContactsPage: React.FC = () => {
               <Button variant="outline" onClick={() => setShowImport(true)}>
                 <Upload /> Import
               </Button>
-              <Button variant="outline" onClick={handleExportCsv}>
-                <Download /> Export
-              </Button>
+              {mayExport && (
+                <Button variant="outline" onClick={handleExportCsv}>
+                  <Download /> Export
+                </Button>
+              )}
               <Button variant="outline" onClick={() => openCreate(true)}>
                 <Plus /> Existing client
               </Button>
@@ -552,9 +557,11 @@ export const CrmContactsPage: React.FC = () => {
                 </SelectContent>
               </Select>
               <Button size="sm" variant="outline" onClick={() => setBulkCategoryName('')} disabled={busy}>Category</Button>
-              <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" onClick={() => setConfirmBulkDelete(true)} disabled={busy}>
-                Delete
-              </Button>
+              {mayDelete && (
+                <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" onClick={() => setConfirmBulkDelete(true)} disabled={busy}>
+                  Delete
+                </Button>
+              )}
               <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())} disabled={busy}>Clear</Button>
             </div>
           )}
@@ -660,10 +667,12 @@ export const CrmContactsPage: React.FC = () => {
                               {!CONVERTIBLE.includes(step) && (
                                 <DropdownMenuItem onClick={() => setConverting(c)}>Open another deal</DropdownMenuItem>
                               )}
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setConfirmDelete(c.id)}>
-                                Delete lead
-                              </DropdownMenuItem>
+                              {mayDelete && <DropdownMenuSeparator />}
+                              {mayDelete && (
+                                <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setConfirmDelete(c.id)}>
+                                  Delete lead
+                                </DropdownMenuItem>
+                              )}
                             </DropdownMenuContent>
                           </DropdownMenu>
                         </div>

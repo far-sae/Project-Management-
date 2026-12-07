@@ -4,7 +4,7 @@ import { useAuth } from '@/context/AuthContext';
 import { isAppOwner } from '@/lib/app-owner';
 import { useOrganization } from '@/context/OrganizationContext';
 import { useSubscription, AppFeature } from '@/context/SubscriptionContext';
-import { Loader2 } from 'lucide-react';
+import { Loader2, Lock } from 'lucide-react';
 import type { PageKey } from '@/lib/pageCatalog';
 
 interface ProtectedRouteProps {
@@ -18,6 +18,8 @@ interface ProtectedRouteProps {
   /** Block unless the user's role grants access (view or edit) to this page.
    *  Drives custom-role / per-page gating; supersedes requireOrgAdmin where set. */
   requirePage?: PageKey;
+  /** A part of a page (see ACCESS_PARTS) the owner can close for one person: closed, the page says it is not open. */
+  requirePart?: string;
 }
 
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
@@ -27,12 +29,13 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   requireOrgAdmin = false,
   requireFeature,
   requirePage,
+  requirePart,
 }) => {
   const { user, loading: authLoading } = useAuth();
   const { canAccessFeatures, hasFeature, loading: subLoading } = useSubscription();
   const {
     isAdmin: isOrgAdminOrOwner, loading: orgLoading,
-    canAccessPage, permissionsLoading,
+    canAccessPage, permissionsLoading, partOpen,
   } = useOrganization();
   const location = useLocation();
 
@@ -111,6 +114,18 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   // bounced from a page their role doesn't grant.
   if (requirePage && !canAccessPage(requirePage) && !isAppOwner(user.userId)) {
     return <Navigate to="/tasks" replace />;
+  }
+
+  if (requirePart && partOpen && !partOpen(requirePart) && !isAppOwner(user.userId)) {
+    return (
+      <div role="status" className="grid flex-1 place-items-center p-6 text-center">
+        <div className="flex max-w-sm flex-col items-center gap-2">
+          <Lock className="h-5 w-5 text-muted-foreground" aria-hidden />
+          <p className="text-sm font-medium text-foreground">This page is not open for you.</p>
+          <p className="text-sm text-muted-foreground">Ask the owner of your organisation if you need it.</p>
+        </div>
+      </div>
+    );
   }
 
   // The clock-in gate used to wrap children here, but ProtectedRoute is the

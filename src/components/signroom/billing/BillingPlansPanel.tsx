@@ -30,6 +30,7 @@ import { PlanMonthDialog } from './PlanMonthDialog';
 import { PaymentPill, SumLines, YearSwitcher, chipClass } from './planShared';
 import { Card, HEAD_ROW, InvoiceStatus, PickWorkspace, ROW, TD, TD_DATE, TD_MONEY, TH, TH_RIGHT } from './shared';
 import { useBillingClients, useServerData } from './useBilling';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 export interface BillingPlansPanelProps {
   /** CRM company id. */
@@ -163,6 +164,7 @@ export const BillingPlansPanel: React.FC<BillingPlansPanelProps> = ({ companyId,
     false,
   );
 
+  const mayExport = usePartOpen()('action_export'); // the owner can close Export and download for one person
   const exportCsv = () => saveTextFile(`billing-plans-${year}.csv`, csvText(plansCsvRows(shown, companyName, year)));
 
   const addButton = (
@@ -456,9 +458,11 @@ export const BillingPlansPanel: React.FC<BillingPlansPanelProps> = ({ companyId,
         action={
           <div className="flex flex-wrap items-center gap-2">
             <YearSwitcher compact year={year} onChange={setYear} min={PLAN_YEARS.min} max={PLAN_YEARS.max} disabled={!workspaceId} />
-            <Button size="sm" variant="outline" aria-label="Export CSV" onClick={exportCsv} disabled={shown.length === 0}>
-              <Download aria-hidden /> Export
-            </Button>
+            {mayExport && (
+              <Button size="sm" variant="outline" aria-label="Export CSV" onClick={exportCsv} disabled={shown.length === 0}>
+                <Download aria-hidden /> Export
+              </Button>
+            )}
             {addButton}
           </div>
         }

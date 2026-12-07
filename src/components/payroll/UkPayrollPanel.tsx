@@ -18,6 +18,7 @@ import { saveTextFile } from '@/lib/signroom/billingCsv';
 import { EMPTY_UK_FIGURES, NI_CATEGORIES, employeeYtdCsv, taxYearOf, ukDeductions, type UkAmount, type UkFigures } from '@/lib/ukPayroll';
 import type { PayrollItem, PayrollRun } from '@/services/supabase/payroll';
 import { listUkFigures, payDayOf, saveUkFigures, ukPayslipOf, yearPayslips } from '@/services/supabase/payrollUk';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 interface Props {
   run: PayrollRun;
@@ -114,6 +115,7 @@ export const UkPayrollPanel: React.FC<Props> = ({ run, items, canEdit, money, on
   const payDay = payDayOf(run);
   const year = taxYearOf(payDay);
 
+  const mayExport = usePartOpen()('action_export'); // the owner can close Export and download for one person
   const download = async () => {
     setExporting(true);
     try {
@@ -137,9 +139,11 @@ export const UkPayrollPanel: React.FC<Props> = ({ run, items, canEdit, money, on
             National Insurance, pension, loans and statutory pay for each payslip, typed in from your payroll calculation. The file adds them up over the tax year {year.label}.
           </p>
         </div>
-        <Button variant="outline" onClick={() => void download()} disabled={!ready || exporting || items.length === 0}>
-          {exporting ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />}Employee YTD file
-        </Button>
+        {mayExport && (
+          <Button variant="outline" onClick={() => void download()} disabled={!ready || exporting || items.length === 0}>
+            {exporting ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />}Employee YTD file
+          </Button>
+        )}
       </div>
 
       {!ready ? (

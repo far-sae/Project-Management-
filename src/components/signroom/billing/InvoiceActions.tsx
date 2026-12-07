@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { RecordPaymentDialog, type PaymentInput } from './RecordPaymentDialog';
 import { SendCheck, type SendChoice } from './SendDocumentDialog';
 import { savePdf } from './shared';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 /** The question before an email goes out: the words, the PDF or a link, then "Yes, send it". */
 export { SendCheck, type SendChoice } from './SendDocumentDialog';
@@ -43,7 +44,9 @@ export const SendInvoiceButton: React.FC<{
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const email = invoiceEmail(invoice);
-  if (!canSendInvoice(invoice)) return null;
+  // The owner can close "Send invoice or receipt" for one person (Team page, "Pages").
+  const maySend = usePartOpen()('action_send_invoice');
+  if (!maySend || !canSendInvoice(invoice)) return null;
 
   const send = async (choice: SendChoice) => {
     setBusy(true);
@@ -91,6 +94,10 @@ export const InvoiceActions: React.FC<ActionsProps> = ({ invoice, onChanged, dow
   const [busy, setBusy] = useState(false);
   const [paying, setPaying] = useState(false);
   const [fetching, setFetching] = useState(false);
+  // What the owner closed for this person (Team page, "Pages").
+  const partOpen = usePartOpen();
+  const mayPay = partOpen('action_record_payment');
+  const mayExport = partOpen('action_export');
 
   if (invoice.status === 'Draft') {
     return (
@@ -129,13 +136,13 @@ export const InvoiceActions: React.FC<ActionsProps> = ({ invoice, onChanged, dow
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      {canTakePayment(invoice) && (
+      {mayPay && canTakePayment(invoice) && (
         <Button size="sm" variant="outline" disabled={busy} onClick={() => setPaying(true)} aria-label={`Record payment for ${invoice.number}`}>
           <Wallet aria-hidden />Record payment
         </Button>
       )}
       <SendInvoiceButton invoice={invoice} onChanged={onChanged} disabled={busy} />
-      {download && (
+      {download && mayExport && (
         <Button size="sm" variant="outline" disabled={fetching} onClick={() => void downloadPdf()} aria-label={`Download the PDF of ${invoice.number}`}>
           {fetching ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />}Download PDF
         </Button>
@@ -158,6 +165,10 @@ export const ReceiptList: React.FC<{ invoice: Invoice; onChanged: () => void }> 
   const [busy, setBusy] = useState<string | null>(null);
   const [asking, setAsking] = useState<Payment | null>(null);
   const email = invoiceEmail(invoice);
+  // What the owner closed for this person (Team page, "Pages").
+  const partOpen = usePartOpen();
+  const mayExport = partOpen('action_export');
+  const maySend = partOpen('action_send_invoice');
   if (invoice.payments.length === 0) return null;
 
   const download = async (payment: Payment) => {
@@ -190,10 +201,12 @@ export const ReceiptList: React.FC<{ invoice: Invoice; onChanged: () => void }> 
             <span className="tabular-nums text-muted-foreground">{shortDate(p.paidOn)}</span>
             <span className="tabular-nums text-foreground">{formatMinor(p.amountMinor, invoice.currency)}</span>
             <span className="ml-auto flex items-center gap-1">
-              <Button size="sm" variant="ghost" onClick={() => void download(p)} aria-label={`Download receipt ${p.receiptNumber}`}>
-                <Download aria-hidden />Download
-              </Button>
-              {email && (
+              {mayExport && (
+                <Button size="sm" variant="ghost" onClick={() => void download(p)} aria-label={`Download receipt ${p.receiptNumber}`}>
+                  <Download aria-hidden />Download
+                </Button>
+              )}
+              {maySend && email && (
                 <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setAsking(p)} aria-label={`Send receipt ${p.receiptNumber}`}>
                   {busy === p.id ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}Send receipt
                 </Button>

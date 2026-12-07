@@ -41,6 +41,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 const BOX = 'overflow-hidden rounded-lg border border-border bg-card';
 const ALL = '__all__';
@@ -104,6 +105,7 @@ export const ClientAccountsTab: React.FC<Props> = ({ organizationId, workspaceId
   const [busy, setBusy] = useState(false);
   /** The service window: open for a new service (null inside) or for the one being changed. */
   const [service, setService] = useState<{ account: CrmClientAccount | null } | null>(null);
+  const mayPay = usePartOpen()('action_record_payment'); // the owner can close Record payment for one person
   const [paying, setPaying] = useState<PaymentForm | null>(null);
   const [removing, setRemoving] = useState<Removing | null>(null);
   /** The service an invoice is being made for. */
@@ -341,19 +343,21 @@ export const ClientAccountsTab: React.FC<Props> = ({ organizationId, workspaceId
                     <StatusPill tone="neutral" dot={false} className="tabular-nums">
                       {account.billingType === 'monthly' ? `${money(account.agreedAmount)}/month` : 'One-time'}
                     </StatusPill>
-                    <Button
-                      size="sm" variant="outline"
-                      onClick={() => {
-                        const made = invoiceOf(account);
-                        const onInvoice = made && canTakePayment(made) ? made : undefined;
-                        setPaying({
-                          id: null, accountId: account.id, amount: onInvoice ? (balance(onInvoice) / 100).toFixed(2) : '',
-                          paidOn: today(), notes: '', billingMonth: '', method: '', reference: '', invoice: onInvoice,
-                        });
-                      }}
-                    >
-                      Add payment
-                    </Button>
+                    {mayPay && (
+                      <Button
+                        size="sm" variant="outline"
+                        onClick={() => {
+                          const made = invoiceOf(account);
+                          const onInvoice = made && canTakePayment(made) ? made : undefined;
+                          setPaying({
+                            id: null, accountId: account.id, amount: onInvoice ? (balance(onInvoice) / 100).toFixed(2) : '',
+                            paidOn: today(), notes: '', billingMonth: '', method: '', reference: '', invoice: onInvoice,
+                          });
+                        }}
+                      >
+                        Add payment
+                      </Button>
+                    )}
                     <Button size="sm" variant="outline" onClick={() => startInvoice(account)} aria-label={`Create an invoice for ${account.serviceName}`}>
                       <FileText aria-hidden />Invoice
                     </Button>
@@ -444,16 +448,18 @@ export const ClientAccountsTab: React.FC<Props> = ({ organizationId, workspaceId
                             ].filter(Boolean).join(' · ')}
                           </span>
                           <span className="flex shrink-0 items-center gap-1">
-                            <Button
-                              size="icon" variant="ghost" aria-label={`Edit the payment of ${dayLabel(payment.paidOn)}`} title="Edit payment"
-                              onClick={() => setPaying({
-                                id: payment.id, accountId: payment.accountId, amount: String(payment.amount),
-                                paidOn: payment.paidOn, notes: payment.notes ?? '',
-                                billingMonth: payment.billingMonth ?? '', method: payment.method ?? '', reference: payment.reference ?? '',
-                              })}
-                            >
-                              <Pencil />
-                            </Button>
+                            {mayPay && (
+                              <Button
+                                size="icon" variant="ghost" aria-label={`Edit the payment of ${dayLabel(payment.paidOn)}`} title="Edit payment"
+                                onClick={() => setPaying({
+                                  id: payment.id, accountId: payment.accountId, amount: String(payment.amount),
+                                  paidOn: payment.paidOn, notes: payment.notes ?? '',
+                                  billingMonth: payment.billingMonth ?? '', method: payment.method ?? '', reference: payment.reference ?? '',
+                                })}
+                              >
+                                <Pencil />
+                              </Button>
+                            )}
                             <Button
                               size="icon" variant="ghost" aria-label={`Delete the payment of ${dayLabel(payment.paidOn)}`} title="Delete payment"
                               onClick={() => setRemoving({ kind: 'payment', payment })}

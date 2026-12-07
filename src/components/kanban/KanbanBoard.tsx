@@ -68,6 +68,7 @@ import { Plus, ArrowLeftRight, Wand2, FileText } from 'lucide-react';
 import { toast } from 'sonner';
 import { isTaskLockUnlockedInSession } from '@/lib/taskLockPin';
 import { AIQuickAddModal } from '@/components/ai/AIQuickAddModal';
+import { usePartOpen } from '@/hooks/usePartOpen';
 import { AIMeetingNotesModal } from '@/components/ai/AIMeetingNotesModal';
 
 export type TaskSortOption = 'manual' | 'priority' | 'due' | 'recent';
@@ -169,6 +170,8 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     project?.organizationId || user?.organizationId || (user ? `local-${user.userId}` : '');
 
   const { organization, isAdmin, isViewer } = useOrganization();
+  // The owner can close Delete for one person (Team page, "Pages").
+  const mayDelete = usePartOpen()('action_delete');
 
   /** Match TaskModal: project owner, org admin, or task creator bypass PIN/move restrictions. */
   const canBypassTaskLock = useCallback(
@@ -1353,7 +1356,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
               : `Cleared due date on ${ids.length} task${ids.length > 1 ? 's' : ''}`,
           )
         }
-        onDelete={handleBulkDelete}
+        onDelete={mayDelete ? handleBulkDelete : undefined}
       />
       )}
 
@@ -1366,7 +1369,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
         projectName={projectName}
         project={project}
         onSave={handleSaveTask}
-        onDelete={handleDeleteTask}
+        onDelete={mayDelete ? handleDeleteTask : undefined}
         onCreateSubtasks={handleCreateSubtasks}
         initialStatus={newTaskStatus}
         columns={columns}

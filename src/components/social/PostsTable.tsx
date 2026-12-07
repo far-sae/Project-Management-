@@ -22,6 +22,7 @@ import {
 import { cn } from '@/lib/utils';
 import type { SocialAccount, SocialContent, SocialContentStatus } from '@/types/social';
 import { PLATFORMS, PLATFORM_NAME } from '../../../api/_social/shared/platforms';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 interface Props {
   content: SocialContent[];
@@ -123,6 +124,7 @@ export const PostsTable: React.FC<Props> = ({ content, accounts, onNewPost, onRe
     }
   };
 
+  const mayExport = usePartOpen()('action_export'); // the owner can close Export and download for one person
   const exportRows = () => saveTextFile(`social-posts-${toLocalInput(now()).slice(0, 10)}.csv`, rowsCsv(shown));
 
   const head = (by: PostSort['by'], label: string, className = '') => (
@@ -149,7 +151,7 @@ export const PostsTable: React.FC<Props> = ({ content, accounts, onNewPost, onRe
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold">Posts</h2>
         <div className="flex items-center gap-2">
-          <Button size="sm" variant="outline" disabled={shown.length === 0} onClick={exportRows}><Download aria-hidden />Export</Button>
+          {mayExport && <Button size="sm" variant="outline" disabled={shown.length === 0} onClick={exportRows}><Download aria-hidden />Export</Button>}
           <Button size="sm" onClick={onNewPost}><Plus aria-hidden />New post</Button>
         </div>
       </div>

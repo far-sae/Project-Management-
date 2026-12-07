@@ -26,6 +26,7 @@ import {
   downloadAgreementPdf, exportEvidence, messageOf, type AgreementArtifactKind,
 } from '@/components/signroom/agreements/files';
 import type { Agreement, Client } from '../../../api/_signroom/shared/types';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 /** How often an agreement that is out for signature is checked for progress. */
 const REFRESH_MS = 3000;
@@ -46,6 +47,9 @@ export const AgreementDetailPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
+  // What the owner closed for this person (Team page, "Pages").
+  const partOpen = usePartOpen();
+  const may = { export: partOpen('action_export'), send: partOpen('action_send_agreement') };
   const [preview, setPreview] = useState(false);
   const [ask, setAsk] = useState<Ask>(null);
 
@@ -179,7 +183,7 @@ export const AgreementDetailPage: React.FC = () => {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {a.documentHash && (
+              {may.export && a.documentHash && (
                 <Button variant="outline" onClick={() => void download('source')}>
                   <Download aria-hidden /> Source PDF
                 </Button>
@@ -230,11 +234,13 @@ export const AgreementDetailPage: React.FC = () => {
                 </p>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button onClick={() => void download('final')}><Download aria-hidden /> Signed PDF</Button>
-              <Button variant="outline" onClick={() => void download('completion')}>Completion record</Button>
-              <Button variant="outline" onClick={() => void exportZip()}>Export evidence <ArrowRight aria-hidden /></Button>
-            </div>
+            {may.export && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button onClick={() => void download('final')}><Download aria-hidden /> Signed PDF</Button>
+                <Button variant="outline" onClick={() => void download('completion')}>Completion record</Button>
+                <Button variant="outline" onClick={() => void exportZip()}>Export evidence <ArrowRight aria-hidden /></Button>
+              </div>
+            )}
           </section>
         )}
         {a.status === 'Finalising' && (
@@ -283,9 +289,11 @@ export const AgreementDetailPage: React.FC = () => {
               )}
               {a.status === 'Awaiting signatures' && (
                 <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3">
-                  <Button variant="outline" disabled={busy} onClick={() => void run('resend')}>
-                    <Send aria-hidden /> Resend invitations
-                  </Button>
+                  {may.send && (
+                    <Button variant="outline" disabled={busy} onClick={() => void run('resend')}>
+                      <Send aria-hidden /> Resend invitations
+                    </Button>
+                  )}
                   <Button variant="ghost" className="text-destructive hover:text-destructive" disabled={busy} onClick={() => setAsk('cancel')}>
                     Cancel agreement
                   </Button>

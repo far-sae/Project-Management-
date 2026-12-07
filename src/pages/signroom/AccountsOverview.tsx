@@ -24,6 +24,7 @@ import {
   EmptyState, HEAD_ROW, PickWorkspace, ROW, TD, TD_DATE, TD_MONEY, TH, TH_RIGHT, Tick,
 } from '@/components/signroom/billing/shared';
 import { useBillingClients, useServerData } from '@/components/signroom/billing/useBilling';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 const SOURCES: Array<{ source: OverviewSource; label: string; many: string }> = [
   { source: 'Project plan', label: 'Billing plans', many: 'billing plan months' },
@@ -67,6 +68,7 @@ export const AccountsOverviewPage: React.FC = () => {
   const clearFilters = () => { setStatus('all'); setQuery(''); };
   const columns = invoices ? 6 : 5;
 
+  const mayExport = usePartOpen()('action_export'); // the owner can close Export and download for one person
   const exportCsv = () => {
     if (!shown.length) { toast.error('Nothing to export'); return; }
     saveTextFile(`accounts-overview-${year}.csv`, csvText(overviewCsvRows(shown)));
@@ -252,9 +254,11 @@ export const AccountsOverviewPage: React.FC = () => {
           actions={
             <>
               <YearSwitcher year={year} onChange={setYear} min={OVERVIEW_YEARS.min} max={OVERVIEW_YEARS.max} disabled={!workspaceId} />
-              <Button variant="outline" aria-label="Export CSV" onClick={exportCsv} disabled={!workspaceId || !data}>
-                <Download aria-hidden /> Export
-              </Button>
+              {mayExport && (
+                <Button variant="outline" aria-label="Export CSV" onClick={exportCsv} disabled={!workspaceId || !data}>
+                  <Download aria-hidden /> Export
+                </Button>
+              )}
             </>
           }
         />
