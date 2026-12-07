@@ -15,9 +15,13 @@ import { MediaThumb } from '@/components/social/PostPreview';
 import { AutopilotEdit } from '@/components/social/AutopilotEdit';
 import { AutopilotLearned } from '@/components/social/AutopilotLearned';
 import { AutopilotSettingsForm } from '@/components/social/AutopilotSettingsForm';
+import { OutOfCreditsHint } from '@/components/credits/OutOfCreditsHint';
+import { useCredits } from '@/hooks/useCredits';
 import { publicMessage, publicText } from '@/lib/publicError';
+import { wholeCredits, type CreditsOverview } from '@/services/credits';
+import { OUT_OF_CREDITS_MESSAGE } from '../../../api/_credits/shared/actions';
 import {
-  MODE_HINT, MODE_NAME, NOTE_NAME, VERDICT_NAME, VIDEO_CREDITS_PER_SECOND, VIDEO_SECONDS,
+  MODE_HINT, MODE_NAME, NOTE_NAME, NO_CREDITS_SENTENCE, NO_CREDITS_TITLE, VERDICT_NAME, VIDEO_SECONDS,
   interactions, settingProblems, verdictOf,
   type AutopilotMode, type AutopilotNote, type AutopilotReady, type AutopilotSettings, type Verdict,
 } from '../../../api/_social/shared/autopilot';
@@ -49,7 +53,6 @@ const MODE_TONE: Record<AutopilotMode, StatusTone> = { off: 'muted', ask: 'info'
 const VERDICT_TONE: Record<Verdict, StatusTone> = { better: 'success', usual: 'neutral', weaker: 'warning', early: 'muted' };
 const NOTE_TONE: Record<AutopilotNote['kind'], StatusTone> = { study: 'info', trends: 'info', plan: 'success', problem: 'warning' };
 
-const money = (cents: number): string => `$${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`;
 const when = (value: Date | string | null): string => {
   if (!value) return '';
   const date = typeof value === 'string' ? new Date(value) : value;
@@ -69,11 +72,31 @@ function ideasOf(posts: SocialContent[]): Idea[] {
     .sort((a, b) => (a.first.scheduledAt?.getTime() ?? 0) - (b.first.scheduledAt?.getTime() ?? 0));
 }
 
-/** The most a month of pictures and videos can cost with these settings, in cents (the budget is the real limit). */
-export function monthlyMediaCeiling(s: AutopilotSettings): number {
-  const video = VIDEO_SECONDS * (s.voice === 'without' ? VIDEO_CREDITS_PER_SECOND.silent : VIDEO_CREDITS_PER_SECOND.voice);
-  const each = s.formats.includes('video') ? video : 1;
-  return Math.ceil(s.postsPerWeek * each * 4.5);
+type Costs = CreditsOverview['costs'];
+const price = (costs: Costs, action: keyof Costs): number | null => {
+  const value = costs[action];
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+};
+
+/**
+ * The most credits a month of pictures and videos can use with these settings
+ * (a video for every post when videos are allowed). Null while the prices are not known.
+ */
+export function monthlyMediaCeiling(s: AutopilotSettings, costs: Costs): number | null {
+  const each = s.formats.includes('video')
+    ? (price(costs, 'social_video_second') ?? NaN) * VIDEO_SECONDS
+    : price(costs, 'social_picture') ?? NaN;
+  return Number.isFinite(each) ? Math.ceil(s.postsPerWeek * each * 4.5) : null;
+}
+
+/**
+ * The team cannot pay for even the cheapest piece of the autopilot's work, and
+ * credits are refused when short: the autopilot waits until a top-up.
+ */
+export function autopilotOutOfCredits(credits: CreditsOverview | null): boolean {
+  if (!credits || !credits.enforced || credits.unlimited) return false;
+  const cheapest = Math.min(...(['social_ai', 'social_research', 'social_picture'] as const).map((a) => price(credits.costs, a) ?? Infinity));
+  return credits.balance < (Number.isFinite(cheapest) ? cheapest : 1);
 }
 
 export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accounts, content, canEdit, userId, onChanged, onDelete }) => {
@@ -100,6 +123,9 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
   const [refreshing, setRefreshing] = useState(false);
   /** The last save could not keep the newer options. */
   const [customLost, setCustomLost] = useState(false);
+  /** The team's credits: the autopilot's only limit. */
+  const { credits } = useCredits();
+  const outOfCredits = autopilotOutOfCredits(credits);
 
   const load = useCallback(async () => {
     try {
@@ -268,7 +294,9 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
   const problems = settingProblems(form);
   const study = data.notes.find((n) => n.kind === 'study');
   const trends = data.notes.find((n) => n.kind === 'trends');
-  const alerts = data.notes.filter((n) => n.kind === 'problem').slice(0, 3);
+  // Being out of credits is told from the credits themselves (below the figures), not from an old note that may no longer be true.
+  const alerts = data.notes.filter((n) => n.kind === 'problem' && n.title !== NO_CREDITS_TITLE).slice(0, 3);
+  const mediaCeiling = monthlyMediaCeiling(form, credits?.costs ?? {});
   const changed = JSON.stringify(form) !== JSON.stringify(data.settings) || !data.saved || siteNotes !== null;
 
   const editButton = (idea: Idea) => (
@@ -331,9 +359,16 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
             { label: 'Waiting for your yes', value: waiting.length, tone: waiting.length > 0 ? 'default' : 'muted' },
             { label: 'Planned to go out', value: upcoming.length, tone: upcoming.length > 0 ? 'default' : 'muted' },
             { label: 'Being made', value: beingMade, note: beingMade === 1 ? 'picture or video' : 'pictures and videos', tone: beingMade > 0 ? 'default' : 'muted' },
-            { label: 'Spent this month', value: money(data.spentCents), note: `of ${money(data.settings.budgetCents)}`, tone: data.spentCents >= data.settings.budgetCents && data.settings.budgetCents > 0 ? 'danger' : 'default' },
+            ...(credits ? [{ label: 'Credits left', value: credits.unlimited ? 'No limit' : wholeCredits(credits.balance), tone: outOfCredits ? 'danger' as const : 'default' as const }] : []),
           ]}
         />
+      )}
+
+      {mode !== 'off' && outOfCredits && (
+        <div role="status" aria-label="Out of credits" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg border border-warning/40 bg-warning-soft px-4 py-3 text-sm text-warning-soft-foreground">
+          <p className="font-medium">{NO_CREDITS_SENTENCE}</p>
+          <OutOfCreditsHint message={OUT_OF_CREDITS_MESSAGE} />
+        </div>
       )}
 
       {ready && (!ready.writing || !ready.media || !ready.posting) && (
@@ -466,7 +501,7 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
             key={formVersion}
             form={form} onChange={setForm} postable={postable} problems={problems} changed={changed} saving={saving} onSave={save}
             reading={reading} onReadWebsite={() => void readWebsite()} onWebsiteTyped={() => setSiteNotes(null)}
-            costNote={`With these settings, pictures and videos cost at most about ${money(monthlyMediaCeiling(form))} a month, plus a few dollars for the writing. It stops when the limit is reached.`}
+            creditsNote={`${mediaCeiling !== null ? `With these settings, pictures and videos use at most about ${mediaCeiling.toLocaleString('en-GB')} credits a month, plus a few credits for the writing. ` : 'It uses your team’s credits for the writing, the pictures and the videos. '}When your team is out of credits, it waits until a top-up.`}
             customReady={data.customReady !== false && !customLost}
           />
         )}

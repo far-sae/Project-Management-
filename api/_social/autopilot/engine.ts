@@ -14,19 +14,22 @@
  * the trends in its first run, studies in the second, plans in the third, and
  * its first pictures are ready a run or two later.
  *
- * Money: a calendar month has a budget. Writing and making stop when it is
- * used up, and a note says so. Nothing here posts anything: a finished post is
- * handed to the posts list as "waiting for a yes" or "scheduled", and the
- * publisher that sends every other post sends these too.
+ * Money: only the team's credits. Each paid piece of work (a piece of
+ * thinking, a picture, a video) is charged before it is done. A team that
+ * cannot pay gets a note, nothing paid is done, and nothing is put off: the
+ * first run after a top-up carries on where it waited.
+ *
+ * Nothing here posts anything: a finished post is handed to the posts list as
+ * "waiting for a yes" or "scheduled", and the publisher that sends every other
+ * post sends these too (and charges each one).
  */
 import { FREE, billOf, type Credits } from "../../_credits/credits.js";
 import { AppError } from "../../_signroom/errors.js";
 import type { AutoClaude, AiDeps } from "../../_automation/ai.js";
 import { AiError } from "../../_automation/ai.js";
-import { monthStart } from "../../_automation/cost.js";
 import { isPlatform, startingOptions, type Platform, type PlatformOptions, type PostMedia } from "../shared/platforms.js";
 import {
-  CHANGE_MAX, CREDIT_CENTS, SPOKEN_MAX, jobCredits, median, score, siteOf, verdictOf,
+  CHANGE_MAX, CREDIT_CENTS, NO_CREDITS_BODY, NO_CREDITS_TITLE, SPOKEN_MAX, jobCredits, median, score, siteOf, verdictOf,
   type AutopilotSettings, type MediaFormat, type NoteKind, type PostIdea, VIDEO_SECONDS } from "../shared/autopilot.js";
 import { FeedError, readFeed, type FeedItem } from "./feed.js";
 import type { FeedOwner } from "./numbers.js";
@@ -129,8 +132,6 @@ export type PilotStore = {
   feed(workspaceId: string, limit: number): Promise<StudyPost[]>;
   addNote(row: PilotRow, note: NewNote): Promise<void>;
   latestNote(workspaceId: string, kind: NoteKind): Promise<{ title: string; body: string; createdAt: string } | null>;
-  /** What was spent since `since` on writing and on pictures and videos, in US cents. */
-  spentCents(workspaceId: string, since: string): Promise<number>;
   /** Titles of the workspace's posts made since `since`. */
   recentTitles(workspaceId: string, since: string): Promise<string[]>;
   createCampaign(row: PilotRow, name: string, goal: string): Promise<string>;
@@ -157,8 +158,7 @@ export type EngineDeps = {
   credits?: Credits;
 };
 
-export const NO_CREDITS_TITLE = "Your team is out of credits";
-export const NO_CREDITS_BODY = "The autopilot has stopped writing and making pictures and videos. Top up to carry on.";
+export { NO_CREDITS_BODY, NO_CREDITS_TITLE };
 const outOfCredits = (e: unknown): boolean => e instanceof AppError && e.status === 402;
 
 /**
@@ -286,7 +286,7 @@ export function optionsFor(platform: Platform, shared: { title: string; text: st
 
 // ── Media ────────────────────────────────────────────────────────────────
 
-async function media(store: PilotStore, d: EngineDeps, row: PilotRow, spent: { cents: number }, did: string[]): Promise<void> {
+async function media(store: PilotStore, d: EngineDeps, row: PilotRow, did: string[]): Promise<void> {
   if (!makerOn(d.env)) return;
   const now = new Date(d.now());
   const release = row.settings.mode === "auto" ? "scheduled" : "in_review";
@@ -322,10 +322,6 @@ async function media(store: PilotStore, d: EngineDeps, row: PilotRow, spent: { c
 
   for (const job of await store.jobs(row.workspaceId, "waiting", START_PER_RUN)) {
     const cost = jobCredits(job.kind, job.withVoice) * CREDIT_CENTS;
-    if (spent.cents + cost > row.settings.budgetCents) {
-      await problem(store, row, "This month's budget is used up", "The autopilot has stopped making pictures and videos until next month. Raise the monthly budget in the autopilot's settings to carry on now.", d.now());
-      break;
-    }
     // The team's credits: a picture, or each second of a video. Named by this try of this job,
     // so a try that failed and was given back is not confused with the next one.
     const ref = `media:${job.id}:${job.attempts + 1}`;
@@ -342,7 +338,6 @@ async function media(store: PilotStore, d: EngineDeps, row: PilotRow, spent: { c
     try {
       const taskId = await startMaking(d, job.kind === "video" ? videoRequest(job.prompt, job.withVoice) : imageRequest(job.prompt));
       await store.updateJob(job.id, { status: "running", taskId, attempts: job.attempts + 1, credits: cost / CREDIT_CENTS });
-      spent.cents += cost;
       did.push(job.kind === "video" ? "started a video" : "started a picture");
     } catch (e) {
       // Not started: nothing was made, the credits come back.
@@ -361,7 +356,7 @@ async function media(store: PilotStore, d: EngineDeps, row: PilotRow, spent: { c
 /** Looks at the pictures and videos of one workspace now (after one was asked for again). */
 export async function runMedia(store: PilotStore, d: EngineDeps, row: PilotRow): Promise<string[]> {
   const did: string[] = [];
-  await media(store, d, row, { cents: await store.spentCents(row.workspaceId, monthStart(new Date(d.now()))) }, did);
+  await media(store, d, row, did);
   return did;
 }
 
@@ -513,11 +508,10 @@ async function lookUpTrends(store: PilotStore, d: EngineDeps, row: PilotRow, did
 
 /**
  * The owner asks for the trends now, whatever their turn is. "found" or
- * "nothing"; "budget" when the month's money is used up. Throws AiError when
- * the call itself failed.
+ * "nothing". Throws AiError when the call itself failed, and AppError 402
+ * (before anything is asked) when the team cannot pay.
  */
-export async function refreshTrends(store: PilotStore, d: EngineDeps, row: PilotRow): Promise<"found" | "nothing" | "budget"> {
-  if ((await store.spentCents(row.workspaceId, monthStart(new Date(d.now())))) >= row.settings.budgetCents) return "budget";
+export async function refreshTrends(store: PilotStore, d: EngineDeps, row: PilotRow): Promise<"found" | "nothing"> {
   return (await lookUpTrends(store, d, row, [])) ? "found" : "nothing";
 }
 
@@ -602,6 +596,16 @@ export function nextThinking(row: PilotRow, now: number): Stamp | null {
   return null;
 }
 
+/** What each piece of thinking is charged as. (Reading the pages is free, and is never a piece of thinking.) */
+export const STEP_ACTION: Record<Stamp, "social_ai" | "social_research"> = {
+  collected_at: "social_research",
+  trends_at: "social_research",
+  studied_at: "social_research",
+  planned_at: "social_research",
+  reviewed_at: "social_ai",
+  site_at: "social_research",
+};
+
 export const STEP_WORDS: Record<Stamp, string> = {
   collected_at: "read your pages",
   trends_at: "look up the latest trends",
@@ -615,15 +619,19 @@ export const STEP_WORDS: Record<Stamp, string> = {
 export async function runWorkspace(store: PilotStore, d: EngineDeps, row: PilotRow): Promise<string[]> {
   const did: string[] = [];
   const now = d.now();
-  const spent = { cents: await store.spentCents(row.workspaceId, monthStart(new Date(now))) };
 
-  await media(store, d, row, spent, did);
+  await media(store, d, row, did);
   if (due(row.collectedAt, READ_EVERY_MS, now)) await read(store, d, row, did);
 
   const step = nextThinking(row, now);
   if (!step || !d.claude) return did;
-  if (spent.cents >= row.settings.budgetCents) {
-    await problem(store, row, "This month's budget is used up", "The autopilot has stopped until next month. Raise the monthly budget in the autopilot's settings to carry on now.", now);
+  // The team must be able to pay for the step before anything of it is done. When it cannot,
+  // the step is not put off: the first run after a top-up does it.
+  try {
+    await (d.credits ?? FREE).check({ organizationId: row.organizationId, workspaceId: row.workspaceId, action: STEP_ACTION[step] });
+  } catch (e) {
+    if (!outOfCredits(e)) throw e;
+    await problem(store, row, NO_CREDITS_TITLE, NO_CREDITS_BODY, now);
     return did;
   }
   try {
@@ -634,12 +642,16 @@ export async function runWorkspace(store: PilotStore, d: EngineDeps, row: PilotR
     else await reviewPosts(store, d, row, did);
   } catch (e) {
     if (!(e instanceof AiError) && !outOfCredits(e)) throw e;
-    // The team cannot pay: said once a day, and looked at again in a few hours, not at every run.
-    if (outOfCredits(e)) await problem(store, row, NO_CREDITS_TITLE, NO_CREDITS_BODY, now);
+    // The team could not pay after all (it spent its last credits in the meantime): said once a day,
+    // and, like above, not put off, so it carries on after a top-up. Nothing was asked of the AI.
+    if (outOfCredits(e)) {
+      await problem(store, row, NO_CREDITS_TITLE, NO_CREDITS_BODY, now);
+      return did;
+    }
     // Not at the next run again: a call that fails every five minutes costs money and teaches nothing.
     // (The daily look at the posts has written its time down already.)
     if (step !== "reviewed_at" && step !== "site_at") await store.stamp(row.workspaceId, step, dueAgainIn(RETRY_MS, now, step === "trends_at" ? trendsEvery(row) : WEEK_MS));
-    if (step === "planned_at" && !outOfCredits(e)) await problem(store, row, "The week could not be planned", "The autopilot could not make a plan this time. It tries again in a few hours.", now);
+    if (step === "planned_at") await problem(store, row, "The week could not be planned", "The autopilot could not make a plan this time. It tries again in a few hours.", now);
   }
   return did;
 }

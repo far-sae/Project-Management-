@@ -11,7 +11,7 @@ import {
   DAY_MS, HOUR_MS, MEDIA_REFUSED, NO_TRENDS_TITLE, fitSchedule, improvePost, localTime, nextThinking, optionsFor, refreshTrends, remake, runWorkspace, tick, weekdayIn,
   type EngineDeps, type JobRow, type NewNote, type NewPost, type PilotAccount, type PilotRow, type PilotStore,
 } from "../../../api/_social/autopilot/engine";
-import { BUDGET_USED, BUSY, NOTHING_DUE, RUN_FAILED, SAVE_FIRST, SITE_UNREADABLE, SWITCH_ON_FIRST, TRENDS_FAILED, TRENDS_NOTHING, WRITING_OFF, pilotHandler } from "../../../api/_social/autopilot/router";
+import { BUSY, NOTHING_DUE, RUN_FAILED, SAVE_FIRST, SITE_UNREADABLE, SWITCH_ON_FIRST, TRENDS_FAILED, TRENDS_NOTHING, WRITING_OFF, pilotHandler } from "../../../api/_social/autopilot/router";
 import { sameFeedPost, settingsOf } from "../../../api/_social/autopilot/supabaseStore";
 import {
   DEFAULT_CUSTOM, DEFAULT_SETTINGS, cleanCustom, cleanDays, cleanTimes, jobCredits, linkOf, noTrendsIn, readTags, readTimes, settingProblems, siteOf, verdictOf,
@@ -268,11 +268,10 @@ type Kept = {
   posts: Array<NewPost & { id: string; status: string; media: PostMedia | null; lastError: string | null }>;
   jobs: Array<JobRow & { status: string; credits: number; url?: string; error?: string | null }>;
   files: Array<{ path: string; mime: string; bytes: number }>;
-  spentBefore: number;
 };
 
 function fakeStore(clock: { now: number }) {
-  const k: Kept = { rows: new Map(), accounts: [], feed: [], notes: [], campaigns: [], posts: [], jobs: [], files: [], spentBefore: 0 };
+  const k: Kept = { rows: new Map(), accounts: [], feed: [], notes: [], campaigns: [], posts: [], jobs: [], files: [] };
   const store: PilotStore = {
     async get(workspaceId) { return k.rows.get(workspaceId) ?? null; },
     async group(_ws, by) {
@@ -306,10 +305,6 @@ function fakeStore(clock: { now: number }) {
     async feed(_id, limit) { return k.feed.slice(0, limit); },
     async addNote(_row, note) { k.notes.push({ ...note, createdAt: new Date(clock.now).toISOString() }); },
     async latestNote(_id, kind) { const n = [...k.notes].reverse().find((x) => x.kind === kind); return n ? { title: n.title, body: n.body, createdAt: n.createdAt } : null; },
-    async spentCents() {
-      return k.spentBefore + k.jobs.filter((j) => j.status === "running" || j.status === "done").reduce((s, j) => s + j.credits, 0)
-        + Math.round(k.notes.reduce((s, n) => s + (n.costMicroUsd ?? 0), 0) / 10_000);
-    },
     async recentTitles() { return k.posts.map((p) => p.title); },
     async createCampaign(_row, name, goal) { const id = `camp-${k.campaigns.length + 1}`; k.campaigns.push({ id, name, goal }); return id; },
     async createPosts(_row, posts) { for (const p of posts) k.posts.push({ ...p, id: `post-${k.posts.length + 1}`, status: "draft", media: null, lastError: null }); },
@@ -765,23 +760,16 @@ describe("making the pictures and videos, and releasing the posts", () => {
     expect(w.k.posts[1].status).toBe("in_review");
   });
 
-  it("stops making when the month's budget is used up, and says so once", async () => {
-    const w = world({ settings: { budgetCents: 100 } });
-    await untilPlanned(w);
-    // The video would cost 120 cents: over the budget, so nothing is started.
-    expect(await w.run()).toEqual([]);
-    await w.run();
-    expect(w.k.jobs.every((j) => j.status === "waiting")).toBe(true);
-    expect(w.k.notes.filter((n) => n.title === "This month's budget is used up")).toHaveLength(1);
-  });
-
-  it("does not think either once the budget is gone", async () => {
+  it("has no monthly money limit of its own: an old saved budget of nothing changes nothing while the team has credits", async () => {
+    // A row saved by an older screen still carries a dollar budget. It is not read any more.
+    const old = { budgetCents: 0 } as unknown as Partial<AutopilotSettings>;
     const c = fakeClaude();
-    const w = world({ claude: c.claude, settings: { budgetCents: 500 } });
-    w.k.spentBefore = 500;
-    expect(await w.run()).toEqual(["read your pages"]);
-    expect(c.asked).toHaveLength(0);
-    expect(w.k.notes.at(-1)).toMatchObject({ kind: "problem", title: "This month's budget is used up" });
+    const w = world({ claude: c.claude, settings: old });
+    w.d.credits = fakeCredits().credits;
+    await untilPlanned(w);
+    expect(c.asked.length).toBeGreaterThan(0);
+    expect(await w.run()).toEqual(["started a video", "started a picture"]);
+    expect(w.k.notes.filter((n) => /budget/i.test(`${n.title} ${n.body}`))).toEqual([]);
   });
 
   it("tells the post when the maker will not make its picture, and does not ask again", async () => {
@@ -994,13 +982,13 @@ describe("the autopilot's routes", () => {
     expect(last.next).toBe("No account to post to. Connect at least one social account on the Accounts tab. For TikTok, also choose in the autopilot's settings who can see the videos.");
     expect(last.more).toBe(false);
 
-    // The month's money is gone: the same, with the reason.
-    const broke = world({ settings: { budgetCents: 500 } });
-    broke.k.spentBefore = 500;
+    // The team is out of credits: the same, with the reason, in the plain sentence for it.
+    const broke = world();
+    broke.d.credits = fakeCredits({ empty: true }).credits;
     const out = res();
     await handler(broke)(req("POST", { workspaceId: WS }), out as never, "run");
     expect(out.body).toMatchObject({ did: ["read your pages"], more: false });
-    expect((out.body as { next: string }).next).toContain("This month's budget is used up.");
+    expect((out.body as { next: string }).next).toBe("Your team is out of credits. The autopilot carries on after a top-up.");
   });
 
   it("says a step failed when it did, and lets the workspace go so the next press can run", async () => {
@@ -1147,9 +1135,14 @@ describe("a look-up of the trends that found nothing", () => {
     expect(w.k.notes.map((n) => n.kind)).toEqual(["trends"]);
     const empty = world({ claude: fakeClaude({ trends: APOLOGY }).claude });
     expect(await refreshTrends(empty.store, empty.d, empty.row())).toBe("nothing");
+    // Past what an old monthly budget allowed, with credits: it still looks them up.
+    const rich = world({ settings: { budgetCents: 0 } as unknown as Partial<AutopilotSettings> });
+    rich.d.credits = fakeCredits().credits;
+    expect(await refreshTrends(rich.store, rich.d, rich.row())).toBe("found");
+    // A team that cannot pay: refused before anything is asked, and nothing is kept.
     const broke = world();
-    broke.k.spentBefore = 3000;
-    expect(await refreshTrends(broke.store, broke.d, broke.row())).toBe("budget");
+    broke.d.credits = fakeCredits({ empty: true }).credits;
+    await expect(refreshTrends(broke.store, broke.d, broke.row())).rejects.toMatchObject({ status: 402 });
     expect(broke.k.notes).toEqual([]);
   });
 });
@@ -1278,7 +1271,7 @@ describe("asking for the trends now", () => {
     expect(member.code).toBe(403);
   });
 
-  it("says so in plain words when the search gave nothing, the call failed, or the money is used up", async () => {
+  it("says so in plain words when the search gave nothing, the call failed, or the team is out of credits", async () => {
     const nothing = res();
     await handler(world({ claude: fakeClaude({ trends: "NOTHING" }).claude }))(req({ workspaceId: WS }), nothing as never, "trends");
     expect(nothing).toMatchObject({ code: 422, body: { error: TRENDS_NOTHING } });
@@ -1288,10 +1281,11 @@ describe("asking for the trends now", () => {
     expect(failed).toMatchObject({ code: 503, body: { error: TRENDS_FAILED } });
     expect((fw.k.rows.get(WS) as { busy: boolean }).busy).toBe(false);
     const broke = world();
-    broke.k.spentBefore = 3000;
+    broke.d.credits = fakeCredits({ empty: true }).credits;
     const spent = res();
     await handler(broke)(req({ workspaceId: WS }), spent as never, "trends");
-    expect(spent).toMatchObject({ code: 409, body: { error: BUDGET_USED } });
+    expect(spent).toMatchObject({ code: 402, body: { error: OUT_OF_CREDITS_MESSAGE } });
+    expect((broke.k.rows.get(WS) as { busy: boolean }).busy).toBe(false);
   });
 
   it("does not start while a run is working, while the switch is off, or without writing switched on", async () => {
@@ -1312,7 +1306,9 @@ describe("asking for the trends now", () => {
 describe("the database's rows as the app reads them", () => {
   it("falls back to safe values for anything odd", () => {
     expect(settingsOf({ mode: "turbo", posts_per_week: 99, formats: ["image", "hologram"], voice: "loud", tiktok_privacy: "EVERYONE", budget_cents: -5, account_ids: ["a", 3] }))
-      .toMatchObject({ mode: "off", postsPerWeek: 14, formats: ["image"], voice: "mixed", tiktokPrivacy: "", budgetCents: 0, accountIds: ["a"], language: "English", timezone: "Europe/London", retryWeak: true });
+      .toMatchObject({ mode: "off", postsPerWeek: 14, formats: ["image"], voice: "mixed", tiktokPrivacy: "", accountIds: ["a"], language: "English", timezone: "Europe/London", retryWeak: true });
+    // The old dollar budget is still in the table, and no longer read: the team's credits are the only limit.
+    expect("budgetCents" in settingsOf({ budget_cents: 500 })).toBe(false);
     // A second try is on unless the owner switched it off.
     expect(settingsOf({ retry_weak: false }).retryWeak).toBe(false);
   });
@@ -1393,7 +1389,7 @@ describe("what the autopilot costs the team", () => {
     expect([...refunded].sort()).toEqual([...charged].sort());
   });
 
-  it("a team out of credits: nothing is made or written, the owner is told once, and the autopilot does not ask at every run", async () => {
+  it("a team out of credits: nothing is made, the owner is told once, and the pictures and videos are made after a top-up", async () => {
     const { w, wallet } = paid();
     await untilPlanned(w);
     wallet.setEmpty(true);
@@ -1403,18 +1399,34 @@ describe("what the autopilot costs the team", () => {
     expect(w.k.jobs.map((j) => j.status)).toEqual(["waiting", "waiting"]);
     await w.run();
     expect(w.k.notes.filter((n) => n.title === "Your team is out of credits")).toHaveLength(1);
+    expect(w.k.notes.find((n) => n.title === "Your team is out of credits")?.body).toBe("The autopilot carries on after a top-up.");
 
-    // Writing: the step is not run, and not tried again at the next run five minutes later.
-    const thinking = paid({}, true);
-    for (let i = 0; i < 6; i++) await thinking.w.run();
-    // Each kind of step was looked at once, found unpaid, and put off for some hours.
-    const asked = thinking.wallet.of("charge").length;
-    expect(asked).toBeGreaterThan(0);
-    expect(asked).toBeLessThanOrEqual(4);
-    for (let i = 0; i < 6; i++) await thinking.w.run();
-    expect(thinking.wallet.of("charge").length).toBe(asked);
+    // Topped up: the next run starts them.
+    wallet.setEmpty(false);
+    expect(await w.run()).toEqual(["started a video", "started a picture"]);
+  });
+
+  it("a team out of credits: nothing paid is written, it waits, and it carries on at the first run after a top-up", async () => {
+    const c = fakeClaude();
+    const thinking = paid({ claude: c.claude }, true);
+    for (let i = 0; i < 6; i++) {
+      // Only the free reading of the pages, at the first run.
+      expect(await thinking.w.run()).toEqual(i === 0 ? ["read your pages"] : []);
+      thinking.w.clock.now += 5 * 60_000;
+    }
+    // Nothing was asked of the AI, and nothing was taken: it only looked whether the team can pay.
+    expect(c.asked).toEqual([]);
+    expect(thinking.wallet.of("charge")).toEqual([]);
+    expect(thinking.wallet.of("check").length).toBeGreaterThan(0);
     expect(thinking.w.k.notes.filter((n) => n.title === "Your team is out of credits")).toHaveLength(1);
     expect(thinking.w.k.notes.filter((n) => n.kind === "trends" || n.kind === "plan" || n.kind === "study")).toEqual([]);
+    // Nothing was put off: the step is still due.
+    expect(thinking.w.row().trendsAt).toBeNull();
+
+    // Topped up: the very next run does the step that waited.
+    thinking.wallet.setEmpty(false);
+    expect(await thinking.w.run()).toEqual(["looked up the latest trends"]);
+    expect(actions(thinking.wallet)).toEqual(["social_research"]);
   });
 
   it("tells the person who pressed a button that the team is out of credits", async () => {

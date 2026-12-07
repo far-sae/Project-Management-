@@ -128,8 +128,6 @@ export type AutopilotSettings = {
   /** The accounts it posts to. Empty: every connected account. */
   accountIds: string[];
   tiktokPrivacy: TikTokPrivacy | "";
-  /** The most it may spend in a calendar month, in US cents. */
-  budgetCents: number;
   timezone: string;
   /** When one of its posts does weakly, it posts a better version, once. */
   retryWeak: boolean;
@@ -145,7 +143,7 @@ export type AutopilotSettings = {
 
 export const DEFAULT_SETTINGS: AutopilotSettings = {
   mode: "off", brief: "", audience: "", tone: "", language: "English", postsPerWeek: 4,
-  formats: ["image", "video"], voice: "mixed", accountIds: [], tiktokPrivacy: "", budgetCents: 3000, timezone: "Europe/London", retryWeak: true,
+  formats: ["image", "video"], voice: "mixed", accountIds: [], tiktokPrivacy: "", timezone: "Europe/London", retryWeak: true,
   website: "", postDays: [], postTimes: [], custom: DEFAULT_CUSTOM,
 };
 
@@ -192,7 +190,7 @@ export function siteOf(raw: string): Site | null {
   return { url: `https://${host}${url.pathname === "/" ? "/" : url.pathname}`, domain: host.replace(/^www\./, "") };
 }
 
-export const SETTING_LIMITS = { brief: 2000, audience: 600, tone: 300, language: 40, postsMin: 1, postsMax: 14, budgetMax: 100000, website: 300, siteNotes: 4000 } as const;
+export const SETTING_LIMITS = { brief: 2000, audience: 600, tone: 300, language: 40, postsMin: 1, postsMax: 14, website: 300, siteNotes: 4000 } as const;
 
 /** The least the autopilot needs to know before it can be switched on. */
 export const BRIEF_MIN = 20;
@@ -306,6 +304,15 @@ export const VIDEO_SECONDS = 8;
 export const VIDEO_CREDITS_PER_SECOND = { voice: 15, silent: 10 } as const;
 export const jobCredits = (kind: MediaFormat, withVoice: boolean): number =>
   kind === "image" ? IMAGE_CREDITS : VIDEO_SECONDS * (withVoice ? VIDEO_CREDITS_PER_SECOND.voice : VIDEO_CREDITS_PER_SECOND.silent);
+
+/**
+ * The note the autopilot writes when the team cannot pay for its next piece of
+ * work, and the sentence the screen shows while that is true. Read together:
+ * "Your team is out of credits. The autopilot carries on after a top-up."
+ */
+export const NO_CREDITS_TITLE = "Your team is out of credits";
+export const NO_CREDITS_BODY = "The autopilot carries on after a top-up.";
+export const NO_CREDITS_SENTENCE = `${NO_CREDITS_TITLE}. ${NO_CREDITS_BODY}`;
 
 /** What the screen is told about the set-up, without any setting's name or value. */
 export type AutopilotReady = { writing: boolean; media: boolean; posting: boolean };

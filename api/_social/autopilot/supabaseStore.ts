@@ -4,8 +4,7 @@
  * always part of the question.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { centsOf } from "../../_automation/cost.js";
-import { CREDIT_CENTS, DEFAULT_SETTINGS, SETTING_LIMITS, cleanCustom, cleanDays, cleanTimes, type AutopilotMode, type AutopilotSettings, type MediaFormat, type PostIdea, type VoiceChoice } from "../shared/autopilot.js";
+import { DEFAULT_SETTINGS, SETTING_LIMITS, cleanCustom, cleanDays, cleanTimes, type AutopilotMode, type AutopilotSettings, type MediaFormat, type PostIdea, type VoiceChoice } from "../shared/autopilot.js";
 import { serviceIdOf } from "../service.js";
 import type { StudyPost } from "./brain.js";
 import type { FeedItem } from "./feed.js";
@@ -33,7 +32,6 @@ export function settingsOf(r: Row): AutopilotSettings {
     voice: (["with", "without", "mixed"] as VoiceChoice[]).includes(r.voice as VoiceChoice) ? (r.voice as VoiceChoice) : "mixed",
     accountIds: strings(r.account_ids),
     tiktokPrivacy: (["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "SELF_ONLY"].includes(text(r.tiktok_privacy)) ? text(r.tiktok_privacy) : "") as AutopilotSettings["tiktokPrivacy"],
-    budgetCents: Math.max(0, Math.round(num(r.budget_cents))),
     timezone: text(r.timezone) || DEFAULT_SETTINGS.timezone,
     // On unless the owner switched it off (also before the column was added).
     retryWeak: r.retry_weak !== false,
@@ -254,17 +252,6 @@ export function supabasePilotStore(db: SupabaseClient): PilotStore {
     async latestNote(workspaceId, kind) {
       const { data } = await db.from("social_autopilot_notes").select("title, body, created_at").eq("workspace_id", workspaceId).eq("kind", kind).order("created_at", { ascending: false }).limit(1).maybeSingle();
       return data ? { title: text(data.title), body: text(data.body), createdAt: text(data.created_at) } : null;
-    },
-    async spentCents(workspaceId, since) {
-      const [jobs, notes] = await Promise.all([
-        // Every job that has a cost: one being made, one made, and one that was replaced while it was being made.
-        db.from("social_media_jobs").select("credits").eq("workspace_id", workspaceId).gte("updated_at", since).gt("credits", 0),
-        db.from("social_autopilot_notes").select("cost_micro_usd").eq("workspace_id", workspaceId).gte("created_at", since),
-      ]);
-      fail("spend", jobs.error ?? notes.error);
-      const credits = ((jobs.data ?? []) as Row[]).reduce((sum, j) => sum + num(j.credits), 0);
-      const micro = ((notes.data ?? []) as Row[]).reduce((sum, n) => sum + num(n.cost_micro_usd), 0);
-      return credits * CREDIT_CENTS + centsOf(micro);
     },
     async recentTitles(workspaceId, since) {
       const { data } = await db.from("social_content").select("title").eq("workspace_id", workspaceId).gte("created_at", since).order("created_at", { ascending: false }).limit(120);
