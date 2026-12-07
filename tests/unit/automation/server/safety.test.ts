@@ -5,6 +5,7 @@ import { OWNER_ONLY_MESSAGE } from "../../../../api/_automation/messages";
 import { ACTION_RIGHT } from "../../../../api/_automation/shared/types";
 import type { Agent, Approval, Automation, Overview, Right, Run, RunSummary, WorkspaceRules } from "../../../../api/_automation/shared/types";
 import type { AgentAction, Deal, Stage } from "../../../../api/_automation/store";
+import { fakeCredits } from "../../credits/fakeCredits";
 import { answer, EMAIL, errorOf, leadArrives, MEMBER, OTHER_OWNER, OUTSIDER, OWNER, ready, VIEWER, WS, WS2, WS_OTHER, world, type World } from "./helpers";
 
 /**
@@ -189,22 +190,34 @@ describe("one workspace never sees another's", () => {
     expect(w.ai.parses().some((p) => w.ai.userText(p).includes("Otto") && String(p.system).includes("“Studio”"))).toBe(false);
   });
 
-  it("each workspace's agents write only to their own workspace's records and spend only their own budget", async () => {
+  it("each workspace's agents write only to their own workspace's records and charge credits to their own workspace", async () => {
+    const wallet = fakeCredits();
     const { w, mine, theirs } = await two();
+    w.deps.credits = wallet.credits;
     w.ai.agent("Researcher", answer({ actions: [{ type: "add_note", text: "A note." }] }));
     const again = await leadArrives(w, { email: "again@northwind.example" });
     expect(w.store.notes().every((n) => n.workspaceId === WS && n.contactId === again.lead.id)).toBe(true);
     expect(w.store.usage().filter((u) => u.runId === theirs.run.id).every((u) => u.workspaceId === WS_OTHER)).toBe(true);
     expect(w.store.usage().filter((u) => u.runId === mine.run.id).every((u) => u.workspaceId === WS)).toBe(true);
     const rules = await w.ok<WorkspaceRules>(OWNER, "GET", "rules");
+    // The old dollar limit holds nothing back any more.
     await w.ok(OWNER, "POST", "rules", { ...rules, monthlyBudgetCents: 0 });
-    // Studio is out of budget; Elsewhere is not.
-    w.store.personAddsLead({ workspaceId: WS, email: "blocked@a.example" });
+    wallet.clear();
+    const blocked = w.store.personAddsLead({ workspaceId: WS, email: "blocked@a.example" });
     const free = w.store.personAddsLead({ workspaceId: WS_OTHER, email: "free@b.example" });
     await w.cron();
     expect(w.store.runs().find((r) => r.contactId === free.id)?.position).toBeGreaterThan(0);
-    expect(w.store.runs().filter((r) => r.workspaceId === WS && r.waitingOn === "budget")).toHaveLength(1);
+    expect(w.store.runs().find((r) => r.contactId === blocked.id)?.position).toBeGreaterThan(0);
+    expect(w.store.runs().filter((r) => r.waitingOn === "budget")).toHaveLength(0);
+    const charged = wallet.of("charge");
+    const refOf = (c: (typeof charged)[number]) => ("ref" in c ? c.ref : "");
+    const runIdOf = (contactId: string) => w.store.runs().find((r) => r.contactId === contactId)!.id;
+    expect(charged.filter((c) => refOf(c)?.includes(runIdOf(blocked.id))).length).toBeGreaterThan(0);
+    expect(charged.filter((c) => refOf(c)?.includes(runIdOf(free.id))).length).toBeGreaterThan(0);
+    expect(charged.filter((c) => refOf(c)?.includes(runIdOf(blocked.id))).every((c) => "workspaceId" in c && c.workspaceId === WS)).toBe(true);
+    expect(charged.filter((c) => refOf(c)?.includes(runIdOf(free.id))).every((c) => "workspaceId" in c && c.workspaceId === WS_OTHER)).toBe(true);
   });
+
 });
 
 describe("an agent's output is never trusted", () => {

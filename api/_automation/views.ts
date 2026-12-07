@@ -1,6 +1,5 @@
 import { leadAddress } from "./actions.js";
 import { mayDecide, type Ctx } from "./context.js";
-import { centsOf } from "./cost.js";
 import { isOver, stepDid } from "./engine.js";
 import type { Approval, ProposedAction, Run, RunStep, RunSummary, WorkspaceRules } from "./shared/types.js";
 import type { AutoStore, Lead, StoredApproval, StoredRules, StoredRun, StoredStep } from "./store.js";
@@ -96,7 +95,7 @@ function stepView(step: StoredStep, run: StoredRun): RunStep | null {
 
 export async function runView(store: AutoStore, ctx: Ctx, run: StoredRun): Promise<Run> {
   const ws = ctx.workspaceId;
-  const [steps, approvals, cost, lead] = await Promise.all([store.listSteps(ws, run.id), store.listApprovals(ws, { runId: run.id }), store.runCostMicroUsd(ws, run.id), store.getLead(ws, run.contactId)]);
+  const [steps, approvals, lead] = await Promise.all([store.listSteps(ws, run.id), store.listApprovals(ws, { runId: run.id }), store.getLead(ws, run.contactId)]);
   const shown = steps.flatMap((s) => {
     const v = stepView(s, run);
     return v ? [v] : [];
@@ -111,7 +110,6 @@ export async function runView(store: AutoStore, ctx: Ctx, run: StoredRun): Promi
       agentSteps: steps.filter((s) => s.status !== "skipped" && s.status !== "working").length,
       approvals: approvals.filter((a) => a.asked && a.decidedBy !== null && a.state !== "rejected" && a.state !== "pending").length,
       emailsSent: run.emailsSent,
-      costCents: centsOf(cost),
     },
     canStop: mine,
     canReply: mine,

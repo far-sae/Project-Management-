@@ -32,8 +32,6 @@ export async function saveRules(deps: AutoDeps, user: SignedInUser, body: Record
   if (!(await store.getRules(ctx.workspaceId))) throw new AppError(NOT_SET_UP_MESSAGE, 409);
   const saved = await store.updateRules(ctx.workspaceId, revision, rules);
   if (!saved) throw new AppError(STALE_MESSAGE, 409);
-  // A raised budget lets the runs that were waiting for it go on at the next pass.
-  await store.wakeRuns(ctx.workspaceId, "budget", nowOf(deps).toISOString());
   return rulesView(saved);
 }
 

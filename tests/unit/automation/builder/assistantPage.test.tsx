@@ -249,7 +249,8 @@ describe('the conversation', () => {
 
   it.each([
     [503, 'The assistant is not set up yet: ANTHROPIC_API_KEY is missing.'],
-    [429, 'The workspace reached its AI budget for this month.'],
+    [429, 'You have asked the assistant 40 times this hour. Try again in a little while.'],
+    [402, 'Your team is out of credits. Top up to continue.'],
     [403, 'Only a workspace owner or admin can change the automation.'],
   ])('shows the server’s sentence for a %i where it was tried, and keeps what was typed', async (status, sentence) => {
     serve({ assistant: () => { throw new AutomationError(sentence, status); } });

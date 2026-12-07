@@ -2,8 +2,7 @@ import type { AutoStore, NewNotification, Person } from "./store.js";
 
 /**
  * Telling people through the app's own notifications (the bell): an approval
- * is waiting, a run finished with a project, a run failed, the budget was
- * reached. A notification that cannot be written is logged by name and never
+ * is waiting, a run finished with a project, a run failed. A notification that cannot be written is logged by name and never
  * fails the work it reports on.
  */
 

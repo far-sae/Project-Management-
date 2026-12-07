@@ -15,6 +15,8 @@ const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock('@/hooks/useAutomation', () => ({ useAutomation: () => auto.state }));
 vi.mock('@/hooks/useSelectedWorkspace', () => ({ useSelectedWorkspace: () => scope }));
 vi.mock('sonner', () => ({ toast }));
+const wallet = vi.hoisted(() => ({ credits: null as null | { costs: Record<string, number> } }));
+vi.mock('@/hooks/useCredits', () => ({ useCredits: () => ({ credits: wallet.credits, drop: null, refresh: () => undefined }) }));
 vi.mock('@/services/supabase/config', () => ({
   supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'sign-in-token' } } }) } },
 }));
@@ -68,7 +70,7 @@ const app = () => (
 const show = () => render(app());
 const open = async () => {
   const view = show();
-  await screen.findByLabelText('AI spend per month');
+  await screen.findByLabelText('Emails per lead');
   return view;
 };
 
@@ -117,6 +119,7 @@ beforeEach(() => {
   scope.select.mockReset();
   toast.success.mockReset();
   toast.error.mockReset();
+  wallet.credits = null;
 });
 afterEach(() => {
   cleanup();
@@ -152,8 +155,8 @@ describe('Workspace rules: what is saved', () => {
     expect(screen.getByText('From new lead to project with nobody in between. You get a summary of each run.')).toBeTruthy();
     expect(screen.getByText('Recommended to start')).toBeTruthy();
 
-    expect(field('AI spend per month').value).toBe('50');
-    expect(screen.getByText('In US dollars. At the limit, agents pause and you are told.')).toBeTruthy();
+    expect(screen.queryByLabelText('AI spend per month')).toBeNull();
+    expect(screen.queryByText(/US dollars/)).toBeNull();
     expect(field('Emails per lead').value).toBe('3');
     expect(screen.getByText('After that the lead is left to a person.')).toBeTruthy();
     expect(screen.getByRole('group', { name: 'Sends only during' })).toBeTruthy();
@@ -182,6 +185,22 @@ describe('Workspace rules: what is saved', () => {
     const sentence = 'Emails go from the mailbox connected in Document settings, or from TaskCalendar when none is connected.';
     expect(screen.getByText((_text, element) => element?.tagName === 'P' && element.textContent === sentence)).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Document settings' }).getAttribute('href')).toBe('/crm/document-settings');
+  });
+
+  it("has no AI spend in dollars: the agents use the team's credits, at the prices the team pays", async () => {
+    wallet.credits = { costs: { ai_agent_step: 8, ai_agent_web: 20 } };
+    serve();
+    await open();
+    expect(screen.queryByLabelText('AI spend per month')).toBeNull();
+    expect(screen.queryAllByText(/\$/)).toHaveLength(0);
+    expect(screen.getByText("The agents use your team's AI credits: 8 credits for each step, and 20 more when an agent looks a company up on the web. When the credits run out, the agents wait until your team tops up.")).toBeTruthy();
+    expect(screen.getByText("Agents with that right search public web pages for the lead's company. Each look-up uses 20 more credits.")).toBeTruthy();
+  });
+
+  it('gives the usual prices while the credits are not known', async () => {
+    serve();
+    await open();
+    expect(screen.getByText("The agents use your team's AI credits: 6 credits for each step, and 15 more when an agent looks a company up on the web. When the credits run out, the agents wait until your team tops up.")).toBeTruthy();
   });
 
   it('shows a saved project lead by name, and a time zone the list does not have', async () => {
@@ -222,9 +241,9 @@ describe('Workspace rules: what is saved', () => {
   it('is not changed by typing something and then putting it back', async () => {
     serve();
     await open();
-    type('AI spend per month', '75');
+    type('Emails per lead', '7');
     expect(saveButton().disabled).toBe(false);
-    type('AI spend per month', '50');
+    type('Emails per lead', '3');
     expect(saveButton().disabled).toBe(true);
   });
 
@@ -261,14 +280,12 @@ describe('Workspace rules: every control changes what is saved', () => {
     expect(await save()).toEqual({ ...savedBody(), autonomy: 'suggest' });
   });
 
-  it('changes the spend and the emails per lead, in cents and whole numbers', async () => {
-    serve();
+  it('changes the emails per lead, and sends the stored AI limit back untouched', async () => {
+    serve({ rules: rules({ monthlyBudgetCents: 12050 }) });
     await open();
-    type('AI spend per month', '120.50');
     type('Emails per lead', '0');
     expect(await save()).toEqual({ ...savedBody(), monthlyBudgetCents: 12050, emailsPerLead: 0 });
-    // What the server stored is shown the way a person would type it.
-    await waitFor(() => expect(field('AI spend per month').value).toBe('120.50'));
+    await waitFor(() => expect(field('Emails per lead').value).toBe('0'));
   });
 
   it('changes when emails are sent', async () => {
@@ -286,7 +303,7 @@ describe('Workspace rules: every control changes what is saved', () => {
   it('lets the agents look companies up on the web', async () => {
     serve();
     await open();
-    expect(screen.getByText("Agents with that right search public web pages for the lead's company. Every look-up adds to the AI spend.")).toBeTruthy();
+    expect(screen.getByText("Agents with that right search public web pages for the lead's company. Each look-up uses 15 more credits.")).toBeTruthy();
     fireEvent.click(toggle('Let agents look companies up on the web'));
     expect(await save()).toEqual({ ...savedBody(), webResearch: true });
   });
@@ -419,31 +436,19 @@ describe('Workspace rules: checks before saving', () => {
   it('says nothing until Save is pressed, then marks what is wrong and sends nothing', async () => {
     serve();
     await open();
-    type('AI spend per month', 'lots');
-    expect(problem('Enter an amount from $0 to $100,000.')).toBeNull();
+    type('Emails per lead', 'lots');
+    expect(problem('Enter a whole number from 0 to 10.')).toBeNull();
     refusedSave();
-    expect(problem('Enter an amount from $0 to $100,000.')).toBeTruthy();
-    expect(field('AI spend per month').getAttribute('aria-invalid')).toBe('true');
+    expect(problem('Enter a whole number from 0 to 10.')).toBeTruthy();
+    expect(field('Emails per lead').getAttribute('aria-invalid')).toBe('true');
     expect(screen.getByRole('alert').textContent).toBe('Check the marked fields, then save again.');
     expect(toast.error).toHaveBeenCalledWith('Check the marked fields, then save again.');
 
     // Once it is put right the sentence goes, and the save goes through.
-    type('AI spend per month', '100000');
-    expect(problem('Enter an amount from $0 to $100,000.')).toBeNull();
+    type('Emails per lead', '10');
+    expect(problem('Enter a whole number from 0 to 10.')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
-    expect((await save()).monthlyBudgetCents).toBe(10_000_000);
-  });
-
-  it('wants a spend from 0 to 100,000 dollars', async () => {
-    serve();
-    await open();
-    for (const bad of ['100000.01', '', '-5', '12.345']) {
-      type('AI spend per month', bad);
-      refusedSave();
-      expect(problem('Enter an amount from $0 to $100,000.')).toBeTruthy();
-    }
-    type('AI spend per month', '0');
-    expect(problem('Enter an amount from $0 to $100,000.')).toBeNull();
+    expect((await save()).emailsPerLead).toBe(10);
   });
 
   it('wants 0 to 10 emails per lead', async () => {
@@ -637,7 +642,7 @@ describe('Workspace rules: a member', () => {
       'Add everyone in Studio to the project', 'Let the agent add tasks it finds in the deal notes',
     ]) expect(toggle(name).disabled).toBe(true);
     for (const name of ['Suggest only', 'Ask before anything leaves or closes', 'Fully automatic']) expect(radio(name).disabled).toBe(true);
-    for (const label of ['AI spend per month', 'Emails per lead', 'Project name', 'Column 1', 'Task 1', 'Days until task 1 is due']) {
+    for (const label of ['Emails per lead', 'Project name', 'Column 1', 'Task 1', 'Days until task 1 is due']) {
       expect(field(label).disabled).toBe(true);
     }
     for (const name of ['From', 'To', 'Time zone', 'Project lead']) expect((combo(name) as HTMLButtonElement).disabled).toBe(true);
@@ -647,7 +652,7 @@ describe('Workspace rules: a member', () => {
     ]) expect(button(name).disabled).toBe(true);
 
     // The values are still there to read.
-    expect(field('AI spend per month').value).toBe('50');
+    expect(field('Emails per lead').value).toBe('3');
     expect(radio('Ask before anything leaves or closes').checked).toBe(true);
     expect(sends()).toEqual([]);
   });
@@ -684,7 +689,7 @@ describe('Workspace rules: not set up', () => {
     expect(await screen.findByText('Automation is not set up in Studio yet.')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Set it up on the overview' }).getAttribute('href')).toBe('/crm/automation');
     expect(await workspacesCard().findByText('Retainers')).toBeTruthy();
-    expect(screen.queryByLabelText('AI spend per month')).toBeNull();
+    expect(screen.queryByLabelText('Emails per lead')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Save rules' })).toBeNull();
     expect(asked('rules')).toBe(0);
     expect(asked('people')).toBe(0);
@@ -744,7 +749,7 @@ describe('Workspace rules: the states of the screen', () => {
     await Promise.resolve();
     expect(auto.call).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'Save rules' })).toBeNull();
-    expect(screen.queryByLabelText('AI spend per month')).toBeNull();
+    expect(screen.queryByLabelText('Emails per lead')).toBeNull();
   });
 
   it('holds the place of the rules while they load', async () => {
@@ -760,9 +765,9 @@ describe('Workspace rules: the states of the screen', () => {
     serve({ fail: { overview: new AutomationError('You do not have access to this workspace.', 403) } });
     show();
     expect((await screen.findByRole('alert')).textContent).toBe('You do not have access to this workspace.');
-    expect(screen.queryByLabelText('AI spend per month')).toBeNull();
+    expect(screen.queryByLabelText('Emails per lead')).toBeNull();
     press('Try again');
-    expect(await screen.findByLabelText('AI spend per month')).toBeTruthy();
+    expect(await screen.findByLabelText('Emails per lead')).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -771,7 +776,7 @@ describe('Workspace rules: the states of the screen', () => {
     show();
     expect((await screen.findByRole('alert')).textContent).toBe('The rules could not be read.');
     press('Try again');
-    expect(await screen.findByLabelText('AI spend per month')).toBeTruthy();
+    expect(await screen.findByLabelText('Emails per lead')).toBeTruthy();
   });
 
   it('says a plain sentence when the server could not be reached at all', async () => {
@@ -791,7 +796,7 @@ describe('Workspace rules: the states of the screen', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
     expect(screen.queryByRole('region', { name: 'Each workspace runs on its own' })).toBeNull();
-    expect(screen.queryByLabelText('AI spend per month')).toBeNull();
+    expect(screen.queryByLabelText('Emails per lead')).toBeNull();
   });
 
   it('still shows the rules when the people cannot be loaded, and says so by the project lead', async () => {
@@ -822,7 +827,7 @@ describe('Leaving the workspace rules', () => {
       { initialEntries: ['/crm/automation/rules'] },
     );
     render(<RouterProvider router={router} />);
-    await screen.findByLabelText('AI spend per month');
+    await screen.findByLabelText('Emails per lead');
   };
   const leavingIsStopped = () => {
     const event = new Event('beforeunload', { cancelable: true });

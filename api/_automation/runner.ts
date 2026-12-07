@@ -2,13 +2,11 @@ import { AppError } from "../_signroom/errors.js";
 import { FREE } from "../_credits/credits.js";
 import { OUT_OF_CREDITS_MESSAGE } from "../_credits/shared/actions.js";
 import { AiError } from "./ai.js";
-import { centsOf, monthKey, monthStart } from "./cost.js";
 import { nowOf, type AutoDeps } from "./deps.js";
 import { deliverEmail, endRun, envFor, failRun, finishRun, isOver, RUN_LEASE_MS, settle, stopRun } from "./engine.js";
 import { handleEvent } from "./events.js";
 import type { Env } from "./execute.js";
 import { leadName, pickDeal } from "./leadContext.js";
-import { AUTOMATION_PAGE, ownersOf, tell } from "./notify.js";
 import { LeadGone, workStep } from "./step.js";
 import type { AutomationStep } from "./shared/types.js";
 import type { StoredRun } from "./store.js";
@@ -34,7 +32,6 @@ const EVENT_ATTEMPTS = 5;
 /** A run whose workspace has automation switched off, or no AI key, is looked at again after this long. */
 const RECHECK_MS = 15 * 60_000;
 
-export const BUDGET_WAIT = "The AI budget for this month is used up. The agents carry on next month, or as soon as the limit is raised.";
 export const FAILED_REASON = "The step could not be completed after three tries.";
 
 const day = 86_400_000;
@@ -81,18 +78,6 @@ async function gate(env: Env, run: StoredRun, step: AutomationStep): Promise<Gat
   }
 }
 
-/** True when the workspace has spent its month's AI budget. The owners are told once a month. */
-async function overBudget(env: Env): Promise<boolean> {
-  const { store } = env.deps;
-  const spent = centsOf(await store.spentMicroUsd(env.workspace.workspaceId, monthStart(env.now)));
-  if (spent < env.rules.monthlyBudgetCents) return false;
-  if (await store.markBudgetNotified(env.workspace.workspaceId, monthKey(env.now))) {
-    const people = await store.orgPeople(env.workspace.organizationId);
-    await tell(store, ownersOf(people), { title: "AI budget reached", message: `The agents in ${env.workspace.name} have used this month's AI budget and are paused. They carry on next month, or as soon as you raise the limit in the workspace rules.`, link: `${AUTOMATION_PAGE}/rules` });
-  }
-  return true;
-}
-
 /** How long a run waits before it looks again whether the team has credits. */
 export const CREDITS_RETRY_MS = 60 * 60_000;
 
@@ -107,11 +92,12 @@ async function outOfCredits(env: Env): Promise<boolean> {
   }
 }
 
-/** A run that waits for credits: not a failure. It looks again in an hour, by which time the team may have topped up. */
+/**
+ * A run that waits for credits: not a failure. It looks again in an hour, by which time the team may have topped up.
+ * The agents pay only with credits: there is no monthly limit in dollars any more (243).
+ */
 const waitForCredits = (env: Env, run: StoredRun): Promise<StoredRun> =>
   env.deps.store.updateRun(run.workspaceId, run.id, { status: "waiting", waitingOn: "budget", wakeAt: new Date(env.now.getTime() + CREDITS_RETRY_MS).toISOString(), waitingFor: OUT_OF_CREDITS_MESSAGE });
-
-const nextMonth = (now: Date): string => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
 
 /**
  * Walks a run that is held by the caller along its chain until it has to
@@ -152,7 +138,6 @@ export async function advance(env: Env, start: StoredRun, deadline: number): Pro
           continue;
         }
         if (agent.paused) return await store.updateRun(run.workspaceId, run.id, { status: "waiting", waitingOn: "agent", wakeAt: null, waitingFor: `${agent.name} is paused. Step ${n} starts when it is resumed.` });
-        if (await overBudget(env)) return await store.updateRun(run.workspaceId, run.id, { status: "waiting", waitingOn: "budget", wakeAt: nextMonth(env.now), waitingFor: BUDGET_WAIT });
         if (await outOfCredits(env)) return await waitForCredits(env, run);
         if (Date.now() > deadline) return await store.updateRun(run.workspaceId, run.id, { status: "running", wakeAt: env.now.toISOString(), waitingOn: null, waitingFor: null });
         if (g.seenReply) run = await store.updateRun(run.workspaceId, run.id, { replySeenAt: run.repliedAt });

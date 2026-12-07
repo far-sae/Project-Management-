@@ -1,7 +1,7 @@
 // Workspace rules: the sums, the wording and the checks behind the screen.
 import { describe, expect, it } from 'vitest';
 import {
-  AUTONOMY_CHOICES, aloneWords, centsOf, dollarsOf, formChanged, hasProblems, hourLabel, insertAt, moved, nameExample,
+  AUTONOMY_CHOICES, aloneWords, formChanged, hasProblems, hourLabel, insertAt, moved, nameExample,
   projectsWords, rulesBody, rulesFormOf, rulesProblems, standardColumns, timeZoneChoices, timeZoneLabel, wholeNumberOf,
   type RulesForm,
 } from '@/lib/automation/rules';
@@ -11,28 +11,7 @@ const form = (over: Partial<RulesForm> = {}): RulesForm => ({ ...rulesFormOf(rul
 const columns = (...titles: string[]) => titles.map((title, i) => ({ key: `c${i}`, title }));
 const tasks = (...list: Array<[string, string]>) => list.map(([title, days], i) => ({ key: `t${i}`, title, days }));
 
-describe('dollars and cents', () => {
-  it('shows cents as dollars, with cents only when there are some', () => {
-    expect(dollarsOf(5000)).toBe('50');
-    expect(dollarsOf(0)).toBe('0');
-    expect(dollarsOf(4950)).toBe('49.50');
-    expect(dollarsOf(10_000_000)).toBe('100000');
-    expect(dollarsOf(1)).toBe('0.01');
-  });
-
-  it('reads typed dollars as cents', () => {
-    expect(centsOf('50')).toBe(5000);
-    expect(centsOf(' 49.5 ')).toBe(4950);
-    expect(centsOf('$1,250.75')).toBe(125075);
-    expect(centsOf('0')).toBe(0);
-    expect(centsOf('19.99')).toBe(1999);
-    expect(centsOf('0.29')).toBe(29);
-  });
-
-  it('refuses what is not an amount of money', () => {
-    for (const text of ['', '  ', 'abc', '12.345', '-5', '1e3', '5 dollars', '.', '$']) expect(centsOf(text)).toBeNull();
-  });
-
+describe('whole numbers', () => {
   it('reads a whole number, and nothing else', () => {
     expect(wholeNumberOf('3')).toBe(3);
     expect(wholeNumberOf(' 10 ')).toBe(10);
@@ -45,7 +24,7 @@ describe('the form and the request', () => {
   it('starts from the saved rules', () => {
     const start = rulesFormOf(rules());
     expect(start).toMatchObject({
-      enabled: true, autonomy: 'ask_external', budget: '50', emailsPerLead: '3', weekdaysOnly: true, startHour: 9, endHour: 18,
+      enabled: true, autonomy: 'ask_external', monthlyBudgetCents: 5000, emailsPerLead: '3', weekdaysOnly: true, startHour: 9, endHour: 18,
       timeZone: 'Europe/London', webResearch: false, nameTemplate: '{company} – {deal}', lead: 'deal_owner', addEveryone: true,
       agentMayAddTasks: true,
     });
@@ -64,11 +43,11 @@ describe('the form and the request', () => {
 
   it('sends the typed values as numbers and trims the words', () => {
     const body = rulesBody(form({
-      budget: '$120.50', emailsPerLead: ' 5 ', startHour: 8, endHour: 20, nameTemplate: '  {lead} project ',
+      emailsPerLead: ' 5 ', startHour: 8, endHour: 20, nameTemplate: '  {lead} project ',
       columns: columns(' Backlog ', 'Done'), tasks: tasks([' Call them ', '0'], ['Plan', ' 14 ']),
     }), 9);
     expect(body).toMatchObject({
-      monthlyBudgetCents: 12050, emailsPerLead: 5, revision: 9,
+      monthlyBudgetCents: 5000, emailsPerLead: 5, revision: 9,
       sendWindow: { weekdaysOnly: true, startHour: 8, endHour: 20, timeZone: 'Europe/London' },
       project: {
         nameTemplate: '{lead} project', columns: ['Backlog', 'Done'],
@@ -80,7 +59,7 @@ describe('the form and the request', () => {
   it('knows when something changed, whatever the rows are called', () => {
     const saved = rulesFormOf(rules());
     expect(formChanged(saved, rulesFormOf(rules()))).toBe(false);
-    expect(formChanged(saved, { ...saved, budget: '51' })).toBe(true);
+    expect(formChanged(saved, { ...saved, emailsPerLead: '4' })).toBe(true);
     expect(formChanged(saved, { ...saved, columns: moved(saved.columns, 0, 1) })).toBe(true);
     expect(formChanged(saved, { ...saved, columns: moved(moved(saved.columns, 0, 1), 1, -1) })).toBe(false);
     expect(formChanged(saved, { ...saved, tasks: saved.tasks.slice(1) })).toBe(true);
@@ -105,15 +84,9 @@ describe('checking the rules before they are sent', () => {
     expect(hasProblems(problems)).toBe(false);
   });
 
-  it('wants a budget from 0 to 100,000 dollars', () => {
-    const sentence = 'Enter an amount from $0 to $100,000.';
-    expect(rulesProblems(form({ budget: '0' })).budget).toBeUndefined();
-    expect(rulesProblems(form({ budget: '100000' })).budget).toBeUndefined();
-    expect(rulesProblems(form({ budget: '100,000.00' })).budget).toBeUndefined();
-    expect(rulesProblems(form({ budget: '100000.01' })).budget).toBe(sentence);
-    expect(rulesProblems(form({ budget: '' })).budget).toBe(sentence);
-    expect(rulesProblems(form({ budget: 'lots' })).budget).toBe(sentence);
-    expect(hasProblems(rulesProblems(form({ budget: 'lots' })))).toBe(true);
+  it("has no AI budget to check: the agents use the team's credits", () => {
+    expect(rulesProblems(form({ monthlyBudgetCents: 0 }))).toEqual({ badColumns: [], badTasks: [] });
+    expect(rulesProblems(form())).not.toHaveProperty('budget');
   });
 
   it('wants 0 to 10 emails per lead', () => {

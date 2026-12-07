@@ -2,7 +2,6 @@ import { AppError } from "../_signroom/errors.js";
 import { waitsForPerson } from "./actions.js";
 import { mainAutomation } from "./agents.js";
 import { currentWorkspace, type Ctx, type SignedInUser } from "./context.js";
-import { centsOf, monthStart } from "./cost.js";
 import { DEFAULT_AGENTS, DEFAULT_AUTOMATION_NAME, DEFAULT_TRIGGER, defaultChain, defaultRules } from "./defaults.js";
 import { nowOf, type AutoDeps } from "./deps.js";
 import { allowedActions } from "./prompts.js";
@@ -59,7 +58,7 @@ export function chainOf(automation: Automation | null, agents: StoredAgent[], ru
   });
 }
 
-const EMPTY_STATS: Overview["stats"] = { automationsOn: 0, automationsPaused: 0, runsThisWeek: 0, finishedThisWeek: 0, stoppedThisWeek: 0, waitingApprovals: 0, oldestApproval: null, spentCents: 0, budgetCents: 0 };
+const EMPTY_STATS: Overview["stats"] = { automationsOn: 0, automationsPaused: 0, runsThisWeek: 0, finishedThisWeek: 0, stoppedThisWeek: 0, waitingApprovals: 0, oldestApproval: null };
 
 async function overviewFor(deps: AutoDeps, ctx: Ctx): Promise<Overview> {
   const { store } = deps;
@@ -67,12 +66,11 @@ async function overviewFor(deps: AutoDeps, ctx: Ctx): Promise<Overview> {
   const rules = await store.getRules(ws);
   if (!rules) return { setUp: false, enabled: false, role: ctx.role, stats: EMPTY_STATS, automation: null, chain: [], approvals: [], latestRuns: [] };
   const now = nowOf(deps);
-  const [automations, agents, week, pending, spent] = await Promise.all([
+  const [automations, agents, week, pending] = await Promise.all([
     store.listAutomations(ws),
     store.listAgents(ws, true),
     store.listRuns(ws, { since: new Date(now.getTime() - WEEK_MS).toISOString(), limit: 1000 }),
     store.listApprovals(ws, { states: ["pending"] }),
-    store.spentMicroUsd(ws, monthStart(now)),
   ]);
   const main = mainAutomation(automations);
   return {
@@ -88,8 +86,6 @@ async function overviewFor(deps: AutoDeps, ctx: Ctx): Promise<Overview> {
       stoppedThisWeek: week.filter((r) => r.status === "stopped" || r.status === "failed").length,
       waitingApprovals: pending.length,
       oldestApproval: pending[0]?.created ?? null,
-      spentCents: centsOf(spent),
-      budgetCents: rules.monthlyBudgetCents,
     },
     automation: main ? { id: main.id, name: main.name, status: main.status } : null,
     chain: chainOf(main, agents, rules),

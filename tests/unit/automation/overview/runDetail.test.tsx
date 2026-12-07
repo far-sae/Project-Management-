@@ -160,7 +160,7 @@ describe('One automation run', () => {
       expect(result.getByRole('link', { name: 'Open the lead' }).getAttribute('href')).toBe('/crm/contacts/c1');
     });
 
-    it('gives the facts of the run, with the AI cost in dollars', async () => {
+    it('gives the facts of the run, with no AI cost in dollars', async () => {
       open();
       await ready();
       expect(fact('Started')).toBe(dateTime('2026-11-09T09:02:00Z'));
@@ -168,7 +168,8 @@ describe('One automation run', () => {
       expect(fact('Agent steps')).toBe('6');
       expect(fact('Approvals given')).toBe('2');
       expect(fact('Emails sent')).toBe('1');
-      expect(fact('AI cost')).toBe('$0.42');
+      expect(screen.queryByText('AI cost')).toBeNull();
+      expect(screen.queryAllByText(/\$\d/)).toHaveLength(0);
     });
 
     it('offers neither button on an open run when the server says this person may not', async () => {
