@@ -63,6 +63,8 @@ function makeLeave(over: Partial<UseLeave> = {}): UseLeave {
     holidays: hs,
     holidayDates: hs.map((h) => h.date),
     allowanceFor: (userId: string) => ({ userId, annualDays: 20, sickDays: 10 }),
+    canDecide: () => true,
+    me: 'ana',
     loading: false,
     setupMissing: false,
     error: null,

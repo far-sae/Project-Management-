@@ -61,6 +61,8 @@ vi.mock('@/hooks/useLeave', () => ({
     holidays: [],
     holidayDates: [],
     allowanceFor: (userId: string) => ({ userId, annualDays: 20, sickDays: 10 }),
+    canDecide: () => true,
+    me: null,
     loading: false,
     setupMissing: h.setupMissing,
     error: null,
@@ -87,6 +89,7 @@ vi.mock('@/hooks/useEmployeeDocuments', () => ({
 }));
 vi.mock('@/hooks/useOrgCurrency', () => ({ useOrgCurrency: () => 'USD' }));
 vi.mock('@/hooks/useFormatMoney', () => ({ useFormatMoney: () => (n: number) => `$${n}` }));
+vi.mock('@/components/hr/TimeFixRequestsBox', () => ({ TimeFixRequestsBox: () => null }));
 vi.mock('@/pages/TimeTracking', () => ({ TimeTracking: () => <p>time-tracking-screen</p> }));
 vi.mock('@/pages/Payroll', () => ({ Payroll: () => <p>payroll-screen</p> }));
 vi.mock('@/pages/Expenses', () => ({ Expenses: () => <p>expenses-screen</p> }));

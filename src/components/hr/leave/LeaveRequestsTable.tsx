@@ -26,6 +26,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { StatusPill } from '@/components/common/StatusPill';
 import { cn } from '@/lib/utils';
 import { LEAVE_STATUS_LABEL, LEAVE_TYPE_LABEL, type LeaveStatus } from '@/lib/leave';
+import { NEEDS_OTHER_APPROVER, SELF_RECORDED_LABEL } from '@/lib/hrSelf';
 import type { UseLeave } from '@/hooks/useLeave';
 import type { LeaveRequest } from '@/services/supabase/leave';
 import type { HrPerson } from '../types';
@@ -194,6 +195,7 @@ export const LeaveRequestsTable: React.FC<LeaveRequestsTableProps> = ({ people, 
                       <td className="px-4 text-right tabular-nums">{formatDays(r.days)}</td>
                       <td className="px-4">
                         <StatusPill tone={LEAVE_STATUS_TONE[r.status]}>{LEAVE_STATUS_LABEL[r.status]}</StatusPill>
+                        {r.selfRecorded && <span className={cn(TAG, 'ml-2')}>{SELF_RECORDED_LABEL}</span>}
                       </td>
                       <td className="max-w-[16rem] px-4 py-2">
                         {r.reason ? (
@@ -211,7 +213,10 @@ export const LeaveRequestsTable: React.FC<LeaveRequestsTableProps> = ({ people, 
                       </td>
                       <td className="whitespace-nowrap px-4 text-right">
                         <div className="inline-flex items-center gap-1">
-                          {r.status === 'pending' && (
+                          {r.status === 'pending' && !leave.canDecide(r.userId) && (
+                            <span className="text-xs text-muted-foreground">{NEEDS_OTHER_APPROVER}</span>
+                          )}
+                          {r.status === 'pending' && leave.canDecide(r.userId) && (
                             <>
                               <Button size="sm" variant="outline" disabled={busy} onClick={() => approve(r)}>
                                 {busy && <Loader2 className="animate-spin" aria-hidden />}

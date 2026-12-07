@@ -13,6 +13,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import { useExpenses } from '@/hooks/useExpenses';
+import { useAuth } from '@/context/AuthContext';
 import { uploadExpenseInvoice } from '@/services/supabase/expenses';
 import { toast } from 'sonner';
 import { useOrgCurrency } from '@/hooks/useOrgCurrency';
@@ -53,6 +54,7 @@ export const AddExpenseDialog: React.FC<Props> = ({
   onCreated,
 }) => {
   const { create, organizationId } = useExpenses();
+  const { user } = useAuth();
   const orgCurrency = useOrgCurrency();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -97,14 +99,11 @@ export const AddExpenseDialog: React.FC<Props> = ({
     setSubmitting(true);
     try {
       let invoice: Awaited<ReturnType<typeof uploadExpenseInvoice>> | null = null;
-      if (invoiceFile && organizationId) {
+      if (invoiceFile && organizationId && user) {
         try {
-          invoice = await uploadExpenseInvoice(organizationId, invoiceFile);
-        } catch (uploadErr) {
-          toast.warning(
-            'Invoice upload failed — submitting expense without it. ' +
-              publicMessage(uploadErr, ''),
-          );
+          invoice = await uploadExpenseInvoice(organizationId, invoiceFile, user.userId);
+        } catch {
+          toast.warning('The receipt could not be added. The expense is sent without it.');
         }
       }
 

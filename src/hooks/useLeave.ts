@@ -21,6 +21,7 @@ import {
   type PublicHoliday,
 } from '@/services/supabase/leave';
 import type { LeaveStatus } from '@/lib/leave';
+import { canDecideFor } from '@/lib/hrSelf';
 
 /**
  * Leave requests, yearly allowances and public holidays for the current
@@ -29,7 +30,7 @@ import type { LeaveStatus } from '@/lib/leave';
  */
 export function useLeave() {
   const { user } = useAuth();
-  const { organization } = useOrganization();
+  const { organization, isOwner } = useOrganization();
   const orgId = organization?.organizationId ?? null;
   const userId = user?.userId ?? null;
 
@@ -88,6 +89,9 @@ export function useLeave() {
 
   const holidayDates = useMemo(() => holidays.map((h) => h.date), [holidays]);
 
+  /** Nobody approves their own leave; the owner's own is kept as "Self-recorded by owner". */
+  const canDecide = useMemo(() => canDecideFor(userId, isOwner), [userId, isOwner]);
+
   const create = useCallback(
     async (input: CreateLeaveInput) => {
       if (!orgId || !userId) throw new Error('No organization');
@@ -143,6 +147,8 @@ export function useLeave() {
     holidays,
     holidayDates,
     allowanceFor,
+    canDecide,
+    me: userId,
     loading,
     setupMissing,
     error,

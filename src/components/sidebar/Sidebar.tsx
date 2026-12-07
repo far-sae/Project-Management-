@@ -29,6 +29,7 @@ import {
   Mail,
   Megaphone,
   UserSearch,
+  IdCard,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { isAppOwner } from '@/lib/app-owner';
@@ -85,6 +86,10 @@ const QUICK_ITEMS_FULL = [
   { icon: Users, label: 'Team', href: '/team', feature: 'team_collaboration' as const, page: 'team' as PageKey },
   { icon: UserCheck, label: 'HR', href: '/hr', page: 'hr' as PageKey },
 ];
+
+// A person's own HR (hours, leave, payslips, documents, expenses). Everybody who works in
+// the team has it, whatever the role or the workspace's menu: it shows only their own.
+const MY_HR_ITEM = { icon: IdCard, label: 'My HR', href: '/my-hr', page: 'my_hr' as PageKey };
 
 // Which of the owner's per-person choices (Team page, "Pages") opens which menu item.
 const AREA_OF_HREF: Record<string, AccessArea> = {
@@ -205,7 +210,9 @@ export const Sidebar: React.FC = () => {
     const flowItems = workspaceReady
       ? roleItems
       : roleItems.filter((item) => !['email', 'social'].includes(item.page));
-    return resolveWorkspaceMenu(flowItems, menuPages);
+    const menu = resolveWorkspaceMenu(flowItems, menuPages);
+    // A viewer (a client looking at projects) has no HR of their own.
+    return isViewer && !canSeePeopleOps ? menu : [...menu, MY_HR_ITEM];
   }, [canSeePeopleOps, canSeeHr, isViewer, managesProjects, givenPages, closedPages, closedForAdmin, hasFeature, isAll, isUnassigned, menuPages, projects.length, visibleProjects.length]);
 
   const [footerExpanded, setFooterExpanded] = useState(false);

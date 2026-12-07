@@ -79,8 +79,36 @@ const migration = (name: string): string => readFileSync(join(process.cwd(), 'su
  * twice: every file says it is safe to run more than once, and here it is.
  */
 export async function openDb(...files: string[]): Promise<PGlite> {
+  return openDbWith('', ...files);
+}
+
+/**
+ * Supabase Storage as far as the files lean on it: the buckets and the files in
+ * them, with row level security on, as the hosted database has it. Not in BASE,
+ * so files that skip storage when it is not there keep doing so in other tests.
+ */
+export const STORAGE = `
+  create schema if not exists storage;
+  create table if not exists storage.buckets (
+    id text primary key, name text not null, public boolean default false,
+    file_size_limit bigint, allowed_mime_types text[], created_at timestamptz default now()
+  );
+  create table if not exists storage.objects (
+    id uuid primary key default gen_random_uuid(), bucket_id text references storage.buckets(id),
+    name text not null, owner uuid, created_at timestamptz default now(), unique (bucket_id, name)
+  );
+  alter table storage.objects enable row level security;
+  grant usage on schema storage to anon, authenticated, service_role;
+  grant select, insert, update, delete on storage.objects to authenticated;
+  grant select on storage.buckets to anon, authenticated;
+  grant all on storage.objects, storage.buckets to service_role;
+`;
+
+/** Like openDb, with some SQL (STORAGE, say) run after the base and before the files. */
+export async function openDbWith(prelude: string, ...files: string[]): Promise<PGlite> {
   const db = new PGlite();
   await db.exec(BASE);
+  if (prelude) await db.exec(prelude);
   for (let round = 0; round < 2; round++) for (const file of files) await db.exec(migration(file));
   return db;
 }
