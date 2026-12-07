@@ -24,13 +24,15 @@ export interface HrOverviewTabProps {
    * limited to it, and this limits the clock-in figures the same way.
    */
   inScope?: (userId: string) => boolean;
+  /** The company time zone: which day "today" is. Left out, the viewer's own. */
+  timeZone?: string;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** HR at a glance: figures on top, then boxes for what needs attention. */
-export const HrOverviewTab: React.FC<HrOverviewTabProps> = ({ people, leave, docs, onOpenTab, inScope }) => {
-  const today = todayYmd();
+export const HrOverviewTab: React.FC<HrOverviewTabProps> = ({ people, leave, docs, onOpenTab, inScope, timeZone }) => {
+  const today = todayYmd(new Date(), timeZone);
   const onClock = useOnClock(people, inScope);
   const peopleById = useMemo(() => new Map(people.map((p) => [p.userId, p])), [people]);
 

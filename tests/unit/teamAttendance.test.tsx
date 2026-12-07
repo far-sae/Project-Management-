@@ -8,11 +8,12 @@ const clockedInToday = () => {
   const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   return new Date(Math.max(now.getTime() - 2 * 3600_000, midnight));
 };
-const h = vi.hoisted(() => ({ entries: [] as unknown[] }));
+const h = vi.hoisted(() => ({ entries: [] as unknown[], settings: {} as Record<string, unknown> }));
 vi.mock('@/context/OrganizationContext', () => ({
   useOrganization: () => ({
     organization: {
       organizationId: 'o1',
+      settings: h.settings,
       members: [
         { userId: 'ana', displayName: 'Ana', email: 'a@x.io', status: 'active', role: 'member' },
         { userId: 'ben', displayName: 'Ben', email: 'b@x.io', status: 'active', role: 'member' },
@@ -34,7 +35,10 @@ vi.mock('@/services/supabase/timeEntries', async (orig) => {
 
 import { TeamAttendance } from '@/components/hr/TeamAttendance';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  h.settings = {};
+});
 
 describe('TeamAttendance', () => {
   it("shows who is on the clock and who hasn't clocked in today", () => {
@@ -140,5 +144,15 @@ describe('TeamAttendance', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Today' }));
     expect(dayField.value).toBe(todayValue);
     expect(screen.queryByRole('button', { name: 'Today' })).toBeNull();
+  });
+
+  it('counts days in the company time zone and says which zone', () => {
+    h.settings = { companyTimeZone: 'Pacific/Kiritimati' };
+    // 14 hours ahead of UTC: "today" there is the company's today, shown in the day box.
+    const ymd = new Intl.DateTimeFormat('en-CA', { timeZone: 'Pacific/Kiritimati', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    h.entries = [];
+    render(<TeamAttendance />);
+    expect((screen.getByLabelText('Day') as HTMLInputElement).value).toBe(ymd);
+    expect(screen.getByText(/Times are in Pacific\/Kiritimati/)).toBeTruthy();
   });
 });

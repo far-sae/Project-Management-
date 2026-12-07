@@ -37,6 +37,8 @@ import type { HrPerson } from './types';
 export interface HrDocumentsTabProps {
   people: HrPerson[];
   docs: UseEmployeeDocuments;
+  /** The company time zone: which day "today" is. Left out, the viewer's own. */
+  timeZone?: string;
 }
 
 const CATEGORIES = Object.keys(DOCUMENT_CATEGORY_LABEL) as DocumentCategory[];
@@ -46,14 +48,14 @@ const NO_FILTERS: DocumentFilters = { userId: 'all', category: 'all', search: ''
 const ROW_ICON_BUTTON = 'w-10 px-0 text-muted-foreground md:w-7';
 
 /** Every employee's documents: filter, open, upload and delete. */
-export const HrDocumentsTab: React.FC<HrDocumentsTabProps> = ({ people, docs }) => {
+export const HrDocumentsTab: React.FC<HrDocumentsTabProps> = ({ people, docs, timeZone }) => {
   const [filters, setFilters] = useState<DocumentFilters>(NO_FILTERS);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<EmployeeDocument | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
 
-  const today = todayYmd();
+  const today = todayYmd(new Date(), timeZone);
   const sortedPeople = useMemo(
     () => [...people].sort((a, b) => personName(a).localeCompare(personName(b))),
     [people],

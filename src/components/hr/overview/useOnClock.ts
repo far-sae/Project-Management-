@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useOrganization } from '@/context/OrganizationContext';
 import { subscribeToTimeEntries, type TimeEntry } from '@/services/supabase/timeEntries';
 import { buildAttendance, summarizeAttendance } from '@/lib/attendance';
+import { companyTimeZone } from '@/lib/companyTime';
 import type { HrPerson } from '../types';
 
 /**
@@ -15,6 +16,8 @@ import type { HrPerson } from '../types';
 export function useOnClock(people: HrPerson[], inScope?: (userId: string) => boolean) {
   const { organization } = useOrganization();
   const orgId = organization?.organizationId ?? '';
+  // Today is the company's today, in its time zone.
+  const timeZone = companyTimeZone(organization?.settings);
   const [entries, setEntries] = useState<TimeEntry[] | null>(null);
 
   useEffect(() => {
@@ -31,7 +34,8 @@ export function useOnClock(people: HrPerson[], inScope?: (userId: string) => boo
       people.map((p) => ({ userId: p.userId, name: p.displayName })),
       now,
       now,
+      timeZone,
     );
     return summarizeAttendance(rows);
-  }, [entries, people, inScope]);
+  }, [entries, people, inScope, timeZone]);
 }

@@ -147,3 +147,40 @@ describe('a shift that goes over midnight', () => {
     expect(row(buildAttendance(forgotten, night, new Date(2026, 10, 11, 12), later)).status).toBe('auto_out');
   });
 });
+
+// Days are the company's days: with the company in Kolkata a shift at 20:00
+// UTC belongs to the next morning there, whatever zone the viewer is in.
+describe('the company time zone', () => {
+  const team = [{ userId: 'priya', name: 'Priya Nair' }];
+  const utc = (iso: string) => new Date(iso);
+  const find = (rows: ReturnType<typeof buildAttendance>) => rows.find((r) => r.userId === 'priya')!;
+
+  it('puts a shift on the company day, given as yyyy-MM-dd', () => {
+    // 20:00–23:00 UTC on Tue 1 Dec is 01:30–04:30 on Wed 2 Dec in Kolkata.
+    const list = [entry('priya', '2026-12-01T20:00:00Z', '2026-12-01T23:00:00Z')];
+    const later = utc('2026-12-02T12:00:00Z');
+    const wed = find(buildAttendance(list, team, '2026-12-02', later, 'Asia/Kolkata'));
+    const tue = find(buildAttendance(list, team, '2026-12-01', later, 'Asia/Kolkata'));
+    expect(wed.status).toBe('out');
+    expect(wed.daySeconds).toBe(3 * 3600);
+    expect(tue.status).toBe('absent');
+    expect(tue.daySeconds).toBe(0);
+  });
+
+  it('splits a night shift at midnight in the company zone', () => {
+    // 22:00 to 06:00 New York time (UTC-5 in December).
+    const list = [entry('priya', '2026-12-02T03:00:00Z', '2026-12-02T11:00:00Z')];
+    const later = utc('2026-12-03T12:00:00Z');
+    expect(find(buildAttendance(list, team, '2026-12-01', later, 'America/New_York')).daySeconds).toBe(2 * 3600);
+    expect(find(buildAttendance(list, team, '2026-12-02', later, 'America/New_York')).daySeconds).toBe(6 * 3600);
+    expect(find(buildAttendance(list, team, '2026-12-02', later, 'America/New_York')).weekSeconds).toBe(8 * 3600);
+  });
+
+  it('marks a day with an open shift as open', () => {
+    const list = [entry('priya', '2026-12-02T08:00:00Z', null)];
+    const r = find(buildAttendance(list, team, '2026-12-02', utc('2026-12-02T10:00:00Z'), 'UTC'));
+    expect(r.status).toBe('on_clock');
+    expect(r.open).toBe(true);
+    expect(r.daySeconds).toBe(2 * 3600);
+  });
+});

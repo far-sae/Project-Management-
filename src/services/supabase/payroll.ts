@@ -1,6 +1,17 @@
 import { supabase } from "./config";
 import { logger } from "@/lib/logger";
 import { EmployeeProfile, PayPeriod, PayType } from "./employees";
+import { allRows } from "./crmHub/allRows";
+import { getOrganizationTimeEntries } from "./timeEntries";
+import { addDaysYmd } from "@/lib/leave";
+import { browserTimeZone, mondayOf, startOfDayInZone } from "@/lib/companyTime";
+import {
+  DEFAULT_WEEKLY_LIMIT_HOURS,
+  hoursPerPersonPerDay,
+  splitOvertime,
+  type DayHours,
+  type ShiftLike,
+} from "@/lib/workHours";
 
 export type PayrollStatus = "draft" | "finalized" | "paid";
 
@@ -215,10 +226,156 @@ const periodFraction = (
   return days / periodDays;
 };
 
+// ---------------------------------------------------------------------------
+// Hours for a pay period
+// ---------------------------------------------------------------------------
+
+/** A shift nobody clocked out of. It is not paid until somebody fixes it. */
+export interface OpenShift {
+  entryId: string;
+  userId: string;
+  userName: string | null;
+  clockedInAt: Date;
+}
+
+/** A run's dates are plain days, kept as midnight UTC: this gives `yyyy-MM-dd` back. */
+export const periodDay = (d: Date): string => d.toISOString().slice(0, 10);
+
+interface PeriodHours {
+  /** Hours per person per day (closed shifts only), days in the company zone. */
+  daysByUser: Map<string, DayHours[]>;
+  openShifts: OpenShift[];
+}
+
+type TimeRow = {
+  entry_id: string;
+  user_id: string;
+  user_name?: string | null;
+  clocked_in_at: string;
+  clocked_out_at: string | null;
+};
+
+/**
+ * Every time entry that touches the weeks around the period: from the Monday
+ * of its first week to the Sunday of its last, so overtime can be worked out
+ * per whole week. All pages are read, not only the first 1,000 rows. A read
+ * that fails throws, so a run is never made with nobody's hours on it.
+ */
+const loadPeriodHours = async (
+  organizationId: string,
+  startYmd: string,
+  endYmd: string,
+  timeZone: string,
+): Promise<PeriodHours> => {
+  const fromYmd = mondayOf(startYmd);
+  const toYmd = addDaysYmd(mondayOf(endYmd), 7);
+  const fromIso = startOfDayInZone(fromYmd, timeZone).toISOString();
+  const toIso = startOfDayInZone(toYmd, timeZone).toISOString();
+  const periodEnd = startOfDayInZone(addDaysYmd(endYmd, 1), timeZone).getTime();
+
+  let rows: TimeRow[];
+  if (isLocalOrg(organizationId)) {
+    rows = (await getOrganizationTimeEntries(organizationId)).map((e) => ({
+      entry_id: e.entryId,
+      user_id: e.userId,
+      user_name: e.userName ?? null,
+      clocked_in_at: e.clockedInAt.toISOString(),
+      clocked_out_at: e.clockedOutAt ? e.clockedOutAt.toISOString() : null,
+    }));
+  } else {
+    rows = await allRows<TimeRow>((from, to) =>
+      supabase
+        .from("time_entries")
+        .select("entry_id, user_id, user_name, clocked_in_at, clocked_out_at")
+        .eq("organization_id", organizationId)
+        .lt("clocked_in_at", toIso)
+        .or(`clocked_out_at.is.null,clocked_out_at.gt."${fromIso}"`)
+        .order("clocked_in_at", { ascending: true })
+        .order("entry_id", { ascending: true })
+        .range(from, to),
+    );
+  }
+
+  const closed: ShiftLike[] = [];
+  const openShifts: OpenShift[] = [];
+  for (const r of rows) {
+    const clockedInAt = new Date(r.clocked_in_at);
+    if (!r.clocked_out_at) {
+      if (clockedInAt.getTime() < periodEnd) {
+        openShifts.push({ entryId: r.entry_id, userId: r.user_id, userName: r.user_name ?? null, clockedInAt });
+      }
+      continue;
+    }
+    closed.push({ userId: r.user_id, clockedInAt, clockedOutAt: new Date(r.clocked_out_at) });
+  }
+
+  const daysByUser = new Map<string, DayHours[]>();
+  for (const d of hoursPerPersonPerDay(closed, { timeZone, now: new Date() })) {
+    if (d.day < fromYmd || d.day >= toYmd) continue;
+    const list = daysByUser.get(d.userId) ?? [];
+    list.push(d);
+    daysByUser.set(d.userId, list);
+  }
+  return { daysByUser, openShifts };
+};
+
+/** Regular and overtime hours of one person in the period. */
+const hoursOf = (
+  hours: PeriodHours,
+  userId: string,
+  weeklyLimitHours: number,
+  startYmd: string,
+  endYmd: string,
+) =>
+  splitOvertime(hours.daysByUser.get(userId) ?? [], {
+    weeklyLimitHours: weeklyLimitHours || DEFAULT_WEEKLY_LIMIT_HOURS,
+    from: startYmd,
+    to: endYmd,
+  });
+
+/**
+ * The shifts with no clock-out that would be part of a run for this period
+ * (they started before its last day ended, also long before its first day:
+ * such a shift still runs into the period). They are not paid; the page
+ * names them so somebody can fix them first.
+ */
+export const getOpenShiftsForPeriod = async (
+  organizationId: string,
+  periodEnd: Date,
+  timeZone: string,
+): Promise<OpenShift[]> => {
+  const endIso = startOfDayInZone(addDaysYmd(periodDay(periodEnd), 1), timeZone).toISOString();
+  if (isLocalOrg(organizationId)) {
+    return (await getOrganizationTimeEntries(organizationId))
+      .filter((e) => !e.clockedOutAt && e.clockedInAt.toISOString() < endIso)
+      .map((e) => ({ entryId: e.entryId, userId: e.userId, userName: e.userName ?? null, clockedInAt: e.clockedInAt }))
+      .sort((a, b) => a.clockedInAt.getTime() - b.clockedInAt.getTime());
+  }
+  const rows = await allRows<TimeRow>((from, to) =>
+    supabase
+      .from("time_entries")
+      .select("entry_id, user_id, user_name, clocked_in_at, clocked_out_at")
+      .eq("organization_id", organizationId)
+      .is("clocked_out_at", null)
+      .lt("clocked_in_at", endIso)
+      .order("clocked_in_at", { ascending: true })
+      .order("entry_id", { ascending: true })
+      .range(from, to),
+  );
+  return rows.map((r) => ({
+    entryId: r.entry_id,
+    userId: r.user_id,
+    userName: r.user_name ?? null,
+    clockedInAt: new Date(r.clocked_in_at),
+  }));
+};
+
 /**
  * Build the line items for a draft run by pulling time + reimbursable expenses.
- * Time entries: sum durations whose clock_in is within the period; >40h/week
- * folds into overtime against `defaultWeeklyHours` from the profile.
+ * Time: hours per person per day in the company time zone (the shared count
+ * Attendance and Time tracking use), split into regular and overtime per
+ * week against the person's weekly hours (40 when not set). Shifts with no
+ * clock-out are not paid (see getOpenShiftsForPeriod).
  * Expenses: sum *approved* amounts whose `incurred_on` is within the period.
  */
 export const buildDraftItemsForRun = async (
@@ -226,39 +383,12 @@ export const buildDraftItemsForRun = async (
   periodStart: Date,
   periodEnd: Date,
   employees: EmployeeProfile[],
+  timeZone: string = browserTimeZone(),
 ): Promise<PayrollItem[]> => {
-  const startIso = periodStart.toISOString();
-  const endIso = new Date(
-    periodEnd.getFullYear(),
-    periodEnd.getMonth(),
-    periodEnd.getDate(),
-    23,
-    59,
-    59,
-  ).toISOString();
-  const startDate = periodStart.toISOString().split("T")[0];
-  const endDate = periodEnd.toISOString().split("T")[0];
+  const startDate = periodDay(periodStart);
+  const endDate = periodDay(periodEnd);
 
-  // Aggregate time per user
-  const hoursByUser = new Map<string, number>();
-  if (!isLocalOrg(organizationId)) {
-    const { data: timeRows, error: timeErr } = await supabase
-      .from("time_entries")
-      .select("user_id, duration_seconds, clocked_in_at, clocked_out_at")
-      .eq("organization_id", organizationId)
-      .gte("clocked_in_at", startIso)
-      .lte("clocked_in_at", endIso)
-      .not("clocked_out_at", "is", null);
-
-    if (timeErr) {
-      logger.warn("Failed to load time entries for payroll draft:", timeErr);
-    }
-    (timeRows || []).forEach((r: Record<string, unknown>) => {
-      const uid = r.user_id as string;
-      const seconds = Number(r.duration_seconds ?? 0);
-      hoursByUser.set(uid, (hoursByUser.get(uid) ?? 0) + seconds / 3600);
-    });
-  }
+  const hours = await loadPeriodHours(organizationId, startDate, endDate, timeZone);
 
   // Aggregate approved expenses per user (currency-aware later)
   const reimbursementByUser = new Map<string, number>();
@@ -284,19 +414,13 @@ export const buildDraftItemsForRun = async (
   const items: PayrollItem[] = employees
     .filter((e) => e.status !== "terminated")
     .map((emp) => {
-      const totalHours = hoursByUser.get(emp.userId) ?? 0;
-      const weeklyCap = emp.defaultWeeklyHours || 40;
-      // Number of full weeks (and partial) in the period:
-      const days = Math.max(
-        1,
-        Math.round(
-          (periodEnd.getTime() - periodStart.getTime()) / 86_400_000,
-        ) + 1,
+      const { regularHours: regular, overtimeHours: overtime } = hoursOf(
+        hours,
+        emp.userId,
+        emp.defaultWeeklyHours,
+        startDate,
+        endDate,
       );
-      const weeks = days / 7;
-      const regCap = weeklyCap * weeks;
-      const regular = Math.min(totalHours, regCap);
-      const overtime = Math.max(0, totalHours - regCap);
 
       const salaryForPeriod =
         emp.payType === "salary"
@@ -335,6 +459,77 @@ export const buildDraftItemsForRun = async (
     });
 
   return items;
+};
+
+/**
+ * "Pull hours again": after somebody fixed a time entry, read the hours of a
+ * draft run again. Only the hours (and so gross and net) of hourly payslips
+ * change; rates, bonuses, deductions, tax and notes stay as they are. A
+ * finalised or paid run is never changed.
+ */
+export const pullHoursAgain = async (
+  organizationId: string,
+  runId: string,
+  employees: EmployeeProfile[],
+  timeZone: string,
+): Promise<{ run: PayrollRun; items: PayrollItem[]; openShifts: OpenShift[] }> => {
+  const { run, items } = await getPayrollRun(organizationId, runId);
+  if (!run) throw new Error("This payroll run was not found.");
+  if (run.status !== "draft") throw new Error("Only a draft run can be changed.");
+
+  const startDate = periodDay(run.periodStart);
+  const endDate = periodDay(run.periodEnd);
+  const hours = await loadPeriodHours(organizationId, startDate, endDate, timeZone);
+  const limitOf = new Map(employees.map((e) => [e.userId, e.defaultWeeklyHours]));
+
+  const next: PayrollItem[] = [];
+  for (const item of items) {
+    if (item.payType !== "hourly") {
+      next.push(item);
+      continue;
+    }
+    const { regularHours, overtimeHours } = hoursOf(
+      hours,
+      item.userId,
+      limitOf.get(item.userId) ?? DEFAULT_WEEKLY_LIMIT_HOURS,
+      startDate,
+      endDate,
+    );
+    const merged: PayrollItem = { ...item, regularHours, overtimeHours, updatedAt: new Date() };
+    const { gross, net } = computeNetForItem(merged);
+    merged.grossPay = round2(gross);
+    merged.netPay = round2(net);
+    next.push(merged);
+
+    if (!isLocalOrg(organizationId)) {
+      const { error } = await supabase
+        .from("payroll_items")
+        .update({
+          regular_hours: merged.regularHours,
+          overtime_hours: merged.overtimeHours,
+          gross_pay: merged.grossPay,
+          net_pay: merged.netPay,
+        })
+        .eq("item_id", item.itemId);
+      if (error) {
+        logger.error("Failed to pull hours again:", error);
+        throw error;
+      }
+    }
+  }
+
+  if (isLocalOrg(organizationId)) {
+    writeLocalItems(runId, next);
+    const runs = readLocalRuns(organizationId);
+    const ridx = runs.findIndex((r) => r.runId === runId);
+    if (ridx >= 0) {
+      runs[ridx] = { ...runs[ridx], ...computeRunTotals(next), updatedAt: new Date() };
+      writeLocalRuns(organizationId, runs);
+    }
+  } else {
+    await refreshRunTotals(organizationId, runId);
+  }
+  return { run: { ...run, ...computeRunTotals(next) }, items: next, openShifts: hours.openShifts };
 };
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -400,6 +595,8 @@ export interface CreatePayrollRunInput {
   notes?: string | null;
   currency?: string;
   employees: EmployeeProfile[];
+  /** The company time zone: where each day of the period starts and ends. */
+  timeZone?: string;
 }
 
 export const createPayrollRun = async (
@@ -413,6 +610,7 @@ export const createPayrollRun = async (
     input.periodStart,
     input.periodEnd,
     input.employees,
+    input.timeZone,
   );
 
   const totals = computeRunTotals(items);

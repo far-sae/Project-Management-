@@ -57,8 +57,20 @@ export function addDaysYmd(ymd: string, days: number): string {
   return ymdOf(dayNumber(ymd) + days);
 }
 
-/** Today's date as `yyyy-MM-dd` in the viewer's own time zone. */
-export function todayYmd(now: Date = new Date()): string {
+/**
+ * Today's date as `yyyy-MM-dd`: in the company time zone when one is given
+ * (HR passes it), else in the viewer's own zone.
+ */
+export function todayYmd(now: Date = new Date(), timeZone?: string): string {
+  if (timeZone) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now);
+      const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+      return `${get('year')}-${get('month')}-${get('day')}`;
+    } catch {
+      // An unknown zone: the viewer's own day below.
+    }
+  }
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${now.getFullYear()}-${m}-${d}`;

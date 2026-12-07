@@ -2,15 +2,20 @@ import { useCallback, useEffect, useState } from "react";
 import { hrRights } from "@/lib/memberAccess";
 import { useAuth } from "@/context/AuthContext";
 import { useOrganization } from "@/context/OrganizationContext";
+import { companyTimeZone } from "@/lib/companyTime";
+import type { EmployeeProfile } from "@/services/supabase/employees";
 import {
   CreatePayrollRunInput,
+  OpenShift,
   PayrollItem,
   PayrollRun,
   UpdatePayrollItemInput,
   UpdatePayrollRunInput,
   createPayrollRun,
   deletePayrollRun,
+  getOpenShiftsForPeriod,
   getPayrollRun,
+  pullHoursAgain,
   subscribeToPayrollRuns,
   updatePayrollItem,
   updatePayrollRun,
@@ -35,6 +40,9 @@ export const usePayrollRuns = () => {
     user?.userId,
   );
 
+  // Days of the pay period start and end in the company time zone.
+  const timeZone = companyTimeZone(organization?.settings);
+
   const [runs, setRuns] = useState<PayrollRun[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -57,9 +65,18 @@ export const usePayrollRuns = () => {
       if (!rights.payroll) {
         throw new Error("Only owner or admin can create a payroll run.");
       }
-      return createPayrollRun(orgId, user.userId, user.displayName, input);
+      return createPayrollRun(orgId, user.userId, user.displayName, { timeZone, ...input });
     },
-    [orgId, user, isOwner, isAdmin, rights.payroll],
+    [orgId, user, isOwner, isAdmin, rights.payroll, timeZone],
+  );
+
+  /** Shifts with no clock-out that a run for this period would leave unpaid. */
+  const findOpenShifts = useCallback(
+    async (periodEnd: Date): Promise<OpenShift[]> => {
+      if (!orgId) return [];
+      return getOpenShiftsForPeriod(orgId, periodEnd, timeZone);
+    },
+    [orgId, timeZone],
   );
 
   const updateRun = useCallback(
@@ -102,6 +119,8 @@ export const usePayrollRuns = () => {
     create,
     updateRun,
     remove,
+    findOpenShifts,
+    timeZone,
     isOwner,
     isAdmin,
     canView: rights.payroll,
@@ -120,9 +139,13 @@ export const usePayrollRunDetail = (runId: string | null | undefined) => {
     user?.userId,
   );
 
+  const timeZone = companyTimeZone(organization?.settings);
+
   const [run, setRun] = useState<PayrollRun | null>(null);
   const [items, setItems] = useState<PayrollItem[]>([]);
   const [loading, setLoading] = useState(false);
+  // Shifts with no clock-out in a draft's period: not paid until fixed.
+  const [openShifts, setOpenShifts] = useState<OpenShift[]>([]);
 
   const reload = useCallback(async () => {
     if (!orgId || !runId) return;
@@ -145,6 +168,39 @@ export const usePayrollRunDetail = (runId: string | null | undefined) => {
     reload();
   }, [orgId, runId, reload]);
 
+  const draftEnd = run?.status === "draft" ? run.periodEnd.getTime() : null;
+  useEffect(() => {
+    if (!orgId || draftEnd === null) {
+      setOpenShifts([]);
+      return;
+    }
+    let cancelled = false;
+    getOpenShiftsForPeriod(orgId, new Date(draftEnd), timeZone)
+      .then((list) => {
+        if (!cancelled) setOpenShifts(list);
+      })
+      .catch(() => {
+        // The warning is a help; the run still works without it.
+        if (!cancelled) setOpenShifts([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [orgId, draftEnd, timeZone]);
+
+  /** "Pull hours again": read the hours of a draft run again after a time fix. */
+  const pullHours = useCallback(
+    async (employees: EmployeeProfile[]) => {
+      if (!orgId || !runId) throw new Error("Missing context");
+      if (!rights.payroll) throw new Error("Only owner or admin can change a payroll run.");
+      const result = await pullHoursAgain(orgId, runId, employees, timeZone);
+      setItems(result.items);
+      setOpenShifts(result.openShifts);
+      await reload();
+      return result;
+    },
+    [orgId, runId, rights.payroll, timeZone, reload],
+  );
   const updateItem = useCallback(
     async (itemId: string, input: UpdatePayrollItemInput) => {
       if (!orgId || !runId) throw new Error("Missing context");
@@ -167,6 +223,9 @@ export const usePayrollRunDetail = (runId: string | null | undefined) => {
     loading,
     reload,
     updateItem,
+    openShifts,
+    pullHours,
+    timeZone,
     isOwner,
     isAdmin,
     // Owner + admin can correct payslips on any run — even a paid one. Common

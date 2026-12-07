@@ -20,6 +20,12 @@ export interface OrganizationSettings {
   locale: string;
   /** The day the pay (tax) year starts on, as month-day ("04-06"). Not set: the day the organisation's country counts from. */
   payrollYearStart?: string;
+  /**
+   * The company time zone (an IANA name such as "Europe/London"), saved by
+   * the owner in HR settings. Days for attendance, time tracking, payroll and
+   * leave start and end in it. Not set: the browser's own zone is used.
+   */
+  companyTimeZone?: string;
   branding: {
     logoUrl?: string;
     primaryColor?: string;

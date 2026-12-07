@@ -18,9 +18,9 @@ type Page<T> = PromiseLike<{ data: T[] | null; error: unknown }>;
  * It must build the query anew each time, and sort by something that never
  * ties (add the id last), or rows can swap places between two requests.
  */
-export async function allRows<T>(page: (from: number, to: number) => Page<T>): Promise<T[]> {
+export async function allRows<T>(page: (from: number, to: number) => Page<T>, maxRows: number = MAX_ROWS): Promise<T[]> {
   const rows: T[] = [];
-  for (let from = 0; from < MAX_ROWS; from += PAGE_ROWS) {
+  for (let from = 0; from < maxRows; from += PAGE_ROWS) {
     const { data, error } = await page(from, from + PAGE_ROWS - 1);
     if (error) throw error;
     const got = data ?? [];

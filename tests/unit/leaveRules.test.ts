@@ -6,6 +6,7 @@ import {
   findOverlap,
   leaveBalance,
   leaveOnDate,
+  todayYmd,
   upcomingLeave,
   type LeaveLike,
 } from '@/lib/leave';
@@ -116,5 +117,14 @@ describe('upcomingLeave', () => {
       req({ id: 'pending', startDate: '2026-11-20', endDate: '2026-11-20', status: 'pending' }),
     ];
     expect(upcomingLeave(requests, '2026-11-18', 14).map((r) => r.id)).toEqual(['now', 'later']);
+  });
+});
+
+describe('todayYmd in the company time zone', () => {
+  it('gives the company day, not the UTC day', () => {
+    const late = new Date('2026-12-02T23:30:00Z');
+    expect(todayYmd(late, 'Asia/Kolkata')).toBe('2026-12-03');
+    expect(todayYmd(late, 'America/New_York')).toBe('2026-12-02');
+    expect(todayYmd(late, 'UTC')).toBe('2026-12-02');
   });
 });
