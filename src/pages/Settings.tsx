@@ -785,7 +785,8 @@ export const Settings: React.FC = () => {
               (not just the tab trigger) so deep-links like
               /settings?tab=subscription show nothing for members
               instead of leaking plan + payment details. */}
-          {canManageSettings && tabOpen('subscription') && (
+          {tabOpen('subscription') && <>
+          {canManageSettings && (
           <TabsContent value="subscription" className="space-y-3">
             {/* What the team has left to spend, and what things cost. Not shown until credits exist. */}
             <CreditsCard
@@ -895,6 +896,7 @@ export const Settings: React.FC = () => {
             </Card>
           </TabsContent>
           )}
+          </>}
 
           {/* SECURITY TAB */}
           {tabOpen('security') && <TabsContent value="security">
