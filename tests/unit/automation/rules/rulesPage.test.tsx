@@ -179,12 +179,12 @@ describe('Workspace rules: what is saved', () => {
     expect(isOn('Let the agent add tasks it finds in the deal notes')).toBe(true);
   });
 
-  it('says where emails go from, with the way to Document settings', async () => {
+  it("says where emails go from, with the way to the CRM's own email settings", async () => {
     serve();
     await open();
-    const sentence = 'Emails go from the mailbox connected in Document settings, or from TaskCalendar when none is connected.';
+    const sentence = "Emails go from the CRM's own mailbox, set in CRM Settings → Email, or from TaskCalendar when none is connected.";
     expect(screen.getByText((_text, element) => element?.tagName === 'P' && element.textContent === sentence)).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Document settings' }).getAttribute('href')).toBe('/crm/document-settings');
+    expect(screen.getByRole('link', { name: 'CRM Settings → Email' }).getAttribute('href')).toBe('/crm/settings?section=email');
   });
 
   it("has no AI spend in dollars: the agents use the team's credits, at the prices the team pays", async () => {

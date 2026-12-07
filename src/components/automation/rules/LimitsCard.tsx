@@ -113,9 +113,9 @@ export const LimitsCard: React.FC<RulesCardProps> = ({ form, set, problems, lock
         <div className="flex flex-col gap-1">
           <p className={SUB_TITLE}>Sends from</p>
           <p className="text-sm text-muted-foreground">
-            Emails go from the mailbox connected in{' '}
-            <Link to="/crm/document-settings" className="font-medium text-foreground underline underline-offset-4 hover:text-primary">
-              Document settings
+            Emails go from the CRM&apos;s own mailbox, set in{' '}
+            <Link to="/crm/settings?section=email" className="font-medium text-foreground underline underline-offset-4 hover:text-primary">
+              CRM Settings → Email
             </Link>
             , or from TaskCalendar when none is connected.
           </p>
