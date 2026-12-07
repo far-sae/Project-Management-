@@ -2,6 +2,7 @@
 // that plans one. Planning makes a room and a link (the call server), writes
 // the meeting down, and emails the link to the lead. The host joins the same
 // room from here; the lead opens the link in a browser, with no account.
+import { ConfirmSend } from '@/components/common/ConfirmSend';
 import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { CalendarClock, Copy, Loader2, Mail, Plus, Video, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -46,6 +47,8 @@ export const LeadMeetings: React.FC<Props> = ({ organizationId, workspaceId, lea
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<CrmMeeting | null>(null);
+  /** "Email the invite" asks once more before it goes. */
+  const [emailing, setEmailing] = useState<CrmMeeting | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -167,7 +170,7 @@ export const LeadMeetings: React.FC<Props> = ({ organizationId, workspaceId, lea
                     <Button
                       size="sm" variant="outline" disabled={busyId !== null || !lead.email}
                       title={lead.email ? undefined : 'This lead has no email address'}
-                      onClick={() => void email(meeting)} aria-label={`${meeting.invitedAt ? 'Email the invite again for' : 'Email the invite for'} ${meeting.title}`}
+                      onClick={() => setEmailing(meeting)} aria-label={`${meeting.invitedAt ? 'Email the invite again for' : 'Email the invite for'} ${meeting.title}`}
                     >
                       {busyId === meeting.id ? <Loader2 className="animate-spin" aria-hidden /> : <Mail aria-hidden />}{meeting.invitedAt ? 'Email again' : 'Email the invite'}
                     </Button>
@@ -201,6 +204,14 @@ export const LeadMeetings: React.FC<Props> = ({ organizationId, workspaceId, lea
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <ConfirmSend
+        open={emailing !== null}
+        onOpenChange={(open) => { if (!open) setEmailing(null); }}
+        title="Email the invite?"
+        to={lead.email ?? ''}
+        what={emailing?.title}
+        onYes={() => { const chosen = emailing; setEmailing(null); if (chosen) void email(chosen); }}
+      />
     </section>
   );
 };
@@ -220,6 +231,8 @@ const PlanMeetingDialog: React.FC<{
   const [when, setWhen] = useState('');
   const [minutes, setMinutes] = useState(30);
   const [sendEmail, setSendEmail] = useState(true);
+  /** Planning with the email asks once more before the invite goes. */
+  const [askEmail, setAskEmail] = useState(false);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -328,10 +341,19 @@ const PlanMeetingDialog: React.FC<{
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>Cancel</Button>
-          <Button disabled={busy || !ready} onClick={() => void save()}>
+          <Button disabled={busy || !ready} onClick={() => (sendEmail && lead.email ? setAskEmail(true) : void save())}>
             {busy && <Loader2 className="animate-spin" aria-hidden />}{sendEmail && lead.email ? 'Plan and email the link' : 'Plan the meeting'}
           </Button>
         </DialogFooter>
+        <ConfirmSend
+          open={askEmail}
+          onOpenChange={setAskEmail}
+          title="Plan the meeting and email the link?"
+          to={lead.email ?? ''}
+          what={title.trim()}
+          yesLabel="Yes, plan and email"
+          onYes={() => { setAskEmail(false); void save(); }}
+        />
       </DialogContent>
     </Dialog>
   );

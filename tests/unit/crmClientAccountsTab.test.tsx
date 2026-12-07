@@ -330,7 +330,8 @@ describe('the invoice and receipts of a service', () => {
     fireEvent.click(strip().getByRole('button', { name: 'Send invoice INV-0007' }));
     const check = within(await screen.findByRole('dialog', { name: 'Send invoice INV-0007?' }));
     expect(docs.call).not.toHaveBeenCalledWith('billing/inv-7/send', expect.objectContaining({ attachPdf: true, includeLink: false }));
-    fireEvent.click(check.getByRole('button', { name: 'Yes, send it' }));
+    fireEvent.click(check.getByRole('button', { name: 'Send' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, send it' }));
     await waitFor(() => expect(docs.call).toHaveBeenCalledWith('billing/inv-7/send', expect.objectContaining({ attachPdf: true, includeLink: false })));
     await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Email sent to elena@northwind.example.'));
   });
@@ -346,7 +347,8 @@ describe('the invoice and receipts of a service', () => {
     fireEvent.click(strip().getByRole('button', { name: 'Send receipt INV-0007-R01' }));
     const check = within(await screen.findByRole('dialog', { name: 'Send receipt INV-0007-R01?' }));
     expect(docs.call).not.toHaveBeenCalledWith('billing/inv-7/send-receipt', expect.objectContaining({ paymentId: 'r1', attachPdf: true, includeLink: false }));
-    fireEvent.click(check.getByRole('button', { name: 'Yes, send it' }));
+    fireEvent.click(check.getByRole('button', { name: 'Send' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, send it' }));
     await waitFor(() => expect(docs.call).toHaveBeenCalledWith('billing/inv-7/send-receipt', expect.objectContaining({ paymentId: 'r1', attachPdf: true, includeLink: false })));
   });
 

@@ -151,13 +151,14 @@ describe('sending and downloading from the card', () => {
     const check = within(await screen.findByRole('dialog', { name: 'Send invoice INV-0002?' }));
     expect((check.getByLabelText('Subject') as HTMLInputElement).value).toBe('Invoice INV-0002 from Sam Studio');
     fireEvent.change(check.getByLabelText('Message'), { target: { value: 'Here it is, thank you.' } });
-    const yes = check.getByRole('button', { name: 'Yes, send it' }) as HTMLButtonElement;
+    const yes = check.getByRole('button', { name: 'Send' }) as HTMLButtonElement;
     fireEvent.click(check.getByRole('checkbox', { name: /Attach the PDF/ }));
     expect(yes.disabled).toBe(true);
     expect(check.getByText('Choose the PDF, the link, or both.')).toBeTruthy();
     fireEvent.click(check.getByRole('checkbox', { name: /Add a private link/ }));
     expect(yes.disabled).toBe(false);
     fireEvent.click(yes);
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, send it' }));
     await waitFor(() => expect(sr.call).toHaveBeenCalledWith('billing/b/send', {
       subject: 'Invoice INV-0002 from Sam Studio', message: 'Here it is, thank you.', attachPdf: false, includeLink: true,
     }));
@@ -170,7 +171,12 @@ describe('sending and downloading from the card', () => {
     const check = within(await screen.findByRole('dialog', { name: 'Send invoice INV-0002?' }));
     expect(check.getByText(/elena@northwind\.example/)).toBeTruthy();
     expect(sr.call).not.toHaveBeenCalledWith('billing/b/send', expect.objectContaining({ attachPdf: true, includeLink: false }));
-    fireEvent.click(check.getByRole('button', { name: 'Yes, send it' }));
+    fireEvent.click(check.getByRole('button', { name: 'Send' }));
+    // Send asks once more: who it goes to and the subject, and nothing has gone yet.
+    const sure = within(await screen.findByRole('alertdialog', { name: 'Send this email?' }));
+    expect(sure.getByText('elena@northwind.example')).toBeTruthy();
+    expect(sr.call.mock.calls.some((c) => c[0] === 'billing/b/send')).toBe(false);
+    fireEvent.click(sure.getByRole('button', { name: 'Yes, send it' }));
     await waitFor(() => expect(sr.call).toHaveBeenCalledWith('billing/b/send', expect.objectContaining({ attachPdf: true, includeLink: false })));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Email sent to elena@northwind.example.'));
   });
@@ -216,7 +222,8 @@ describe('receipts under each invoice', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send receipt INV-0003-R01' }));
     const check = within(await screen.findByRole('dialog', { name: 'Send receipt INV-0003-R01?' }));
     expect(sr.call).not.toHaveBeenCalledWith('billing/c/send-receipt', expect.objectContaining({ paymentId: 'p1', attachPdf: true, includeLink: false }));
-    fireEvent.click(check.getByRole('button', { name: 'Yes, send it' }));
+    fireEvent.click(check.getByRole('button', { name: 'Send' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, send it' }));
     await waitFor(() => expect(sr.call).toHaveBeenCalledWith('billing/c/send-receipt', expect.objectContaining({ paymentId: 'p1', attachPdf: true, includeLink: false })));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Email sent to elena@northwind.example.'));
   });
@@ -225,7 +232,8 @@ describe('receipts under each invoice', () => {
     serve(undefined, { 'billing/c/send-receipt': () => { throw new Error('This invoice has no customer email address.'); } });
     await show();
     fireEvent.click(screen.getByRole('button', { name: 'Send receipt INV-0003-R01' }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Yes, send it' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Send' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, send it' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('This invoice has no customer email address.'));
   });
 });

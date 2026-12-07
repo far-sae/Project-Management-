@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { ConfirmSend } from '@/components/common/ConfirmSend';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowRight, Check, ChevronLeft, Copy, Download, FileText, Loader2, Lock, RotateCcw, Send, ShieldCheck, Trash2,
@@ -52,6 +53,8 @@ export const AgreementDetailPage: React.FC = () => {
   const may = { export: partOpen('action_export'), send: partOpen('action_send_agreement') };
   const [preview, setPreview] = useState(false);
   const [ask, setAsk] = useState<Ask>(null);
+  /** "Resend invitations" asks once more before they go. */
+  const [askResend, setAskResend] = useState(false);
 
   const load = useCallback(async () => {
     if (!workspaceId || !id) { setA(null); setLoading(false); return; }
@@ -290,7 +293,7 @@ export const AgreementDetailPage: React.FC = () => {
               {a.status === 'Awaiting signatures' && (
                 <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3">
                   {may.send && (
-                    <Button variant="outline" disabled={busy} onClick={() => void run('resend')}>
+                    <Button variant="outline" disabled={busy} onClick={() => setAskResend(true)}>
                       <Send aria-hidden /> Resend invitations
                     </Button>
                   )}
@@ -449,6 +452,14 @@ export const AgreementDetailPage: React.FC = () => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <ConfirmSend
+        open={askResend}
+        onOpenChange={setAskResend}
+        title="Resend the invitations?"
+        to={a.participants.filter((p) => p.role === 'signer' && p.progress !== 'signed').map((p) => p.name || p.email).join(', ') || 'the signers'}
+        what={a.title}
+        onYes={() => { setAskResend(false); void run('resend'); }}
+      />
     </main>
   );
 };

@@ -316,6 +316,7 @@ describe('Draft invoice', () => {
     const confirm = within(await screen.findByRole('dialog', { name: 'Issue and send INV-0001?' }));
     expect(confirm.getByText(/emailed to/).textContent).toContain('elena@northwind.example');
     fireEvent.click(confirm.getByRole('button', { name: 'Issue and send' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Issue and send?' })).getByRole('button', { name: 'Yes, issue and send' }));
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Email sent to elena@northwind.example.'));
     expect(paths()).toEqual(['billing/i1/save', 'billing/i1/issue', 'billing/i1/send']);
@@ -334,6 +335,7 @@ describe('Draft invoice', () => {
     type('Description for item 1', 'Design');
     press(/Save, issue and send/);
     fireEvent.click(within(await screen.findByRole('dialog', { name: 'Issue and send INV-0001?' })).getByRole('button', { name: 'Issue and send' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Issue and send?' })).getByRole('button', { name: 'Yes, issue and send' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
     expect(toast.error.mock.calls[0]![0]).toBe(
       'The invoice was issued, but the email was not sent. Use Send invoice to try again. This invoice has been sent 5 times this hour. Try again in 12 minutes.',
@@ -568,7 +570,8 @@ describe('Issued invoice', () => {
     const check = within(await screen.findByRole('dialog', { name: 'Send invoice INV-0001?' }));
     expect(check.getByText(/elena@northwind\.example/)).toBeTruthy();
     expect(paths()).toEqual([]);
-    fireEvent.click(check.getByRole('button', { name: 'Yes, send it' }));
+    fireEvent.click(check.getByRole('button', { name: 'Send' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, send it' }));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Email sent to elena@northwind.example.'));
     expect(bodyOf('billing/i1/send')).toMatchObject({ attachPdf: true, includeLink: false, subject: 'Invoice INV-0001 from Sam Studio' });
     expect(await screen.findByRole('button', { name: 'Send invoice again' })).toBeTruthy();
@@ -576,7 +579,8 @@ describe('Issued invoice', () => {
     press('Send receipt INV-0001-R01');
     const again = within(await screen.findByRole('dialog', { name: 'Send receipt INV-0001-R01?' }));
     expect(paths()).toEqual(['billing/i1/send']);
-    fireEvent.click(again.getByRole('button', { name: 'Yes, send it' }));
+    fireEvent.click(again.getByRole('button', { name: 'Send' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, send it' }));
     await waitFor(() => expect(bodyOf('billing/i1/send-receipt')).toMatchObject({ paymentId: 'p1', attachPdf: true, includeLink: false, subject: 'Receipt INV-0001-R01 from Sam Studio' }));
   });
 

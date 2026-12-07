@@ -417,6 +417,7 @@ describe('review and send', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: CONFIRM }));
     expect(send.disabled).toBe(false);
     fireEvent.click(send);
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Send this agreement?' })).getByRole('button', { name: 'Yes, send it' }));
     expect(await screen.findByText('agreement page for a1')).toBeTruthy();
     const [body] = posted('agreements/a1/send') as { revision: number; eligible: boolean; specialRequirements: boolean; idempotencyKey: string }[];
     expect(body).toMatchObject({ revision: 3, eligible: true, specialRequirements: false, attachPdf: true });
@@ -433,6 +434,7 @@ describe('review and send', () => {
     fireEvent.click(copy);
     fireEvent.click(screen.getByRole('checkbox', { name: CONFIRM }));
     fireEvent.click(send);
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Send this agreement?' })).getByRole('button', { name: 'Yes, send it' }));
     expect(await screen.findByText('agreement page for a1')).toBeTruthy();
     expect(posted('agreements/a1/send')[0]).toMatchObject({ attachPdf: false });
   });
@@ -476,6 +478,7 @@ describe('review and send', () => {
     renderEditor('review');
     fireEvent.click(await screen.findByRole('checkbox', { name: CONFIRM }));
     fireEvent.click(button(/Send agreement/));
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Send this agreement?' })).getByRole('button', { name: 'Yes, send it' }));
     expect((await screen.findByRole('alert')).textContent).toBe(sentence);
     expect(toast.error).toHaveBeenCalledWith(sentence);
     expect(screen.queryByText(/agreement page for/)).toBeNull();
@@ -487,6 +490,7 @@ describe('review and send', () => {
     renderEditor('review');
     fireEvent.click(await screen.findByRole('checkbox', { name: CONFIRM }));
     fireEvent.click(button(/Send agreement/));
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Send this agreement?' })).getByRole('button', { name: 'Yes, send it' }));
     await screen.findByText('agreement page for a1');
     expect(toast.message).toHaveBeenCalledWith('This agreement was cancelled while it was being sent.');
   });

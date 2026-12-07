@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ConfirmSend } from '@/components/common/ConfirmSend';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Check, ChevronLeft, Copy, Loader2, Save, Send } from 'lucide-react';
 import { toast } from 'sonner';
@@ -105,6 +106,8 @@ const DraftEditor: React.FC<{
   // The owner can close "Send agreement" for one person (Team page, "Pages").
   const maySend = usePartOpen()('action_send_agreement');
   const [eligible, setEligible] = useState(false);
+  /** "Send agreement" asks once more before the invitations go. */
+  const [askSend, setAskSend] = useState(false);
   // The signing link always goes; a copy of the PDF goes with it unless this is unticked.
   const [attachPdf, setAttachPdf] = useState(true);
   /** The CRM mailbox chosen in From ('' : the default one). */
@@ -427,7 +430,7 @@ const DraftEditor: React.FC<{
                 Save and continue <ArrowRight aria-hidden />
               </Button>
             ) : maySend && (
-              <Button disabled={busy || !eligible || special || blockers.length > 0} onClick={() => void send()}>
+              <Button disabled={busy || !eligible || special || blockers.length > 0} onClick={() => (draft.senderFirst ? void send() : setAskSend(true))}>
                 {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}
                 {busy ? 'Preparing…' : draft.senderFirst ? 'Prepare for my first signature' : 'Send agreement'}
               </Button>
@@ -435,6 +438,14 @@ const DraftEditor: React.FC<{
           </div>
         </div>
       </div>
+      <ConfirmSend
+        open={askSend}
+        onOpenChange={setAskSend}
+        title="Send this agreement?"
+        to={draft.participants.filter((p) => p.role === 'signer').map((p) => p.name || p.email).join(', ') || 'the client'}
+        what={draft.subject || `Please sign: ${draft.title}`}
+        onYes={() => { setAskSend(false); void send(); }}
+      />
 
       {confirmDialog}
       <AiDraftDialog

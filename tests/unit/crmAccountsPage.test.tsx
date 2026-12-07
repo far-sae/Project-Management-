@@ -361,7 +361,8 @@ describe('billing and invoices, joined', () => {
     // It asks first, and nothing is sent until the answer is yes.
     const check = await screen.findByRole('dialog', { name: 'Send invoice INV-0007?' });
     expect(h.call).not.toHaveBeenCalledWith('billing/inv-7/send', expect.objectContaining({ attachPdf: true, includeLink: false }));
-    fireEvent.click(within(check).getByRole('button', { name: 'Yes, send it' }));
+    fireEvent.click(within(check).getByRole('button', { name: 'Send' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, send it' }));
     await waitFor(() => expect(h.call).toHaveBeenCalledWith('billing/inv-7/send', expect.objectContaining({ attachPdf: true, includeLink: false })));
     await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Invoice INV-0007 was sent.'));
   });
@@ -397,7 +398,8 @@ describe('billing and invoices, joined', () => {
     fireEvent.click(await within(rowOf('Elena Rossi, Digital marketing')).findByRole('button', { name: 'Send receipt INV-0007-R01 to the client' }));
     const check = await screen.findByRole('dialog', { name: 'Send receipt INV-0007-R01?' });
     expect(h.call).not.toHaveBeenCalledWith('billing/inv-7/send-receipt', expect.objectContaining({ paymentId: 'r1', attachPdf: true, includeLink: false }));
-    fireEvent.click(within(check).getByRole('button', { name: 'Yes, send it' }));
+    fireEvent.click(within(check).getByRole('button', { name: 'Send' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, send it' }));
     await waitFor(() => expect(h.call).toHaveBeenCalledWith('billing/inv-7/send-receipt', expect.objectContaining({ paymentId: 'r1', attachPdf: true, includeLink: false })));
     await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Receipt INV-0007-R01 was sent.'));
   });
@@ -440,7 +442,8 @@ describe('billing and invoices, joined', () => {
     });
     await show();
     fireEvent.click(await within(rowOf('Elena Rossi, Digital marketing')).findByRole('button', { name: 'Send invoice INV-0007 to the client' }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Yes, send it' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Send' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, send it' }));
     await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith('This invoice has no customer email address.'));
   });
 });

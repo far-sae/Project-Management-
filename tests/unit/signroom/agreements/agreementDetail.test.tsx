@@ -181,6 +181,7 @@ describe('AgreementDetailPage', () => {
       renderPage();
       await opened();
       fireEvent.click(button(/Resend invitations/));
+      fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Resend the invitations?' })).getByRole('button', { name: 'Yes, send it' }));
       await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Fresh invitations sent. Old links and signing sessions are revoked.'));
       expect(posted('agreements/a1/resend')).toEqual([{}]);
       expect(screen.getByText('Expired').getAttribute('data-tone')).toBe('danger');
@@ -209,6 +210,7 @@ describe('AgreementDetailPage', () => {
       renderPage();
       await opened();
       fireEvent.click(button(/Resend invitations/));
+      fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Resend the invitations?' })).getByRole('button', { name: 'Yes, send it' }));
       await waitFor(() => expect(toast.error).toHaveBeenCalledWith(sentence));
     });
 

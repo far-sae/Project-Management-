@@ -110,6 +110,7 @@ describe('the meetings of a lead', () => {
     const onChanged = vi.fn();
     await show({ onChanged });
     fireEvent.click(screen.getByRole('button', { name: 'Email the invite for Website review' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, send it' }));
     await waitFor(() => expect(h.emailMeetingInvite).toHaveBeenCalledWith('ws-1', 'm1', { timeZone: expect.any(String) }));
     await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('The invite was emailed to elena@northwind.example.'));
     expect(onChanged).toHaveBeenCalled();
@@ -119,6 +120,7 @@ describe('the meetings of a lead', () => {
     h.emailMeetingInvite.mockRejectedValue(new Error('This person asked not to get emails from you, so the invite was not emailed. You can copy the link and send it another way.'));
     await show();
     fireEvent.click(screen.getByRole('button', { name: 'Email the invite for Website review' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, send it' }));
     await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith(expect.stringMatching(/asked not to get emails/)));
   });
 
@@ -181,6 +183,7 @@ describe('planning a meeting', () => {
     fireEvent.change(within(dialog).getByLabelText('How long'), { target: { value: '45' } });
     fireEvent.change(within(dialog).getByLabelText('A note for the invite (optional)'), { target: { value: 'Bring the login details.' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Plan and email the link' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, plan and email' }));
     const startsAt = new Date(2026, 11, 2, 15, 0, 0);
     await waitFor(() => expect(h.emailMeetingInvite).toHaveBeenCalledTimes(1));
     expect(h.createMeetingInvite).toHaveBeenCalledWith({ workspaceId: 'ws-1', startsAt: startsAt.toISOString(), label: 'Website review' });
@@ -217,6 +220,7 @@ describe('planning a meeting', () => {
     h.emailMeetingInvite.mockRejectedValue(new Error('The invite could not be emailed from here. Copy the link and send it yourself.'));
     const dialog = await openPlanner();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Plan and email the link' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, plan and email' }));
     await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith('The meeting is planned, but the invite was not emailed. The invite could not be emailed from here. Copy the link and send it yourself.'));
     expect(h.createMeeting).toHaveBeenCalledTimes(1);
     expect(h.listLeadMeetings).toHaveBeenCalledTimes(2);
@@ -227,6 +231,7 @@ describe('planning a meeting', () => {
     setInternalsVisible(false);
     const dialog = await openPlanner();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Plan and email the link' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, plan and email' }));
     await waitFor(() => expect(h.toast.error).toHaveBeenCalled());
     expect(String(h.toast.error.mock.calls[0][0])).not.toMatch(/CALL_INVITE_SECRET|call-guest/);
     expect(h.createMeeting).not.toHaveBeenCalled();

@@ -11,6 +11,7 @@ import { leftBlanks } from '@/lib/crmEmailTemplates';
 import { EmailComposer, startEmail, type ComposedEmail } from '@/components/crmHub/EmailComposer';
 import { useServerData } from './useBilling';
 import { FromMailboxField } from '@/components/crmHub/email/FromMailboxField';
+import { ConfirmSend } from '@/components/common/ConfirmSend';
 import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -58,7 +59,7 @@ interface Props {
   invoice?: Invoice;
   /** The receipt being sent. */
   payment?: Payment | null;
-  /** The send button's words: "Yes, send it" unless given. */
+  /** The send button's words: "Send" unless given ("Issue and send"). The question after it says "Yes, …". */
   confirmLabel?: string;
   onYes: (choice: SendChoice) => void;
 }
@@ -93,6 +94,11 @@ export const SendCheck: React.FC<Props> = ({ open, onOpenChange, title, to, invo
   const blanks = leftBlanks(`${email.subject}\n${email.body}`);
   const how = attachPdf || includeLink;
   const ready = Boolean(email.subject.trim()) && Boolean(email.body.trim()) && how && blanks.length === 0;
+  // Send asks once more, in its own small window, before anything goes out.
+  const [checking, setChecking] = useState(false);
+  useEffect(() => { if (!open) setChecking(false); }, [open]);
+  const label = confirmLabel ?? 'Send';
+  const yes = confirmLabel ? `Yes, ${confirmLabel.charAt(0).toLowerCase()}${confirmLabel.slice(1)}` : 'Yes, send it';
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -122,13 +128,22 @@ export const SendCheck: React.FC<Props> = ({ open, onOpenChange, title, to, invo
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button
-            disabled={!ready}
-            onClick={() => onYes({ subject: email.subject.trim(), message: email.body.trim(), attachPdf, includeLink, ...(fromMailbox ? { fromMailbox } : {}) })}
-          >
-            <Send aria-hidden />{confirmLabel ?? 'Yes, send it'}
+          <Button disabled={!ready} onClick={() => setChecking(true)}>
+            <Send aria-hidden />{label}
           </Button>
         </DialogFooter>
+        <ConfirmSend
+          open={checking}
+          onOpenChange={setChecking}
+          title={confirmLabel ? `${confirmLabel}?` : 'Send this email?'}
+          to={to}
+          what={email.subject.trim()}
+          yesLabel={yes}
+          onYes={() => {
+            setChecking(false);
+            onYes({ subject: email.subject.trim(), message: email.body.trim(), attachPdf, includeLink, ...(fromMailbox ? { fromMailbox } : {}) });
+          }}
+        />
       </DialogContent>
     </Dialog>
   );

@@ -2,7 +2,7 @@
 // that can send, it asks which one the email goes from, the default chosen.
 import React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 const render = (ui: React.ReactElement) => rtlRender(<MemoryRouter>{ui}</MemoryRouter>);
@@ -46,7 +46,8 @@ describe('From in the Send window', () => {
     await waitFor(() => expect(from.value).toBe('oauth'));
     expect([...from.options].map((o) => o.textContent)).toEqual(['sam@northwind.example (default)', 'billing@northwind.example']);
     fireEvent.change(from, { target: { value: 'main' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, send it' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, send it' }));
     expect(onYes).toHaveBeenCalledWith(expect.objectContaining({ fromMailbox: 'main' }));
   });
 
@@ -54,7 +55,7 @@ describe('From in the Send window', () => {
     h.mailboxes = [{ id: 'main', kind: 'smtp', email: 'billing@northwind.example', ready: true, isDefault: true, reading: 'off' }];
     const onYes = vi.fn();
     render(<SendCheck open onOpenChange={() => undefined} title="Send invoice" to="pay@northwind.example" invoice={invoice} onYes={onYes} />);
-    await screen.findByRole('button', { name: 'Yes, send it' });
+    await screen.findByRole('button', { name: 'Send' });
     expect(screen.queryByLabelText('From')).toBeNull();
   });
 });
