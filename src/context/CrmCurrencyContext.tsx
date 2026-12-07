@@ -23,9 +23,10 @@ const CrmCurrencyContext = createContext<CrmCurrencyContextValue>({
 });
 
 /**
- * Money in the CRM. There is one currency for the whole company (the one in
- * the organisation's settings, which HR, payroll, expenses and contracts
- * already use), so the CRM reads that and changing it here changes it there.
+ * The company currency (the one in the organisation's settings, shared with
+ * HR, payroll, expenses and contracts). It is the default for new items; each
+ * deal, invoice, expense or salary can be in its own currency, and totals keep
+ * each currency apart (see sumByCurrency in '@/lib/crmCurrency').
  */
 export const CrmCurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { organization, refreshOrganization } = useOrganization();
