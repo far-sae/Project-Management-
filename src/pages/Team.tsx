@@ -10,6 +10,7 @@ import { useOrganization } from '@/context/OrganizationContext';
 import { SetupHint } from '@/components/common/SetupHint';
 import { MemberPagesDialog } from '@/components/team/MemberPagesDialog';
 import { hasOwnPages, pagesFor, pagesOn } from '@/lib/memberAccess';
+import { usePartOpen } from '@/hooks/usePartOpen';
 import { loadOrgAccess, type OrgAccess } from '@/services/supabase/memberAccess';
 import { removeOrganizationMember, updateOrganization } from '@/services/supabase/organizations';
 import { upsertProjectMember, type ProjectRole } from '@/services/supabase/projectMembers';
@@ -144,18 +145,26 @@ const MemberRoleSelect: React.FC<{
 export const Team: React.FC = () => {
   const { user } = useAuth();
   const { organization, refreshOrganization, isAdmin, isOwner } = useOrganization();
+  // The owner can close "Invite people" for one person (Team page, "Pages").
+  const partOpen = usePartOpen();
+  const mayInvite = partOpen('team_invite');
   const { projects, refreshProjects } = useProjects();
-  // The pages chosen for each person (the "Pages" button on a member's row). Owner and admins only.
+  // The pages chosen for each person (the "Pages" button on the row of a member or an admin). The owner only.
   const [orgAccess, setOrgAccess] = useState<OrgAccess | null>(null);
   /** The person whose pages are being chosen. */
-  const [pagesOf, setPagesOf] = useState<{ userId: string; name: string } | null>(null);
-  const orgIdForAccess = isAdmin ? organization?.organizationId ?? null : null;
+  const [pagesOf, setPagesOf] = useState<{ userId: string; name: string; admin: boolean } | null>(null);
+  const orgIdForAccess = isOwner ? organization?.organizationId ?? null : null;
   useEffect(() => {
     if (!orgIdForAccess) { setOrgAccess(null); return; }
     let alive = true;
     loadOrgAccess(orgIdForAccess).then((found) => { if (alive) setOrgAccess(found); }).catch(() => { if (alive) setOrgAccess(null); });
     return () => { alive = false; };
   }, [orgIdForAccess]);
+  /** The organisation role of a person whose pages can be chosen: a member or an admin; null for anybody else. */
+  const orgRoleOf = (userId: string): 'member' | 'admin' | null => {
+    const role = (organization?.members ?? []).find((m) => m.userId === userId)?.role;
+    return role === 'member' || role === 'admin' ? role : null;
+  };
   const { hasFeature, currentTier, pricing } = useSubscription();
   const navigate = useNavigate();
 
@@ -839,14 +848,16 @@ export const Team: React.FC = () => {
                 >
                   Add Member
                 </Button>
-                <Button
-                  onClick={() => setShowInviteModal(true)}
-                  disabled={!selectedProject || !canManageMembers}
-                  title={!canManageMembers ? "Only the project owner or a project admin can invite" : "Invite people to this project by email"}
-                >
-                  <UserPlus aria-hidden />
-                  Invite Member
-                </Button>
+                {mayInvite && (
+                  <Button
+                    onClick={() => setShowInviteModal(true)}
+                    disabled={!selectedProject || !canManageMembers}
+                    title={!canManageMembers ? "Only the project owner or a project admin can invite" : "Invite people to this project by email"}
+                  >
+                    <UserPlus aria-hidden />
+                    Invite Member
+                  </Button>
+                )}
               </>
             }
           />
@@ -890,7 +901,7 @@ export const Team: React.FC = () => {
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  {isAdmin && orgAccess && !orgAccess.ready && (
+                  {isOwner && orgAccess && !orgAccess.ready && (
                     <p role="status" className="border-b border-border bg-warning-soft px-4 py-2 text-sm text-warning-soft-foreground">
                       Choosing which pages one person sees is not switched on yet.{' '}
                       <SetupHint other="">Run supabase/crm_setup.sql in the Supabase SQL editor, then reload.</SetupHint>
@@ -953,19 +964,22 @@ export const Team: React.FC = () => {
                                   !isOwnerRow && getRoleBadge(member.role)
                                 )}
 
-                                {/* Which pages this one person sees, without making them an admin. */}
-                                {canSetOrgRole && organization && orgAccess?.ready
-                                  && (organization.members ?? []).find((m) => m.userId === member.userId)?.role === 'member' && (
-                                  <Button
-                                    type="button" variant="outline" size="sm" className={ROW_SELECT}
-                                    aria-label={`Pages of ${member.displayName || member.email || 'this person'}`}
-                                    title="Choose which pages this person sees and can use"
-                                    onClick={() => setPagesOf({ userId: member.userId, name: member.displayName || member.email || 'This person' })}
-                                  >
-                                    <LayoutGrid aria-hidden />
-                                    {hasOwnPages(orgAccess.byUser[member.userId]) ? `Pages: ${pagesOn(pagesFor(orgAccess.byUser[member.userId]))} on` : 'Pages: standard'}
-                                  </Button>
-                                )}
+                                {/* Which pages this one person sees: only the owner chooses, for a member or an admin. */}
+                                {isOwner && canSetOrgRole && organization && orgAccess?.ready && orgRoleOf(member.userId) && (() => {
+                                  const asAdmin = orgRoleOf(member.userId) === 'admin';
+                                  const rows = orgAccess.byUser[member.userId];
+                                  return (
+                                    <Button
+                                      type="button" variant="outline" size="sm" className={ROW_SELECT}
+                                      aria-label={`Pages of ${member.displayName || member.email || 'this person'}`}
+                                      title="Choose which pages this person sees and can use"
+                                      onClick={() => setPagesOf({ userId: member.userId, name: member.displayName || member.email || 'This person', admin: asAdmin })}
+                                    >
+                                      <LayoutGrid aria-hidden />
+                                      {hasOwnPages(rows) ? `Pages: ${pagesOn(pagesFor(rows, { admin: asAdmin }))} on` : asAdmin ? 'Pages: all' : 'Pages: standard'}
+                                    </Button>
+                                  );
+                                })()}
 
                                 {/* Per-project role (separate from the org-wide role). */}
                                 {canManageMembers && !isOwnerRow && !isSelf && (

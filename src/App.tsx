@@ -418,7 +418,7 @@ const router = createBrowserRouter(
               // The page itself is for the owner and admins (it spends credits) and says so.
               path: '/find-leads',
               element: (
-                <ProtectedRoute requireSubscription requireFeature="crm" requirePage="crm">
+                <ProtectedRoute requireSubscription requireFeature="crm" requirePage="crm" requirePart="crm_find_leads">
                   {lazyAppRoute(<CrmFindLeadsPage />)}
                 </ProtectedRoute>
               ),

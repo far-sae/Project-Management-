@@ -1,6 +1,7 @@
 // Reading and changing which pages people see (table org_member_access).
 // The database lets a person read their own rows, and the owner and admins
-// read and change all rows of their organisation.
+// read all rows of their organisation. Only the owner changes them
+// (supabase/migrations/242_owner_controls_access.sql).
 import { supabase } from '@/services/supabase/config';
 import { ACCESS_AREAS, ACCESS_NOT_SET_UP_MESSAGE, isAccessKey, isAccessLevel, isPartKey, type AccessArea, type AccessLevel, type MemberAccess } from '@/lib/memberAccess';
 
@@ -47,13 +48,12 @@ export async function loadOrgAccess(organizationId: string): Promise<OrgAccess> 
 
 const failure = (error: DbError): Error => {
   if (notSetUp(error)) return new Error(ACCESS_NOT_SET_UP_MESSAGE);
-  return new Error(error?.code === '42501' ? 'Only the owner or an admin can change what a person sees.' : 'The pages could not be saved. Please try again.');
+  return new Error(error?.code === '42501' ? 'Only the owner can change what a person sees.' : 'The pages could not be saved. Please try again.');
 };
 
 /**
- * Keeps the pages of one person: a row for every page, on or off, so what the
- * owner chose is exactly what the person gets. Only the owner and admins are
- * let through.
+ * Keeps the pages of one member: a row for every page, on or off, so what the
+ * owner chose is exactly what the person gets. Only the owner is let through.
  */
 export async function saveMemberPages(
   organizationId: string, userId: string, pages: Record<AccessArea, AccessLevel>, grantedBy?: string,
@@ -74,4 +74,24 @@ export async function saveMemberPages(
 export async function clearMemberPages(organizationId: string, userId: string): Promise<void> {
   const { error } = await supabase.from('org_member_access').delete().eq('organization_id', organizationId).eq('user_id', userId);
   if (error) throw failure(error);
+}
+
+/**
+ * Keeps what the owner closed for one admin. An admin has every page and part
+ * until one is closed, so only the closed ones get a row ('off'); the rows of
+ * those that are open again are taken away. Only the owner is let through.
+ */
+export async function saveAdminPages(organizationId: string, userId: string, closed: string[], open: string[], grantedBy?: string): Promise<void> {
+  const now = new Date().toISOString();
+  const shut = [...new Set(closed.filter(isAccessKey))];
+  if (shut.length) {
+    const rows = shut.map((area) => ({ organization_id: organizationId, user_id: userId, area, level: 'off' as AccessLevel, granted_by: grantedBy ?? null, updated_at: now }));
+    const { error } = await supabase.from('org_member_access').upsert(rows, { onConflict: 'organization_id,user_id,area' });
+    if (error) throw failure(error);
+  }
+  const opened = [...new Set(open.filter((key) => isAccessKey(key) && !shut.includes(key)))];
+  if (opened.length) {
+    const { error } = await supabase.from('org_member_access').delete().eq('organization_id', organizationId).eq('user_id', userId).in('area', opened);
+    if (error) throw failure(error);
+  }
 }

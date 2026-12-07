@@ -29,7 +29,8 @@ interface BulkActionBarProps {
   onSetStatus: (status: string) => Promise<void> | void;
   onSetPriority: (priority: TaskPriority) => Promise<void> | void;
   onSetDue: (date: Date | null) => Promise<void> | void;
-  onDelete: () => Promise<void> | void;
+  /** Leave out to offer no Delete (the owner closed it for this person). */
+  onDelete?: () => Promise<void> | void;
 }
 
 const Divider = () => <span aria-hidden className="mx-1 hidden h-5 w-px shrink-0 bg-border sm:block" />;
@@ -167,9 +168,9 @@ export const BulkActionBar: React.FC<BulkActionBarProps> = ({
               </DropdownMenuContent>
             </DropdownMenu>
 
-            <Divider />
+            {onDelete && <Divider />}
 
-            {confirmDelete ? (
+            {!onDelete ? null : confirmDelete ? (
               <div className="flex items-center gap-1 pl-2">
                 <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
                 <span className="mr-1 whitespace-nowrap font-medium tabular-nums">Delete {count}?</span>

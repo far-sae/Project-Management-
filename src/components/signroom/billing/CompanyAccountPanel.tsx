@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/select';
 import { Card, FIELD, HEAD_ROW, PickWorkspace, ROW, TD, TD_DATE, TD_MONEY, TH, TH_RIGHT } from './shared';
 import { useBillingClients } from './useBilling';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 export interface CompanyAccountPanelProps {
   /** CRM company id. */
@@ -147,6 +148,7 @@ const Account: React.FC<{ customer: Client }> = ({ customer }) => {
   const filtering = Boolean(from || to || currency !== ALL);
   const locked = !data?.canManage || busy;
 
+  const mayExport = usePartOpen()('action_export'); // the owner can close Export and download for one person
   const exportStatement = () => {
     if (!data) return;
     saveTextFile('account-statement.csv', statementCsv({
@@ -158,11 +160,11 @@ const Account: React.FC<{ customer: Client }> = ({ customer }) => {
     <div className="flex min-w-0 flex-col gap-4">
       <Card
         title="Account statement"
-        action={
+        action={mayExport ? (
           <Button variant="outline" size="sm" onClick={exportStatement} disabled={!data || Boolean(error)}>
             <Download aria-hidden /> Export CSV
           </Button>
-        }
+        ) : undefined}
       >
         {error && <p role="alert" className="px-4 py-3 text-sm text-destructive">{error}</p>}
         {!data && !error && <p role="status" className="px-4 py-6 text-center text-sm text-muted-foreground">Loading the account</p>}

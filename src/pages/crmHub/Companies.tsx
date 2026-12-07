@@ -34,6 +34,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
@@ -55,6 +56,7 @@ export const CrmCompaniesPage: React.FC = () => {
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<CrmCompany | null>(null);
   const [showImport, setShowImport] = useState(false);
+  const mayDelete = usePartOpen()('action_delete'); // the owner can close Delete for one person
   const [confirmDelete, setConfirmDelete] = useState<CrmCompany | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -122,6 +124,7 @@ export const CrmCompaniesPage: React.FC = () => {
     }
   };
 
+  const mayExport = usePartOpen()('action_export'); // the owner can close Export and download for one person
   const handleExport = () => {
     if (!visible.length) { toast.error('Nothing to export'); return; }
     const csv = toCSV(visible.map((c) => {
@@ -174,9 +177,11 @@ export const CrmCompaniesPage: React.FC = () => {
               <Button variant="outline" onClick={() => setShowImport(true)}>
                 <Upload aria-hidden /> Import
               </Button>
-              <Button variant="outline" onClick={handleExport}>
-                <Download aria-hidden /> Export
-              </Button>
+              {mayExport && (
+                <Button variant="outline" onClick={handleExport}>
+                  <Download aria-hidden /> Export
+                </Button>
+              )}
               <Button onClick={() => setShowCreate(true)}>
                 <Plus aria-hidden /> New company
               </Button>
@@ -346,10 +351,12 @@ export const CrmCompaniesPage: React.FC = () => {
                               <Link to={`/crm/companies/${c.id}`}>Open company</Link>
                             </DropdownMenuItem>
                             <DropdownMenuItem onClick={() => setEditing(c)}>Edit details</DropdownMenuItem>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setConfirmDelete(c)}>
-                              Delete company
-                            </DropdownMenuItem>
+                            {mayDelete && <DropdownMenuSeparator />}
+                            {mayDelete && (
+                              <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setConfirmDelete(c)}>
+                                Delete company
+                              </DropdownMenuItem>
+                            )}
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </td>

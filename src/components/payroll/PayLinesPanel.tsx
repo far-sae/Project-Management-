@@ -21,6 +21,7 @@ import {
 import type { PayrollItem, PayrollRun } from '@/services/supabase/payroll';
 import { listPayLines, linePayslipOf, savePayLines, yearLinePayslips } from '@/services/supabase/payrollLines';
 import { payDayOf } from '@/services/supabase/payrollUk';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 interface Props {
   run: PayrollRun;
@@ -119,6 +120,7 @@ export const PayLinesPanel: React.FC<Props> = ({ run, items, canEdit, money, onD
   const payDay = payDayOf(run);
   const year = payYearOf(payDay, yearStart);
 
+  const mayExport = usePartOpen()('action_export'); // the owner can close Export and download for one person
   const download = async () => {
     setExporting(true);
     try {
@@ -142,9 +144,11 @@ export const PayLinesPanel: React.FC<Props> = ({ run, items, canEdit, money, onD
             Social security, pension, insurance and what the employer pays for each payslip, typed in from your payroll calculation. The file adds them up over the pay year {year.label}.
           </p>
         </div>
-        <Button variant="outline" onClick={() => void download()} disabled={!ready || exporting || items.length === 0}>
-          {exporting ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />}Year to date file
-        </Button>
+        {mayExport && (
+          <Button variant="outline" onClick={() => void download()} disabled={!ready || exporting || items.length === 0}>
+            {exporting ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />}Year to date file
+          </Button>
+        )}
       </div>
 
       {!ready ? (

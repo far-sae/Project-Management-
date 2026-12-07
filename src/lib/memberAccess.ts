@@ -1,7 +1,9 @@
 // Which pages one person sees and can use: the words and shapes the screens
-// share. The owner (or an admin) chooses on the Team page; the choice is kept
-// in the table org_member_access, one row for each person and page.
-// See supabase/migrations/213_member_access.sql and 214_member_page_access.sql.
+// share. Only the owner chooses, on the Team page; the choice is kept in the
+// table org_member_access, one row for each person and page (or part).
+// It applies to members and to admins: only the owner is never limited.
+// See supabase/migrations/213_member_access.sql, 214_member_page_access.sql
+// and 242_owner_controls_access.sql.
 import type { PageKey } from './pageCatalog';
 
 /** The pages the owner can open or close for one person. Each is also a page key. */
@@ -121,11 +123,16 @@ export const hasOwnPages = (access: MemberAccess | undefined): boolean => Boolea
 /**
  * What the window on the Team page opens with for one person: their own rows,
  * and for a page without a row what a member has in their menu today (on for
- * the standard pages, off for the rest).
+ * the standard pages, off for the rest). For an admin a page without a row is on.
  */
-export function pagesFor(access: MemberAccess | undefined): Record<AccessArea, AccessLevel> {
+export function pagesFor(access: MemberAccess | undefined, who: { admin?: boolean } = {}): Record<AccessArea, AccessLevel> {
   const out = {} as Record<AccessArea, AccessLevel>;
-  for (const page of ACCESS_PAGES) out[page.area] = access?.[page.area] ?? (page.standard ? 'use' : 'off');
+  for (const page of ACCESS_PAGES) {
+    const row = access?.[page.area];
+    // An admin has every page until the owner closes one: only 'off' says anything for an admin.
+    if (who.admin) out[page.area] = row === 'off' ? 'off' : 'manage';
+    else out[page.area] = row ?? (page.standard ? 'use' : 'off');
+  }
   return out;
 }
 
@@ -142,18 +149,43 @@ export const ACCESS_NOT_SET_UP_MESSAGE = 'Choosing the pages of one person is no
 // The rows sit in the same table as the pages (org_member_access), under the
 // part's key; the database takes any key of small letters and _.
 
+/**
+ * Parts that are not of one page in the menu: the views of a project, the
+ * tabs of Settings (and inviting people), and the risky actions, which are
+ * found on many pages. Each is a group of its own in the Pages window.
+ */
+export type PartSection = 'project' | 'settings' | 'actions';
+/** Where a part is shown in the Pages window: under its page, or in a group of its own. */
+export type PartHome = AccessArea | PartSection;
+
 export type AccessPart = {
   key: string;
-  area: AccessArea;
+  area: PartHome;
   label: string;
+  /** A heading inside the page's card, for parts that are not tabs of the page. */
+  sub?: string;
+  /** One short line on what the switch covers. */
+  hint?: string;
   /** The addresses the part covers (a page of its own). */
   paths?: string[];
   /** The tab of the page it is (?tab= or the tab's value). */
   tab?: string;
 };
 
+export const PART_SECTIONS: Array<{ id: PartSection; label: string; group: 'Work' | 'Settings' | 'Actions'; hint: string }> = [
+  { id: 'project', label: 'Project page', group: 'Work', hint: 'The views and windows of every project this person is on.' },
+  { id: 'settings', label: 'Settings and team', group: 'Settings', hint: 'The tabs of Settings, and inviting people.' },
+  { id: 'actions', label: 'Actions', group: 'Actions', hint: 'Risky things. Switch one off and its button is gone everywhere.' },
+];
+export const sectionOf = (id: PartSection) => PART_SECTIONS.find((s) => s.id === id);
+
+type TabArea = 'email' | 'hr' | 'social' | 'settings';
 const crm = (key: string, label: string, ...paths: string[]): AccessPart => ({ key: `crm_${key}`, area: 'crm', label, paths });
-const tabOf = (area: 'email' | 'hr' | 'social', tab: string, label: string): AccessPart => ({ key: `${area}_${tab.replace(/-/g, '_')}`, area, label, tab });
+const tabOf = (area: TabArea, tab: string, label: string): AccessPart => ({ key: `${area}_${tab.replace(/-/g, '_')}`, area, label, tab });
+const RECORD = 'On a lead, company or deal page';
+const onRecord = (key: string, label: string): AccessPart => ({ key: `crm_lead_${key}`, area: 'crm', label, sub: RECORD });
+const action = (key: string, label: string, hint: string): AccessPart => ({ key: `action_${key}`, area: 'actions', label, hint });
+const project = (key: string, label: string): AccessPart => ({ key: `project_${key}`, area: 'project', label });
 
 export const ACCESS_PARTS: AccessPart[] = [
   crm('overview', 'Overview', '/crm/dashboard'),
@@ -179,11 +211,31 @@ export const ACCESS_PARTS: AccessPart[] = [
   tabOf('hr', 'income', 'Income'), tabOf('hr', 'documents', 'Documents'),
   tabOf('social', 'library', 'Posts'), tabOf('social', 'calendar', 'Calendar'), tabOf('social', 'accounts', 'Accounts'),
   tabOf('social', 'analytics', 'Analytics'), tabOf('social', 'autopilot', 'Autopilot'),
+  // On the page of one lead, company or deal.
+  onRecord('calls', 'Call button'), onRecord('email', 'Email button'), onRecord('meetings', 'Meetings'),
+  onRecord('accounts', 'Accounts tab'), onRecord('agreements', 'Agreements'), onRecord('invoices', 'Invoices'),
+  onRecord('notes', 'Notes'),
+  // The page of one project.
+  project('board', 'Board'), project('list', 'List'), project('timeline', 'Timeline'), project('mindmap', 'Mind map'),
+  project('done', 'Done'), project('chat', 'Chat window'), project('team', 'Team (in the chat window)'),
+  project('feed', 'Feed (in the chat window)'), project('calls', 'Calls and meetings'), project('clock', 'Clock in and out'),
+  // Settings, and inviting people.
+  tabOf('settings', 'profile', 'Profile'), tabOf('settings', 'appearance', 'Appearance'), tabOf('settings', 'notifications', 'Notifications'),
+  tabOf('settings', 'security', 'Security'), tabOf('settings', 'subscription', 'Plan and credits'), tabOf('settings', 'capacity', 'Capacity'),
+  tabOf('settings', 'organization', 'Organization'), tabOf('settings', 'audit-log', 'Audit log'), tabOf('settings', 'mfa', 'Two-factor'),
+  { key: 'team_invite', area: 'settings', label: 'Invite people', hint: 'The Invite button on the Team page.' },
+  // Risky actions, wherever they are.
+  action('delete', 'Delete', 'Leads, companies, deals, projects and tasks.'),
+  action('export', 'Export and download', 'CSV files and PDF downloads.'),
+  action('record_payment', 'Record payment', 'On invoices and client accounts.'),
+  action('send_invoice', 'Send invoice or receipt', 'Emailing an invoice or a receipt to a client.'),
+  action('send_agreement', 'Send agreement', 'Sending an agreement to be signed.'),
+  action('buy_number', 'Buy phone number', 'Buying a number for calls.'),
 ];
 
 const PART_KEYS = new Set(ACCESS_PARTS.map((p) => p.key));
 
-export const partsOf = (area: AccessArea): AccessPart[] => ACCESS_PARTS.filter((p) => p.area === area);
+export const partsOf = (area: PartHome): AccessPart[] => ACCESS_PARTS.filter((p) => p.area === area);
 export const isPartKey = (value: unknown): value is string => typeof value === 'string' && PART_KEYS.has(value);
 /** A page or a part: what a row of org_member_access may name. */
 export const isAccessKey = (value: unknown): boolean => isAccessArea(value) || isPartKey(value);
@@ -200,7 +252,7 @@ export function partForPath(pathname: string): string | null {
 }
 
 /** The part of a page a tab is, by the page and the tab's value. */
-export const partForTab = (area: 'email' | 'hr' | 'social', tab: string): string => `${area}_${tab.replace(/-/g, '_')}`;
+export const partForTab = (area: TabArea, tab: string): string => `${area}_${tab.replace(/-/g, '_')}`;
 
 /** Open unless a row closes it. */
 export const partOpen = (access: MemberAccess | undefined, key: string): boolean => access?.[key as AccessArea] !== 'off';

@@ -26,6 +26,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { toast } from 'sonner';
 import type { Question, Answer } from '@/types/survey';
 import { formatDate, formatNumber } from '@/lib/utils';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 const CHART_COLORS = [
   'hsl(251, 91%, 60%)',
@@ -39,6 +40,7 @@ const CHART_COLORS = [
 ];
 
 export function SurveyResults() {
+  const mayExport = usePartOpen()('action_export'); // the owner can close Export and download for one person
   const { id } = useParams<{ id: string; }>();
   const navigate = useNavigate();
   const { getSurveyById, getResponsesBySurveyId } = useSurvey();
@@ -316,10 +318,12 @@ export function SurveyResults() {
             </div>
           </div>
 
-          <Button onClick={exportToCSV} disabled={responses.length === 0}>
-            <Download className="w-4 h-4 mr-2" />
-            Export CSV
-          </Button>
+          {mayExport && (
+            <Button onClick={exportToCSV} disabled={responses.length === 0}>
+              <Download className="w-4 h-4 mr-2" />
+              Export CSV
+            </Button>
+          )}
         </div>
       </header>
 

@@ -26,6 +26,7 @@ import { SendCheck, type SendChoice } from './SendDocumentDialog';
 import { Card, FIELD, HEAD_ROW, ROW, TH, TH_RIGHT, Tick } from './shared';
 import { UnsavedGuard } from './UnsavedGuard';
 import { useServerData, type DeliveryInfo } from './useBilling';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 /** The plan picker's value for "not linked to a plan". */
 const NO_PLAN = '__none__';
@@ -84,7 +85,10 @@ export const InvoiceEditor: React.FC<Props> = ({
   const [dueDate, setDueDate] = useState(invoice.dueDate);
   const [project, setProject] = useState(invoice.project ?? '');
   const [notes, setNotes] = useState(invoice.notes);
-  const [withPayment, setWithPayment] = useState(Boolean(savedReceipt) || Boolean(startWithReceipt));
+  // What the owner closed for this person (Team page, "Pages"): a receipt made here records a payment.
+  const partOpen = usePartOpen();
+  const may = { pay: partOpen('action_record_payment'), send: partOpen('action_send_invoice') };
+  const [withPayment, setWithPayment] = useState(may.pay && (Boolean(savedReceipt) || Boolean(startWithReceipt)));
   const [amount, setAmount] = useState(savedReceipt?.amount ?? '');
   const [paidOn, setPaidOn] = useState(() => savedReceipt?.paidOn || billingToday());
   const [method, setMethod] = useState(savedReceipt?.method || 'Bank transfer');
@@ -542,7 +546,7 @@ export const InvoiceEditor: React.FC<Props> = ({
         </div>
       </Card>
 
-      <Card title="Receipt">
+      {may.pay && <Card title="Receipt">
         <div className="flex flex-col gap-3 p-4">
           <Tick checked={withPayment} onChange={(next) => { setWithPayment(next); setReceived(false); }} disabled={busy}>
             Make a receipt with this invoice: the money has arrived already
@@ -587,7 +591,7 @@ export const InvoiceEditor: React.FC<Props> = ({
             </>
           )}
         </div>
-      </Card>
+      </Card>}
 
       <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
         <p className="text-sm text-muted-foreground">
@@ -610,16 +614,20 @@ export const InvoiceEditor: React.FC<Props> = ({
           <Button type="button" variant="outline" disabled={!canIssue} onClick={() => setConfirm('issue')}>
             Issue invoice
           </Button>
-          <Button
-            type="button" variant="outline" disabled={!canIssuePaid}
-            title="The money has arrived already: issue the invoice and make its receipt"
-            onClick={() => { setPaidMethod('Bank transfer'); setConfirm('paid'); }}
-          >
-            <Wallet aria-hidden /> Issue as paid
-          </Button>
-          <Button type="button" disabled={!canSend} onClick={() => setConfirm('send')}>
-            <Send aria-hidden /> Save, issue and send
-          </Button>
+          {may.pay && (
+            <Button
+              type="button" variant="outline" disabled={!canIssuePaid}
+              title="The money has arrived already: issue the invoice and make its receipt"
+              onClick={() => { setPaidMethod('Bank transfer'); setConfirm('paid'); }}
+            >
+              <Wallet aria-hidden /> Issue as paid
+            </Button>
+          )}
+          {may.send && (
+            <Button type="button" disabled={!canSend} onClick={() => setConfirm('send')}>
+              <Send aria-hidden /> Save, issue and send
+            </Button>
+          )}
           <span className="text-xs text-muted-foreground" role="status">{dirty ? 'Unsaved changes' : 'All changes saved'}</span>
         </div>
         {(dirty || paymentUnconfirmed || (!dirty && invoice.totalMinor <= 0)) && (

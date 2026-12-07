@@ -80,6 +80,7 @@ import { useCrmCompanies, useWorkspaceForCreate } from '@/hooks/useCrmHub';
 import { useDealMoney } from '@/hooks/useDealMoney';
 import { useProjects } from '@/hooks/useProjects';
 import { useStayInWorkspace } from '@/hooks/useStayInWorkspace';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 const PAGE_BODY = 'flex w-full flex-col gap-6 px-4 py-6 lg:px-6';
 const BOX = 'overflow-hidden rounded-lg border border-border bg-card';
@@ -291,6 +292,15 @@ export const CrmContactDetailPage: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [stepBusy, setStepBusy] = useState(false);
   const [tab, setTab] = useState<LeadTab>('all');
+  // What the owner closed for this person (Team page, "Pages"): those buttons, tabs and windows are not shown.
+  const partOpen = usePartOpen();
+  const can = {
+    call: partOpen('crm_lead_calls'), email: partOpen('crm_lead_email'), meetings: partOpen('crm_lead_meetings'),
+    accounts: partOpen('crm_lead_accounts'), agreements: partOpen('crm_lead_agreements'), invoices: partOpen('crm_lead_invoices'),
+    notes: partOpen('crm_lead_notes'), delete: partOpen('action_delete'),
+  };
+  const leadTabs = LEAD_TABS.filter((t) =>
+    (t.key !== 'note' || can.notes) && (t.key !== 'meeting' || can.meetings) && (t.key !== 'accounts' || can.accounts));
   const [showAllFollowUps, setShowAllFollowUps] = useState(false);
 
   const [showEdit, setShowEdit] = useState(false);
@@ -616,13 +626,15 @@ export const CrmContactDetailPage: React.FC = () => {
                   isOwner={isOwner}
                   onErased={() => navigate('/crm/contacts')}
                 />
-                <Button
-                  variant="outline"
-                  className="text-destructive hover:bg-destructive-soft hover:text-destructive"
-                  onClick={() => setShowDelete(true)}
-                >
-                  <Trash2 aria-hidden />Delete
-                </Button>
+                {can.delete && (
+                  <Button
+                    variant="outline"
+                    className="text-destructive hover:bg-destructive-soft hover:text-destructive"
+                    onClick={() => setShowDelete(true)}
+                  >
+                    <Trash2 aria-hidden />Delete
+                  </Button>
+                )}
               </>
             }
           />
@@ -663,7 +675,7 @@ export const CrmContactDetailPage: React.FC = () => {
               <div className="flex flex-wrap items-end justify-between gap-2">
                 <div className="min-w-0 max-w-full overflow-x-auto">
                   <TabsList>
-                    {LEAD_TABS.map((t) => (
+                    {leadTabs.map((t) => (
                       <TabsTrigger key={t.key} value={t.key}>{t.label}</TabsTrigger>
                     ))}
                   </TabsList>
@@ -743,7 +755,7 @@ export const CrmContactDetailPage: React.FC = () => {
             </Tabs>
 
             {/* Video meetings with this lead: plan one, email its link, join it as the host. */}
-            {contact.workspaceId && orgId && (
+            {can.meetings && contact.workspaceId && orgId && (
               <LeadMeetings
                 organizationId={orgId}
                 workspaceId={contact.workspaceId}
@@ -894,7 +906,7 @@ export const CrmContactDetailPage: React.FC = () => {
             </Section>
 
             {/* The lead's agreements: those of its company. A lead with no company has none yet. */}
-            {contact.companyId ? (
+            {!can.agreements ? null : contact.companyId ? (
               <AgreementsPanel companyId={contact.companyId} />
             ) : (
               <Section title="Agreements">
@@ -906,7 +918,7 @@ export const CrmContactDetailPage: React.FC = () => {
 
             {/* The lead's invoices and their receipts: those of its company, as for agreements.
                 A lead with no company is billed as one person, by its own name and email. */}
-            {contact.companyId ? (
+            {!can.invoices ? null : contact.companyId ? (
               <InvoicesPanel companyId={contact.companyId} />
             ) : contact.email ? (
               <InvoicesPanel person={{ name: fullName, email: contact.email }} />
@@ -930,37 +942,45 @@ export const CrmContactDetailPage: React.FC = () => {
               }
             >
               <div className="flex flex-wrap gap-1.5 border-b border-border px-4 py-3">
-                <Button variant="outline" size="sm" onClick={() => openLog('note')}>
-                  <StickyNote aria-hidden />Note
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  // With an address: write and send it here. Without one there is nobody to write to, so an email sent elsewhere can be written down.
-                  onClick={() => {
-                    if (contact.email && contact.workspaceId) setWritingEmail(true);
-                    else openLog('email');
-                  }}
-                >
-                  <Mail aria-hidden />Email
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    if (contact.phone && calling.inApp) setShowCall(true);
-                    else if (contact.phone) window.location.href = `tel:${contact.phone}`;
-                    else openLog('call');
-                  }}
-                >
-                  <Phone aria-hidden />Call
-                </Button>
+                {can.notes && (
+                  <Button variant="outline" size="sm" onClick={() => openLog('note')}>
+                    <StickyNote aria-hidden />Note
+                  </Button>
+                )}
+                {can.email && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    // With an address: write and send it here. Without one there is nobody to write to, so an email sent elsewhere can be written down.
+                    onClick={() => {
+                      if (contact.email && contact.workspaceId) setWritingEmail(true);
+                      else openLog('email');
+                    }}
+                  >
+                    <Mail aria-hidden />Email
+                  </Button>
+                )}
+                {can.call && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      if (contact.phone && calling.inApp) setShowCall(true);
+                      else if (contact.phone) window.location.href = `tel:${contact.phone}`;
+                      else openLog('call');
+                    }}
+                  >
+                    <Phone aria-hidden />Call
+                  </Button>
+                )}
                 <Button variant="outline" size="sm" onClick={() => setShowNewFollowUp(true)}>
                   <CalendarPlus aria-hidden />Follow-up
                 </Button>
-                <Button variant="outline" size="sm" onClick={() => openLog('meeting')}>
-                  <Video aria-hidden />Meeting
-                </Button>
+                {can.meetings && (
+                  <Button variant="outline" size="sm" onClick={() => openLog('meeting')}>
+                    <Video aria-hidden />Meeting
+                  </Button>
+                )}
               </div>
               <dl className="grid grid-cols-2 gap-x-4 gap-y-3 px-4 py-3">
                 <Detail label="Email" wide>

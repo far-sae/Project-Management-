@@ -13,6 +13,7 @@ import { AgreementTextEditor } from './AgreementTextEditor';
 import { BlanksPanel } from './BlanksPanel';
 import { blanksOf } from '../../../../api/_signroom/shared/agreementMarkup';
 import { Card, Notice } from './Card';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 interface EditorDocumentStepProps {
   draft: Agreement;
@@ -38,6 +39,7 @@ interface EditorDocumentStepProps {
 export const EditorDocumentStep: React.FC<EditorDocumentStepProps> = ({
   draft, workspaceId, busy, uploaded, onTitle, onText, onUpload, onWriteInstead, onPrepare, onDownloadSource, onDraftWithAi, aiWritten = false,
 }) => {
+  const mayExport = usePartOpen()('action_export'); // the owner can close Export and download for one person
   const id = useId();
   const file = useRef<HTMLInputElement>(null);
   const blanksLeft = blanksOf(draft.content).length;
@@ -142,9 +144,11 @@ export const EditorDocumentStep: React.FC<EditorDocumentStepProps> = ({
           <div className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold">Exact PDF preview</h3>
-              <Button type="button" variant="ghost" size="sm" onClick={onDownloadSource}>
-                <Download aria-hidden /> Download source
-              </Button>
+              {mayExport && (
+                <Button type="button" variant="ghost" size="sm" onClick={onDownloadSource}>
+                  <Download aria-hidden /> Download source
+                </Button>
+              )}
             </div>
             <PdfViewer
               key={draft.documentHash}

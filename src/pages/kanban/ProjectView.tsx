@@ -65,6 +65,7 @@ import LimitReachedModal from '@/components/ui/LimitReachedModal';
 import { ProjectMindMap } from '@/components/mindmap/ProjectMindMap';
 import { DoneTasksView } from '@/components/kanban/DoneTasksView';
 import { isCompletedTaskStatus } from '@/lib/kanbanTaskColumn';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 // ── Timeline view constants ────────────────────────────────
 const DAYS_WIDTH = 40;
@@ -208,6 +209,12 @@ export const ProjectView: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { isViewer } = useOrganization();
+  // The views and windows of a project the owner closed for this person (Team page, "Pages").
+  const partOpen = usePartOpen();
+  const VIEW_PART = { kanban: 'project_board', list: 'project_list', timeline: 'project_timeline', mindmap: 'project_mindmap', done: 'project_done' } as const;
+  const openViews = (Object.keys(VIEW_PART) as Array<keyof typeof VIEW_PART>).filter((v) => partOpen(VIEW_PART[v]));
+  const boardOpen = openViews.includes('kanban');
+  const may = { export: partOpen('action_export'), clock: partOpen('project_clock'), calls: partOpen('project_calls'), chat: partOpen('project_chat') };
   const { selectedId: selectedWorkspaceId, isAll, isUnassigned } =
     useSelectedWorkspace();
   const { preference: presencePreference, setPreference: setPresencePreference } =
@@ -243,7 +250,12 @@ export const ProjectView: React.FC = () => {
    *  leaked into the still-mounted search input (e.g., PIN typed before the dialog grabbed
    *  focus) get cleaned up automatically. */
   const searchQuerySnapshotRef = useRef<string | null>(null);
-  const [viewMode, setViewMode] = useState<'kanban' | 'list' | 'timeline' | 'mindmap' | 'done'>('kanban');
+  const [viewMode, setViewMode] = useState<'kanban' | 'list' | 'timeline' | 'mindmap' | 'done'>(() => openViews[0] ?? 'kanban');
+  // A view closed while the page is open: go to the first one that is open.
+  const firstOpenView = openViews[0];
+  useEffect(() => {
+    if (firstOpenView && !partOpen(VIEW_PART[viewMode])) setViewMode(firstOpenView);
+  }, [firstOpenView, viewMode, partOpen]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Bumped by the header's "New task" button; the board opens its editor. */
   const [addTaskRequest, setAddTaskRequest] = useState(0);
   // Click-and-drag on empty board space slides the board (touchpad-friendly).
@@ -456,9 +468,10 @@ export const ProjectView: React.FC = () => {
         next.set('taskId', taskId);
         return next;
       }, { replace: true });
-      setViewMode('kanban');
+      // Without the Board the task opens where the person is (see the hidden board below).
+      if (boardOpen) setViewMode('kanban');
     },
-    [setSearchParams],
+    [setSearchParams, boardOpen],
   );
 
   /** Open a task's window without leaving the current tab (Done). */
@@ -821,65 +834,75 @@ export const ProjectView: React.FC = () => {
               role="group"
               aria-label="Project views"
             >
-              <button
-                type="button"
-                className={viewTabClass(viewMode === 'kanban')}
-                onClick={() => setViewMode('kanban')}
-                title="Kanban"
-                aria-pressed={viewMode === 'kanban'}
-              >
-                <LayoutGrid className="h-4 w-4" aria-hidden />
-                Board
-              </button>
-              <button
-                type="button"
-                className={viewTabClass(viewMode === 'list')}
-                onClick={() => setViewMode('list')}
-                title="List"
-                aria-pressed={viewMode === 'list'}
-              >
-                <List className="h-4 w-4" aria-hidden />
-                List
-              </button>
-              <button
-                type="button"
-                className={viewTabClass(viewMode === 'timeline')}
-                onClick={() => setViewMode('timeline')}
-                title="Timeline"
-                aria-pressed={viewMode === 'timeline'}
-              >
-                <GanttChartSquare className="h-4 w-4" aria-hidden />
-                Timeline
-              </button>
-              <button
-                type="button"
-                className={viewTabClass(viewMode === 'mindmap')}
-                onClick={() => setViewMode('mindmap')}
-                title="Mind map"
-                aria-pressed={viewMode === 'mindmap'}
-              >
-                <Network className="h-4 w-4" aria-hidden />
-                Mind map
-              </button>
-              <button
-                type="button"
-                className={viewTabClass(viewMode === 'done')}
-                onClick={() => setViewMode('done')}
-                title="Done tasks"
-                aria-pressed={viewMode === 'done'}
-              >
-                <CheckCircle2 className="h-4 w-4" aria-hidden />
-                Done
-                {doneCount > 0 && (
-                  <span className="tabular-nums font-normal text-muted-foreground">
-                    {doneCount}
-                  </span>
-                )}
-              </button>
+              {openViews.includes('kanban') && (
+                <button
+                  type="button"
+                  className={viewTabClass(viewMode === 'kanban')}
+                  onClick={() => setViewMode('kanban')}
+                  title="Kanban"
+                  aria-pressed={viewMode === 'kanban'}
+                >
+                  <LayoutGrid className="h-4 w-4" aria-hidden />
+                  Board
+                </button>
+              )}
+              {openViews.includes('list') && (
+                <button
+                  type="button"
+                  className={viewTabClass(viewMode === 'list')}
+                  onClick={() => setViewMode('list')}
+                  title="List"
+                  aria-pressed={viewMode === 'list'}
+                >
+                  <List className="h-4 w-4" aria-hidden />
+                  List
+                </button>
+              )}
+              {openViews.includes('timeline') && (
+                <button
+                  type="button"
+                  className={viewTabClass(viewMode === 'timeline')}
+                  onClick={() => setViewMode('timeline')}
+                  title="Timeline"
+                  aria-pressed={viewMode === 'timeline'}
+                >
+                  <GanttChartSquare className="h-4 w-4" aria-hidden />
+                  Timeline
+                </button>
+              )}
+              {openViews.includes('mindmap') && (
+                <button
+                  type="button"
+                  className={viewTabClass(viewMode === 'mindmap')}
+                  onClick={() => setViewMode('mindmap')}
+                  title="Mind map"
+                  aria-pressed={viewMode === 'mindmap'}
+                >
+                  <Network className="h-4 w-4" aria-hidden />
+                  Mind map
+                </button>
+              )}
+              {openViews.includes('done') && (
+                <button
+                  type="button"
+                  className={viewTabClass(viewMode === 'done')}
+                  onClick={() => setViewMode('done')}
+                  title="Done tasks"
+                  aria-pressed={viewMode === 'done'}
+                >
+                  <CheckCircle2 className="h-4 w-4" aria-hidden />
+                  Done
+                  {doneCount > 0 && (
+                    <span className="tabular-nums font-normal text-muted-foreground">
+                      {doneCount}
+                    </span>
+                  )}
+                </button>
+              )}
             </div>
 
             <div className="flex min-w-0 items-center gap-2 overflow-x-auto py-2">
-              {!isViewer && (
+              {!isViewer && may.clock && (
                 <ClockButton
                   projectId={project.projectId}
                   projectName={project.name}
@@ -964,7 +987,7 @@ export const ProjectView: React.FC = () => {
                 onApply={applySavedView}
               />
 
-              <DropdownMenu>
+              {may.export && <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" size="icon" title="Import / Export" aria-label="Import / Export" className="shrink-0">
                     <Download className="w-4 h-4" />
@@ -976,7 +999,7 @@ export const ProjectView: React.FC = () => {
                     Export tasks to CSV
                   </DropdownMenuItem>
                 </DropdownMenuContent>
-              </DropdownMenu>
+              </DropdownMenu>}
 
               <Button
                 variant="outline"
@@ -1015,7 +1038,15 @@ export const ProjectView: React.FC = () => {
 
         <div className="flex-1 flex flex-col overflow-hidden relative min-w-0">
           <div className={`flex-1 min-w-0 px-4 pt-4 lg:px-6 ${viewMode === 'kanban' ? 'overflow-hidden pb-2' : 'overflow-auto pb-16'}`}>
-            {viewMode === 'kanban' ? (
+            {openViews.length === 0 ? (
+              <div role="status" className="grid h-full place-items-center p-6 text-center">
+                <div className="flex max-w-sm flex-col items-center gap-2">
+                  <Lock className="h-5 w-5 text-muted-foreground" aria-hidden />
+                  <p className="text-sm font-medium text-foreground">This part of the project is not open for you.</p>
+                  <p className="text-sm text-muted-foreground">Ask the owner of your organisation if you need it.</p>
+                </div>
+              </div>
+            ) : viewMode === 'kanban' ? (
               <div ref={boardScrollRef} className="kanban-scroll flex h-full flex-col overflow-x-auto overflow-y-auto">
                 {/* Columns fill the height; the sideways scrollbar sits at the very bottom. */}
                 {renderKanbanBoard(false)}
@@ -1048,6 +1079,8 @@ export const ProjectView: React.FC = () => {
                   columns={boardColumns}
                   onOpenTask={openTaskOnBoard}
                 />
+                {/* Without the Board, a task opens here in its window. */}
+                {!boardOpen && renderKanbanBoard(true)}
               </div>
             ) : (
               <div className="overflow-x-auto rounded-lg border border-border bg-card">
@@ -1127,13 +1160,15 @@ export const ProjectView: React.FC = () => {
         </div>
 
         {/* Opened by a meeting link: ask to join that meeting. */}
-        <MeetingLinkOpener projectId={project.projectId} projectName={project.name} canCall={!isViewer} />
-        <ProjectRightRail
-          project={project}
-          open={rightRailOpen}
-          onOpenChange={setRightRailOpen}
-          presenceByUserId={presenceByUserId}
-        />
+        <MeetingLinkOpener projectId={project.projectId} projectName={project.name} canCall={!isViewer && may.calls} />
+        {may.chat && (
+          <ProjectRightRail
+            project={project}
+            open={rightRailOpen}
+            onOpenChange={setRightRailOpen}
+            presenceByUserId={presenceByUserId}
+          />
+        )}
       </main>
 
       <LimitReachedModal

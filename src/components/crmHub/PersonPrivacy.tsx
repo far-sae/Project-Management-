@@ -14,6 +14,7 @@ import { exportFileName } from '@/lib/crmPersonData';
 import { leadName } from '@/lib/crmFlow';
 import { collectPersonData, erasePerson } from '@/services/supabase/crmHub/privacy';
 import type { CrmContact } from '@/types/crmHub';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 /**
  * The two things a person can ask of you about their data: a copy of it, and
@@ -42,6 +43,7 @@ function saveFile(name: string, text: string): void {
 }
 
 export const PersonPrivacy: React.FC<Props> = ({ contact, companyName, isOwner, onErased }) => {
+  const mayExport = usePartOpen()('action_export'); // the owner can close Export and download for one person
   const [busy, setBusy] = useState<'copy' | 'erase' | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [problem, setProblem] = useState('');
@@ -85,10 +87,12 @@ export const PersonPrivacy: React.FC<Props> = ({ contact, companyName, isOwner, 
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-64">
-          <DropdownMenuItem onSelect={() => void download()}>
-            <Download aria-hidden />Download this person’s data
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
+          {mayExport && (
+            <DropdownMenuItem onSelect={() => void download()}>
+              <Download aria-hidden />Download this person’s data
+            </DropdownMenuItem>
+          )}
+          {mayExport && <DropdownMenuSeparator />}
           <DropdownMenuItem
             disabled={!isOwner}
             className="text-destructive focus:text-destructive"

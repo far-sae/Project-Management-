@@ -16,7 +16,8 @@ const h = vi.hoisted(() => {
   const channel = { on: () => channel, subscribe: () => channel };
   return {
     auth: { user },
-    org: { organization: { organizationId: 'org1', members }, isViewer: false },
+    closed: new Set<string>(),
+    org: { organization: { organizationId: 'org1', members }, isViewer: false, partOpen: (key: string) => !h.closed.has(key) },
     workspace: { selectedId: 'w', isAll: true, isUnassigned: false },
     presencePref: { preference: 'auto', setPreference: noop },
     presence: { peers: [], broadcastTyping: noop, typingPeers: [] },
@@ -114,6 +115,7 @@ const renderPage = async () => {
 
 beforeEach(() => {
   window.localStorage.clear();
+  h.closed = new Set();
   h.messages = [
     message('m1', 'u2', 'Priya Nair', 'Homepage copy is in the doc', 30),
     message('m2', 'me', 'Sam', 'Thanks, reading it now', 25),
@@ -157,5 +159,56 @@ describe('project page chat', () => {
     fireEvent.click(screen.getByRole('button', { name: 'List' }));
     fireEvent.click(screen.getByRole('button', { name: /Open project chat/ }));
     expect(screen.getByRole('complementary', { name: 'Project chat' })).toBeTruthy();
+  });
+});
+
+describe('the parts of a project the owner switched off for one person', () => {
+  const views = () => within(screen.getByRole('group', { name: 'Project views' }));
+
+  it('are gone: the Board and Done views, the chat window and the export', async () => {
+    h.closed = new Set(['project_board', 'project_done', 'project_chat', 'action_export']);
+    await renderPage();
+    expect(views().queryByRole('button', { name: /Board/ })).toBeNull();
+    expect(views().queryByRole('button', { name: /Done/ })).toBeNull();
+    // The first view that is open is shown instead of the Board.
+    expect(views().getByRole('button', { name: /List/ }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByTestId('board')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Open project chat/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Import / Export' })).toBeNull();
+  });
+
+  it('take the Team and Feed tabs out of the chat window, and keep the chat', async () => {
+    h.closed = new Set(['project_team', 'project_feed']);
+    await renderPage();
+    fireEvent.click(screen.getByRole('button', { name: /Open project chat/ }));
+    const panel = screen.getByRole('complementary', { name: 'Project chat' });
+    expect(within(panel).getByRole('tab', { name: 'Chat' })).toBeTruthy();
+    expect(within(panel).queryByRole('tab', { name: 'Team' })).toBeNull();
+    expect(within(panel).queryByRole('tab', { name: 'Feed' })).toBeNull();
+  });
+
+  it('say the project is not open when every view is closed', async () => {
+    h.closed = new Set(['project_board', 'project_list', 'project_timeline', 'project_mindmap', 'project_done']);
+    await renderPage();
+    expect(screen.getByText('This part of the project is not open for you.')).toBeTruthy();
+  });
+
+  it('are all there for somebody nothing was closed for, as for the owner', async () => {
+    await renderPage();
+    for (const name of [/Board/, /List/, /Timeline/, /Mind map/, /Done/]) expect(views().getByRole('button', { name })).toBeTruthy();
+    expect(screen.getByTestId('board')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Import / Export' })).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: /Open project chat/ }));
+    const panel = screen.getByRole('complementary', { name: 'Project chat' });
+    for (const name of ['Chat', 'Team', 'Feed']) expect(within(panel).getByRole('tab', { name })).toBeTruthy();
+    expect(within(panel).getByRole('button', { name: 'Voice call everyone in this project' })).toBeTruthy();
+  });
+
+  it('take the call buttons out of the chat window when Calls and meetings is off', async () => {
+    h.closed = new Set(['project_calls']);
+    await renderPage();
+    fireEvent.click(screen.getByRole('button', { name: /Open project chat/ }));
+    const panel = screen.getByRole('complementary', { name: 'Project chat' });
+    expect(within(panel).queryByRole('button', { name: 'Voice call everyone in this project' })).toBeNull();
   });
 });

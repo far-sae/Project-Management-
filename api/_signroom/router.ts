@@ -114,11 +114,41 @@ async function signGuestRoute(deps: RouteDeps, r: RouteRequest): Promise<RouteRe
   return { status: 200, json, ...(session ? { setSignSession: session } : {}) };
 }
 
+/** Said when the owner closed an action for this person (Team page, "Pages"). */
+export const CLOSED_BY_OWNER_MESSAGE = "This is not open for you. Ask the owner of your organisation if you need it.";
+
+/**
+ * The risky action a request is, by the key the owner switches it off with
+ * (ACCESS_PARTS in src/lib/memberAccess.ts); null for anything else.
+ */
+export function actionOf(method: string, path: string[], query: Record<string, string>, body: Record<string, unknown>): string | null {
+  const [head, , third] = path;
+  if (path.length !== 3) return null;
+  if (head === "billing") {
+    if (method === "POST" && (third === "send" || third === "send-receipt")) return "action_send_invoice";
+    if (method === "POST" && third === "payment") return "action_record_payment";
+    if (method === "POST" && third === "issue" && body.createReceipt === true) return "action_record_payment";
+    if (method === "GET" && third === "artifact") return "action_export";
+  }
+  if (head === "agreements") {
+    if (method === "POST" && (third === "send" || third === "resend" || third === "release-first")) return "action_send_agreement";
+    if (method === "POST" && third === "export") return "action_export";
+    if (method === "GET" && third === "artifact-url" && query.download === "1") return "action_export";
+  }
+  return null;
+}
+
 async function userRoute(deps: RouteDeps, r: RouteRequest, user: NonNullable<RouteRequest["user"]>): Promise<RouteResult> {
   const { store } = deps.mail;
   const [head, second, third] = r.path;
   const n = r.path.length;
   const { method, body } = r;
+
+  // An action the owner closed for this person is refused here too, not only hidden on the screen.
+  const risky = actionOf(method, r.path, r.query, body);
+  if (risky && store.closedParts && user.workspaceId && (await store.closedParts(user.workspaceId, user.id)).includes(risky)) {
+    throw new AppError(CLOSED_BY_OWNER_MESSAGE, 403);
+  }
 
   if (head === "session" && n === 1 && method === "GET") return ok(await sessionView(store, user));
 

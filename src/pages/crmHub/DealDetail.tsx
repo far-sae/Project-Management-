@@ -41,6 +41,7 @@ import { useCrmCurrency } from '@/context/CrmCurrencyContext';
 import { useDealMoney } from '@/hooks/useDealMoney';
 import { useStayInWorkspace } from '@/hooks/useStayInWorkspace';
 import { AgreementsPanel } from '@/components/signroom/agreements/AgreementsPanel';
+import { usePartOpen } from '@/hooks/usePartOpen';
 import { InvoicesPanel } from '@/components/signroom/billing/InvoicesPanel';
 import { DealMoneySummary } from '@/components/crmHub/DealMoneySummary';
 import { DealQuote } from '@/components/crmHub/DealQuote';
@@ -88,6 +89,12 @@ export const CrmDealDetailPage: React.FC = () => {
   const [notFound, setNotFound] = useState(false);
   const [showEdit, setShowEdit] = useState(false);
   const [showDelete, setShowDelete] = useState(false);
+  // What the owner closed for this person (Team page, "Pages"): those buttons and windows are not shown.
+  const partOpen = usePartOpen();
+  const can = {
+    agreements: partOpen('crm_lead_agreements'), invoices: partOpen('crm_lead_invoices'), notes: partOpen('crm_lead_notes'),
+    delete: partOpen('action_delete'),
+  };
   const [noteBody, setNoteBody] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -217,7 +224,7 @@ export const CrmDealDetailPage: React.FC = () => {
                   <Button onClick={() => navigate(`/project/${deal.projectId}`)}>Open project <ChevronRight /></Button>
                 )}
                 <Button variant="outline" size="icon" aria-label="Edit deal" onClick={() => setShowEdit(true)}><Pencil /></Button>
-                <Button variant="outline" size="icon" aria-label="Delete deal" onClick={() => setShowDelete(true)}><Trash2 /></Button>
+                {can.delete && <Button variant="outline" size="icon" aria-label="Delete deal" onClick={() => setShowDelete(true)}><Trash2 /></Button>}
               </>
             }
           />
@@ -289,10 +296,10 @@ export const CrmDealDetailPage: React.FC = () => {
               onSaved={refresh}
             />
             {/* What has been agreed and billed for this deal. */}
-            <AgreementsPanel companyId={deal.companyId ?? undefined} dealId={deal.id} />
-            <InvoicesPanel companyId={deal.companyId ?? undefined} dealId={deal.id} />
+            {can.agreements && <AgreementsPanel companyId={deal.companyId ?? undefined} dealId={deal.id} />}
+            {can.invoices && <InvoicesPanel companyId={deal.companyId ?? undefined} dealId={deal.id} />}
 
-            <Section title="Notes">
+            {can.notes && <Section title="Notes">
               <div className="flex flex-col gap-2">
                 <Textarea rows={3} value={noteBody} onChange={(e) => setNoteBody(e.target.value)} placeholder="What was said, what was agreed…" disabled={busy} aria-label="New note" />
                 <div className="flex justify-end">
@@ -311,7 +318,7 @@ export const CrmDealDetailPage: React.FC = () => {
                   ))}
                 </ul>
               )}
-            </Section>
+            </Section>}
 
             <Section
               title={`Follow-ups (${tasks.length})`}

@@ -14,6 +14,7 @@ import { publicMessage } from '@/lib/publicError';
 import { FOLLOW_UP_KINDS, FOLLOW_UP_KIND_LABEL, FOLLOW_UP_REPEATS, FOLLOW_UP_REPEAT_LABEL, type FollowUpKind, type FollowUpRepeat } from '@/lib/crmFollowUpKinds';
 import { deleteTask, updateTask } from '@/services/supabase/crmHub/tasks';
 import { TASK_PRIORITIES, TASK_STATUSES, type CrmTask, type TaskPriority, type TaskStatus } from '@/types/crmHub';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 interface Props {
   /** The follow-up to change. Null keeps the window closed. */
@@ -44,6 +45,7 @@ export const FollowUpEditDialog: React.FC<Props> = ({ task, onOpenChange, onChan
   const [status, setStatus] = useState<TaskStatus>('pending');
   const [repeat, setRepeat] = useState<FollowUpRepeat | ''>('');
   const [busy, setBusy] = useState(false);
+  const mayDelete = usePartOpen()('action_delete'); // the owner can close Delete for one person
   const [sure, setSure] = useState(false);
 
   const id = task?.id ?? null;
@@ -148,7 +150,7 @@ export const FollowUpEditDialog: React.FC<Props> = ({ task, onOpenChange, onChan
           </div>
         </div>
         <DialogFooter className="gap-2 sm:justify-between">
-          {sure ? (
+          {!mayDelete ? <span /> : sure ? (
             <span className="flex items-center gap-2 text-sm">
               Delete it for good?
               <Button variant="destructive" size="sm" disabled={busy} onClick={() => void remove()}>Yes, delete</Button>

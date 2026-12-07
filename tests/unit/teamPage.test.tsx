@@ -11,7 +11,10 @@ const h = vi.hoisted(() => ({
   invitations: [] as Array<Record<string, unknown>>,
   loadOrgAccess: vi.fn(),
   saveMemberPages: vi.fn(),
+  saveAdminPages: vi.fn(),
   clearMemberPages: vi.fn(),
+  isOwner: true,
+  closed: new Set<string>(),
   features: new Set<string>(['crm', 'email_campaigns', 'team_collaboration']),
   internals: { visible: true },
   toast: { success: vi.fn(), error: vi.fn(), loading: vi.fn(), dismiss: vi.fn() },
@@ -45,7 +48,7 @@ vi.mock('@/hooks/useSelectedWorkspace', () => {
 });
 vi.mock('sonner', () => ({ toast: h.toast }));
 vi.mock('@/hooks/useInternalsVisible', () => ({ useInternalsVisible: () => h.internals.visible }));
-vi.mock('@/services/supabase/memberAccess', () => ({ loadOrgAccess: h.loadOrgAccess, saveMemberPages: h.saveMemberPages, clearMemberPages: h.clearMemberPages }));
+vi.mock('@/services/supabase/memberAccess', () => ({ loadOrgAccess: h.loadOrgAccess, saveMemberPages: h.saveMemberPages, saveAdminPages: h.saveAdminPages, clearMemberPages: h.clearMemberPages }));
 vi.mock('@/context/AuthContext', () => ({
   useAuth: () => ({
     user: { userId: 'me', displayName: 'Mia Owner', email: 'mia@x.io', organizationId: 'org1' },
@@ -62,6 +65,8 @@ vi.mock('@/context/OrganizationContext', () => ({
     },
     refreshOrganization: vi.fn(),
     isAdmin: true,
+    isOwner: h.isOwner,
+    partOpen: (key: string) => !h.closed.has(key),
   }),
 }));
 vi.mock('@/hooks/useProjects', () => ({
@@ -138,6 +143,9 @@ beforeEach(() => {
   h.invitations = [];
   h.loadOrgAccess.mockReset().mockResolvedValue({ ready: true, byUser: {} });
   h.saveMemberPages.mockReset().mockResolvedValue(undefined);
+  h.saveAdminPages.mockReset().mockResolvedValue(undefined);
+  h.isOwner = true;
+  h.closed = new Set();
   h.clearMemberPages.mockReset().mockResolvedValue(undefined);
   h.features = new Set(['crm', 'email_campaigns', 'team_collaboration']);
   h.toast.success.mockReset();
@@ -160,23 +168,51 @@ describe('the pages of one person, chosen by the owner', () => {
   const isOn = (dialog: HTMLElement, label: string) => toggle(dialog, label).getAttribute('aria-checked') === 'true';
   const ALL_OFF = { dashboard: 'off', projects_analytics: 'off', workload: 'off', inbox: 'off', reports: 'off', crm: 'off', calls: 'off', email: 'off', social: 'off', hr: 'off' } as const;
 
-  it('is a button on the row of a plain member, and not for the owner, an admin or a viewer', async () => {
+  it('is a button on the row of a member and of an admin, and not on the owner or a viewer', async () => {
     renderTeam();
     await screen.findByText('Alice');
     await waitFor(() => expect(pagesButton('Alice')).toBeTruthy());
     expect(h.loadOrgAccess).toHaveBeenCalledWith('org1');
     expect(pagesButton('Alice')?.textContent).toBe('Pages: standard');
+    expect(pagesButton('Tom')?.textContent).toBe('Pages: all');
     expect(pagesButton('Mia Owner')).toBeNull();
-    expect(pagesButton('Tom')).toBeNull();
     expect(pagesButton('Dana')).toBeNull();
+  });
+
+  it('is for the owner only: an admin sees no Pages button and reads nobody\'s pages', async () => {
+    h.isOwner = false;
+    renderTeam();
+    await screen.findByText('Alice');
+    expect(pagesButton('Alice')).toBeNull();
+    expect(pagesButton('Tom')).toBeNull();
+    expect(h.loadOrgAccess).not.toHaveBeenCalled();
+  });
+
+  it('opens with everything on for an admin, and keeps only what the owner closes', async () => {
+    const dialog = await openPages('Tom');
+    expect(dialog.textContent).toContain('Tom is an admin and sees everything.');
+    for (const page of ['Project Management', 'Reports', 'CRM', 'Calls', 'Email', 'Social media', 'HR']) expect(isOn(dialog, page)).toBe(true);
+    // An admin has all of an open page: there is no "how much".
+    expect(within(dialog).queryByLabelText('How much of Social media')).toBeNull();
+    fireEvent.click(toggle(dialog, 'CRM'));
+    fireEvent.click(toggle(dialog, 'Actions: Delete'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.saveAdminPages).toHaveBeenCalledTimes(1));
+    const [org, who, shut, open, by] = h.saveAdminPages.mock.calls[0];
+    expect([org, who, by]).toEqual(['org1', 'tom', 'me']);
+    expect(shut).toEqual(['crm', 'action_delete']);
+    expect(open).toContain('reports');
+    expect(open).not.toContain('crm');
+    expect(h.saveMemberPages).not.toHaveBeenCalled();
+    await waitFor(() => expect(pagesButton('Tom')?.textContent).toBe('Pages: 9 on'));
   });
 
   it('opens with what a member has in the menu today: only Workload on', async () => {
     const dialog = await openPages();
     expect(within(dialog).getByRole('heading', { name: 'What Alice can see' })).toBeTruthy();
-    expect(dialog.textContent).toContain('My Tasks, Calendar, their own projects and their own settings are always on.');
+    expect(dialog.textContent).toContain('My Tasks, Calendar and their own projects are always on.');
     expect(within(dialog).getByRole('status').textContent).toContain('Nothing was chosen for Alice yet.');
-    const names = within(dialog).getAllByRole('switch').map((sw) => sw.getAttribute('aria-label') ?? sw.id);
+    const names = within(dialog).getAllByRole('switch').filter((sw) => sw.id.startsWith('page-'));
     expect(names).toHaveLength(10);
     // The Team page is empty for somebody who runs no project, so it is not offered.
     expect(within(dialog).queryByRole('switch', { name: 'Team' })).toBeNull();
@@ -283,20 +319,36 @@ describe('the pages of one person, chosen by the owner', () => {
     expect(isOn(await screen.findByRole('dialog'), 'CRM')).toBe(false);
   });
 
+  it('shows the project page, Settings and the risky actions as cards of their own, all open to start with', async () => {
+    const dialog = await openPages();
+    for (const part of ['Project page: Board', 'Project page: Chat window', 'Settings and team: Plan and credits', 'Settings and team: Invite people', 'Actions: Delete', 'Actions: Export and download', 'Actions: Buy phone number']) {
+      expect(isOn(dialog, part)).toBe(true);
+    }
+    expect(within(dialog).getByRole('region', { name: 'Actions' })).toBeTruthy();
+    fireEvent.click(toggle(dialog, 'CRM'));
+    expect(within(dialog).getByText('On a lead, company or deal page')).toBeTruthy();
+    expect(isOn(dialog, 'CRM (on a lead, company or deal page): Call button')).toBe(true);
+    fireEvent.click(toggle(dialog, 'Actions: Delete'));
+    fireEvent.click(toggle(dialog, 'CRM (on a lead, company or deal page): Call button'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.saveMemberPages).toHaveBeenCalledTimes(1));
+    expect(h.saveMemberPages.mock.calls[0]?.[4]).toEqual({ action_delete: 'off', crm_lead_calls: 'off' });
+  });
+
   it('fills the whole window, with a switch for each part of a page once the page is on', async () => {
     const dialog = await openPages();
     expect(dialog.className).toContain('w-screen');
     expect(within(dialog).queryByRole('switch', { name: 'CRM: Invoices' })).toBeNull();
     fireEvent.click(toggle(dialog, 'CRM'));
     for (const part of ['Leads', 'Deals', 'Agreements', 'Invoices', 'Find leads']) expect(isOn(dialog, `CRM: ${part}`)).toBe(true);
-    expect(within(dialog).getByText('Parts of CRM · 15 of 15 open')).toBeTruthy();
+    expect(within(dialog).getByText('Parts of CRM · 22 of 22 open')).toBeTruthy();
   });
 
   it('closes one part of a page and keeps the rest open', async () => {
     const dialog = await openPages();
     fireEvent.click(toggle(dialog, 'CRM'));
     fireEvent.click(toggle(dialog, 'CRM: Invoices'));
-    expect(within(dialog).getByText('Parts of CRM · 14 of 15 open')).toBeTruthy();
+    expect(within(dialog).getByText('Parts of CRM · 21 of 22 open')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(h.saveMemberPages).toHaveBeenCalledTimes(1));
     expect(h.saveMemberPages.mock.calls[0]).toEqual(['org1', 'alice', { ...ALL_OFF, workload: 'use', crm: 'use' }, 'me', { crm_invoices: 'off' }]);
@@ -387,6 +439,21 @@ describe('Team page', () => {
     expect(within(owner).queryByRole('button', { name: /remove/i })).toBeNull();
     expect(within(owner).queryByRole('combobox')).toBeNull();
     expect(screen.getByRole('button', { name: 'Add Member' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Invite Member' })).toBeTruthy();
+  });
+
+  it('has no Invite button for somebody the owner closed "Invite people" for', async () => {
+    h.closed = new Set(['team_invite']);
+    h.isOwner = false;
+    renderTeam();
+    await screen.findByText('Alice');
+    expect(screen.queryByRole('button', { name: 'Invite Member' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Add Member' })).toBeTruthy();
+  });
+
+  it('keeps the Invite button for the owner', async () => {
+    renderTeam();
+    await screen.findByText('Alice');
     expect(screen.getByRole('button', { name: 'Invite Member' })).toBeTruthy();
   });
 

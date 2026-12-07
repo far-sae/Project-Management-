@@ -110,6 +110,7 @@ import {
   setProjectLockUnlockedInSession,
 } from '@/lib/projectLockPin';
 import { OnboardingChecklist } from '@/components/onboarding/OnboardingChecklist';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 function projectPinLocked(project: Project) {
   return Boolean(project.isLocked && project.hasLockPin);
@@ -250,6 +251,7 @@ export const Dashboard: React.FC = () => {
   // Project being moved to another workspace (null = dialog closed).
   const [moveProject, setMoveProject] = useState<Project | null>(null);
 
+  const mayDelete = usePartOpen()('action_delete'); // the owner can close Delete for one person
   const [deleteDialog, setDeleteDialog] = useState<{
     open: boolean;
     type: 'project' | 'workspace' | null;
@@ -791,7 +793,7 @@ export const Dashboard: React.FC = () => {
                 Move to workspace
               </DropdownMenuItem>
             )}
-            {isOwner && (
+            {isOwner && mayDelete && (
               <DropdownMenuItem
                 className={MENU_ITEM_DANGER}
                 onClick={() => openDeleteProjectDialog(project.projectId, project.name)}

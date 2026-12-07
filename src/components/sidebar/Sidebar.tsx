@@ -45,6 +45,7 @@ import {
 import { usePinnedProjects } from '@/hooks/usePinnedProjects';
 import { resolveWorkspaceMenu } from '@/lib/workspaceScope';
 import { managedProjects } from '@/lib/projectManagers';
+import { usePartOpen } from '@/hooks/usePartOpen';
 import { QuickMenu } from './QuickMenu';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { ThemeQuickToggle } from './ThemeQuickToggle';
@@ -118,6 +119,14 @@ export const Sidebar: React.FC = () => {
   const givenPages = isOrgAdminOrOwner || isViewer ? '' : ACCESS_AREAS.filter((a) => areaLevel(a) !== 'none').join(',');
   // A standard page of a member that the owner closed for this person.
   const closedPages = isOrgAdminOrOwner || isViewer ? '' : QUICK_ITEMS_MEMBER.filter((i) => !canAccessPage(i.page)).map((i) => i.href).join(',');
+  // A page or Find leads that the owner closed for this admin (the owner is never limited).
+  const partOpen = usePartOpen();
+  const closedForAdmin = isOrgAdminOrOwner && !isOrgOwner
+    ? QUICK_ITEMS_FULL.filter((i) => {
+        const area = AREA_OF_HREF[i.href] ?? (i.href === '/find-leads' ? 'crm' : undefined);
+        return (area && !canAccessPage(area)) || (i.href === '/find-leads' && !partOpen('crm_find_leads'));
+      }).map((i) => i.href).join(',')
+    : '';
   // HR is owner-only for now.
   const canSeeHr = isOrgOwner || isAppOwner(user?.userId);
   const navigate = useNavigate();
@@ -172,9 +181,11 @@ export const Sidebar: React.FC = () => {
     const memberItems = QUICK_ITEMS_FULL.filter((i) =>
       (standard.has(i.href) && !closed.has(i.href))
       || (given.has(AREA_OF_HREF[i.href] ?? '') && (!('feature' in i) || !i.feature || hasFeature(i.feature))));
+    const closedAdmin = new Set(closedForAdmin ? closedForAdmin.split(',') : []);
     const roleItems = canSeePeopleOps
       ? QUICK_ITEMS_FULL.filter(
           (i) =>
+            !closedAdmin.has(i.href) &&
             (i.href !== '/team' || hasFeature('team_collaboration')) &&
             (i.href !== '/crm' || hasFeature('crm')) &&
             (i.href !== '/find-leads' || hasFeature('crm')) &&
@@ -195,7 +206,7 @@ export const Sidebar: React.FC = () => {
       ? roleItems
       : roleItems.filter((item) => !['email', 'social'].includes(item.page));
     return resolveWorkspaceMenu(flowItems, menuPages);
-  }, [canSeePeopleOps, canSeeHr, isViewer, managesProjects, givenPages, closedPages, hasFeature, isAll, isUnassigned, menuPages, projects.length, visibleProjects.length]);
+  }, [canSeePeopleOps, canSeeHr, isViewer, managesProjects, givenPages, closedPages, closedForAdmin, hasFeature, isAll, isUnassigned, menuPages, projects.length, visibleProjects.length]);
 
   const [footerExpanded, setFooterExpanded] = useState(false);
   const [projectsSectionOpen, setProjectsSectionOpen] = useState(true);

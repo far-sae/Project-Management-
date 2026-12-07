@@ -7,6 +7,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 interface PdfFrameProps {
   /** Fetches the PDF. Called again whenever `sourceKey` changes. */
@@ -26,6 +27,7 @@ interface PdfFrameProps {
  * because some phones only show the first page inside a page.
  */
 export const PdfFrame: React.FC<PdfFrameProps> = ({ load, sourceKey, title, filename, className }) => {
+  const mayExport = usePartOpen()('action_export'); // the owner can close Export and download for one person
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState('');
   const loader = useRef(load);
@@ -69,9 +71,11 @@ export const PdfFrame: React.FC<PdfFrameProps> = ({ load, sourceKey, title, file
         className="h-[70vh] min-h-[24rem] w-full rounded-md border border-border bg-secondary"
       />
       <div className="flex flex-wrap items-center gap-2">
-        <Button asChild variant="outline" size="sm">
-          <a href={url} download={filename}><Download aria-hidden /> Download PDF</a>
-        </Button>
+        {mayExport && (
+          <Button asChild variant="outline" size="sm">
+            <a href={url} download={filename}><Download aria-hidden /> Download PDF</a>
+          </Button>
+        )}
         <Button asChild variant="ghost" size="sm">
           <a href={url} target="_blank" rel="noopener noreferrer"><ExternalLink aria-hidden /> Open in a new tab</a>
         </Button>

@@ -46,7 +46,7 @@ export const resolvePagePermissions = (input: {
   builtinRole: BuiltinRole | null;
   customRole: { permissions: RolePermissionMap } | null;
   /** The pages the owner chose for this person (Team page). On: open. Off: closed.
-   *  A page without a choice keeps what a member has by standard. */
+   *  A page without a choice keeps what a member has by standard; an admin has it. */
   access?: MemberAccess;
 }): Record<PageKey, PageAccessLevel> => {
   if (input.isOwner || input.builtinRole === 'owner') return fill('edit');
@@ -60,6 +60,10 @@ export const resolvePagePermissions = (input: {
     }
   } else if (input.builtinRole === 'admin') {
     for (const k of ALL_PAGE_KEYS) out[k] = 'edit';
+    // The owner can close a page for an admin too. Only 'off' says anything: an admin has all of an open page.
+    for (const area of ACCESS_AREAS) {
+      if (input.access?.[area] === 'off') out[pageOfArea(area)] = 'none';
+    }
   } else if (input.builtinRole === 'viewer') {
     for (const k of VIEWER_VIEW_PAGES) out[k] = 'view';
   } else {

@@ -65,6 +65,7 @@ import {
   getProjectMemberProfiles,
   type ProjectMemberProfile,
 } from '@/services/supabase/projectMemberProfiles';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 interface ProjectRightRailProps {
   project: Project;
@@ -238,6 +239,9 @@ export const ProjectRightRail: React.FC<ProjectRightRailProps> = ({
   const { user } = useAuth();
   const { actions: callActions, state: callState } = useCall();
   const { organization, isViewer: isViewerOrg } = useOrganization();
+  // The parts of the chat window the owner closed for this person (Team page, "Pages").
+  const partOpen = usePartOpen();
+  const may = { team: partOpen('project_team'), feed: partOpen('project_feed'), calls: partOpen('project_calls') };
   const orgId =
     organization?.organizationId ||
     user?.organizationId ||
@@ -799,7 +803,7 @@ export const ProjectRightRail: React.FC<ProjectRightRailProps> = ({
   );
 
   /** Per-person call buttons follow the same rule as the project call buttons. */
-  const canShowCalls = isMediaSupported() && callState.status === 'idle';
+  const canShowCalls = may.calls && isMediaSupported() && callState.status === 'idle';
 
   const membersSection = (
     <section className="flex min-h-full flex-col p-2">
@@ -1093,10 +1097,10 @@ export const ProjectRightRail: React.FC<ProjectRightRailProps> = ({
         </div>
 
       <Tabs defaultValue="chat" className="flex min-h-0 flex-1 flex-col">
-        <TabsList className="grid w-full shrink-0 grid-cols-3 gap-0">
+        <TabsList className={cn('grid w-full shrink-0 gap-0', ['grid-cols-1', 'grid-cols-2', 'grid-cols-3'][Number(may.team) + Number(may.feed)])}>
           <TabsTrigger value="chat">Chat</TabsTrigger>
-          <TabsTrigger value="members">Team</TabsTrigger>
-          <TabsTrigger value="activity">Feed</TabsTrigger>
+          {may.team && <TabsTrigger value="members">Team</TabsTrigger>}
+          {may.feed && <TabsTrigger value="activity">Feed</TabsTrigger>}
         </TabsList>
 
         <TabsContent
@@ -1285,19 +1289,23 @@ export const ProjectRightRail: React.FC<ProjectRightRailProps> = ({
           </div>
         </TabsContent>
 
-        <TabsContent
-          value="members"
-          className="flex-1 min-h-0 mt-0 overflow-y-auto data-[state=inactive]:hidden"
-        >
-          {membersSection}
-        </TabsContent>
+        {may.team && (
+          <TabsContent
+            value="members"
+            className="flex-1 min-h-0 mt-0 overflow-y-auto data-[state=inactive]:hidden"
+          >
+            {membersSection}
+          </TabsContent>
+        )}
 
-        <TabsContent
-          value="activity"
-          className="flex-1 min-h-0 mt-0 overflow-y-auto data-[state=inactive]:hidden"
-        >
-          {activitySection}
-        </TabsContent>
+        {may.feed && (
+          <TabsContent
+            value="activity"
+            className="flex-1 min-h-0 mt-0 overflow-y-auto data-[state=inactive]:hidden"
+          >
+            {activitySection}
+          </TabsContent>
+        )}
       </Tabs>
     </aside>
     </div>

@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { buyTeamNumber, errorSentence, releaseTeamNumber, saveNumberAddress, searchTeamNumbers, teamNumbers } from '@/services/voice/client';
 import type { NumberAddress, NumberSearch, NumbersOverview, TeamNumber } from '../../../api/_voice/shared/types';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 interface Props {
   open: boolean;
@@ -36,6 +37,7 @@ const ADDRESS_FIELDS: Array<[keyof NumberAddress, string, string]> = [
 ];
 
 export const PhoneNumbersDialog: React.FC<Props> = ({ open, workspaceId, onOpenChange }) => {
+  const ownerLetsBuy = usePartOpen()('action_buy_number'); // the owner can close Buy phone number for one person
   const [overview, setOverview] = useState<NumbersOverview | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -204,7 +206,7 @@ export const PhoneNumbersDialog: React.FC<Props> = ({ open, workspaceId, onOpenC
               )}
             </section>
 
-            {!overview.mayBuy ? (
+            {!ownerLetsBuy ? null : !overview.mayBuy ? (
               <section className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border px-3 py-2.5">
                 <p className="text-sm text-foreground">Phone numbers cannot be bought for this team.</p>
               </section>

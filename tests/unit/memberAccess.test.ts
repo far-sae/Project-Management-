@@ -18,6 +18,7 @@ vi.mock('@/services/supabase/config', () => ({
         h.calls.push(call);
         const link = {
           eq: (c: string, v: unknown) => { call.filters.push([c, v]); return link; },
+          in: (c: string, v: unknown) => { call.filters.push([c, v]); return link; },
           then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: h.error ? null : h.rows, error: h.error }).then(ok),
         };
         return link;
@@ -31,7 +32,7 @@ vi.mock('@/services/supabase/config', () => ({
   },
 }));
 
-import { clearMemberPages, loadMyAccess, loadOrgAccess, saveMemberPages } from '@/services/supabase/memberAccess';
+import { clearMemberPages, loadMyAccess, loadOrgAccess, saveAdminPages, saveMemberPages } from '@/services/supabase/memberAccess';
 import { ACCESS_AREAS, ACCESS_NOT_SET_UP_MESSAGE, givenIn, hasOwnPages, pagesFor, pagesOn } from '@/lib/memberAccess';
 
 const ORG = '22222222-2222-4222-8222-222222222222';
@@ -84,7 +85,7 @@ describe('who may connect accounts and change the autopilot', () => {
   });
 
   /** A stand-in for the database on the service key. */
-  const db = (given: { level?: string; missing?: boolean } = {}) => {
+  const db = (given: { level?: string; missing?: boolean; who?: string } = {}) => {
     const asked: string[] = [];
     const client = {
       from: (table: string) => {
@@ -96,7 +97,7 @@ describe('who may connect accounts and change the autopilot', () => {
           maybeSingle: async () => {
             if (table === 'organizations') return { data: filters.organization_id === ORG ? org : null, error: null };
             if (given.missing) return { data: null, error: { code: 'PGRST205', message: "Could not find the table 'public.org_member_access' in the schema cache" } };
-            const mine = filters.user_id === 'u-junaid' && filters.area === 'social' && given.level;
+            const mine = filters.user_id === (given.who ?? 'u-junaid') && filters.area === 'social' && given.level;
             return { data: mine ? { level: given.level } : null, error: null };
           },
         };
@@ -106,15 +107,23 @@ describe('who may connect accounts and change the autopilot', () => {
     return { client, asked };
   };
 
-  it('asks the database only when the person is a plain member', async () => {
+  it('asks the database for a member or an admin, never for the owner', async () => {
     const admin = db();
     expect(await mayManageSocial(admin.client, ORG, 'u-admin')).toBe(true);
-    expect(admin.asked).toEqual(['organizations']);
+    expect(admin.asked).toEqual(['organizations', 'org_member_access']);
     const owner = db();
     expect(await mayManageSocial(owner.client, ORG, OWNER)).toBe(true);
+    expect(owner.asked).toEqual(['organizations']);
     const viewer = db({ level: 'manage' });
     expect(await mayManageSocial(viewer.client, ORG, 'u-viewer')).toBe(false);
     expect(viewer.asked).toEqual(['organizations']);
+  });
+
+  it('says no to an admin the owner closed Social media for, and yes while the table is not there', async () => {
+    expect(managesSocial('admin', 'off')).toBe(false);
+    expect(managesSocial('owner', 'off')).toBe(true);
+    expect(await mayManageSocial(db({ level: 'off', who: 'u-admin' }).client, ORG, 'u-admin')).toBe(false);
+    expect(await mayManageSocial(db({ missing: true }).client, ORG, 'u-admin')).toBe(true);
   });
 
   it('lets a member through with "everything", not with "posts only" or nothing', async () => {
@@ -204,6 +213,16 @@ describe('what the browser writes', () => {
     expect(rows.find((r) => r.area === 'crm')?.level).toBe('off');
   });
 
+  it('keeps only what is closed for an admin, and takes away the rows of what is open again', async () => {
+    await saveAdminPages(ORG, 'u-admin', ['crm', 'action_delete', 'nonsense'], ['reports', 'crm', 'project_chat'], OWNER);
+    expect(h.calls).toHaveLength(2);
+    expect(h.calls[0]).toMatchObject({ op: 'upsert', options: { onConflict: 'organization_id,user_id,area' } });
+    expect((h.calls[0].values as Array<Record<string, unknown>>).map((r) => [r.area, r.level, r.user_id])).toEqual([
+      ['crm', 'off', 'u-admin'], ['action_delete', 'off', 'u-admin'],
+    ]);
+    expect(h.calls[1]).toMatchObject({ op: 'delete', filters: [['organization_id', ORG], ['user_id', 'u-admin'], ['area', ['reports', 'project_chat']]] });
+  });
+
   it('puts a person back to standard by deleting only that person\'s rows', async () => {
     await clearMemberPages(ORG, 'u-junaid');
     expect(h.calls[0]).toMatchObject({ op: 'delete', filters: [['organization_id', ORG], ['user_id', 'u-junaid']] });
@@ -211,7 +230,7 @@ describe('what the browser writes', () => {
 
   it('says who may change it, and that the SQL is not run yet, in words for the reader', async () => {
     h.error = { code: '42501', message: 'new row violates row-level security policy for table "org_member_access"' };
-    await expect(saveMemberPages(ORG, 'u-junaid', pagesFor(undefined))).rejects.toThrow('Only the owner or an admin can change what a person sees.');
+    await expect(saveMemberPages(ORG, 'u-junaid', pagesFor(undefined))).rejects.toThrow('Only the owner can change what a person sees.');
     h.error = { code: 'PGRST205', message: "Could not find the table 'public.org_member_access' in the schema cache" };
     await expect(saveMemberPages(ORG, 'u-junaid', pagesFor(undefined))).rejects.toThrow(ACCESS_NOT_SET_UP_MESSAGE);
     // The table of the first update is there, but it does not know "off" yet.

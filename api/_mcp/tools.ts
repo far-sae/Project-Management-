@@ -137,13 +137,15 @@ const isEmail = (v: string): boolean => v.length <= 254 && !/[\u0000-\u001f\u007
 export type Reach = { role: OrgRole; workspaces: Workspace[] };
 
 /**
- * What a person may use of Email today. The owner and admins: every workspace.
- * A member: only when the owner switched the Email page on for them, and only
- * the workspaces where they are on a project. Anybody else: nothing.
+ * What a person may use of Email today. The owner: every workspace. An admin:
+ * every workspace, unless the owner closed the Email page for them. A member:
+ * only when the owner switched the Email page on for them, and only the
+ * workspaces where they are on a project. Anybody else: nothing.
  */
 export async function emailReach(store: Pick<EmailStore, "orgRole" | "emailGiven" | "workspaces" | "memberWorkspaceIds">, organizationId: string, userId: string): Promise<Reach | null> {
   const role = await store.orgRole(organizationId, userId);
-  if (role === "owner" || role === "admin") return { role, workspaces: await store.workspaces(organizationId) };
+  if (role === "owner") return { role, workspaces: await store.workspaces(organizationId) };
+  if (role === "admin") return (await store.emailGiven(organizationId, userId)) === "off" ? null : { role, workspaces: await store.workspaces(organizationId) };
   if (role !== "member") return null;
   const given = await store.emailGiven(organizationId, userId);
   if (given !== "use" && given !== "manage") return null;

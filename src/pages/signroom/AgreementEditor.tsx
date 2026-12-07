@@ -18,6 +18,7 @@ import { SAVE_STATE_LABEL, useAgreementDraft } from '@/components/signroom/agree
 import { useConfirm } from '@/components/signroom/agreements/useConfirm';
 import { downloadAgreementPdf, messageOf, uploadAgreementPdf } from '@/components/signroom/agreements/files';
 import type { Agreement, Client } from '../../../api/_signroom/shared/types';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 const STEPS = [
   { key: 'document', label: 'Document' },
@@ -100,6 +101,8 @@ const DraftEditor: React.FC<{
   const { draft, saveState, update, save: saveDraft, adopt, latest, clearApproved } = useAgreementDraft(initial, client);
   const { ask, dialog: confirmDialog } = useConfirm();
   const [busy, setBusy] = useState(false);
+  // The owner can close "Send agreement" for one person (Team page, "Pages").
+  const maySend = usePartOpen()('action_send_agreement');
   const [eligible, setEligible] = useState(false);
   // The signing link always goes; a copy of the PDF goes with it unless this is unticked.
   const [attachPdf, setAttachPdf] = useState(true);
@@ -416,7 +419,7 @@ const DraftEditor: React.FC<{
               <Button disabled={busy} onClick={() => void next()}>
                 Save and continue <ArrowRight aria-hidden />
               </Button>
-            ) : (
+            ) : maySend && (
               <Button disabled={busy || !eligible || special || blockers.length > 0} onClick={() => void send()}>
                 {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}
                 {busy ? 'Preparing…' : draft.senderFirst ? 'Prepare for my first signature' : 'Send agreement'}

@@ -9,6 +9,7 @@ import PdfViewer from '@/components/signroom/PdfViewer';
 import type { Agreement } from '../../../../api/_signroom/shared/types';
 import { Card, CheckRow } from './Card';
 import { messageOf } from './files';
+import { usePartOpen } from '@/hooks/usePartOpen';
 
 /**
  * The sender signs their own part before anyone else is invited, then chooses
@@ -25,6 +26,7 @@ export const SenderFirstSigning: React.FC<{
   const [values, setValues] = useState<Record<string, string | boolean>>({});
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
+  const maySend = usePartOpen()('action_send_agreement'); // the owner can close Send agreement for one person
   const [error, setError] = useState('');
 
   const sender = a.participants.find((p) => p.role === 'signer');
@@ -112,10 +114,12 @@ export const SenderFirstSigning: React.FC<{
         ) : (
           <div className="flex flex-col gap-3">
             {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-            <Button disabled={busy || !a.senderSignedHash} onClick={() => void run('release-first')}>
-              {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}
-              Send to other company for signature
-            </Button>
+            {maySend && (
+              <Button disabled={busy || !a.senderSignedHash} onClick={() => void run('release-first')}>
+                {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}
+                Send to other company for signature
+              </Button>
+            )}
           </div>
         )}
       </div>

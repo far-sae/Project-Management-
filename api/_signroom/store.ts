@@ -129,6 +129,13 @@ export interface Store {
    */
   workspaceAccess(workspaceId: string, userId: string): Promise<{ workspaceId: string; name: string; role: OrgRole } | null>;
   /**
+   * The parts and actions the owner closed for this person in the organisation
+   * that owns the workspace (rows of org_member_access that say 'off', see
+   * 242_owner_controls_access.sql). Always none for the owner, and none while
+   * the table is not there.
+   */
+  closedParts?(workspaceId: string, userId: string): Promise<string[]>;
+  /**
    * The Signroom row for a TaskCalendar workspace (same id), created on first
    * use with that name. Call it only after workspaceAccess allowed the caller.
    */
@@ -908,6 +915,18 @@ export function supabaseStore(sb: SupabaseClient): Store {
       if (!o) return null;
       const role = orgRoleOf(o, userId);
       return role ? { workspaceId: w.workspace_id as string, name: (w.name ?? "") as string, role } : null;
+    },
+
+    async closedParts(workspaceId, userId) {
+      const w = must(await sb.from("workspaces").select("organization_id").eq("workspace_id", workspaceId).maybeSingle()) as Row | null;
+      if (!w?.organization_id) return [];
+      const o = must(await sb.from("organizations").select("owner_id").eq("organization_id", w.organization_id).maybeSingle()) as Row | null;
+      // The owner is never limited.
+      if (!o || o.owner_id === userId) return [];
+      const r = await sb.from("org_member_access").select("area").eq("organization_id", w.organization_id).eq("user_id", userId).eq("level", "off");
+      // Before 213_member_access.sql is run the table is not there: nothing was closed.
+      if (r.error) return [];
+      return ((r.data ?? []) as Row[]).map((row) => String(row.area));
     },
 
     async ensureWorkspace(workspaceId, name, userId) {

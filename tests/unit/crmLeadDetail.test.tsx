@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   createTask: vi.fn(async () => ({})),
   createCompany: vi.fn(async (input: { name: string; workspaceId: string }) => ({ id: 'co-new', name: input.name, workspaceId: input.workspaceId })),
   categories: ['Clients', 'Leads', 'Warm intro'] as string[],
+  closed: new Set<string>(),
 }));
 
 vi.mock('@/hooks/useSelectedWorkspace', () => {
@@ -37,6 +38,7 @@ vi.mock('@/context/OrganizationContext', () => ({
     },
     // A plain member nothing was given to: the Call button hands the number to the device's own phone app.
     areaLevel: () => 'none',
+    partOpen: (key: string) => !state.closed.has(key),
   }),
 }));
 vi.mock('@/context/CrmCurrencyContext', () => {
@@ -157,6 +159,7 @@ beforeEach(() => {
   state.createTask.mockClear();
   state.createCompany.mockClear();
   state.categories = ['Clients', 'Leads', 'Warm intro'];
+  state.closed = new Set();
 });
 afterEach(cleanup);
 
@@ -499,5 +502,37 @@ describe('lead page', () => {
     expect(screen.queryByText('Lifecycle stage')).toBeNull();
     expect(screen.getByText('Step')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Leads' }).getAttribute('href')).toBe('/crm/contacts');
+  });
+});
+
+describe('what the owner closed for this person', () => {
+  const ALL = ['crm_lead_calls', 'crm_lead_email', 'crm_lead_meetings', 'crm_lead_accounts', 'crm_lead_agreements', 'crm_lead_invoices', 'crm_lead_notes', 'action_delete'];
+
+  it('is gone from the lead page: the buttons, the tabs and the windows', async () => {
+    state.closed = new Set(ALL);
+    await renderPage();
+    for (const name of ['Call', 'Email', 'Note', 'Meeting', 'Delete']) expect(screen.queryByRole('button', { name })).toBeNull();
+    for (const name of ['Notes', 'Meetings', 'Accounts']) expect(screen.queryByRole('tab', { name })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Calls' })).toBeTruthy();
+    expect(screen.queryByTestId('lead-meetings')).toBeNull();
+    expect(screen.queryByTestId('lead-agreements')).toBeNull();
+    expect(screen.queryByTestId('lead-invoices')).toBeNull();
+  });
+
+  it('stays for somebody nothing was closed for (the owner sees everything)', async () => {
+    await renderPage();
+    for (const name of ['Call', 'Email', 'Note', 'Meeting', 'Delete']) expect(screen.getByRole('button', { name })).toBeTruthy();
+    for (const name of ['Notes', 'Meetings', 'Accounts']) expect(screen.getByRole('tab', { name })).toBeTruthy();
+    expect(screen.getByTestId('lead-meetings')).toBeTruthy();
+    expect(screen.getByTestId('lead-agreements')).toBeTruthy();
+    expect(screen.getByTestId('lead-invoices')).toBeTruthy();
+  });
+
+  it('closes one thing and leaves the rest', async () => {
+    state.closed = new Set(['crm_lead_invoices']);
+    await renderPage();
+    expect(screen.queryByTestId('lead-invoices')).toBeNull();
+    expect(screen.getByTestId('lead-agreements')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Call' })).toBeTruthy();
   });
 });
