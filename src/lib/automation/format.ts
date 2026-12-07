@@ -1,4 +1,4 @@
-// The words the automation screens use: when a step starts, how long ago, money, statuses, actions.
+// The words the automation screens use: when a step starts, how long ago, statuses, actions.
 import type {
   LeadStatus, ProposedAction, RunStatus, RunStep, RunStepStatus, RunSummary, StepStart,
 } from '../../../api/_automation/shared/types';
@@ -76,21 +76,6 @@ export function howLong(iso: string | null | undefined, now: number = Date.now()
   if (passed < HOUR) return plural(Math.floor(passed / MINUTE), 'minute', 'minutes');
   if (passed < DAY) return plural(Math.floor(passed / HOUR), 'hour', 'hours');
   return plural(Math.floor(passed / DAY), 'day', 'days');
-}
-
-// ── Money ───────────────────────────────────────────────────────────────
-
-const USD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
-
-/** AI spend is kept in US cents and shown in US dollars. */
-export const dollars = (cents: number): string => USD.format((Number.isFinite(cents) ? cents : 0) / 100);
-
-/** The share of the monthly limit that is spent, as a whole percent. Null when no limit is set. */
-export function budgetPercent(spentCents: number, budgetCents: number): number | null {
-  if (!(budgetCents > 0)) return null;
-  const share = (Math.max(0, spentCents) / budgetCents) * 100;
-  // Anything spent shows as at least 1%, so "0%" always means nothing was spent.
-  return share > 0 && share < 1 ? 1 : Math.round(share);
 }
 
 // ── Statuses ────────────────────────────────────────────────────────────

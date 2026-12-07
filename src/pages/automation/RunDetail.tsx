@@ -6,7 +6,7 @@ import { ArrowLeft, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Approval, Run, RunStep } from '../../../api/_automation/shared/types';
 import { useAutomation } from '@/hooks/useAutomation';
-import { approvalsForSteps, dateTime, dayTime, dollars, isOpen } from '@/lib/automation/format';
+import { approvalsForSteps, dateTime, dayTime, isOpen } from '@/lib/automation/format';
 import { errorSentence } from '@/services/automation/client';
 import { StatusPill } from '@/components/common/StatusPill';
 import { Button } from '@/components/ui/button';
@@ -202,7 +202,6 @@ export const AutomationRunPage: React.FC = () => {
                 <Fact label="Agent steps">{current.facts.agentSteps}</Fact>
                 <Fact label="Approvals given">{current.facts.approvals}</Fact>
                 <Fact label="Emails sent">{current.facts.emailsSent}</Fact>
-                <Fact label="AI cost">{dollars(current.facts.costCents)}</Fact>
               </dl>
             </Card>
 

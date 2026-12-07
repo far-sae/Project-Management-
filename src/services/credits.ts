@@ -105,7 +105,7 @@ export async function fetchCreditUsage(days: number): Promise<CreditUsage | null
 
 /** The areas of the product credits are used in, and the kinds of use that belong to each. */
 export const USAGE_AREAS: Array<{ key: string; label: string; actions: string[] }> = [
-  { key: 'ai', label: 'AI', actions: ['ai_short', 'ai_big', 'ai_agent_step', 'meeting_minute'] },
+  { key: 'ai', label: 'AI', actions: ['ai_short', 'ai_big', 'ai_agent_step', 'ai_agent_web', 'meeting_minute'] },
   { key: 'email', label: 'Email', actions: ['email_sent', 'email_check'] },
   { key: 'leads', label: 'Finding leads', actions: ['lead_found'] },
   { key: 'calls', label: 'Calls', actions: ['call_minute_home', 'call_minute_abroad'] },

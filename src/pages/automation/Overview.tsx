@@ -5,7 +5,9 @@ import { ArrowRight, Loader2, RefreshCw, Workflow } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Automation, ChainStep, Overview, RunSummary } from '../../../api/_automation/shared/types';
 import { useAutomation } from '@/hooks/useAutomation';
-import { ago, budgetPercent, dollars, howLong, startsInWords } from '@/lib/automation/format';
+import { useCredits } from '@/hooks/useCredits';
+import { wholeCredits } from '@/services/credits';
+import { ago, howLong, startsInWords } from '@/lib/automation/format';
 import { errorSentence } from '@/services/automation/client';
 import { StatStrip } from '@/components/common/StatStrip';
 import { StatusPill, type StatusTone } from '@/components/common/StatusPill';
@@ -33,11 +35,17 @@ const WHAT_IT_DOES = [
   'When a deal is won, the project is created in this workspace with its tasks.',
 ];
 
-const STAT_LABELS = ['Automations running', 'Runs this week', 'Waiting for your approval', 'AI budget this month'];
+const STAT_LABELS = ['Automations running', 'Runs this week', 'Waiting for your approval', 'AI credits left'];
+
+/** What one agent step costs when the team's prices are not known yet. */
+const STEP_CREDITS = 6;
 
 /** The figures across the top. */
 const Figures: React.FC<{ stats: Overview['stats'] }> = ({ stats }) => {
-  const percent = budgetPercent(stats.spentCents, stats.budgetCents);
+  // The agents pay with the team's credits: the figure is the team's balance.
+  const { credits } = useCredits();
+  const step = credits?.costs.ai_agent_step ?? STEP_CREDITS;
+  const low = !!credits && !credits.unlimited && credits.balance < step;
   return (
     <StatStrip
       items={[
@@ -59,11 +67,9 @@ const Figures: React.FC<{ stats: Overview['stats'] }> = ({ stats }) => {
         },
         {
           label: STAT_LABELS[3],
-          value: percent === null ? '—' : `${percent}%`,
-          tone: percent !== null && percent >= 100 ? 'danger' : 'default',
-          note: percent === null
-            ? `${dollars(stats.spentCents)} spent, no limit set`
-            : `${dollars(stats.spentCents)} of ${dollars(stats.budgetCents)}`,
+          value: !credits ? '—' : credits.unlimited ? 'No limit' : wholeCredits(credits.balance),
+          tone: low ? 'danger' : 'default',
+          note: `${step.toLocaleString('en-GB')} credits a step`,
         },
       ]}
     />

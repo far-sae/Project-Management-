@@ -5,7 +5,6 @@ import { DEFAULT_COLUMNS } from '@/types/task';
 
 /** The most and least the server takes. */
 export const LIMITS = {
-  budgetDollars: 100_000,
   emailsPerLead: 10,
   nameTemplate: 120,
   columns: 12,
@@ -27,8 +26,11 @@ export interface TaskRow { key: string; title: string; days: string }
 export interface RulesForm {
   enabled: boolean;
   autonomy: Autonomy;
-  /** AI spend per month in US dollars, as typed. */
-  budget: string;
+  /**
+   * The old monthly AI limit, as the server stores it. Not shown and not used
+   * any more (the agents pay with the team's credits); sent back untouched.
+   */
+  monthlyBudgetCents: number;
   emailsPerLead: string;
   weekdaysOnly: boolean;
   startHour: number;
@@ -48,22 +50,7 @@ let rowCount = 0;
 /** A name for a new row that no other row has. */
 export const rowKey = (): string => `row-${++rowCount}`;
 
-// ── Dollars and cents ───────────────────────────────────────────────────
-
-/** Cents as the dollars a person would type: 5000 → "50", 4950 → "49.50". */
-export function dollarsOf(cents: number): string {
-  const whole = Math.round(cents);
-  return whole % 100 === 0 ? String(whole / 100) : (whole / 100).toFixed(2);
-}
-
-/** Typed dollars as cents, or null when it is not an amount of money. "$1,250.75" → 125075. */
-export function centsOf(dollars: string): number | null {
-  const match = /^\$?(\d[\d,]*)(?:\.(\d{1,2}))?$/.exec(dollars.trim());
-  if (!match) return null;
-  const whole = Number(match[1].replace(/,/g, ''));
-  const part = Number((match[2] ?? '').padEnd(2, '0'));
-  return Number.isSafeInteger(whole) ? whole * 100 + part : null;
-}
+// ── Numbers ─────────────────────────────────────────────────────────────
 
 /** A typed whole number (0, 1, 2…), or null. */
 export function wholeNumberOf(text: string): number | null {
@@ -77,7 +64,7 @@ export function rulesFormOf(rules: WorkspaceRules): RulesForm {
   return {
     enabled: rules.enabled,
     autonomy: rules.autonomy,
-    budget: dollarsOf(rules.monthlyBudgetCents),
+    monthlyBudgetCents: rules.monthlyBudgetCents,
     emailsPerLead: String(rules.emailsPerLead),
     weekdaysOnly: rules.sendWindow.weekdaysOnly,
     startHour: rules.sendWindow.startHour,
@@ -98,7 +85,7 @@ export function rulesBody(form: RulesForm, revision: number): WorkspaceRulesInpu
   return {
     enabled: form.enabled,
     autonomy: form.autonomy,
-    monthlyBudgetCents: centsOf(form.budget) ?? 0,
+    monthlyBudgetCents: form.monthlyBudgetCents,
     emailsPerLead: wholeNumberOf(form.emailsPerLead) ?? 0,
     sendWindow: { weekdaysOnly: form.weekdaysOnly, startHour: form.startHour, endHour: form.endHour, timeZone: form.timeZone },
     webResearch: form.webResearch,
@@ -141,7 +128,6 @@ export const standardColumns = (): string[] =>
 
 /** What is wrong, one sentence per field, and which rows of the two lists it is about. */
 export interface RulesProblems {
-  budget?: string;
   emailsPerLead?: string;
   hours?: string;
   nameTemplate?: string;
@@ -157,9 +143,6 @@ const indexesWhere = <T,>(list: T[], bad: (item: T) => boolean): number[] =>
 
 export function rulesProblems(form: RulesForm): RulesProblems {
   const problems: RulesProblems = { badColumns: [], badTasks: [] };
-
-  const cents = centsOf(form.budget);
-  if (cents === null || cents > LIMITS.budgetDollars * 100) problems.budget = 'Enter an amount from $0 to $100,000.';
 
   const emails = wholeNumberOf(form.emailsPerLead);
   if (emails === null || emails > LIMITS.emailsPerLead) problems.emailsPerLead = 'Enter a whole number from 0 to 10.';
@@ -193,7 +176,7 @@ export function rulesProblems(form: RulesForm): RulesProblems {
 }
 
 export const hasProblems = (problems: RulesProblems): boolean =>
-  Boolean(problems.budget || problems.emailsPerLead || problems.hours || problems.nameTemplate || problems.columns || problems.tasks);
+  Boolean(problems.emailsPerLead || problems.hours || problems.nameTemplate || problems.columns || problems.tasks);
 
 // ── Words ───────────────────────────────────────────────────────────────
 

@@ -19,6 +19,8 @@ vi.setConfig({ testTimeout: 20_000 });
 vi.mock('@/hooks/useAutomation', () => ({ useAutomation: () => auto.state }));
 vi.mock('@/services/supabase/config', () => ({ supabase: {} }));
 vi.mock('sonner', () => ({ toast }));
+const wallet = vi.hoisted(() => ({ credits: null as null | { balance: number; unlimited: boolean; costs: Record<string, number> } }));
+vi.mock('@/hooks/useCredits', () => ({ useCredits: () => ({ credits: wallet.credits, drop: null, refresh: () => undefined }) }));
 
 import { AutomationOverviewPage } from '@/pages/automation/Overview';
 import { AutomationError } from '@/services/automation/client';
@@ -59,6 +61,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date(NOW));
   current = overview();
+  wallet.credits = null;
   auto.state.workspaceId = 'w';
   auto.call.mockReset();
   Object.values(toast).forEach((fn) => fn.mockReset());
@@ -157,7 +160,8 @@ describe('Automation overview', () => {
   });
 
   describe('figures', () => {
-    it('shows automations, runs, approvals and the AI budget', async () => {
+    it('shows automations, runs, approvals and the AI credits left, with no dollars', async () => {
+      wallet.credits = { balance: 1234.6, unlimited: false, costs: { ai_agent_step: 6, ai_agent_web: 15 } };
       open();
       await ready();
       expect(within(stat('Automations running')).getByText('2')).toBeTruthy();
@@ -166,22 +170,38 @@ describe('Automation overview', () => {
       expect(within(stat('Runs this week')).getByText('46 finished, 2 stopped')).toBeTruthy();
       expect(within(stat('Waiting for your approval')).getByText('2').getAttribute('data-tone')).toBe('danger');
       expect(within(stat('Waiting for your approval')).getByText('Oldest: 2 hours')).toBeTruthy();
-      expect(within(stat('AI budget this month')).getByText('31%')).toBeTruthy();
-      expect(within(stat('AI budget this month')).getByText('$3.10 of $10.00')).toBeTruthy();
+      expect(within(stat('AI credits left')).getByText('1,234')).toBeTruthy();
+      expect(within(stat('AI credits left')).getByText('6 credits a step')).toBeTruthy();
+      expect(screen.queryByText('AI budget this month')).toBeNull();
+      expect(screen.queryAllByText(/\$/)).toHaveLength(0);
     });
 
-    it('stays calm when nothing waits, and has no percent without a limit', async () => {
+    it('says when the team is out of credits, and when it has no limit', async () => {
+      wallet.credits = { balance: 2, unlimited: false, costs: { ai_agent_step: 8 } };
+      const view = open();
+      await ready();
+      expect(within(stat('AI credits left')).getByText('2').getAttribute('data-tone')).toBe('danger');
+      expect(within(stat('AI credits left')).getByText('8 credits a step')).toBeTruthy();
+      view.unmount();
+
+      wallet.credits = { balance: 0, unlimited: true, costs: {} };
+      open();
+      await ready();
+      expect(within(stat('AI credits left')).getByText('No limit')).toBeTruthy();
+    });
+
+    it('stays calm when nothing waits, and shows a dash while the credits are not known', async () => {
       current = overview({
         approvals: [],
-        stats: { ...overview().stats, automationsPaused: 0, waitingApprovals: 0, oldestApproval: null, spentCents: 25, budgetCents: 0 },
+        stats: { ...overview().stats, automationsPaused: 0, waitingApprovals: 0, oldestApproval: null },
       });
       open();
       await ready();
       expect(within(stat('Automations running')).getByText('None paused')).toBeTruthy();
       expect(within(stat('Waiting for your approval')).getByText('0').getAttribute('data-tone')).toBe('default');
       expect(within(stat('Waiting for your approval')).getByText('Nothing is waiting')).toBeTruthy();
-      expect(within(stat('AI budget this month')).getByText('—')).toBeTruthy();
-      expect(within(stat('AI budget this month')).getByText('$0.25 spent, no limit set')).toBeTruthy();
+      expect(within(stat('AI credits left')).getByText('—')).toBeTruthy();
+      expect(within(stat('AI credits left')).getByText('6 credits a step')).toBeTruthy();
     });
   });
 

@@ -207,7 +207,7 @@ export type Run = RunSummary & {
   steps: RunStep[];
   /** What the run is waiting for, as a sentence, when it is waiting. */
   waitingFor: string | null;
-  facts: { agentSteps: number; approvals: number; emailsSent: number; costCents: number };
+  facts: { agentSteps: number; approvals: number; emailsSent: number };
   /** Whether the caller may stop this run: an owner or admin, or the lead's owner, and only while the run has not ended. */
   canStop: boolean;
   /** Whether the caller may mark this lead as replied: the same people, and only while the run has not ended. */
@@ -262,8 +262,6 @@ export type Overview = {
     stoppedThisWeek: number;
     waitingApprovals: number;
     oldestApproval: string | null;
-    spentCents: number;
-    budgetCents: number;
   };
   /** The automation shown on the overview: the first one that is on, else the first draft. Null when there is none. */
   automation: { id: string; name: string; status: AutomationStatus } | null;

@@ -74,7 +74,7 @@ export const overview = (over: Partial<Overview> = {}): Overview => ({
   role: 'Owner',
   stats: {
     automationsOn: 0, automationsPaused: 0, runsThisWeek: 0, finishedThisWeek: 0, stoppedThisWeek: 0,
-    waitingApprovals: 0, oldestApproval: null, spentCents: 0, budgetCents: 2000,
+    waitingApprovals: 0, oldestApproval: null,
   },
   automation: { id: 'au1', name: 'New lead to project', status: 'draft' },
   chain: [

@@ -15,14 +15,16 @@ describe("POST setup and GET overview", () => {
     const w = world();
     const o = await w.ok<Overview>(OWNER, "GET", "overview");
     expect(o).toMatchObject({ setUp: false, enabled: false, role: "Owner", automation: null, chain: [], approvals: [], latestRuns: [] });
-    expect(o.stats).toEqual({ automationsOn: 0, automationsPaused: 0, runsThisWeek: 0, finishedThisWeek: 0, stoppedThisWeek: 0, waitingApprovals: 0, oldestApproval: null, spentCents: 0, budgetCents: 0 });
+    expect(o.stats).toEqual({ automationsOn: 0, automationsPaused: 0, runsThisWeek: 0, finishedThisWeek: 0, stoppedThisWeek: 0, waitingApprovals: 0, oldestApproval: null });
   });
 
   it("set-up makes the rules, the six agents and one draft automation with the default chain", async () => {
     const w = world();
     const o = await w.ok<Overview>(OWNER, "POST", "setup");
     expect(o).toMatchObject({ setUp: true, enabled: true, role: "Owner", automation: { name: "New lead to project", status: "draft" } });
-    expect(o.stats.budgetCents).toBe(2000);
+    // No dollars of AI spend: the agents pay with the team's credits.
+    expect(o.stats).not.toHaveProperty("spentCents");
+    expect(o.stats).not.toHaveProperty("budgetCents");
     expect(o.chain.map((c) => [c.n, c.agentName, c.starts.type, c.asks])).toEqual([
       [1, "Researcher", "after_previous", false],
       [2, "Qualifier", "after_previous", false],
@@ -87,25 +89,24 @@ describe("POST setup and GET overview", () => {
     const [a, b] = await Promise.all([w.ok<Overview>(OWNER, "POST", "setup"), w.ok<Overview>(OWNER, "POST", "setup")]);
     expect(a.automation?.id).toBe(b.automation?.id);
     const rules = await w.ok<WorkspaceRules>(OWNER, "GET", "rules");
-    await w.ok(OWNER, "POST", "rules", rulesBody(rules, { monthlyBudgetCents: 500 }));
+    await w.ok(OWNER, "POST", "rules", rulesBody(rules, { emailsPerLead: 5 }));
     await w.ok(OWNER, "POST", `automations/${a.automation?.id}/turn-on`);
     const again = await w.ok<Overview>(OWNER, "POST", "setup");
-    expect(again.stats.budgetCents).toBe(500);
+    expect((await w.ok<WorkspaceRules>(OWNER, "GET", "rules")).emailsPerLead).toBe(5);
     expect(again.automation?.status).toBe("on");
     expect(await w.ok<Agent[]>(OWNER, "GET", "agents")).toHaveLength(6);
     expect(await w.ok<Automation[]>(OWNER, "GET", "automations")).toHaveLength(1);
   });
 
-  it("the overview counts the week, the approvals and the month's spend", async () => {
+  it("the overview counts the week and the approvals, and shows no dollars", async () => {
     const w = world();
     await ready(w);
     w.ai.agent("Writer", { decided: "Write the intro.", outcome: "continue", handoff: "Email drafted.", actions: [{ type: "send_email", subject: "Hello from Studio", body: "Hi Elena,\n\nWe help studios like yours. Could we talk this week?\n\nMia" }] });
     await leadArrives(w);
     const o = await w.ok<Overview>(OWNER, "GET", "overview");
-    expect(o.stats).toMatchObject({ automationsOn: 1, automationsPaused: 0, runsThisWeek: 1, finishedThisWeek: 0, stoppedThisWeek: 0, waitingApprovals: 1, budgetCents: 2000 });
+    expect(o.stats).toMatchObject({ automationsOn: 1, automationsPaused: 0, runsThisWeek: 1, finishedThisWeek: 0, stoppedThisWeek: 0, waitingApprovals: 1 });
     expect(o.stats.oldestApproval).toBe(o.approvals[0].created);
-    // Three structured calls and one web look-up at 1000 in and 500 out each: 4 x (0.4 + 1.0) cents.
-    expect(o.stats.spentCents).toBe(6);
+    expect(JSON.stringify(o.stats)).not.toMatch(/cents/i);
     expect(o.approvals).toHaveLength(1);
     expect(o.approvals[0]).toMatchObject({ agentName: "Writer", what: "Send the first email to Elena Rossi", about: "Northwind Studio", status: "pending", canDecide: true, stepN: 3, to: "elena@northwind.example" });
     expect(o.latestRuns).toHaveLength(1);

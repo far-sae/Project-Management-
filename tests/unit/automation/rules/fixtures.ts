@@ -55,7 +55,7 @@ export const overview = (over: Partial<Overview> = {}): Overview => ({
   role: 'Owner',
   stats: {
     automationsOn: 1, automationsPaused: 0, runsThisWeek: 0, finishedThisWeek: 0, stoppedThisWeek: 0,
-    waitingApprovals: 0, oldestApproval: null, spentCents: 0, budgetCents: 5000,
+    waitingApprovals: 0, oldestApproval: null,
   },
   automation: null,
   chain: [],

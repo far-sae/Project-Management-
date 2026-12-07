@@ -2,14 +2,14 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { optOutFooter } from "../../../../api/_automation/email";
-import { BUDGET_WAIT, MAX_ATTEMPTS } from "../../../../api/_automation/runner";
+import { MAX_ATTEMPTS } from "../../../../api/_automation/runner";
 import type { Approval, Automation, Overview, Run, WorkspaceRules } from "../../../../api/_automation/shared/types";
 import { answer, DAY, EMAIL, HOUR, leadArrives, MEMBER, ORG, OWNER, ready, runOf, WS, world, type World } from "./helpers";
 
 /**
  * The background runner, from a lead arriving to the project: how a run
  * starts, how each kind of step start behaves, and what happens when a step
- * fails, the budget runs out, an agent is paused or a person steps in.
+ * fails, an agent is paused or a person steps in.
  */
 
 let logged: ReturnType<typeof vi.spyOn>;
@@ -153,7 +153,7 @@ describe("a lead carried from arrival to project", () => {
     expect(view).toMatchObject({ status: "finished", result: "Project created with 6 tasks", stepsDone: 6, waitingFor: null, canStop: false, canReply: false });
     expect(view.finished).toBe(w.now().toISOString());
     expect(view.steps[5]).toMatchObject({ received: "The won deal “Northwind website”.", did: ["Created the project “Northwind Studio – Northwind website” with 6 tasks", "Told Mia in the app"] });
-    expect(view.facts).toEqual({ agentSteps: 5, approvals: 1, emailsSent: 1, costCents: 8 });
+    expect(view.facts).toEqual({ agentSteps: 5, approvals: 1, emailsSent: 1 });
 
     const [project] = w.store.projects();
     expect(project).toMatchObject({ name: "Northwind Studio – Northwind website", workspaceId: WS, ownerId: MEMBER.id });
@@ -510,48 +510,19 @@ describe("when a step fails", () => {
 });
 
 describe("limits on the runner", () => {
-  it("at the monthly AI budget runs wait, the owners are told once, and a raised budget lets them go on", async () => {
+  it("there is no dollar budget any more: a workspace over its old AI budget carries on, and nobody is told of a budget", async () => {
     const w = world();
     await ready(w);
     script(w);
     const rules = await w.ok<WorkspaceRules>(OWNER, "GET", "rules");
-    // Each call costs 1.4 cents. The Researcher's look-up and step make 2.8, the Qualifier's step 4.2: the 4-cent budget is reached.
+    // The old limit, 4 cents, would have paused the run before the Writer. Only the team's credits count now.
     await w.ok(OWNER, "POST", "rules", { ...rules, monthlyBudgetCents: 4 });
     const { run } = await leadArrives(w);
-    expect(runOf(w, run.id)).toMatchObject({ status: "waiting", waitingOn: "budget", position: 2, wakeAt: "2026-12-01T00:00:00.000Z" });
-    expect((await w.ok<Run>(OWNER, "GET", `runs/${run.id}`)).waitingFor).toBe(BUDGET_WAIT);
-    const second = await leadArrives(w, { email: "second@b.example" });
-    expect(runOf(w, second.run.id)).toMatchObject({ status: "waiting", waitingOn: "budget", position: 0 });
-    await w.cron();
-    expect(w.ai.parses()).toHaveLength(2);
-    const told = w.store.notifications().filter((n) => n.title === "AI budget reached");
-    expect(told.map((n) => n.userId)).toEqual([OWNER.id]);
-    expect(told[0].message).toContain("Studio");
-    expect((await w.ok<Overview>(OWNER, "GET", "overview")).stats).toMatchObject({ spentCents: 4, budgetCents: 4 });
-
-    const now = await w.ok<WorkspaceRules>(OWNER, "GET", "rules");
-    await w.ok(OWNER, "POST", "rules", { ...now, monthlyBudgetCents: 2000 });
-    await w.cron();
     expect(runOf(w, run.id)).toMatchObject({ status: "needs_approval", position: 2 });
+    expect(runOf(w, run.id).waitingOn).not.toBe("budget");
+    const second = await leadArrives(w, { email: "second@b.example" });
     expect(runOf(w, second.run.id).position).toBe(2);
-  });
-
-  it("the budget is per calendar month: last month's spend does not hold this month's runs", async () => {
-    const w = world();
-    await ready(w);
-    script(w);
-    const rules = await w.ok<WorkspaceRules>(OWNER, "GET", "rules");
-    await w.ok(OWNER, "POST", "rules", { ...rules, monthlyBudgetCents: 4 });
-    const { run } = await leadArrives(w);
-    expect(runOf(w, run.id)).toMatchObject({ waitingOn: "budget", position: 2 });
-    await w.cron();
-    expect(runOf(w, run.id).position).toBe(2);
-    // The first of the next month: the run wakes by itself and the Writer runs.
-    w.setNow("2026-12-01T00:00:00.000Z");
-    await w.cron();
-    expect(runOf(w, run.id)).toMatchObject({ status: "needs_approval", waitingOn: null, position: 2 });
-    expect(w.ai.parses()).toHaveLength(3);
-    expect(w.store.notifications().filter((n) => n.title === "AI budget reached")).toHaveLength(1);
+    expect(w.store.notifications().filter((n) => /budget/i.test(n.title))).toHaveLength(0);
   });
 
   it("a paused agent's step waits, and goes on when the agent is resumed", async () => {

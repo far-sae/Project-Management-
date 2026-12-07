@@ -58,7 +58,7 @@ export const overview = (over: Partial<Overview> = {}): Overview => ({
   setUp: true, enabled: true, role: 'Owner',
   stats: {
     automationsOn: 2, automationsPaused: 1, runsThisWeek: 48, finishedThisWeek: 46, stoppedThisWeek: 2,
-    waitingApprovals: 2, oldestApproval: before(120), spentCents: 310, budgetCents: 1000,
+    waitingApprovals: 2, oldestApproval: before(120),
   },
   automation: { id: 'a1', name: 'New lead to project', status: 'on' },
   chain,
@@ -72,7 +72,7 @@ export const notSetUp = (role: Overview['role'] = 'Owner'): Overview => overview
   setUp: false, enabled: false, role, automation: null, chain: [], approvals: [], latestRuns: [],
   stats: {
     automationsOn: 0, automationsPaused: 0, runsThisWeek: 0, finishedThisWeek: 0, stoppedThisWeek: 0,
-    waitingApprovals: 0, oldestApproval: null, spentCents: 0, budgetCents: 0,
+    waitingApprovals: 0, oldestApproval: null,
   },
 });
 
@@ -97,7 +97,7 @@ export const finishedRun = (over: Partial<Run> = {}): Run => ({
     runStep(6, 'Project starter', { did: ['Created the project with 5 tasks'], when: '2026-11-17T16:10:00Z' }),
   ],
   waitingFor: null,
-  facts: { agentSteps: 6, approvals: 2, emailsSent: 1, costCents: 42 },
+  facts: { agentSteps: 6, approvals: 2, emailsSent: 1 },
   canStop: false,
   canReply: false,
   ...over,
@@ -112,7 +112,7 @@ export const waitingRun = (over: Partial<Run> = {}): Run => ({
     runStep(3, 'Writer', { status: 'waiting_approval', decided: 'Use the intro email and mention the new practice', did: [] }),
   ],
   waitingFor: 'Waiting for someone to approve the first email.',
-  facts: { agentSteps: 3, approvals: 0, emailsSent: 0, costCents: 7 },
+  facts: { agentSteps: 3, approvals: 0, emailsSent: 0 },
   canStop: true,
   canReply: true,
   ...over,

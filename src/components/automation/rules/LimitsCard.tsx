@@ -1,4 +1,4 @@
-// Limits: what the agents may spend, how many emails a lead gets, when emails go out, and web look-ups.
+// Limits: what the agents' work costs in credits, how many emails a lead gets, when emails go out, and web look-ups.
 import React, { useId } from 'react';
 import { Link } from 'react-router-dom';
 import { hourLabel, timeZoneChoices, timeZoneLabel, type RulesForm, type RulesProblems } from '@/lib/automation/rules';
@@ -8,6 +8,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import { Card, FIELD } from '@/components/signroom/billing/shared';
+import { useCredits } from '@/hooks/useCredits';
 import { HINT, Problem, SUB_TITLE, SwitchRow } from './parts';
 
 export interface RulesCardProps {
@@ -18,6 +19,10 @@ export interface RulesCardProps {
   /** A member may look but not change, and nothing changes while a save is on its way. */
   locked: boolean;
 }
+
+/** What the agents' work costs when the team's prices are not known yet: the prices of the price list. */
+export const AGENT_STEP_CREDITS = 6;
+export const AGENT_WEB_CREDITS = 15;
 
 const START_HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 const END_HOURS = Array.from({ length: 24 }, (_, hour) => hour + 1);
@@ -48,27 +53,19 @@ const HourSelect: React.FC<{
 
 export const LimitsCard: React.FC<RulesCardProps> = ({ form, set, problems, locked }) => {
   const id = useId();
+  const { credits } = useCredits();
+  const stepCredits = credits?.costs.ai_agent_step ?? AGENT_STEP_CREDITS;
+  const webCredits = credits?.costs.ai_agent_web ?? AGENT_WEB_CREDITS;
   const describedBy = (hint: string, problem?: string) => (problem ? `${hint} ${hint}-problem` : hint);
 
   return (
     <Card title="Limits">
       <div className="flex flex-col gap-5 p-4">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className={FIELD}>
-            <Label htmlFor={`${id}-budget`}>AI spend per month</Label>
-            <div className="relative">
-              <span aria-hidden className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-muted-foreground">$</span>
-              <Input
-                id={`${id}-budget`} inputMode="decimal" autoComplete="off" disabled={locked} className="pl-7 tabular-nums"
-                value={form.budget} onChange={(event) => set('budget', event.target.value)}
-                aria-invalid={problems.budget ? true : undefined}
-                aria-describedby={describedBy(`${id}-budget-hint`, problems.budget)}
-              />
-            </div>
-            <p id={`${id}-budget-hint`} className={HINT}>In US dollars. At the limit, agents pause and you are told.</p>
-            <Problem id={`${id}-budget-hint-problem`}>{problems.budget}</Problem>
-          </div>
+        <p className="text-sm text-muted-foreground">
+          The agents use your team's AI credits: {stepCredits} credits for each step, and {webCredits} more when an agent looks a company up on the web. When the credits run out, the agents wait until your team tops up.
+        </p>
 
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className={FIELD}>
             <Label htmlFor={`${id}-emails`}>Emails per lead</Label>
             <Input
@@ -126,7 +123,7 @@ export const LimitsCard: React.FC<RulesCardProps> = ({ form, set, problems, lock
 
         <SwitchRow
           label="Let agents look companies up on the web"
-          hint="Agents with that right search public web pages for the lead's company. Every look-up adds to the AI spend."
+          hint={`Agents with that right search public web pages for the lead's company. Each look-up uses ${webCredits} more credits.`}
           checked={form.webResearch} disabled={locked}
           onChange={(checked) => set('webResearch', checked)}
         />

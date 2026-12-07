@@ -1,4 +1,5 @@
 import { FREE, newRef } from "../_credits/credits.js";
+import { AppError } from "../_signroom/errors.js";
 import { judge, read, whatOf } from "./actions.js";
 import { AiError, askStructured, lookUpWeb, type AiTag } from "./ai.js";
 import { deliverEmail, performItem, settle } from "./engine.js";
@@ -54,26 +55,45 @@ export async function think(env: Env, ctx: LeadContext, agent: AgentBrief, input
   // `ref` names this try of this step, so the same try is never charged twice.
   // A team that cannot pay is refused here (402); a try that gives nothing gets its credits back.
   const credits = env.deps.credits ?? FREE;
-  await credits.charge({ organizationId: env.workspace.organizationId, workspaceId: env.workspace.workspaceId, userId: tag.userId ?? null, action: "ai_agent_step", ref });
+  const payer = { organizationId: env.workspace.organizationId, workspaceId: env.workspace.workspaceId, userId: tag.userId ?? null };
+  await credits.charge({ ...payer, action: "ai_agent_step", ref });
+  // The web look-up is paid on its own, under its own name, only when it is really made.
+  const web = { charge: () => credits.charge({ ...payer, action: "ai_agent_web", ref: `${ref}:web` }), refund: () => credits.refund(`${ref}:web`), paid: false };
   try {
-    return await thinkPaid(env, ctx, agent, input, tag);
+    return await thinkPaid(env, ctx, agent, input, tag, web);
   } catch (e) {
+    if (web.paid) await web.refund();
     await credits.refund(ref);
     throw e;
   }
 }
 
-async function thinkPaid(env: Env, ctx: LeadContext, agent: AgentBrief, input: { received: string; handoff: string }, tag: AiTag): Promise<Thought> {
+type WebPayment = { charge: () => Promise<void>; refund: () => Promise<void>; paid: boolean };
+
+async function thinkPaid(env: Env, ctx: LeadContext, agent: AgentBrief, input: { received: string; handoff: string }, tag: AiTag, web: WebPayment): Promise<Thought> {
   const ai = { store: env.deps.store, claude: env.deps.claude };
 
   let webFindings: string | null = null;
   const question = env.rules.webResearch && agent.rights.includes("look_up_web") ? lookupQuestion(ctx.lead, ctx.company) : null;
   if (question) {
+    let paid = false;
     try {
-      webFindings = await lookUpWeb(ai, { tag: { ...tag, feature: tag.feature === "test" ? "test" : "web" }, system: LOOKUP_SYSTEM, question, maxTokens: LOOKUP_MAX_TOKENS, deadlineMs: LOOKUP_DEADLINE_MS });
+      await web.charge();
+      paid = true;
     } catch (e) {
-      if (!(e instanceof AiError)) throw e;
-      webFindings = "The web look-up could not be made this time.";
+      // A team that cannot pay for the look-up (or whose credits cannot be read just now): the agent works without it.
+      if (!(e instanceof AppError)) throw e;
+    }
+    if (paid) {
+      web.paid = true;
+      try {
+        webFindings = await lookUpWeb(ai, { tag: { ...tag, feature: tag.feature === "test" ? "test" : "web" }, system: LOOKUP_SYSTEM, question, maxTokens: LOOKUP_MAX_TOKENS, deadlineMs: LOOKUP_DEADLINE_MS });
+      } catch (e) {
+        web.paid = false;
+        await web.refund();
+        if (!(e instanceof AiError)) throw e;
+        webFindings = "The web look-up could not be made this time.";
+      }
     }
   }
 

@@ -1,9 +1,9 @@
-// The words the automation screens use: when a step starts, how long ago, money, statuses, actions.
+// The words the automation screens use: when a step starts, how long ago, statuses, actions.
 import { describe, expect, it } from 'vitest';
 import type { ProposedAction, Run, RunStatus, RunSummary } from '../../../../api/_automation/shared/types';
 import {
-  LEAD_STATUS_WORD, RUN_STATUS, RUN_STATUSES, STEP_STATUS, ago, approvalsForSteps, approveBody, budgetPercent, dateTime, dayTime, describeAction,
-  dollars, filterRuns, howLong, isOpen, lastDone, plural, startsInWords, statusCounts,
+  LEAD_STATUS_WORD, RUN_STATUS, RUN_STATUSES, STEP_STATUS, ago, approvalsForSteps, approveBody, dateTime, dayTime, describeAction,
+  filterRuns, howLong, isOpen, lastDone, plural, startsInWords, statusCounts,
 } from '@/lib/automation/format';
 
 const NOW = Date.parse('2026-11-20T12:00:00Z');
@@ -62,23 +62,6 @@ describe('dates', () => {
     expect(dateTime('2025-11-17T16:10:00Z', 'UTC', NOW)).toBe('Mon 17 Nov 2025, 16:10');
     expect(dayTime('nonsense', 'UTC')).toBe('');
     expect(dateTime(null, 'UTC')).toBe('');
-  });
-});
-
-describe('money', () => {
-  it('writes AI spend in US dollars', () => {
-    expect(dollars(0)).toBe('$0.00');
-    expect(dollars(42)).toBe('$0.42');
-    expect(dollars(310)).toBe('$3.10');
-    expect(dollars(123456)).toBe('$1,234.56');
-  });
-
-  it('works out the share of the monthly limit, and has none when no limit is set', () => {
-    expect(budgetPercent(310, 1000)).toBe(31);
-    expect(budgetPercent(0, 1000)).toBe(0);
-    expect(budgetPercent(1, 100000)).toBe(1);
-    expect(budgetPercent(1500, 1000)).toBe(150);
-    expect(budgetPercent(50, 0)).toBeNull();
   });
 });
 
