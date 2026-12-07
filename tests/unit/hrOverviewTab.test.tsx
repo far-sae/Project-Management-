@@ -118,6 +118,8 @@ const makeLeave = (over: Partial<UseLeave> = {}): UseLeave => ({
   holidays: HOLIDAYS,
   holidayDates: HOLIDAYS.map((x) => x.date),
   allowanceFor: (userId: string) => ({ userId, annualDays: 20, sickDays: 10 }),
+  canDecide: () => true,
+  me: null,
   loading: false,
   setupMissing: false,
   error: null,

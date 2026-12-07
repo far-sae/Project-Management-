@@ -61,6 +61,8 @@ vi.mock('@/hooks/useLeave', () => ({
     holidays: [],
     holidayDates: [],
     allowanceFor: (userId: string) => ({ userId, annualDays: 20, sickDays: 10 }),
+    canDecide: () => true,
+    me: null,
     loading: false,
     setupMissing: h.setupMissing,
     error: null,

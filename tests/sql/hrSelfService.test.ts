@@ -261,6 +261,13 @@ describe('Expense receipts', () => {
     expect(await sees(PRIYA)).toBe(1);
     expect(await sees(ADMIN)).toBe(1);
     expect(await sees(OWNER)).toBe(1);
+
+    // A receipt an admin put on Sam's expense, in the admin's folder: Sam can open it, Dana cannot.
+    const adminPath = `${ORG}/${ADMIN}/r4-receipt.pdf`;
+    await asUser(db, ADMIN, () => db.query(`insert into storage.objects (bucket_id, name) values ('expense-receipts', $1)`, [adminPath]));
+    await db.query(`insert into expenses (organization_id, user_id, title, amount, invoice_path) values ($1, $2, 'Paint', 30, $3)`, [ORG, SAM, adminPath]);
+    expect(await rows(db, SAM, `select name from storage.objects where bucket_id = 'expense-receipts' order by name`)).toEqual([{ name: samPath }, { name: adminPath }].sort((a, b) => a.name.localeCompare(b.name)));
+    expect(await sees(DANA)).toBe(0);
   });
 });
 

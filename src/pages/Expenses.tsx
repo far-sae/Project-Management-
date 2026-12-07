@@ -21,7 +21,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   Plus, Loader2, Paperclip, FileText, Check, X, Trash2, Edit,
-  ExternalLink, Filter,
+  Filter,
 } from 'lucide-react';
 import { HrScopeLine } from '@/components/hr/HrScopeLine';
 import { useExpenses } from '@/hooks/useExpenses';
@@ -32,8 +32,10 @@ import { useFormatMoney } from '@/hooks/useFormatMoney';
 import { useProjects } from '@/hooks/useProjects';
 import { useAllTasks } from '@/hooks/useAllTasks';
 import {
-  Expense, ExpenseStatus, uploadExpenseInvoice,
+  Expense, ExpenseStatus, hasReceipt, uploadExpenseInvoice,
 } from '@/services/supabase/expenses';
+import { ReceiptLink } from '@/components/expenses/ReceiptLink';
+import { NEEDS_OTHER_APPROVER, SELF_RECORDED_LABEL } from '@/lib/hrSelf';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
 import {
@@ -97,7 +99,7 @@ export const Expenses: React.FC<{
 }> = ({ embedded = false }) => {
   const { user } = useAuth();
   const {
-    organizationId, expenses, loading, create, update, remove, canManage,
+    organizationId, expenses, loading, create, update, remove, canManage, canDecide,
   } = useExpenses();
   const { projects } = useProjects();
   const { tasks } = useAllTasks();
@@ -245,7 +247,7 @@ export const Expenses: React.FC<{
     setSubmitting(true);
     try {
       const invoice = invoiceFile
-        ? await uploadExpenseInvoice(organizationId, invoiceFile)
+        ? await uploadExpenseInvoice(organizationId, invoiceFile, user?.userId ?? '')
         : null;
 
       const projectName = form.projectId !== 'none'
@@ -343,6 +345,9 @@ export const Expenses: React.FC<{
               <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="font-semibold text-foreground">{expense.title}</h3>
                 {statusBadge(expense.status)}
+                {expense.selfRecorded && (
+                  <span className="text-xs text-muted-foreground">{SELF_RECORDED_LABEL}</span>
+                )}
                 {expense.category && (
                   <Badge variant="outline">{expense.category}</Badge>
                 )}
@@ -372,21 +377,18 @@ export const Expenses: React.FC<{
             </div>
           </div>
 
-          {expense.invoiceUrl && (
-            <a
-              href={expense.invoiceUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-2 text-sm text-primary hover:underline"
-            >
+          {hasReceipt(expense) && (
+            <ReceiptLink expense={expense} className="gap-2 text-sm">
               <FileText className="w-4 h-4" />
               {expense.invoiceName ?? 'Invoice'}
-              <ExternalLink className="w-3 h-3" />
-            </a>
+            </ReceiptLink>
           )}
 
           <div className="flex flex-wrap gap-2 pt-1 border-t border-border">
-            {canManage && expense.status === 'pending' && (
+            {canManage && expense.status === 'pending' && !canDecide(expense.userId) && (
+              <span className="self-center text-xs text-muted-foreground">{NEEDS_OTHER_APPROVER}</span>
+            )}
+            {canManage && expense.status === 'pending' && canDecide(expense.userId) && (
               <>
                 <Button
                   size="sm" variant="outline"
@@ -669,7 +671,7 @@ export const Expenses: React.FC<{
                   <Paperclip className="w-3 h-3" />
                   {invoiceFile.name}
                 </p>
-              ) : editing?.invoiceUrl ? (
+              ) : editing && hasReceipt(editing) ? (
                 <p className="text-xs text-muted-foreground inline-flex items-center gap-1">
                   <Paperclip className="w-3 h-3" />
                   Current: {editing.invoiceName ?? 'invoice'}

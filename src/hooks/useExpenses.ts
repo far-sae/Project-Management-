@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { hrRights } from "@/lib/memberAccess";
+import { canDecideFor } from "@/lib/hrSelf";
 import { useAuth } from "@/context/AuthContext";
 import { useOrganization } from "@/context/OrganizationContext";
 import {
@@ -89,6 +90,8 @@ export const useExpenses = () => {
     isOwner,
     isAdmin,
     canManage: hrRights({ isOwner, isAdmin, hrAccess }).manageExpenses,
+    /** Nobody approves their own expense; the owner's own is kept as "Self-recorded by owner". */
+    canDecide: canDecideFor(user?.userId, isOwner),
   };
 };
 
@@ -133,6 +136,7 @@ export const useTaskExpenses = (taskId: string | null | undefined) => {
     loading,
     reload,
     canManage: hrRights({ isOwner, isAdmin, hrAccess }).manageExpenses,
+    canDecide: canDecideFor(user?.userId, isOwner),
     isOwner,
     isAdmin,
   };

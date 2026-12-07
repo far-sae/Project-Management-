@@ -20,6 +20,8 @@ export interface LeaveRequest {
   decidedBy: string | null;
   decidedAt: Date | null;
   decisionNote: string | null;
+  /** The owner approved (or refused) their own leave: "Self-recorded by owner". */
+  selfRecorded?: boolean;
   createdBy: string;
   createdAt: Date;
 }
@@ -83,6 +85,7 @@ const mapRequest = (row: Record<string, unknown>): LeaveRequest => ({
   decidedBy: (row.decided_by as string) ?? null,
   decidedAt: row.decided_at ? new Date(row.decided_at as string) : null,
   decisionNote: (row.decision_note as string) ?? null,
+  selfRecorded: Boolean(row.self_recorded),
   createdBy: row.created_by as string,
   createdAt: new Date(row.created_at as string),
 });

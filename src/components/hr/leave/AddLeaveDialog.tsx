@@ -43,9 +43,11 @@ export const AddLeaveDialog: React.FC<AddLeaveDialogProps> = ({ open, onOpenChan
 
   const save = async (form: LeaveFormValues, days: number, name: string) => {
     setSaving(true);
+    // Nobody approves their own leave (the owner may: it is kept as "Self-recorded by owner").
+    const approveNow = form.approveNow && leave.canDecide(form.userId);
     try {
-      await leave.create(toCreateLeaveInput(form, days));
-      toast.success(form.approveNow ? `Leave added for ${name}` : `Leave request added for ${name}`);
+      await leave.create(toCreateLeaveInput({ ...form, approveNow }, days));
+      toast.success(approveNow ? `Leave added for ${name}` : `Leave request added for ${name}`);
       onOpenChange(false);
     } catch (e) {
       toast.error(errorMessage(e, 'Could not save the leave.'));
@@ -102,6 +104,8 @@ const AddLeaveForm: React.FC<AddLeaveFormProps> = ({ people, leave, saving, onCa
   );
 
   const name = personName(people.find((p) => p.userId === form.userId));
+  // One's own leave is asked for, not approved (except by the owner).
+  const mayApprove = !form.userId || leave.canDecide(form.userId);
   const singleDay = Boolean(form.startDate) && form.startDate === form.endDate;
 
   return (
@@ -206,13 +210,15 @@ const AddLeaveForm: React.FC<AddLeaveFormProps> = ({ people, leave, saving, onCa
         <div className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2">
           <div className="min-w-0">
             <Label htmlFor={ids.approve}>Approve now</Label>
-            <p className="mt-1 text-xs text-muted-foreground">Turn off to save it as a pending request.</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {mayApprove ? 'Turn off to save it as a pending request.' : 'Someone else must approve your own leave.'}
+            </p>
           </div>
           <Switch
             id={ids.approve}
-            checked={form.approveNow}
+            checked={form.approveNow && mayApprove}
             onCheckedChange={(approveNow) => change({ approveNow })}
-            disabled={saving}
+            disabled={saving || !mayApprove}
           />
         </div>
 

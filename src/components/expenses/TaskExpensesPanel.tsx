@@ -1,6 +1,6 @@
 import { publicMessage } from '@/lib/publicError';
 import React, { useState } from 'react';
-import { Receipt, ExternalLink, Loader2, Check, X, Plus } from 'lucide-react';
+import { Receipt, Loader2, Check, X, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useTaskExpenses, useExpenses } from '@/hooks/useExpenses';
@@ -9,6 +9,8 @@ import { useFormatMoney } from '@/hooks/useFormatMoney';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { AddExpenseDialog } from './AddExpenseDialog';
+import { ReceiptLink } from './ReceiptLink';
+import { NEEDS_OTHER_APPROVER, SELF_RECORDED_LABEL } from '@/lib/hrSelf';
 
 const statusBadge = (s: ExpenseStatus) => {
   const map: Record<ExpenseStatus, string> = {
@@ -48,7 +50,7 @@ export const TaskExpensesPanel: React.FC<Props> = ({
   projectName,
   readOnly = false,
 }) => {
-  const { expenses, loading, reload, canManage } = useTaskExpenses(taskId);
+  const { expenses, loading, reload, canManage, canDecide } = useTaskExpenses(taskId);
   const { update } = useExpenses();
   // Shown in the company currency; an expense entered in another one is converted.
   const fmt = useFormatMoney();
@@ -118,6 +120,7 @@ export const TaskExpensesPanel: React.FC<Props> = ({
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-medium truncate">{e.title}</span>
                     {statusBadge(e.status)}
+                    {e.selfRecorded && <span className="text-xs text-muted-foreground">{SELF_RECORDED_LABEL}</span>}
                   </div>
                   <div className="text-xs text-muted-foreground mt-0.5 flex flex-wrap gap-x-3">
                     <span>{e.userName ?? 'Unknown'}</span>
@@ -130,17 +133,11 @@ export const TaskExpensesPanel: React.FC<Props> = ({
                 </span>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
-                {e.invoiceUrl && (
-                  <a
-                    href={e.invoiceUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-xs text-primary hover:underline inline-flex items-center gap-1"
-                  >
-                    Invoice <ExternalLink className="w-3 h-3" />
-                  </a>
+                <ReceiptLink expense={e} className="text-xs">Invoice</ReceiptLink>
+                {canManage && e.status === 'pending' && !canDecide(e.userId) && (
+                  <span className="ml-auto text-xs text-muted-foreground">{NEEDS_OTHER_APPROVER}</span>
                 )}
-                {canManage && e.status === 'pending' && (
+                {canManage && e.status === 'pending' && canDecide(e.userId) && (
                   <div className="ml-auto flex gap-1">
                     <Button
                       size="sm"

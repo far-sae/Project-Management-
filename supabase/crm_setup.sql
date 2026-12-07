@@ -8929,6 +8929,7 @@ $do$;
 do $do$
 declare
   hr_manage text;
+  own_expense text;
 begin
   if to_regclass('storage.buckets') is null or to_regclass('storage.objects') is null then
     raise notice 'Storage is not there: the receipts bucket was not made.';
@@ -8944,6 +8945,10 @@ begin
   else
     hr_manage := '';
   end if;
+  -- A receipt somebody else put on a person's expense (an admin who added it for them) is theirs to open too.
+  own_expense := case when to_regclass('public.expenses') is not null then
+    ' or exists (select 1 from public.expenses e where e.invoice_path = objects.name and e.user_id = auth.uid() and e.organization_id = public.storage_path_org(objects.name))'
+  else '' end;
 
   -- Path: <organisation>/<person>/<file>.
   execute 'drop policy if exists expense_receipts_read on storage.objects';
@@ -8953,7 +8958,7 @@ begin
       and public.storage_path_org(name) is not null
       and (
         (split_part(name, ''/'', 2) = auth.uid()::text and public.is_org_member(public.storage_path_org(name)))
-        or public.is_org_admin_or_owner(public.storage_path_org(name))' || hr_manage || '
+        or public.is_org_admin_or_owner(public.storage_path_org(name))' || hr_manage || own_expense || '
       )
     )';
 

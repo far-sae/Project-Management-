@@ -1,6 +1,5 @@
 import { supabase } from "./config";
 import { logger } from "@/lib/logger";
-import { ATTACHMENTS_BUCKET } from "./storage";
 
 export type ExpenseStatus = "pending" | "approved" | "rejected";
 
@@ -25,6 +24,8 @@ export interface Expense {
   invoiceType?: string | null;
   invoiceSize?: number | null;
   status: ExpenseStatus;
+  /** The owner approved (or refused) their own expense: "Self-recorded by owner". */
+  selfRecorded?: boolean;
   statusReason?: string | null;
   statusChangedBy?: string | null;
   statusChangedAt?: Date | null;
@@ -94,6 +95,7 @@ const mapExpense = (row: Record<string, unknown>): Expense => ({
   invoiceType: (row.invoice_type as string) ?? null,
   invoiceSize: row.invoice_size != null ? Number(row.invoice_size) : null,
   status: ((row.status as string) || "pending") as ExpenseStatus,
+  selfRecorded: Boolean(row.self_recorded),
   statusReason: (row.status_reason as string) ?? null,
   statusChangedBy: (row.status_changed_by as string) ?? null,
   statusChangedAt: row.status_changed_at
@@ -410,11 +412,53 @@ export const subscribeToExpenses = (
   };
 };
 
+/** Receipts kept from now on: a private bucket, opened through links that run out (251_hr_self_service.sql). */
+export const EXPENSE_RECEIPTS_BUCKET = "expense-receipts";
+
+/** Where a new receipt is kept: `<organisation>/<person>/<random>-<safe file name>`. */
+export const receiptPath = (
+  organizationId: string,
+  userId: string,
+  fileName: string,
+  random: string,
+): string => {
+  const safe = fileName
+    .replace(/[^a-zA-Z0-9_.-]/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(-120) || "receipt";
+  return `${organizationId}/${userId}/${random}-${safe}`;
+};
+
+/** True when an expense has a receipt to open: an old public link, or a file in the private place. */
+export const hasReceipt = (
+  expense: Pick<Expense, "invoiceUrl" | "invoicePath">,
+): boolean => Boolean(expense.invoiceUrl || expense.invoicePath);
+
+/**
+ * A link to open the receipt of an expense. A receipt kept before has its own
+ * public link, which keeps working; a new one is private and opened through a
+ * link that works for a few minutes.
+ */
+export const getExpenseReceiptUrl = async (
+  expense: Pick<Expense, "invoiceUrl" | "invoicePath">,
+  seconds = 300,
+): Promise<string> => {
+  if (expense.invoiceUrl) return expense.invoiceUrl;
+  if (!expense.invoicePath) throw new Error("This expense has no receipt.");
+  const { data, error } = await supabase.storage
+    .from(EXPENSE_RECEIPTS_BUCKET)
+    .createSignedUrl(expense.invoicePath, seconds);
+  if (error) throw error;
+  return data.signedUrl;
+};
+
 export const uploadExpenseInvoice = async (
   organizationId: string,
   file: File,
+  userId: string,
 ): Promise<{
-  invoiceUrl: string;
+  invoiceUrl: string | null;
   invoicePath: string;
   invoiceName: string;
   invoiceType: string;
@@ -444,25 +488,19 @@ export const uploadExpenseInvoice = async (
     };
   }
 
-  const sanitized = file.name
-    .replace(/[^a-zA-Z0-9_.-]/g, "_")
-    .replace(/_+/g, "_")
-    .slice(-120);
-  const path = `${organizationId}/expenses/${Date.now()}-${sanitized}`;
-  const bucket = ATTACHMENTS_BUCKET;
-
+  // A private place: nobody opens it without being let in (see EXPENSE_RECEIPTS_BUCKET).
+  const path = receiptPath(organizationId, userId, file.name, crypto.randomUUID());
   const { error } = await supabase.storage
-    .from(bucket)
-    .upload(path, file, { cacheControl: "3600", upsert: false });
+    .from(EXPENSE_RECEIPTS_BUCKET)
+    .upload(path, file, { contentType: file.type || undefined, upsert: false });
 
   if (error) {
     logger.error("Failed to upload expense invoice:", error);
     throw error;
   }
 
-  const { data } = supabase.storage.from(bucket).getPublicUrl(path);
   return {
-    invoiceUrl: data.publicUrl,
+    invoiceUrl: null,
     invoicePath: path,
     invoiceName: file.name,
     invoiceType: file.type,

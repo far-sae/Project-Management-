@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { StatusPill } from '@/components/common/StatusPill';
 import { cn } from '@/lib/utils';
 import { LEAVE_TYPE_LABEL, upcomingLeave } from '@/lib/leave';
+import { NEEDS_OTHER_APPROVER } from '@/lib/hrSelf';
 import type { UseLeave } from '@/hooks/useLeave';
 import type { LeaveRequest } from '@/services/supabase/leave';
 import type { HrPerson } from '../types';
@@ -87,6 +88,9 @@ export const PendingLeaveBox: React.FC<LeaveBoxProps & { onOpenLeave: () => void
                         </p>
                       </div>
                     </div>
+                    {!leave.canDecide(r.userId) ? (
+                      <p className="ml-auto shrink-0 text-xs text-muted-foreground">{NEEDS_OTHER_APPROVER}</p>
+                    ) : (
                     <div className="ml-auto flex shrink-0 items-center gap-1.5">
                       <Button
                         type="button"
@@ -110,6 +114,7 @@ export const PendingLeaveBox: React.FC<LeaveBoxProps & { onOpenLeave: () => void
                         Reject
                       </Button>
                     </div>
+                    )}
                   </li>
                 );
               })}
