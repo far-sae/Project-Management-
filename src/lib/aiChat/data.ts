@@ -1,0 +1,149 @@
+// What an agent read, written as the data the AI gets: one section per kind
+// of thing, one line per thing, each named by a ref (P1, T3, L2…) that the AI
+// uses in its plan and that src/lib/aiChat/plan.ts turns back into the thing.
+// No ids ever leave the page: the refs stand in for them.
+import type { AiDataSection } from '../../../api/_automation/shared/aiChat';
+import { isDoneColumn, leadName } from './plan';
+import type { AgentId, AiCtx } from './types';
+
+/** The most of each kind of thing one turn sends: the newest first, as the readers sort them. */
+export const DATA_LIMITS = { tasks: 300, leads: 300, deals: 200, followUps: 200, invoices: 300, hours: 300, leave: 200, templates: 100, campaigns: 100 } as const;
+
+const money = (n: number) => n.toFixed(2);
+const minor = (n: number) => (n / 100).toFixed(2);
+const hm = (seconds: number) => `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
+const orNone = (lines: string[], none = 'None.') => (lines.length > 0 ? lines : [none]);
+const bits = (...parts: Array<string | false | null | undefined>) => parts.filter(Boolean).join(' | ');
+
+function you(ctx: AiCtx): AiDataSection {
+  const me = ctx.people.find((p) => p.userId === ctx.me.userId);
+  const ref = me ? ` (${me.ref})` : '';
+  const lines = [
+    ctx.rights.owner ? `You are ${ctx.me.name}${ref}, the owner of the team ${ctx.organizationName}.` : `You are ${ctx.me.name}${ref}, in the team ${ctx.organizationName}.`,
+  ];
+  if (ctx.rights.viewer) lines.push('You can only look at things in this team, not change them.');
+  else lines.push(ctx.rights.canDelete ? 'You may delete things.' : 'You may not delete things.');
+  return { name: 'you', lines };
+}
+
+function workspaces(ctx: AiCtx): AiDataSection {
+  return { name: 'workspaces', lines: orNone(ctx.workspaces.map((w) => `${w.ref} ${w.name}${w.id === ctx.workspaceId ? ' (the one you are in now)' : ''}`), 'No workspace yet.') };
+}
+
+function projects(ctx: AiCtx): AiDataSection[] {
+  const personRef = new Map(ctx.people.map((p) => [p.userId, p]));
+  const wsRef = new Map(ctx.workspaces.map((w) => [w.id, w.ref]));
+  const projectRef = new Map(ctx.projects.map((p) => [p.id, p.ref]));
+  const out: AiDataSection[] = [
+    {
+      name: 'projects',
+      lines: orNone(ctx.projects.map((p) => {
+        const columns = p.columns.map((c) => `${c.id} (${c.title}${isDoneColumn(c) ? ', a done column' : ''})`).join(', ');
+        const people = p.memberIds.map((id) => personRef.get(id)).filter(Boolean).map((x) => `${x!.ref} ${x!.name || x!.email}`).join(', ');
+        return bits(`${p.ref} ${p.name}`, p.workspaceId && wsRef.get(p.workspaceId) ? `workspace ${wsRef.get(p.workspaceId)}` : null, `columns: ${columns}`, `people: ${people || 'nobody'}`, !p.canChange && 'you can only look at it');
+      }), 'No projects yet.'),
+    },
+    {
+      name: 'tasks',
+      lines: orNone(ctx.tasks.slice(0, DATA_LIMITS.tasks).map((t) => {
+        const people = t.assignees.map((a) => `${personRef.get(a.userId)?.ref ?? '-'} ${a.displayName}`).join(', ');
+        return bits(`${t.ref} ${t.title}`, `project ${projectRef.get(t.projectId) ?? '-'}`, `status ${t.status}`, `due ${t.dueDay ?? 'none'}`, `people: ${people || 'nobody'}`, `priority ${t.priority}`);
+      }), 'No tasks yet.'),
+    },
+  ];
+  if (ctx.projectLimit && ctx.projectLimit.limit !== null) out.push({ name: 'limits', lines: [`Projects on the plan: ${ctx.projectLimit.used} of ${ctx.projectLimit.limit} used.`] });
+  const focus = ctx.focusProjectId ? ctx.projects.find((p) => p.id === ctx.focusProjectId) : undefined;
+  if (focus) out.push({ name: 'looking_at', lines: [`The person opened this from the project ${focus.ref} ${focus.name}.`] });
+  return out;
+}
+
+function people(ctx: AiCtx): AiDataSection {
+  return { name: 'people', lines: orNone(ctx.people.map((p) => `${p.ref} ${p.name}${p.email ? ` <${p.email}>` : ''}`)) };
+}
+
+function leads(ctx: AiCtx, withEmailOnly = false): AiDataSection {
+  const list = ctx.leads.filter((l) => !withEmailOnly || l.email).slice(0, DATA_LIMITS.leads);
+  return {
+    name: 'leads',
+    lines: orNone(list.map((l) => bits(`${l.ref} ${leadName(l)}`, l.company && `company ${l.company}`, l.jobTitle && `job ${l.jobTitle}`, l.email && `email ${l.email}`, l.phone && `phone ${l.phone}`, `status ${l.status}`)), 'No leads yet.'),
+  };
+}
+
+function crm(ctx: AiCtx): AiDataSection[] {
+  const leadRef = new Map(ctx.leads.map((l) => [l.id, l.ref]));
+  const stage = new Map(ctx.stages.map((s) => [s.id, s]));
+  return [
+    leads(ctx),
+    { name: 'lead_statuses', lines: [ctx.leadStatuses.join(', ')] },
+    { name: 'stages', lines: orNone(ctx.stages.map((s) => `${s.ref} ${s.name} (${s.status})`), 'No deal stages yet.') },
+    {
+      name: 'deals',
+      lines: orNone(ctx.deals.slice(0, DATA_LIMITS.deals).map((d) => bits(
+        `${d.ref} ${d.name}`, `${money(d.value)} ${d.currency ?? ctx.currency}`, stage.get(d.stageId) ? `stage ${stage.get(d.stageId)!.ref} ${stage.get(d.stageId)!.name}` : null,
+        d.contactId && leadRef.get(d.contactId) ? `lead ${leadRef.get(d.contactId)}` : null, d.status,
+      )), 'No deals yet.'),
+    },
+    {
+      name: 'follow_ups',
+      lines: orNone(ctx.followUps.slice(0, DATA_LIMITS.followUps).map((f) => bits(f.title, `due ${f.dueDay ?? 'none'}`, f.contactId && leadRef.get(f.contactId) ? `lead ${leadRef.get(f.contactId)}` : null, f.done ? 'done' : 'open'))),
+    },
+  ];
+}
+
+function email(ctx: AiCtx): AiDataSection[] {
+  return [
+    { name: 'templates', lines: orNone(ctx.templates.slice(0, DATA_LIMITS.templates).map((t) => bits(t.name, `subject ${t.subject}`)), 'No templates yet.') },
+    { name: 'campaigns', lines: orNone(ctx.campaigns.slice(0, DATA_LIMITS.campaigns).map((c) => bits(c.name, c.status, `${c.sent} sent`, c.day)), 'No campaigns yet.') },
+  ];
+}
+
+function hr(ctx: AiCtx): AiDataSection[] {
+  const days = new Map<string, { name: string; day: string; seconds: number; open: boolean }>();
+  for (const h of ctx.hours) {
+    const key = `${h.userId}|${h.day}`;
+    const was = days.get(key) ?? { name: h.name, day: h.day, seconds: 0, open: false };
+    days.set(key, { ...was, seconds: was.seconds + Math.max(0, h.seconds), open: was.open || h.open });
+  }
+  return [
+    { name: 'leave', lines: orNone(ctx.leave.slice(0, DATA_LIMITS.leave).map((l) => bits(l.name, l.leaveType, l.startDate === l.endDate ? l.startDate : `${l.startDate} to ${l.endDate}`, `${l.days} ${l.days === 1 ? 'day' : 'days'}`, l.status))) },
+    { name: 'hours', lines: orNone([...days.values()].slice(0, DATA_LIMITS.hours).map((d) => bits(d.name, d.day, `${hm(d.seconds)}${d.open ? ' (still clocked in)' : ''}`))) },
+  ];
+}
+
+function invoices(ctx: AiCtx): AiDataSection {
+  return {
+    name: 'invoices',
+    lines: orNone(ctx.invoices.slice(0, DATA_LIMITS.invoices).map((i) => bits(i.number, i.customer, i.status, `${minor(i.totalMinor)} ${i.currency}, ${minor(i.paidMinor)} paid`, `issued ${i.issueDate}`, `due ${i.dueDate}`)), 'No invoices yet.'),
+  };
+}
+
+const CLOSED_WORDS: Record<NonNullable<AiCtx['closed']>[number], string> = {
+  projects: 'projects and tasks', crm: 'the CRM (leads and deals)', email: 'email', hr: "the team's leave and hours", invoices: 'invoices',
+};
+
+/** The data one agent's turn sends. */
+export function dataFor(agent: AgentId, ctx: AiCtx): AiDataSection[] {
+  const closed = new Set(ctx.closed ?? []);
+  switch (agent) {
+    case 'projects':
+      return [you(ctx), workspaces(ctx), ...projects(ctx)];
+    case 'sales':
+      return [you(ctx), people(ctx), ...crm(ctx)];
+    case 'email':
+      return [you(ctx), ...email(ctx)];
+    case 'hr':
+      return [you(ctx), ...hr(ctx)];
+    case 'money':
+      return [you(ctx), { name: 'currency', lines: [`The team's own currency: ${ctx.currency}.`] }, leads(ctx, true), invoices(ctx)];
+    case 'reports': {
+      const out = [you(ctx)];
+      if (!closed.has('projects')) out.push(...projects(ctx));
+      if (!closed.has('crm')) out.push(...crm(ctx));
+      if (!closed.has('email')) out.push(...email(ctx));
+      out.push(...hr(ctx));
+      if (!closed.has('invoices')) out.push(invoices(ctx));
+      if (closed.size > 0) out.push({ name: 'not_open', lines: [`Not open for you, so not read: ${[...closed].map((c) => CLOSED_WORDS[c]).join(', ')}.`] });
+      return out;
+    }
+  }
+}

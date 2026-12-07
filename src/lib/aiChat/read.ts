@@ -1,0 +1,329 @@
+// What an agent reads before it asks the AI. Only its own part of the app,
+// always with the person's own sign-in: the database's rules decide what they
+// see, exactly as on the pages themselves. Each thing gets a ref (P1, T3, L2…)
+// for the AI, and the screen gets a step after each read ("Read 4 projects").
+// A read that fails is said in the steps; the agent goes on with what it has.
+import type { ProjectAiPriority } from '../../../api/_automation/shared/projectAi';
+import { NEW_PROJECT_COLUMNS } from './plan';
+import type { AgentId, AiCtx, CtxHours, CtxLead, CtxPerson, CtxRights } from './types';
+
+const LEAD_STATUSES = ['new', 'open', 'in_progress', 'open_deal', 'unqualified', 'attempted_to_contact', 'connected', 'bad_timing'];
+/** How far back hours are read. */
+const HOURS_DAYS = 31;
+
+// ── what the readers give ───────────────────────────────────────────────────
+
+type Member = { userId: string; displayName?: string; email?: string; photoURL?: string; role?: string };
+export type RProject = { projectId: string; name: string; workspaceId?: string | null; ownerId: string; members: Member[]; columns?: Array<{ id: string; title: string; order?: number }>; settings?: { isArchived?: boolean } };
+export type RTask = { taskId: string; projectId: string; title: string; status: string; priority: string; dueDate: Date | null; assignees: Array<{ userId: string; displayName: string }>; isLocked?: boolean; updatedAt: Date };
+export type RLead = { id: string; firstName: string; lastName: string | null; email: string | null; phone: string | null; jobTitle: string | null; companyId: string | null; leadStatus: string; workspaceId: string | null; updatedAt: Date };
+export type RStage = { id: string; name: string; status: 'open' | 'won' | 'lost'; workspaceId: string; sortOrder: number };
+export type RDeal = { id: string; name: string; value: number; currency: string | null; stageId: string; status: string; contactId: string | null; workspaceId: string | null; updatedAt: Date };
+export type RFollowUp = { title: string; dueDate: Date | null; contactId: string | null; status: string };
+export type RLeave = { userId: string; leaveType: string; startDate: string; endDate: string; days: number; status: string };
+export type RTime = { userId: string; userName?: string; clockedInAt: Date; clockedOutAt: Date | null; durationSeconds: number | null };
+export type RInvoice = { number: string; customer?: { name: string }; clientId: string; status: string; currency: string; totalMinor: number; payments: Array<{ amountMinor: number }>; issueDate: string; dueDate: string };
+
+/** Where an agent's data comes from. The page uses the app's own services; tests hand in their own. */
+export type Readers = {
+  workspaces(organizationId: string): Promise<Array<{ workspaceId: string; name: string }>>;
+  projects(userId: string, organizationId: string): Promise<RProject[]>;
+  tasks(organizationId: string): Promise<RTask[]>;
+  /** Projects used and allowed by the plan, or null when it cannot be told. */
+  plan(): Promise<{ used: number; limit: number | null } | null>;
+  leads(organizationId: string, workspaceId: string | null): Promise<RLead[]>;
+  companies(organizationId: string, workspaceId: string | null): Promise<Array<{ id: string; name: string }>>;
+  stages(organizationId: string, workspaceIds: string[]): Promise<RStage[]>;
+  deals(organizationId: string, workspaceId: string | null): Promise<RDeal[]>;
+  followUps(organizationId: string, workspaceId: string | null): Promise<RFollowUp[]>;
+  templates(organizationId: string, workspaceId: string | null): Promise<Array<{ name: string; subject: string }>>;
+  campaigns(organizationId: string, workspaceId: string | null): Promise<Array<{ name: string; status: string; sentCount: number; createdAt: Date }>>;
+  leave(organizationId: string): Promise<RLeave[]>;
+  hours(organizationId: string): Promise<RTime[]>;
+  invoices(workspaceId: string): Promise<RInvoice[]>;
+};
+
+/** Who is asking, where, and what is open for them. */
+export type ReadEnv = {
+  organizationId: string;
+  organizationName: string;
+  /** The workspace the person is in (or the one they used last), or null. */
+  workspaceId: string | null;
+  me: { userId: string; name: string; email: string; photoURL: string };
+  timeZone: string;
+  now: Date;
+  rights: CtxRights;
+  /** The owner or an admin of the team: they may change every project. */
+  admin?: boolean;
+  focusProjectId: string | null;
+  /** The parts of the app open for the person (the Team page's pages and parts, the plan's features). */
+  open: { projects: boolean; crm: boolean; email: boolean; invoices: boolean };
+  /** The team's people, for names. */
+  people: Array<{ userId: string; name: string; email: string; photoURL: string }>;
+  currency: string;
+};
+
+// ── helpers ─────────────────────────────────────────────────────────────────
+
+/** The day (YYYY-MM-DD) an instant falls on in a time zone. */
+export function dayIn(instant: Date, zone: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(instant);
+    const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+    return `${get('year')}-${get('month')}-${get('day')}`;
+  } catch {
+    return instant.toISOString().slice(0, 10);
+  }
+}
+
+const priorityOf = (v: string): ProjectAiPriority => (v === 'low' ? 'low' : v === 'high' || v === 'urgent' ? 'high' : 'medium');
+const count = (n: number, one: string, many: string) => `Read ${n} ${n === 1 ? one : many}`;
+
+export function emptyCtx(env: ReadEnv): AiCtx {
+  return {
+    organizationId: env.organizationId,
+    organizationName: env.organizationName,
+    workspaceId: env.workspaceId,
+    me: env.me,
+    today: dayIn(env.now, env.timeZone),
+    timeZone: env.timeZone,
+    rights: env.rights,
+    focusProjectId: env.focusProjectId,
+    workspaces: [],
+    projects: [],
+    people: [],
+    tasks: [],
+    projectLimit: null,
+    leads: [],
+    leadStatuses: LEAD_STATUSES,
+    stages: [],
+    deals: [],
+    followUps: [],
+    templates: [],
+    campaigns: [],
+    leave: [],
+    hours: [],
+    invoices: [],
+    currency: env.currency,
+  };
+}
+
+// ── reading ─────────────────────────────────────────────────────────────────
+
+/**
+ * Reads what one agent needs. `step` is told one short sentence after each
+ * read, for the agent's card. Never throws.
+ */
+export async function readFor(agent: AgentId, env: ReadEnv, step: (text: string) => void, r: Readers): Promise<AiCtx> {
+  const ctx = emptyCtx(env);
+  const people = new Map<string, CtxPerson>();
+  const addPerson = (p: { userId: string; name?: string; email?: string; photoURL?: string }) => {
+    if (!p.userId || people.has(p.userId)) return;
+    people.set(p.userId, { userId: p.userId, name: p.name || p.email || '', email: p.email ?? '', photoURL: p.photoURL ?? '', ref: `U${people.size + 1}` });
+  };
+  addPerson(env.me);
+
+  /** One read: its result, or null after saying it failed. */
+  async function attempt<T>(what: string, run: () => Promise<T>): Promise<T | null> {
+    try {
+      return await run();
+    } catch {
+      step(`Could not read the ${what}`);
+      return null;
+    }
+  }
+
+  async function readWorkspaces(quiet = false) {
+    const list = (await attempt('workspaces', () => r.workspaces(env.organizationId))) ?? [];
+    ctx.workspaces = list.map((w, i) => ({ ref: `W${i + 1}`, id: w.workspaceId, name: w.name }));
+    if (!quiet) step(list.length === 0 ? 'No workspace yet' : count(list.length, 'workspace', 'workspaces'));
+  }
+
+  async function readProjects() {
+    const [list, limit] = await Promise.all([attempt('projects', () => r.projects(env.me.userId, env.organizationId)), r.plan().catch(() => null)]);
+    ctx.projectLimit = limit;
+    const live = (list ?? []).filter((p) => !p.settings?.isArchived);
+    live.sort((a, b) => (a.projectId === env.focusProjectId ? -1 : b.projectId === env.focusProjectId ? 1 : a.name.localeCompare(b.name)));
+    ctx.projects = live.map((p, i) => {
+      const members = p.members.filter((m) => m && m.userId);
+      for (const m of members) addPerson({ userId: m.userId, name: m.displayName, email: m.email, photoURL: m.photoURL });
+      const columns = [...(p.columns ?? [])].filter((c) => c && c.id).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((c) => ({ id: c.id, title: c.title || c.id }));
+      const mine = members.find((m) => m.userId === env.me.userId);
+      const canChange = !env.rights.viewer && (Boolean(env.admin) || env.rights.owner || p.ownerId === env.me.userId || (mine !== undefined && mine.role !== 'viewer'));
+      const memberIds = [...new Set([p.ownerId, ...members.map((m) => m.userId)].filter(Boolean))];
+      return { ref: `P${i + 1}`, id: p.projectId, name: p.name, workspaceId: p.workspaceId ?? null, columns: columns.length > 0 ? columns : NEW_PROJECT_COLUMNS, memberIds, canChange };
+    });
+    step(list === null ? 'Could not read the projects' : ctx.projects.length === 0 ? 'No projects yet' : count(ctx.projects.length, 'project', 'projects'));
+    // No project: no task to read.
+    if (list === null || ctx.projects.length === 0) return;
+    const ids = new Set(ctx.projects.map((p) => p.id));
+    const tasks = await attempt('tasks', () => r.tasks(env.organizationId));
+    if (tasks === null) return;
+    ctx.tasks = tasks
+      .filter((t) => ids.has(t.projectId) && !t.isLocked)
+      .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
+      .map((t, i) => ({
+        ref: `T${i + 1}`, id: t.taskId, projectId: t.projectId, title: t.title, status: t.status, priority: priorityOf(t.priority),
+        dueDay: t.dueDate ? dayIn(t.dueDate, env.timeZone) : null,
+        assignees: (t.assignees ?? []).filter((a) => a && a.userId).map((a) => ({ userId: a.userId, displayName: a.displayName || '' })),
+      }));
+    step(ctx.tasks.length === 0 ? 'No tasks yet' : count(ctx.tasks.length, 'task', 'tasks'));
+  }
+
+  async function readLeads(quiet = false) {
+    const [list, companies] = await Promise.all([
+      attempt('leads', () => r.leads(env.organizationId, env.workspaceId)),
+      r.companies(env.organizationId, env.workspaceId).catch(() => []),
+    ]);
+    const company = new Map(companies.map((c) => [c.id, c.name]));
+    ctx.leads = [...(list ?? [])]
+      .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
+      .map((l, i): CtxLead => ({
+        ref: `L${i + 1}`, id: l.id, firstName: l.firstName ?? '', lastName: l.lastName ?? '', email: l.email ?? '', phone: l.phone ?? '', jobTitle: l.jobTitle ?? '',
+        company: (l.companyId && company.get(l.companyId)) || '', status: l.leadStatus ?? '', workspaceId: l.workspaceId ?? null,
+      }));
+    if (!quiet && list !== null) step(ctx.leads.length === 0 ? 'No leads yet' : count(ctx.leads.length, 'lead', 'leads'));
+  }
+
+  async function readCrm() {
+    await readLeads();
+    const wsIds = env.workspaceId ? [env.workspaceId] : ctx.workspaces.map((w) => w.id);
+    const [stages, deals, followUps] = await Promise.all([
+      attempt('deal stages', () => r.stages(env.organizationId, wsIds)),
+      attempt('deals', () => r.deals(env.organizationId, env.workspaceId)),
+      attempt('follow-ups', () => r.followUps(env.organizationId, env.workspaceId)),
+    ]);
+    ctx.stages = [...(stages ?? [])].sort((a, b) => a.sortOrder - b.sortOrder).map((s, i) => ({ ref: `S${i + 1}`, id: s.id, name: s.name, status: s.status, workspaceId: s.workspaceId }));
+    ctx.deals = [...(deals ?? [])].sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime()).map((d, i) => ({
+      ref: `D${i + 1}`, id: d.id, name: d.name, value: Number(d.value) || 0, currency: d.currency, stageId: d.stageId, status: d.status, contactId: d.contactId, workspaceId: d.workspaceId,
+    }));
+    ctx.followUps = (followUps ?? []).map((f) => ({ title: f.title, dueDay: f.dueDate ? dayIn(f.dueDate, env.timeZone) : null, contactId: f.contactId, done: f.status === 'completed' }));
+    if (deals !== null) step(count(ctx.deals.length, 'deal', 'deals'));
+    if (followUps !== null) step(count(ctx.followUps.length, 'follow-up', 'follow-ups'));
+  }
+
+  async function readEmail() {
+    const [templates, campaigns] = await Promise.all([
+      attempt('templates', () => r.templates(env.organizationId, env.workspaceId)),
+      attempt('campaigns', () => r.campaigns(env.organizationId, env.workspaceId)),
+    ]);
+    ctx.templates = (templates ?? []).map((t) => ({ name: t.name, subject: t.subject }));
+    ctx.campaigns = (campaigns ?? []).map((c) => ({ name: c.name, status: c.status, sent: c.sentCount ?? 0, day: dayIn(c.createdAt, env.timeZone) }));
+    if (templates !== null) step(count(ctx.templates.length, 'template', 'templates'));
+    if (campaigns !== null) step(count(ctx.campaigns.length, 'campaign', 'campaigns'));
+  }
+
+  async function readTime() {
+    for (const p of env.people) addPerson(p);
+    const team = env.rights.seesTeamTime;
+    const mine = (id: string) => team || id === env.me.userId;
+    const [leave, hours] = await Promise.all([attempt('leave', () => r.leave(env.organizationId)), attempt('hours', () => r.hours(env.organizationId))]);
+    const nameOf = (id: string, fallback = '') => people.get(id)?.name || fallback || 'Someone';
+    ctx.leave = (leave ?? []).filter((l) => mine(l.userId)).map((l) => ({ userId: l.userId, name: nameOf(l.userId), leaveType: l.leaveType, startDate: l.startDate, endDate: l.endDate, days: Number(l.days) || 0, status: l.status }));
+    const since = env.now.getTime() - HOURS_DAYS * 86_400_000;
+    ctx.hours = (hours ?? [])
+      .filter((h) => mine(h.userId) && h.clockedInAt.getTime() >= since)
+      .sort((a, b) => a.clockedInAt.getTime() - b.clockedInAt.getTime())
+      .map((h): CtxHours => {
+        const open = h.clockedOutAt === null;
+        const seconds = open ? Math.max(0, Math.round((env.now.getTime() - h.clockedInAt.getTime()) / 1000)) : Math.max(0, h.durationSeconds ?? Math.round(((h.clockedOutAt as Date).getTime() - h.clockedInAt.getTime()) / 1000));
+        return { userId: h.userId, name: nameOf(h.userId, h.userName), day: dayIn(h.clockedInAt, env.timeZone), seconds, open };
+      });
+    if (leave !== null) step(count(ctx.leave.length, 'leave request', 'leave requests'));
+    if (hours !== null) step(count(ctx.hours.length, 'clock entry', 'clock entries'));
+  }
+
+  async function readInvoices() {
+    const ws = env.workspaceId ?? ctx.workspaces[0]?.id ?? null;
+    if (!ws) {
+      step('No invoices yet');
+      return;
+    }
+    const list = await attempt('invoices', () => r.invoices(ws));
+    ctx.invoices = (list ?? []).map((i) => ({
+      number: i.number, customer: i.customer?.name ?? '', status: i.status, currency: i.currency, totalMinor: i.totalMinor,
+      paidMinor: (i.payments ?? []).reduce((n, p) => n + (Number(p.amountMinor) || 0), 0), issueDate: i.issueDate, dueDate: i.dueDate,
+    }));
+    if (list !== null) step(count(ctx.invoices.length, 'invoice', 'invoices'));
+  }
+
+  switch (agent) {
+    case 'projects':
+      await readWorkspaces();
+      await readProjects();
+      // The team's other people too, so the AI can say plainly that one is not on a project.
+      for (const p of env.people) addPerson(p);
+      break;
+    case 'sales':
+      await readWorkspaces(true);
+      for (const p of env.people) addPerson(p);
+      await readCrm();
+      break;
+    case 'email':
+      await readEmail();
+      break;
+    case 'hr':
+      await readTime();
+      break;
+    case 'money':
+      await readWorkspaces(true);
+      await readLeads(true);
+      await readInvoices();
+      break;
+    case 'reports': {
+      const closed: NonNullable<AiCtx['closed']> = [];
+      await readWorkspaces(true);
+      if (env.open.projects) await readProjects();
+      else closed.push('projects');
+      if (env.open.crm) await readCrm();
+      else closed.push('crm');
+      if (env.open.email) await readEmail();
+      else closed.push('email');
+      await readTime();
+      if (env.open.invoices) await readInvoices();
+      else closed.push('invoices');
+      ctx.closed = closed;
+      break;
+    }
+  }
+  ctx.people = [...people.values()];
+  return ctx;
+}
+
+/** The app's own services, loaded when the AI page first reads. */
+export async function realReaders(): Promise<Readers> {
+  const [db, ws, plan, contacts, companies, stages, deals, tasks, audience, email, leave, time, signroom] = await Promise.all([
+    import('@/services/supabase/database'),
+    import('@/services/supabase/workspaces'),
+    import('@/services/plan'),
+    import('@/services/supabase/crmHub/contacts'),
+    import('@/services/supabase/crmHub/companies'),
+    import('@/services/supabase/crmHub/dealStages'),
+    import('@/services/supabase/crmHub/deals'),
+    import('@/services/supabase/crmHub/tasks'),
+    import('@/services/supabase/emailAudience'),
+    import('@/services/supabase/email'),
+    import('@/services/supabase/leave'),
+    import('@/services/supabase/timeEntries'),
+    import('@/services/signroom/client'),
+  ]);
+  return {
+    workspaces: (org) => ws.getOrganizationWorkspaces(org),
+    projects: (userId, org) => db.getUserProjects(userId, org) as Promise<RProject[]>,
+    tasks: (org) => db.getOrganizationTasks(org) as Promise<RTask[]>,
+    plan: async () => {
+      const p = await plan.fetchPlan();
+      return p && !p.unlimited ? { used: p.projects.used, limit: p.projects.limit } : null;
+    },
+    leads: (org, w) => contacts.listContacts(org, { workspaceId: w }) as Promise<RLead[]>,
+    companies: (org, w) => companies.listCompanies(org, { workspaceId: w }),
+    stages: async (org, wsIds) => (await Promise.all(wsIds.map((w) => stages.listDealStages(org, w)))).flat() as RStage[],
+    deals: (org, w) => deals.listDeals(org, { workspaceId: w }) as Promise<RDeal[]>,
+    followUps: (org, w) => tasks.listTasks(org, { workspaceId: w }) as Promise<RFollowUp[]>,
+    templates: (org, w) => audience.listTemplates(org, w),
+    campaigns: (org, w) => email.listCampaigns(org, w),
+    leave: (org) => leave.listLeaveRequests(org),
+    hours: (org) => time.getOrganizationTimeEntries(org),
+    invoices: (w) => signroom.signroomClient(w).call<RInvoice[]>('billing'),
+  };
+}
