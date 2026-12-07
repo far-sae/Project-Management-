@@ -1,7 +1,7 @@
 import { publicMessage } from '@/lib/publicError';
 import { usePartOpen } from '@/hooks/usePartOpen';
 import { partForTab } from '@/lib/memberAccess';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,7 +19,7 @@ import {
 } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
-  Users, Edit, Loader2, ShieldAlert, Lock, Trash2,
+  Users, Edit, Loader2, ShieldAlert, Lock, Trash2, UserMinus,
 } from 'lucide-react';
 import { AppHeader } from '@/components/layout/AppHeader';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -56,6 +56,11 @@ import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
 import { TimeFixRequestsBox } from '@/components/hr/TimeFixRequestsBox';
 import { MyHrPanel } from '@/components/myHr/MyHrPanel';
+import { HasLeftDialog } from '@/components/hr/leavers/HasLeftDialog';
+import { FormerStaffList, FormerStaffRecord } from '@/components/hr/leavers/FormerStaff';
+import { listHrLeavers, markAsLeft, type HrLeaver } from '@/services/supabase/hrLeavers';
+import { recordAuditEvent } from '@/services/supabase/auditLog';
+import { todayYmd } from '@/lib/leave';
 import { useEmployees } from '@/hooks/useEmployees';
 import { useOrgCurrency } from '@/hooks/useOrgCurrency';
 import { CurrencySelect } from '@/components/ui/currency-select';
@@ -153,7 +158,7 @@ const NO_WORKSPACE = 'none';
 
 export const HR: React.FC = () => {
   const { user } = useAuth();
-  const { organization, isOwner, hrAccess } = useOrganization();
+  const { organization, isOwner, hrAccess, refreshOrganization } = useOrganization();
   // Somebody the owner gave "HR without pay" has no tab that is about pay.
   const withoutPay = !isOwner && hrAccess === 'use';
   // The owner can also close one tab for one person (Team page).
@@ -204,6 +209,58 @@ export const HR: React.FC = () => {
   // whose hireDate falls inside it.
   const [dateRange, setDateRange] = useState<DateRangeValue>(ALL_TIME);
 
+  // "Has left" (owner only) and the people who left ("Former staff" on the People tab).
+  const organizationId = organization?.organizationId ?? null;
+  const [leavers, setLeavers] = useState<HrLeaver[]>([]);
+  const [leaversLoading, setLeaversLoading] = useState(true);
+  const [staffView, setStaffView] = useState<'current' | 'former'>('current');
+  const [leaving, setLeaving] = useState<{ userId: string; displayName: string } | null>(null);
+  const [leavingBusy, setLeavingBusy] = useState(false);
+  const [openLeaver, setOpenLeaver] = useState<HrLeaver | null>(null);
+
+  const loadLeavers = useCallback(async () => {
+    if (!organizationId) return;
+    try {
+      setLeavers(await listHrLeavers(organizationId));
+    } catch {
+      // The list of former staff is extra: the rest of HR works without it.
+      setLeavers([]);
+    } finally {
+      setLeaversLoading(false);
+    }
+  }, [organizationId]);
+
+  useEffect(() => {
+    void loadLeavers();
+  }, [loadLeavers]);
+
+  const handleLeft = async (input: { leftOn: string; note: string }) => {
+    if (!leaving || !organizationId) return;
+    setLeavingBusy(true);
+    try {
+      await markAsLeft(organizationId, leaving.userId, input);
+      void recordAuditEvent(
+        organizationId,
+        { userId: user?.userId ?? null, displayName: user?.displayName ?? null },
+        {
+          action: 'member_removed',
+          targetType: 'user',
+          targetId: leaving.userId,
+          targetLabel: leaving.displayName,
+          metadata: { scope: 'organization', reason: 'left', leftOn: input.leftOn },
+        },
+      );
+      toast.success(`${leaving.displayName} has left. Their records are kept under Former staff.`);
+      setLeaving(null);
+      await refreshOrganization?.();
+      await loadLeavers();
+    } catch (e) {
+      toast.error(publicMessage(e, 'Could not save that this person has left. Please try again.'));
+    } finally {
+      setLeavingBusy(false);
+    }
+  };
+
   const [deletingMember, setDeletingMember] = useState<{
     userId: string;
     displayName: string;
@@ -245,6 +302,12 @@ export const HR: React.FC = () => {
     }
     return list;
   }, [organization?.members, profilesByUserId, canView, user?.userId]);
+
+  // The people who left and are not in the team again.
+  const formerStaff = useMemo(() => {
+    const inTeam = new Set((organization?.members ?? []).map((m) => m.userId));
+    return leavers.filter((l) => !inTeam.has(l.userId));
+  }, [leavers, organization?.members]);
 
   // Someone who is not an owner or admin only ever sees their own record, so
   // for them there is nothing to split by workspace.
@@ -518,6 +581,27 @@ export const HR: React.FC = () => {
                 </div>
               )}
 
+              {canView && (
+                <div role="group" aria-label="Who to show" className="inline-flex self-start rounded-md border border-border p-0.5">
+                  {(['current', 'former'] as const).map((view) => (
+                    <Button
+                      key={view}
+                      type="button"
+                      size="sm"
+                      variant={staffView === view ? 'secondary' : 'ghost'}
+                      aria-pressed={staffView === view}
+                      className="h-8"
+                      onClick={() => setStaffView(view)}
+                    >
+                      {view === 'current' ? 'Current staff' : `Former staff (${formerStaff.length})`}
+                    </Button>
+                  ))}
+                </div>
+              )}
+
+              {staffView === 'former' && canView ? (
+                <FormerStaffList leavers={formerStaff} loading={leaversLoading} onOpen={setOpenLeaver} />
+              ) : (
               <div className="overflow-hidden rounded-lg border border-border">
                 {loading || waiting ? (
                   <div className="flex items-center justify-center py-12">
@@ -664,6 +748,18 @@ export const HR: React.FC = () => {
                                   >
                                     {canManage ? <Edit aria-hidden /> : <Lock aria-hidden />}
                                   </Button>
+                                  {isOwner && entry.role !== 'owner' && entry.userId !== user?.userId && (
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      className={ROW_ICON_BUTTON}
+                                      onClick={() => setLeaving({ userId: entry.userId, displayName: entry.displayName })}
+                                      title="Has left…"
+                                      aria-label={`${entry.displayName} has left`}
+                                    >
+                                      <UserMinus aria-hidden />
+                                    </Button>
+                                  )}
                                   {canManage && p && (
                                     <Button
                                       size="sm"
@@ -694,6 +790,7 @@ export const HR: React.FC = () => {
                   </div>
                 )}
               </div>
+              )}
             </div>
           </TabsContent>
 
@@ -935,6 +1032,23 @@ export const HR: React.FC = () => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <HasLeftDialog
+        person={leaving}
+        today={todayYmd(new Date(), timeZone)}
+        busy={leavingBusy}
+        onOpenChange={(open) => { if (!open) setLeaving(null); }}
+        onConfirm={(input) => void handleLeft(input)}
+      />
+
+      {organizationId && (
+        <FormerStaffRecord
+          leaver={openLeaver}
+          organizationId={organizationId}
+          withPay={!withoutPay}
+          onOpenChange={(open) => { if (!open) setOpenLeaver(null); }}
+        />
+      )}
 
       <AlertDialog
         open={!!deletingMember}
