@@ -15,6 +15,7 @@ import {
   isValidTenant,
   RECONNECT_MESSAGE,
   renewAccess,
+  scopeAllowsReading,
   sendViaProvider,
   SIGN_IN_FAILED_MESSAGE,
   signedInAddress,
@@ -108,6 +109,11 @@ function readSecrets(key: Buffer, c: EmailOAuth): Secrets | null {
 }
 
 const sealSecrets = (key: Buffer, workspaceId: string, s: Secrets) => encryptPassword(key, secretsAad(workspaceId), JSON.stringify(s));
+
+/** Whether the connection allowed reading the mailbox (a sign-in from before that was asked for did not). */
+export function oauthCanRead(c: EmailOAuth, key: Buffer | null): boolean {
+  return !!key && readSecrets(key, c)?.canRead === true;
+}
 
 /** What the browser may see. A `reconnect` row reads as `configured` with its lastError, so sign-in is offered. */
 export function oauthView(c: EmailOAuth, key: Buffer | null): OAuthView {
@@ -239,6 +245,8 @@ export async function finishAuthorization(
     accessToken: tokens.accessToken,
     refreshToken: tokens.refreshToken,
     expires: nowMs(d) + expiresIn * 1000,
+    // Google lists what was granted; a Microsoft answer without `scope` granted what was asked for.
+    canRead: tokens.scope === undefined ? c.provider === "microsoft" : scopeAllowsReading(c.provider, tokens.scope),
   };
   const ok = await d.store.updateEmailOAuth(
     c.workspaceId,

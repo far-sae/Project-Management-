@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppError } from "../../../../api/_signroom/errors";
+import { DEFAULT_CRM_EMAIL_SETTINGS } from "../../../../api/_signroom/crmEmail";
 import type { Approval, Run, WorkspaceRules } from "../../../../api/_automation/shared/types";
 import { answer, DAY, EMAIL, errorOf, HOUR, leadArrives, MEMBER, MEMBER2, OWNER, ready, runOf, WS, world, type World } from "./helpers";
 
@@ -295,7 +296,27 @@ describe("what waits for a person", () => {
   });
 });
 
+const SIGNATURE = ["Sam", "Northwind Studio"].join("\n");
+
 describe("the email limits", () => {
+  it("the company's sending hours (CRM Settings -> Email) hold an approved agent email too, and it carries the signature", async () => {
+    const w = world();
+    const { approval } = await waitingEmail(w);
+    await w.mailStore.saveCrmEmailSettings(WS, { ...DEFAULT_CRM_EMAIL_SETTINGS, signature: SIGNATURE, hoursOn: true, timeZone: "Europe/London", days: [1, 2, 3, 4, 5], startHour: 14, endHour: 17 });
+    // Wednesday 18 November, 10:00 in London: inside the agents' own window, before the company's hours.
+    await w.ok<Approval>(OWNER, "POST", `approvals/${approval.id}/approve`);
+    await w.background();
+    expect(w.resend.calls).toHaveLength(0);
+    expect(w.store.approvals()[0]).toMatchObject({ state: "queued", dueAt: "2026-11-18T14:00:00.000Z" });
+    w.setNow("2026-11-18T14:00:00.000Z");
+    await w.cron();
+    expect(w.resend.calls).toHaveLength(1);
+    const text = String(w.resend.calls[0].body.text);
+    // The signature, then the lines on how to stop the emails.
+    expect(text.indexOf(SIGNATURE)).toBeGreaterThan(0);
+    expect(text.indexOf(SIGNATURE)).toBeLessThan(text.indexOf("If you would rather not get emails from us"));
+  });
+
   it("the send window: an email approved outside it is sent when the window opens", async () => {
     const w = world();
     const { run, approval } = await waitingEmail(w);

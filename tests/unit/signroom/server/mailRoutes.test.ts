@@ -89,7 +89,7 @@ async function issued(t: ReturnType<typeof setup>): Promise<Invoice> {
 describe("the SMTP mailbox route", () => {
   it("sends through a verified mailbox, with the delivery logged as mailbox", async () => {
     const t = setup({ mailbox: mailboxRow() });
-    expect(await sendMail(t.deps, await ws(t.store), MAIL)).toEqual({ route: "mailbox" });
+    expect(await sendMail(t.deps, await ws(t.store), MAIL)).toMatchObject({ route: "mailbox" });
     expect(t.transport.sent).toHaveLength(1);
     expect(t.transport.sent[0]).toMatchObject({ to: "pay@bloom.co", from: { address: "you@acme.test" }, subject: "Invoice INV-1", text: "Hello\nthere" });
     expect(t.transport.sent[0].html).toContain("Hello<br>there");
@@ -129,7 +129,7 @@ describe("the SMTP mailbox route", () => {
   it("marks the mailbox unverified and the delivery failed when the login is refused; never falls back mid-send", async () => {
     const t = setup({ mailbox: mailboxRow() });
     t.transport.failSend = Object.assign(new Error("Invalid login app-password-1"), { code: "EAUTH", responseCode: 535 });
-    expect(await refused(sendMail(t.deps, await ws(t.store), MAIL))).toMatchObject({ status: 502, message: "Your mailbox refused the password. Check the email connection in Document settings." });
+    expect(await refused(sendMail(t.deps, await ws(t.store), MAIL))).toMatchObject({ status: 502, message: "Your mailbox refused the password. Check it in CRM Settings → Email." });
     expect(t.resend.calls).toHaveLength(0);
     expect(t.store.mailboxRows()[0].verified_at).toBeNull();
     expect((await deliveries(t.store))[0]).toMatchObject({ route: "mailbox", status: "failed" });
@@ -212,14 +212,14 @@ describe("the Google and Microsoft route", () => {
 
   it("Microsoft sends through Graph", async () => {
     const t = await google({ provider: "microsoft" });
-    expect(await sendMail(t.deps, await ws(t.store), MAIL)).toEqual({ route: "mailbox" });
+    expect(await sendMail(t.deps, await ws(t.store), MAIL)).toMatchObject({ route: "mailbox" });
     expect(t.sends()[0].url).toBe("https://graph.microsoft.com/v1.0/me/sendMail");
     expect(JSON.parse(String(t.sends()[0].init.body)).message.toRecipients).toEqual([{ emailAddress: { address: "pay@bloom.co" } }]);
   });
 
   it("a verified Google connection is used before a verified SMTP mailbox", async () => {
     const t = await google({ mailbox: true });
-    expect(await sendMail(t.deps, await ws(t.store), MAIL)).toEqual({ route: "mailbox" });
+    expect(await sendMail(t.deps, await ws(t.store), MAIL)).toMatchObject({ route: "mailbox" });
     expect(t.sends()).toHaveLength(1);
     expect(t.transport.sent).toHaveLength(0);
     expect(t.resend.calls).toHaveLength(0);
@@ -319,7 +319,7 @@ describe("the Google and Microsoft route", () => {
 
   it("an unverified connection falls through to a verified SMTP mailbox", async () => {
     const t = await google({ status: "authenticated", mailbox: true });
-    expect(await sendMail(t.deps, await ws(t.store), MAIL)).toEqual({ route: "mailbox" });
+    expect(await sendMail(t.deps, await ws(t.store), MAIL)).toMatchObject({ route: "mailbox" });
     expect(t.transport.sent).toHaveLength(1);
     expect(t.provider.calls).toHaveLength(0);
     expect(await billingDelivery(t.deps, owner)).toMatchObject({ mode: "live", sender: "you@acme.test" });
@@ -369,7 +369,7 @@ describe("the Google and Microsoft route", () => {
     expect(await sendMail(t.deps, await ws(t.store), MAIL)).toEqual({ route: "securovix" });
     expect(theirs.sends()).toHaveLength(0);
     const w2 = await t.store.ensureWorkspace(WS2, "Other Studio", "u9");
-    expect(await sendMail(t.deps, w2, MAIL)).toEqual({ route: "mailbox" });
+    expect(await sendMail(t.deps, w2, MAIL)).toMatchObject({ route: "mailbox" });
     expect(theirs.sends()).toHaveLength(1);
     expect(await deliveryAddress(t.deps, WS)).toBeNull();
     expect(await deliveryAddress(t.deps, WS2)).toBe(OAUTH.email);

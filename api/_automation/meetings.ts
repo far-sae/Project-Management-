@@ -4,7 +4,10 @@ import { isUuid } from "../_signroom/validate.js";
 import { leadAddress } from "./actions.js";
 import { notEmailedSentence } from "./suppression.js";
 import { currentWorkspace, type SignedInUser } from "./context.js";
-import type { AutoDeps } from "./deps.js";
+import { nowOf, type AutoDeps } from "./deps.js";
+import { planSentence, sendPlan } from "../_signroom/crmEmail.js";
+import { chosenMailbox, sendFailure, type SendingContext } from "./leadEmail.js";
+import type { Lead } from "./store.js";
 
 /**
  * Emailing the link of a meeting to the lead it is with.
@@ -144,7 +147,11 @@ ${message}<a href="${url}" style="display:inline-block;background:#1a73e8;color:
 /** One line of plain words. */
 const oneLine = (value: string, max: number): string => value.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 
-export async function sendMeetingInvite(deps: AutoDeps, user: SignedInUser, id: string, body: Record<string, unknown>): Promise<{ sentTo: string }> {
+export const MEETING_TOO_SOON_MESSAGE = "The meeting starts before your sending hours open, so the invite can't wait. Copy the link and send it yourself.";
+
+export type InviteResult = { sentTo: string; queued?: true; at?: string; when?: string };
+
+export async function sendMeetingInvite(deps: AutoDeps, user: SignedInUser, id: string, body: Record<string, unknown>): Promise<InviteResult> {
   const ctx = await currentWorkspace(deps.store, user);
   const meeting = isUuid(id) ? await deps.store.getMeeting(ctx.workspaceId, id) : null;
   if (!meeting || meeting.cancelledAt) throw new AppError(MEETING_NOT_FOUND_MESSAGE, 404);
@@ -157,14 +164,44 @@ export async function sendMeetingInvite(deps: AutoDeps, user: SignedInUser, id: 
   if (blocked) throw new AppError(`${notEmailedSentence(blocked, "the invite was not emailed")} You can also copy the link and send it another way.`);
   if (!deps.mail) throw new AppError(INVITE_NOT_SENT_MESSAGE, 503);
 
+  const details = {
+    timeZone: typeof body.timeZone === "string" ? body.timeZone.slice(0, 64) : "",
+    message: typeof body.message === "string" ? body.message.replace(/\r\n/g, "\n").trim().slice(0, 2000) : "",
+  };
+  const fromMailbox = chosenMailbox(body.fromMailbox);
+  // Outside the sending hours, or over today's limit: it waits, but never past the start of the meeting.
+  const plan = await sendPlan(deps.mail, ctx.workspaceId, nowOf(deps));
+  if (!plan.now) {
+    if (Date.parse(plan.at) >= Date.parse(meeting.startsAt)) throw new AppError(MEETING_TOO_SOON_MESSAGE);
+    await deps.store.queueCrmEmail({
+      organizationId: ctx.organizationId, workspaceId: ctx.workspaceId, contactId: lead.id, userId: user.id,
+      kind: "meeting-invite", meetingId: meeting.id, subject: "", body: "", details, fromMailbox: fromMailbox ?? null, dueAt: plan.at,
+    });
+    return { sentTo: to, queued: true, at: plan.at, when: planSentence(plan) };
+  }
+  return deliverMeetingInvite(deps, ctx, meeting, lead, user.id, { ...details, fromMailbox });
+}
+
+/** Emails one meeting's invite now and records it: the steps of "send now" and of a queued invite whose time has come. */
+export async function deliverMeetingInvite(
+  deps: AutoDeps,
+  ctx: SendingContext,
+  meeting: NonNullable<Awaited<ReturnType<AutoDeps["store"]["getMeeting"]>>>,
+  lead: Lead,
+  userId: string,
+  opts: { timeZone: unknown; message: string; fromMailbox?: string },
+): Promise<InviteResult> {
+  const to = leadAddress(lead);
+  if (!to) throw new AppError(NO_ADDRESS_MESSAGE);
+  if (!deps.mail) throw new AppError(INVITE_NOT_SENT_MESSAGE, 503);
   const title = oneLine(meeting.title, 150) || "Meeting";
-  const when = whenWords(meeting.startsAt, body.timeZone);
-  const range = timeRange(meeting.startsAt, meeting.durationMinutes, body.timeZone);
+  const when = whenWords(meeting.startsAt, opts.timeZone);
+  const range = timeRange(meeting.startsAt, meeting.durationMinutes, opts.timeZone);
   const link = meetingLink(meeting);
-  const message = typeof body.message === "string" ? body.message.replace(/\r\n/g, "\n").trim().slice(0, 2000) : "";
+  const message = opts.message;
   try {
-    // The documents server's own row for this workspace (same id): its sender name, reply-to and mailbox.
-    const sender = await deps.mail.store.ensureWorkspace(ctx.workspaceId, ctx.name, user.id);
+    // The documents server's own row for this workspace (same id): its sender name and mailboxes.
+    const sender = await deps.mail.store.ensureWorkspace(ctx.workspaceId, ctx.name, userId);
     await sendMail(deps.mail, sender, {
       to,
       subject: `Invitation: ${title}, ${when}`,
@@ -173,20 +210,21 @@ export async function sendMeetingInvite(deps: AutoDeps, user: SignedInUser, id: 
         return { text: inviteText(words), html: inviteHtml(words) };
       })(),
       purpose: MEETING_INVITE_PURPOSE,
+      lead: true,
+      ...(opts.fromMailbox ? { fromMailbox: opts.fromMailbox } : {}),
     });
   } catch (e) {
     // The status or the name only: the text of a mail failure can carry the address.
     console.error("[automation] meeting invite not sent", e instanceof AppError ? e.status : e instanceof Error ? e.name : "unknown");
-    if (e instanceof AppError && e.status === 429) throw e;
-    throw new AppError(INVITE_NOT_SENT_MESSAGE, e instanceof StoreError ? 503 : 502);
+    throw sendFailure(e, INVITE_NOT_SENT_MESSAGE);
   }
 
   // The email is out. Bookkeeping after that must never make it look unsent.
   try {
-    await deps.store.markMeetingInvited(ctx.workspaceId, meeting.id, to, (deps.now?.() ?? new Date()).toISOString());
+    await deps.store.markMeetingInvited(ctx.workspaceId, meeting.id, to, nowOf(deps).toISOString());
     await deps.store.logActivity(lead, {
       type: "meeting", description: `Meeting invite sent: “${title}”, ${when}`, contactId: lead.id, companyId: lead.companyId, dealId: null,
-      metadata: { source: "meeting-invite", meetingId: meeting.id, startsAt: meeting.startsAt }, userId: user.id,
+      metadata: { source: "meeting-invite", meetingId: meeting.id, startsAt: meeting.startsAt }, userId,
     });
   } catch (e) {
     console.error("[automation] sent meeting invite not recorded", e instanceof Error ? e.name : "unknown");

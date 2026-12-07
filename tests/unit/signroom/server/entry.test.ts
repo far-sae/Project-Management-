@@ -353,8 +353,8 @@ describe("realSignedIn", () => {
 
 describe("api/signroom: the email sign-in callback and its cookie", () => {
   const COOKIE_ATTRS = "HttpOnly; Secure; SameSite=Lax; Path=/api/signroom/email-connection/callback";
-  const CONNECTED = "/crm/document-settings?emailConnection=connected";
-  const FAILED = "/crm/document-settings?emailConnection=error";
+  const CONNECTED = "/crm/settings?section=email&emailConnection=connected";
+  const FAILED = "/crm/settings?section=email&emailConnection=error";
   const cb = (over: Record<string, unknown> = {}) =>
     req({
       headers: { origin: "https://evil.example", referer: "https://accounts.google.com/", cookie: "a=1; sr_mail_oauth=brw123" },

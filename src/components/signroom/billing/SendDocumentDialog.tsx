@@ -10,6 +10,7 @@ import { formatMinor, shortDate } from '@/lib/signroom/billing';
 import { leftBlanks } from '@/lib/crmEmailTemplates';
 import { EmailComposer, startEmail, type ComposedEmail } from '@/components/crmHub/EmailComposer';
 import { useServerData } from './useBilling';
+import { FromMailboxField } from '@/components/crmHub/email/FromMailboxField';
 import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -21,6 +22,8 @@ export interface SendChoice {
   message: string;
   attachPdf: boolean;
   includeLink: boolean;
+  /** The CRM mailbox chosen in From; left out: the default one. */
+  fromMailbox?: string;
 }
 
 /** What the fill-in words of an invoice or receipt email become. */
@@ -76,6 +79,7 @@ export const SendCheck: React.FC<Props> = ({ open, onOpenChange, title, to, invo
   const [email, setEmail] = useState<ComposedEmail>(() => startEmail(kind, values));
   const [attachPdf, setAttachPdf] = useState(true);
   const [includeLink, setIncludeLink] = useState(false);
+  const [fromMailbox, setFromMailbox] = useState('');
 
   // Each time it opens: the ready words for this document, the PDF attached, no link.
   useEffect(() => {
@@ -100,6 +104,7 @@ export const SendCheck: React.FC<Props> = ({ open, onOpenChange, title, to, invo
           </DialogDescription>
         </DialogHeader>
 
+        <FromMailboxField workspaceId={workspaceId} open={open} value={fromMailbox} onChange={setFromMailbox} />
         <EmailComposer kind={kind} workspaceId={workspaceId} values={values} value={email} onChange={setEmail} />
 
         <fieldset className="flex flex-col gap-2 rounded-md border border-border p-3">
@@ -119,7 +124,7 @@ export const SendCheck: React.FC<Props> = ({ open, onOpenChange, title, to, invo
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button
             disabled={!ready}
-            onClick={() => onYes({ subject: email.subject.trim(), message: email.body.trim(), attachPdf, includeLink })}
+            onClick={() => onYes({ subject: email.subject.trim(), message: email.body.trim(), attachPdf, includeLink, ...(fromMailbox ? { fromMailbox } : {}) })}
           >
             <Send aria-hidden />{confirmLabel ?? 'Yes, send it'}
           </Button>

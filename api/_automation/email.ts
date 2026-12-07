@@ -5,6 +5,7 @@ import { leadAddress } from "./actions.js";
 import { stamp, type Env } from "./execute.js";
 import { leadName } from "./leadContext.js";
 import { nextOpening, windowOpen } from "./sendWindow.js";
+import { sendPlan } from "../_signroom/crmEmail.js";
 import type { AgentAction, StoredRun } from "./store.js";
 
 /**
@@ -67,6 +68,14 @@ export async function sendLeadEmail(env: Env, run: StoredRun, agentName: string,
   if (!env.rules.enabled) return { kind: "later", why: "automation is switched off in this workspace" };
   if (!windowOpen(env.rules.sendWindow, env.now)) return { kind: "queued", dueAt: nextOpening(env.rules.sendWindow, env.now).toISOString() };
   if (!mail) return { kind: "later", why: EMAIL_OFF_MESSAGE };
+  // The company's own sending hours and daily limit of emails to leads (CRM Settings -> Email) hold too.
+  try {
+    const plan = await sendPlan(mail, ws, env.now);
+    if (!plan.now) return { kind: "queued", dueAt: plan.at };
+  } catch (e) {
+    const setup = e instanceof StoreError ? documentsSetupSentence(e.message) : null;
+    return { kind: "later", why: setup ?? EMAIL_OFF_MESSAGE };
+  }
 
   let began = false;
   try {
@@ -74,7 +83,7 @@ export async function sendLeadEmail(env: Env, run: StoredRun, agentName: string,
     const sender = await mail.store.ensureWorkspace(ws, env.workspace.name, lead.ownerId ?? "");
     // A link that cannot be made must never stop the email: the footer then asks for a reply instead.
     const stopUrl = env.deps.unsubscribeUrl ? await env.deps.unsubscribeUrl(lead.id).catch(() => null) : null;
-    await sendMail(mail, sender, { to, subject: action.subject.replace(/[\r\n]+/g, " "), text: action.body + optOutFooter(stopUrl), purpose: EMAIL_PURPOSE }, { sending: async () => void (began = true) });
+    await sendMail(mail, sender, { to, subject: action.subject.replace(/[\r\n]+/g, " "), text: action.body, footer: optOutFooter(stopUrl), purpose: EMAIL_PURPOSE, lead: true }, { sending: async () => void (began = true) });
   } catch (e) {
     // The status or the name only: the text of a mail failure can carry the address.
     console.error("[automation] email not sent", e instanceof AppError ? e.status : e instanceof Error ? e.name : "unknown");

@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import {
-  SCOPES, PROVIDER_HOSTS, TENANT_PATTERN, SIGN_IN_FAILED_MESSAGE, PROVIDER_UNCONFIRMED_MESSAGE,
+  SCOPES, SEND_SCOPES, scopeAllowsReading, PROVIDER_HOSTS, TENANT_PATTERN, SIGN_IN_FAILED_MESSAGE, PROVIDER_UNCONFIRMED_MESSAGE,
   authorizeUrl, exchangeCode, providerFetch, renewAccess,
   sendViaProvider, signedInAddress, isValidTenant,
 } from "../../../../api/_signroom/workEmail";
@@ -131,10 +131,25 @@ describe("renewAccess", () => {
     expect(form(calls[0]).get("refresh_token")).toBe("R");
     expect(form(calls[0]).has("scope")).toBe(false);
   });
-  it("adds scope for Microsoft", async () => {
+  it("adds scope for Microsoft: only sending for a connection made before reading was asked for", async () => {
     const { f, calls } = fake(() => json({ access_token: "a2" }));
     await renewAccess(f, ms, secrets);
-    expect(form(calls[0]).get("scope")).toBe(SCOPES.microsoft);
+    expect(form(calls[0]).get("scope")).toBe(SEND_SCOPES.microsoft);
+    expect(form(calls[0]).get("scope")).not.toContain("Mail.Read");
+    await renewAccess(f, ms, { ...secrets, canRead: true });
+    expect(form(calls[1]).get("scope")).toBe(SCOPES.microsoft);
+  });
+  it("asks for reading as well as sending at sign-in, so the CRM can read the answers", () => {
+    expect(SCOPES.google).toContain("https://www.googleapis.com/auth/gmail.readonly");
+    expect(SCOPES.google).toContain("https://www.googleapis.com/auth/gmail.send");
+    expect(SCOPES.microsoft).toContain("https://graph.microsoft.com/Mail.Read");
+    expect(SCOPES.microsoft).toContain("https://graph.microsoft.com/Mail.Send");
+    expect(scopeAllowsReading("google", "openid email https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly")).toBe(true);
+    expect(scopeAllowsReading("google", "openid email https://www.googleapis.com/auth/gmail.send")).toBe(false);
+    expect(scopeAllowsReading("microsoft", "https://graph.microsoft.com/Mail.Read https://graph.microsoft.com/Mail.Send")).toBe(true);
+    expect(scopeAllowsReading("microsoft", "Mail.Send User.Read")).toBe(false);
+    expect(scopeAllowsReading("microsoft", "Mail.Read Mail.Send")).toBe(true);
+    expect(scopeAllowsReading("google", undefined)).toBe(false);
   });
   it("classifies failures", async () => {
     for (const [r, kind] of [[json({ error: "invalid_grant" }, 400), "refused"], [json({}, 401), "refused"], [json({}, 503), "unreachable"], [json({}), "unreachable"], [new Response("x"), "unreachable"]] as const) {

@@ -276,10 +276,34 @@ export type NewLeadEmail = {
   toEmail: string;
   subject: string;
   body: string;
-  /** The mailbox the answer was asked to go to: one whose inbox the mail worker reads. */
-  replyTo: string;
+  /** The address of the CRM mailbox it went from, where its answer is asked for (Reply-To). */
+  replyTo: string | null;
+  /** The CRM mailbox it went from ('oauth', 'main' or an extra mailbox's id): its answer is read there (migration 244). */
+  fromMailbox: string;
   sentAt: string;
 };
+
+/** An email to a lead that waits for the sending hours or for tomorrow's limit (crm_email_queue, migration 244). */
+export type QueuedCrmEmail = {
+  id: string;
+  organizationId: string;
+  workspaceId: string;
+  contactId: string;
+  /** The person who wrote it. */
+  userId: string | null;
+  kind: "lead-email" | "meeting-invite";
+  meetingId: string | null;
+  subject: string;
+  body: string;
+  /** A meeting invite's time zone and message. */
+  details: Record<string, unknown>;
+  /** The mailbox chosen in From; null: the default one. */
+  fromMailbox: string | null;
+  dueAt: string;
+  state: "queued" | "sending" | "sent" | "failed" | "cancelled";
+  attempts: number;
+};
+export type NewQueuedCrmEmail = Omit<QueuedCrmEmail, "id" | "state" | "attempts">;
 export type NewFollowUp = { ownerId: string | null; contactId: string; companyId: string | null; dealId: string | null; title: string; description: string; dueDate: string };
 
 export type BoardColumn = { id: string; title: string; color: string; order: number };
@@ -417,16 +441,16 @@ export interface AutoStore {
   countEmails(workspaceId: string, contactId: string): Promise<number>;
   /** Why this address is on the organisation's "do not email" list (unsubscribed, bounced, complained, added by hand), or null when it is not. */
   emailSuppressed(organizationId: string, address: string): Promise<SuppressionReason | null>;
-  /**
-   * Where the answer to an email from a lead's page should go so that it can
-   * be shown in the CRM: the address of a mailbox of the Email area whose
-   * inbox the mail worker reads, this workspace's own first, else one of the
-   * whole organisation (never another workspace's). Null when there is none,
-   * or while answers cannot be recorded yet (migration 236 not run). Never throws.
-   */
-  replyMailbox(organizationId: string, workspaceId: string): Promise<string | null>;
-  /** Keeps a sent lead email so its answer can be matched (crm_lead_emails). */
+  /** Keeps a lead email sent from a CRM mailbox, so its answer can be read there and matched (crm_lead_emails). */
   recordLeadEmail(e: NewLeadEmail): Promise<void>;
+  /** Puts an email to a lead in the queue (crm_email_queue); its id. */
+  queueCrmEmail(e: NewQueuedCrmEmail): Promise<string>;
+  /** Queued emails due by `now`, oldest first. */
+  listDueCrmEmails(now: string, limit: number): Promise<QueuedCrmEmail[]>;
+  /** Takes a queued email for sending (queued -> sending, one more attempt); null when someone else has it. */
+  claimCrmEmail(id: string): Promise<QueuedCrmEmail | null>;
+  /** Settles a taken email: sent, failed, or queued again for `dueAt`. */
+  settleCrmEmail(id: string, patch: { state: "queued" | "sent" | "failed"; dueAt?: string; error?: string | null }): Promise<void>;
 
   // ── events ──
   /** Unprocessed events that are not the server's own and that nobody holds, oldest first. */

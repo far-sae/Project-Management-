@@ -9,6 +9,7 @@ import { createAutomation, getAutomation, listAutomations, patchAutomation, setS
 import type { SignedInUser } from "./context.js";
 import type { AutoDeps } from "./deps.js";
 import { sendEmailToLead } from "./leadEmail.js";
+import { crmSendPlan, sendDueCrmEmails } from "./crmQueue.js";
 import { sendMeetingInvite } from "./meetings.js";
 import { FAILED_MESSAGE, NOT_FOUND_MESSAGE, setupSentence, TABLES_MISSING_MESSAGE } from "./messages.js";
 import { getOverview, setUp } from "./overview.js";
@@ -97,6 +98,9 @@ async function userRoute(deps: AutoDeps, r: RouteRequest, user: SignedInUser): P
     return notFound();
   }
 
+  // When an email to a lead would go: the confirm step says it before "Yes, send it".
+  if (head === "crm-email" && second === "plan" && n === 2 && get) return ok(await crmSendPlan(deps, user));
+
   // The link of a meeting with a lead, emailed to that lead.
   if (head === "meetings") {
     if (n === 3 && post && third === "invite") return ok(await sendMeetingInvite(deps, user, second, body));
@@ -124,6 +128,8 @@ export async function route(deps: AutoDeps, r: RouteRequest): Promise<RouteResul
       if (r.cron === true && r.method === "POST" && r.path.length === 2 && r.path[1] === "run") {
         // Reminders for due follow-ups go out whether or not any workspace uses automation, and never stop the run.
         await remindDueFollowUps(deps.store, nowOf(deps)).catch((e) => console.error("[automation] follow-up reminders not sent", e instanceof Error ? e.name : "unknown"));
+        // Emails to leads that waited for the sending hours or for today's limit, when their time has come (never throws).
+        await sendDueCrmEmails(deps);
         // After the reminders above, so a follow-up first seen today gets its own reminder and not two lines at once.
         await remindOverdueDaily(deps.store, nowOf(deps)).catch((e) => console.error("[automation] overdue summary not sent", e instanceof Error ? e.name : "unknown"));
         return ok(await runDue(deps));

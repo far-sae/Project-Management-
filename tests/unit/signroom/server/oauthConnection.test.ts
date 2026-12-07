@@ -517,6 +517,8 @@ describe("no secret leaves the server", () => {
     for (const secret of secrets) expect(table, secret).not.toContain(secret);
     const plain = JSON.parse(decryptPassword(t.deps.key!, AAD, stored.secretsEnc)!);
     expect(plain).toMatchObject({ clientSecret: SECRET, accessToken: "at-1", refreshToken: "rt-1" });
+    // Google said nothing of reading the mailbox: replies are not read until it is allowed.
+    expect(plain.canRead).toBe(false);
     expect(typeof plain.expires).toBe("number");
     expect(decryptPassword(t.deps.key!, WS, stored.secretsEnc)).toBeNull();
     // Bound to this workspace: the same bytes under another workspace's id do not open.

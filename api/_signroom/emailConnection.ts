@@ -42,7 +42,7 @@ export const NOT_CONNECTED_MESSAGE = "Connect and verify your mailbox first.";
 /** The saved password no longer decrypts (the key changed): the mailbox stops counting as verified. */
 export const PASSWORD_UNREADABLE_MESSAGE = "Enter your mailbox password again.";
 export const SETTINGS_CHANGED_MESSAGE = "Your email settings changed while we were checking them. Please try again.";
-export const MAILBOX_REFUSED_MESSAGE = "Your mailbox refused the password. Check the email connection in Document settings.";
+export const MAILBOX_REFUSED_MESSAGE = "Your mailbox refused the password. Check it in CRM Settings → Email.";
 export const SERVER_UNREACHABLE_MESSAGE = "We couldn't reach your mailbox's server. Please try again in a few minutes.";
 export const MAILBOX_SEND_FAILED_MESSAGE = "Your mailbox couldn't send this email. Please try again.";
 
@@ -72,7 +72,7 @@ const now = (d: MailDeps) => (d.now ? d.now() : new Date());
 const spendOf = (d: MailDeps) => d.spend ?? realSpend;
 
 /** 10 checks of the settings an hour, per workspace. */
-async function refuseVerifyLimit(d: MailDeps, workspaceId: string): Promise<void> {
+export async function refuseVerifyLimit(d: MailDeps, workspaceId: string): Promise<void> {
   refuseVerdict(
     await spendOf(d)(d.sb, VERIFY_TOOL, workspaceLimitKey(workspaceId), VERIFY_LIMIT, 60),
     (m) => `You've checked your email settings ${VERIFY_LIMIT} times this hour. Try again in ${minutes(m)}.`,
@@ -104,7 +104,7 @@ export async function openTransport(
 }
 
 /** Why the settings can't log in with `password`, as a plain sentence, or null when they can. Sends nothing. */
-async function loginProblem(d: MailDeps, row: MailboxRow, password: string): Promise<string | null> {
+export async function loginProblem(d: MailDeps, row: MailboxRow, password: string): Promise<string | null> {
   const open = await openTransport(d, row, password);
   if (open.ok === false) return open.message;
   try {

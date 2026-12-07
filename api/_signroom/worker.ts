@@ -5,6 +5,7 @@ import { invite, linkOriginOf } from "./agreementSend.js";
 import { finalise } from "./finishing.js";
 import { sendMail, type MailDeps, type Route } from "./mail.js";
 import { retentionDelete } from "./retention.js";
+import { readCrmReplies, READ_BUDGET_MS } from "./crmReplies.js";
 import {
   appendEvent,
   backoffSeconds,
@@ -124,6 +125,7 @@ const mailHandler: Handler = async (d, job) => {
         participantId: job.participantId,
         jobId: job.id,
         ...(attachments.length ? { attachments } : {}),
+        ...(p.fromMailbox ? { fromMailbox: p.fromMailbox } : {}),
       },
       {
         sending: async (chosen) => {
@@ -369,10 +371,13 @@ export async function runOps(d: MailDeps): Promise<{ processed: number }> {
   } catch (e) {
     console.error("[signroom] maintenance failed", errorTag(e));
   }
+  let out = { processed: 0 };
   try {
-    return await runJobs(d, { budgetMs: Math.max(0, RUN_BUDGET_MS - (Date.now() - started)) });
+    out = await runJobs(d, { budgetMs: Math.max(0, RUN_BUDGET_MS - (Date.now() - started)) });
   } catch (e) {
     console.error("[signroom] jobs run failed", e instanceof Error ? e.name : "error");
-    return { processed: 0 };
   }
+  // After the emails: the answers to CRM email, read in the CRM's own mailboxes (never throws).
+  await readCrmReplies(d, { budgetMs: Math.min(READ_BUDGET_MS, Math.max(0, RUN_BUDGET_MS - (Date.now() - started))) });
+  return out;
 }

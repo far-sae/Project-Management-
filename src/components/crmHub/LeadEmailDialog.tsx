@@ -1,8 +1,9 @@
 // Write an email to a lead without leaving the lead's page. It is sent from
-// the workspace's own mailbox to the lead's address, and shows on the lead's
-// timeline with the words that were sent. Its answer shows in the CRM inbox
-// and on the timeline when the server could ask for it in a mailbox the app
-// reads (`tracked`); otherwise it goes to the person's own mailbox.
+// the CRM's own mailbox (the one chosen in From, else the default) to the
+// lead's address, and shows on the lead's timeline with the words that were
+// sent. Outside the company's sending hours, or over the day's limit, it
+// waits, and the confirm step says when it goes. Its answer shows in the CRM
+// inbox and on the timeline when that mailbox's replies are read (`tracked`).
 import React, { useEffect, useId, useState } from 'react';
 import { Loader2, Send } from 'lucide-react';
 import { toast } from 'sonner';
@@ -13,6 +14,7 @@ import { fillTemplate, leftBlanks } from '@/lib/crmEmailTemplates';
 import { signroomClient } from '@/services/signroom/client';
 import type { Workspace } from '../../../api/_signroom/shared/types';
 import { EmailComposer, startEmail, type ComposedEmail } from './EmailComposer';
+import { FromMailboxField } from './email/FromMailboxField';
 
 interface Props {
   open: boolean;
@@ -26,12 +28,16 @@ interface Props {
 export const SUBJECT_MAX = 200;
 export const BODY_MAX = 20000;
 
-/** What the server answers: who it went to, and whether the answer will show in the CRM inbox. */
-export type LeadEmailSent = { sentTo: string; tracked?: boolean };
+/** What the server answers: who it went to, whether the answer will show in the CRM inbox, and when it goes if it waits. */
+export type LeadEmailSent = { sentTo: string; tracked?: boolean; queued?: boolean; at?: string; when?: string };
 
-/** Emails one lead. The server reads the lead's address itself; only the subject and the words go along. */
-export const sendLeadEmail = (workspaceId: string, leadId: string, input: { subject: string; body: string }): Promise<LeadEmailSent> =>
+/** Emails one lead. The server reads the lead's address itself; only the subject, the words and the From choice go along. */
+export const sendLeadEmail = (workspaceId: string, leadId: string, input: { subject: string; body: string; fromMailbox?: string }): Promise<LeadEmailSent> =>
   automationClient(workspaceId).call<LeadEmailSent>(`leads/${encodeURIComponent(leadId)}/email`, input);
+
+/** When an email to a lead would go now: the sentence the confirm step shows. */
+export const leadEmailPlan = (workspaceId: string): Promise<{ now: boolean; at?: string; sentence: string }> =>
+  automationClient(workspaceId).call('crm-email/plan');
 
 export const LeadEmailDialog: React.FC<Props> = ({ open, onOpenChange, workspaceId, lead, onSent }) => {
   const id = useId();
@@ -58,6 +64,19 @@ export const LeadEmailDialog: React.FC<Props> = ({ open, onOpenChange, workspace
   const [busy, setBusy] = useState(false);
   /** The check before sending: who it goes to and the subject, with "Yes, send it". Nothing goes out without it. */
   const [checking, setChecking] = useState(false);
+  /** The CRM mailbox chosen in From ('' : the default one). */
+  const [fromMailbox, setFromMailbox] = useState('');
+  /** When it would go, said in the check: null while it is being asked. */
+  const [when, setWhen] = useState<string | null>(null);
+
+  const check = () => {
+    setChecking(true);
+    setWhen(null);
+    leadEmailPlan(workspaceId)
+      .then((plan) => setWhen(plan.now ? '' : plan.sentence))
+      // Not known: the server still holds it to the hours when it is sent.
+      .catch(() => setWhen(''));
+  };
 
   // A fresh email each time it opens for another lead. Closing by mistake does not lose what was typed.
   useEffect(() => { setEmail({ subject: '', body: '' }); setChecking(false); }, [lead.id]);
@@ -81,8 +100,9 @@ ${body}`);
     setChecking(false);
     setBusy(true);
     try {
-      const sent = await sendLeadEmail(workspaceId, lead.id, { subject: subject.trim(), body: body.trim() });
-      if (sent.tracked === false) toast.success(`Email sent to ${sent.sentTo}.`, { description: 'Their answer will go to your own mailbox, not the CRM inbox.' });
+      const sent = await sendLeadEmail(workspaceId, lead.id, { subject: subject.trim(), body: body.trim(), ...(fromMailbox ? { fromMailbox } : {}) });
+      if (sent.queued) toast.success(`The email to ${sent.sentTo} waits. ${sent.when ?? ''}`.trim());
+      else if (sent.tracked === false) toast.success(`Email sent to ${sent.sentTo}.`, { description: 'Their answer will go to your own mailbox, not the CRM inbox.' });
       else toast.success(`Email sent to ${sent.sentTo}.`);
       setEmail({ subject: '', body: '' });
       onOpenChange(false);
@@ -104,10 +124,11 @@ ${body}`);
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
+          <FromMailboxField workspaceId={workspaceId} open={open} value={fromMailbox} onChange={setFromMailbox} disabled={busy || checking} />
           <EmailComposer kind="lead" workspaceId={workspaceId} values={values} value={email} onChange={setEmail} disabled={busy || checking} />
           {body.length > BODY_MAX && <p role="alert" className="text-xs text-destructive">This is too long for one email. Shorten it a little.</p>}
           <p className="text-xs text-muted-foreground">
-            If your team&rsquo;s mailbox is connected on the Email page, their answer shows in the CRM inbox and on this lead&rsquo;s timeline.
+            Their answer shows in the CRM inbox and on this lead&rsquo;s timeline when your CRM mailbox reads replies (CRM Settings → Email).
           </p>
         </div>
         {checking ? (
@@ -118,6 +139,7 @@ ${body}`);
                 To <span className="font-medium text-foreground">{lead.name}</span> ({lead.email}), with the subject
                 {' '}<span className="font-medium text-foreground">“{subject.trim()}”</span>. It cannot be taken back once it is sent.
               </p>
+              {when && <p role="status" className="text-sm font-medium text-foreground">{when}</p>}
             </div>
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="outline" onClick={() => setChecking(false)}>Back to the email</Button>
@@ -127,7 +149,7 @@ ${body}`);
         ) : (
           <DialogFooter>
             <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>Cancel</Button>
-            <Button disabled={busy || !ready} onClick={() => setChecking(true)}>
+            <Button disabled={busy || !ready} onClick={check}>
               {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}Send email
             </Button>
           </DialogFooter>

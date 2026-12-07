@@ -164,6 +164,10 @@ function makeDb(fx: Fixtures) {
         filters.push((r) => String(r[col] ?? '') >= String(val));
         return builder;
       },
+      is: (col: string, val: unknown) => {
+        filters.push((r) => (r[col] ?? null) === val);
+        return builder;
+      },
       not: (col: string, op: string, val: unknown) => {
         filters.push((r) => !(op === 'is' && val === null) || r[col] !== null);
         return builder;
@@ -1050,6 +1054,15 @@ describe('runInboxCycle — answers to an email sent from a lead\'s page in the 
     expect(result.replies).toBe(1);
     expect(result.errors).toEqual([]);
     expect(h.touches().at(-1)?.args.p_status).toBe('active');
+  });
+
+  it('leaves alone a lead email sent from a CRM mailbox: its answer is read in that mailbox by the CRM, never here', async () => {
+    const h = makeDeps(
+      { mailboxes: [mailboxRow()], secrets: [secretRow()], leadEmails: [leadEmail('elena@northwind.example', { from_mailbox: 'main' })] },
+      { envelopes: [envelope({ from: 'Elena Rossi <elena@northwind.example>', uid: 51, subject: 'Re: Your website' })], bodies: { 51: 'Yes.' } },
+    );
+    await runInboxCycle(h.deps);
+    expect(h.leadReplies()).toHaveLength(0);
   });
 
   it('leaves the answer to the campaign, exactly as before, when the campaign email went out after the lead email', async () => {

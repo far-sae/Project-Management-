@@ -1,4 +1,4 @@
-// Document settings: send agreement and invoice emails from the workspace's own mailbox instead of from TaskCalendar.
+// CRM Settings -> Email: send CRM email (documents, emails to leads, invites) from the workspace's own mailbox instead of from TaskCalendar.
 import { publicText } from '@/lib/publicError';
 import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -27,16 +27,23 @@ const BOX = 'min-w-0 rounded-lg border border-border bg-background px-3 py-3 tex
  * `readOnly` is true for anyone who is not a workspace owner: they see the
  * state and nothing that changes it. Renders nothing until a workspace is picked.
  */
-export const EmailConnectionPanel: React.FC<{ readOnly: boolean }> = ({ readOnly }) => {
+export const EmailConnectionPanel: React.FC<{ readOnly: boolean; onChanged?: () => void }> = ({ readOnly, onChanged }) => {
   const { workspaceId } = useSignroom();
   if (!workspaceId) return null;
   // Keyed, so nothing typed or shown for one workspace survives a switch to another.
-  return <Panel key={workspaceId} readOnly={readOnly} />;
+  return <Panel key={workspaceId} readOnly={readOnly} onChanged={onChanged} />;
 };
 
-const Panel: React.FC<{ readOnly: boolean }> = ({ readOnly }) => {
+const Panel: React.FC<{ readOnly: boolean; onChanged?: () => void }> = ({ readOnly, onChanged }) => {
   const connection = useEmailConnection(readOnly);
   const { view, loadError, loadStatus } = connection;
+  // The list of mailboxes on the same tab is read again whenever this connection changes.
+  const seen = useRef<unknown>(null);
+  useEffect(() => {
+    if (seen.current !== null && view !== seen.current) onChanged?.();
+    seen.current = view;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view]);
   const [params, setParams] = useSearchParams();
   const arrived = useRef(false);
 

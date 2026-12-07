@@ -18,6 +18,9 @@ import { refuseSendLimits } from "./mailLimits.js";
 import { accessFor } from "./oauthConnection.js";
 import { setupSentence } from "./setupMessages.js";
 import { PROVIDER_UNCONFIRMED_MESSAGE, RECONNECT_MESSAGE, sendViaProvider } from "./workEmail.js";
+import { crmEmailSettings, DEFAULT_CRM_EMAIL_SETTINGS, signHtml, UNSIGNED_PURPOSES, type CrmEmailSettings } from "./crmEmail.js";
+import type { CrmMailboxRow, MailboxRef } from "./crmEmailStore.js";
+import type { ImapReader } from "./crmImap.js";
 
 export { displayName };
 export { MAIL_DAY_LIMIT, MAIL_MINUTE_LIMIT, MAIL_NEW_DAY_LIMIT, MAIL_NEW_DAYS, MAIL_TOOL } from "./mailLimits.js";
@@ -54,6 +57,8 @@ export type MailDeps = {
   jobKey?: Buffer | null;
   /** The active evidence signing key, or null when none is configured. */
   evidenceKey?: EvidenceKey | null;
+  /** Reads the answers to CRM email in an SMTP mailbox (IMAP); imapflow in production, a fake in tests. Missing: answers are not read over IMAP. */
+  imap?: ImapReader;
   /** Whether the workspace's team is on Advanced or Premium; read from the database when omitted (tests pass a fake). */
   paidPlan?: (workspaceId: string) => Promise<boolean>;
 };
@@ -71,11 +76,16 @@ export type Mail = {
   /** The job sending it; recorded on the delivery row so a held job can mark that row failed. */
   jobId?: string;
   /**
-   * Where the answer should go, instead of the workspace's own reply-to: an
-   * email to a lead asks for its answer in a mailbox the app reads, so the
-   * answer can be shown in the CRM (api/_automation/leadEmail.ts).
+   * An email to a lead (from a lead's page, an AI agent, a meeting invite).
+   * Its answer is asked for in the CRM mailbox it goes from (Reply-To that
+   * mailbox), so the CRM can read it there; never in a mailbox of the Email
+   * page. Through the platform's address it keeps the workspace's reply-to.
    */
-  replyTo?: string;
+  lead?: boolean;
+  /** The CRM mailbox chosen in "From": 'oauth', 'main' or an extra mailbox's id. Left out: the workspace's default. */
+  fromMailbox?: MailboxRef;
+  /** Lines that go last, after the signature (an agent email's opt-out lines). */
+  footer?: string;
   /** PDFs that go with the email, on every route. Names are cleaned here (pdfFilename). */
   attachments?: { filename: string; content: Uint8Array }[];
 };
@@ -154,6 +164,35 @@ async function oauthRowOf(d: Pick<MailDeps, "store">, workspaceId: string): Prom
   }
 }
 
+/** Said when the mailbox chosen in "From" is gone, not checked, or must be signed in to again. */
+export const CHOSEN_MAILBOX_MESSAGE = "The mailbox chosen in From can't send right now. Choose another one, or check CRM Settings → Email.";
+
+/** The workspace's extra CRM mailboxes; none before migration 244 (or on any failed read: the other routes still work). */
+export async function extraMailboxes(d: Pick<MailDeps, "store">, workspaceId: string): Promise<CrmMailboxRow[]> {
+  try {
+    return await d.store.listCrmMailboxes(workspaceId);
+  } catch (e) {
+    console.error("[signroom-mail] could not read the extra mailboxes", e instanceof Error ? e.name : "error");
+    return [];
+  }
+}
+
+/** An extra mailbox that can send, with its password; null when it is not verified or its password no longer decrypts. */
+async function usableExtra(d: MailDeps, row: CrmMailboxRow): Promise<{ row: MailboxRow; password: string; mark: Marker } | null> {
+  if (!d.key || !row.verified_at) return null;
+  const password = decryptPassword(d.key, row.workspace_id, row.password_enc);
+  const mark: Marker = (patch) => d.store.markCrmMailbox(row, patch);
+  if (password === null) {
+    await mark({ verified_at: null, last_error: PASSWORD_UNREADABLE }).catch(() => false);
+    return null;
+  }
+  return { row, password, mark };
+}
+const PASSWORD_UNREADABLE = "Enter your mailbox password again.";
+
+/** Records a refused login on the very row that was used to send. */
+type Marker = (patch: { verified_at: string | null; last_error: string | null }) => Promise<boolean>;
+
 /** The verified SMTP mailbox and its password, or null (the platform route). An unreadable password unverifies the row. */
 export async function usableMailbox(d: MailDeps, workspaceId: string): Promise<{ row: MailboxRow; password: string } | null> {
   if (!d.key) return null;
@@ -207,11 +246,11 @@ export async function deliveryAddress(d: Pick<MailDeps, "store" | "key">, worksp
   if (isOAuthRoute(conn)) return conn.email;
   try {
     const row = await d.store.getMailbox(workspaceId);
-    return row?.verified_at ? row.from_email : null;
+    if (row?.verified_at) return row.from_email;
   } catch (e) {
     console.error("[signroom-mail] could not read the mailbox", e instanceof Error ? e.name : "error");
-    return null;
   }
+  return (await extraMailboxes(d, workspaceId)).find((r) => r.verified_at)?.from_email ?? null;
 }
 
 /** The Gmail or Graph send, after the hook: any failure here is unclear and is never retried by the caller. */
@@ -222,7 +261,7 @@ async function viaProvider(d: MailDeps, ws: Workspace, mail: Mail, conn: EmailOA
       conn.provider,
       accessToken,
       { name: senderName(ws), address: conn.email },
-      { to: mail.to, subject: mail.subject, text: mail.text, ...(mail.html ? { html: mail.html } : {}), replyTo: mail.replyTo || ws.replyTo || conn.email, attachments: filesOf(mail) },
+      { to: mail.to, subject: mail.subject, text: mail.text, ...(mail.html ? { html: mail.html } : {}), replyTo: mail.lead ? conn.email : ws.replyTo || conn.email, attachments: filesOf(mail) },
       deliveryId,
     );
   } catch (e) {
@@ -233,7 +272,7 @@ async function viaProvider(d: MailDeps, ws: Workspace, mail: Mail, conn: EmailOA
   }
 }
 
-async function viaMailbox(d: MailDeps, ws: Workspace, mail: Mail, row: MailboxRow, password: string): Promise<void> {
+async function viaMailbox(d: MailDeps, ws: Workspace, mail: Mail, row: MailboxRow, password: string, mark: Marker): Promise<void> {
   const open = await openTransport(d, row, password);
   if (open.ok === false) throw new AppError(SERVER_UNREACHABLE_MESSAGE, 502);
   try {
@@ -244,14 +283,15 @@ async function viaMailbox(d: MailDeps, ws: Workspace, mail: Mail, row: MailboxRo
       text: mail.text,
       html: mail.html ?? htmlOf(mail.text),
       attachments: filesOf(mail).map((a) => ({ filename: a.filename, content: Buffer.from(a.content), contentType: "application/pdf" as const })),
-      ...(mail.replyTo ? { replyTo: mail.replyTo } : {}),
+      // An email to a lead asks for its answer in this very mailbox, where the CRM reads it.
+      ...(mail.lead ? { replyTo: row.from_email } : {}),
     });
   } catch (e) {
     console.error("[signroom-mail] mailbox send failed", scrubForLog(e, password, row.username));
     const failure = mapSmtpError(e, row.provider);
     if (isLoginFailure(failure.kind)) {
       try {
-        await d.store.markMailbox(row, { verified_at: null, last_error: failure.message });
+        await mark({ verified_at: null, last_error: failure.message });
       } catch (markErr) {
         console.error("[signroom-mail] could not record the refused password", markErr instanceof Error ? markErr.name : "error");
       }
@@ -297,7 +337,7 @@ async function viaResend(d: MailDeps, ws: Workspace, mail: Mail, from: string, d
       body: JSON.stringify({
         from: `"${name}" <${from}>`,
         to: [mail.to],
-        ...(mail.replyTo || ws.replyTo ? { reply_to: mail.replyTo || ws.replyTo } : {}),
+        ...(ws.replyTo ? { reply_to: ws.replyTo } : {}),
         subject: mail.subject,
         text: mail.text,
         html: mail.html ?? htmlOf(mail.text),
@@ -367,28 +407,23 @@ export async function sendMail(
   ws: Workspace,
   mail: Mail,
   hooks: { sending?: (route: Route) => Promise<void> } = {},
-): Promise<{ route: Route }> {
+): Promise<{ route: Route; mailbox?: MailboxRef; address?: string }> {
   const from = deps.from;
-  let oauth: { conn: EmailOAuth; accessToken: string } | null = null;
-  let mailbox: { row: MailboxRow; password: string } | null = null;
-  let route: Route = ROUTE;
+  let way: Way = { route: ROUTE };
+  let words: Mail = mail;
   try {
+    const settings = await settingsForSending(deps, ws.id);
+    words = signed(mail, settings.signature);
     // Without the mail key no own mailbox could be used: nothing is looked up, and the email goes out through Resend.
-    if (deps.key) {
-      const conn = await oauthRowOf(deps, ws.id);
-      if (isOAuthRoute(conn)) route = MAILBOX_ROUTE;
-      oauth = await oauthRoute(deps, conn);
-      if (!oauth) {
-        mailbox = await usableMailbox(deps, ws.id);
-        if (mailbox) route = MAILBOX_ROUTE;
-      }
-    }
-    if (route === ROUTE && (!deps.resendKey || !from)) throw new AppError(UNAVAILABLE_MESSAGE, 503);
+    if (deps.key) way = await chooseWay(deps, ws.id, mail.fromMailbox, settings.defaultMailbox, (r) => (way = { route: r }));
+    else if (mail.fromMailbox) throw new AppError(CHOSEN_MAILBOX_MESSAGE, 409);
+    if (way.route === ROUTE && (!deps.resendKey || !from)) throw new AppError(UNAVAILABLE_MESSAGE, 503);
     await refuseSendLimits(deps, ws);
   } catch (e) {
-    if (mail.agreementId) await recordRefusal(deps, ws, mail, route, e);
+    if (mail.agreementId) await recordRefusal(deps, ws, mail, way.route, e);
     throw e;
   }
+  const route = way.route;
   if (hooks.sending) await hooks.sending(route);
 
   const delivery = await deps.store.insertDelivery({
@@ -404,13 +439,104 @@ export async function sendMail(
     status: "sending",
   });
   try {
-    if (oauth) await viaProvider(deps, ws, mail, oauth.conn, oauth.accessToken, delivery.id);
-    else if (mailbox) await viaMailbox(deps, ws, mail, mailbox.row, mailbox.password);
-    else await viaResend(deps, ws, mail, from as string, delivery.id);
+    if (way.oauth) await viaProvider(deps, ws, words, way.oauth.conn, way.oauth.accessToken, delivery.id);
+    else if (way.mailbox) await viaMailbox(deps, ws, words, way.mailbox.row, way.mailbox.password, way.mailbox.mark);
+    else await viaResend(deps, ws, words, from as string, delivery.id);
   } catch (e) {
     await finish(deps.store, delivery.id, "failed", e instanceof AppError ? e.message : SEND_FAILED_MESSAGE);
     throw e;
   }
   await finish(deps.store, delivery.id, "sent");
-  return { route };
+  const address = way.oauth ? way.oauth.conn.email : way.mailbox?.row.from_email;
+  return { route, ...(way.ref ? { mailbox: way.ref } : {}), ...(address ? { address } : {}) };
+}
+
+/** The route an email takes, and which CRM mailbox when it is one of the workspace's own. */
+type Way = {
+  route: Route;
+  ref?: MailboxRef;
+  oauth?: { conn: EmailOAuth; accessToken: string };
+  mailbox?: { row: MailboxRow; password: string; mark: Marker };
+};
+
+/** The settings, or the defaults when they cannot be read: a failed read never stops an email. */
+async function settingsForSending(d: MailDeps, workspaceId: string): Promise<CrmEmailSettings> {
+  try {
+    return await crmEmailSettings(d, workspaceId);
+  } catch (e) {
+    console.error("[signroom-mail] could not read the CRM email settings", e instanceof Error ? e.name : "error");
+    return { ...DEFAULT_CRM_EMAIL_SETTINGS };
+  }
+}
+
+/** The words as they go: the signature under them (never on a code), then the footer. */
+function signed(mail: Mail, signature: string): Mail {
+  const sign = !!signature && !UNSIGNED_PURPOSES.includes(mail.purpose);
+  if (!sign && !mail.footer) return mail;
+  const footer = mail.footer ?? "";
+  const text = mail.text + (sign ? `\n\n${signature}` : "") + footer;
+  let html = mail.html;
+  if (html && sign) html = signHtml(html, signature);
+  if (html && footer.trim()) html = signHtml(html, footer.trim());
+  return { ...mail, text, ...(html ? { html } : {}) };
+}
+
+/** One CRM mailbox as a route, or null when it cannot send. A Google or Microsoft row that must be signed in to again throws (reconnect). */
+async function wayOf(d: MailDeps, workspaceId: string, ref: MailboxRef): Promise<Way | null> {
+  if (ref === "oauth") {
+    const oauth = await oauthRoute(d, await oauthRowOf(d, workspaceId));
+    return oauth ? { route: MAILBOX_ROUTE, ref, oauth } : null;
+  }
+  if (ref === "main") {
+    const main = await usableMailbox(d, workspaceId);
+    return main ? { route: MAILBOX_ROUTE, ref, mailbox: { ...main, mark: (patch) => d.store.markMailbox(main.row, patch) } } : null;
+  }
+  const row = (await extraMailboxes(d, workspaceId)).find((r) => r.id === ref);
+  const extra = row ? await usableExtra(d, row) : null;
+  return extra ? { route: MAILBOX_ROUTE, ref, mailbox: extra } : null;
+}
+
+/**
+ * The route, in this order: the mailbox chosen in From (refused when it
+ * cannot send, never swapped for another), else the default mailbox when it
+ * can send, else the rule of before: the Google or Microsoft connection, the
+ * first mailbox, then the first extra mailbox that can send, then the
+ * platform's address.
+ */
+async function chooseWay(
+  d: MailDeps,
+  workspaceId: string,
+  chosen: MailboxRef | undefined,
+  preferred: MailboxRef | null,
+  /** Told the route before a step that may refuse, so a refusal is recorded against the right route. */
+  trying: (route: Route) => void,
+): Promise<Way> {
+  if (chosen) {
+    trying(MAILBOX_ROUTE);
+    let way: Way | null = null;
+    try {
+      way = await wayOf(d, workspaceId, chosen);
+    } catch (e) {
+      if (!(e instanceof AppError) || e.status !== 409) throw e;
+    }
+    if (!way) throw new AppError(CHOSEN_MAILBOX_MESSAGE, 409);
+    return way;
+  }
+  if (preferred) {
+    const way = await wayOf(d, workspaceId, preferred);
+    if (way) return way;
+  }
+  const conn = await oauthRowOf(d, workspaceId);
+  // A Google or Microsoft row that has been the route stays the route: one that must be signed in to again refuses (409).
+  if (isOAuthRoute(conn)) {
+    trying(MAILBOX_ROUTE);
+    return { route: MAILBOX_ROUTE, ref: "oauth", oauth: (await oauthRoute(d, conn))! };
+  }
+  const main = await wayOf(d, workspaceId, "main");
+  if (main) return main;
+  for (const row of await extraMailboxes(d, workspaceId)) {
+    const extra = await usableExtra(d, row);
+    if (extra) return { route: MAILBOX_ROUTE, ref: row.id, mailbox: extra };
+  }
+  return { route: ROUTE };
 }

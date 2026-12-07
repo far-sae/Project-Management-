@@ -1,4 +1,5 @@
 import React, { useId, useState } from 'react';
+import { FromMailboxField } from '@/components/crmHub/email/FromMailboxField';
 import { Eye, PenLine, ShieldCheck } from 'lucide-react';
 import { hasRequiredSignature, signerNames } from '@/lib/signroom/agreementFields';
 import { cn } from '@/lib/utils';
@@ -36,11 +37,16 @@ interface EditorReviewStepProps {
   /** Send a copy of the PDF with the signing link. */
   attachPdf?: boolean;
   onAttachPdf?: (attach: boolean) => void;
+  /** The CRM mailbox the invitations go from ('' : the default one); the choice shows when there are two or more. */
+  workspaceId?: string | null;
+  fromMailbox?: string;
+  onFromMailbox?: (id: string) => void;
 }
 
 /** Step 4: a last look at what freezes on sending, the deadline and reminders, and the confirmation the server requires. */
 export const EditorReviewStep: React.FC<EditorReviewStepProps> = ({
   draft, update, eligible, onEligible, special, onSpecial, blockers, sendError, attachPdf, onAttachPdf,
+  workspaceId, fromMailbox, onFromMailbox,
 }) => {
   const id = useId();
   const [preview, setPreview] = useState(false);
@@ -151,6 +157,10 @@ export const EditorReviewStep: React.FC<EditorReviewStepProps> = ({
             </CheckRow>
           )}
         </fieldset>
+
+        {onFromMailbox && (
+          <FromMailboxField workspaceId={workspaceId ?? null} value={fromMailbox ?? ''} onChange={onFromMailbox} />
+        )}
 
         {onAttachPdf && (
           <CheckRow checked={Boolean(attachPdf)} onChange={onAttachPdf}>

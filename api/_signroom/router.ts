@@ -7,6 +7,7 @@ import { draftAgreement, draftQuestions, type DraftDeps } from "./aiDraft.js";
 import { writeEmail } from "./aiEmail.js";
 import { readReceipt, RECEIPT_SIZE_MESSAGE } from "./receiptReader.js";
 import { cancelAgreement, releaseFirst, resendInvitations, sendAgreement, signFirst } from "./agreementSend.js";
+import { crmEmailAction } from "./crmEmailActions.js";
 import { billingAction, billingArtifact, billingDelivery, billingPreview, billingSend, deleteInvoice } from "./billing.js";
 import { clientAction, clientFromCompany, clientFromPerson } from "./clients.js";
 import { clientAccount } from "./clientAccounts.js";
@@ -73,6 +74,7 @@ const ok = (json: unknown): RouteResult => ({ status: 200, json });
 const BILLING_ACTIONS = ["save", "issue", "payment", "void"];
 const WORKSPACE_ACTIONS = ["settings", "email-settings", "branding"] as const;
 const EMAIL_ACTIONS = ["save", "test", "disconnect", "verify", "authorize", "confirm"] as const;
+const CRM_EMAIL_ACTIONS = ["settings", "add", "check", "remove", "default", "reading"] as const;
 const GUEST_ACTIONS = ["intro", "code", "verify"] as const;
 const SIGN_GUEST_ACTIONS: readonly SignGuestAction[] = ["intro", "code", "verify", "recover", "document", "sign", "decline"];
 const AGREEMENT_ACTIONS = ["save", "archive", "unarchive", "trash", "restore", "duplicate", "template", "hold"] as const;
@@ -218,6 +220,14 @@ async function userRoute(deps: RouteDeps, r: RouteRequest, user: NonNullable<Rou
     return ok(await workspaceAction(store, user, action, body, deps.mail));
   }
 
+  // CRM Settings -> Email: the list (anyone in the workspace, for the From choice) and its changes (owners and admins).
+  if (head === "crm-email") {
+    if (n === 1 && method === "GET") return ok(await crmEmailAction(deps.mail, user, "view"));
+    const action = CRM_EMAIL_ACTIONS.find((a) => a === second);
+    if (n === 2 && method === "POST" && action) return ok(await crmEmailAction(deps.mail, user, action, body));
+    return notFound();
+  }
+
   // The workspace's own mailbox (SMTP, Google or Microsoft): owners and admins only.
   if (head === "email-connection") {
     if (n === 1 && method === "GET") return ok(await emailConnectionAction(deps.mail, user, "view", {}, r.origin));
@@ -298,8 +308,8 @@ async function userRoute(deps: RouteDeps, r: RouteRequest, user: NonNullable<Rou
 }
 
 /** Where the browser lands after the provider's redirect: the document settings page, told how it went. */
-export const OAUTH_CONNECTED_PATH = "/crm/document-settings?emailConnection=connected";
-export const OAUTH_FAILED_PATH = "/crm/document-settings?emailConnection=error";
+export const OAUTH_CONNECTED_PATH = "/crm/settings?section=email&emailConnection=connected";
+export const OAUTH_FAILED_PATH = "/crm/settings?section=email&emailConnection=error";
 
 /**
  * The provider's redirect (GET email-connection/callback): no sign-in, the

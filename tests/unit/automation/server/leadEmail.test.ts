@@ -4,7 +4,9 @@
 // is put on the lead's timeline.
 import { describe, expect, it } from "vitest";
 import { LEAD_EMAIL_PURPOSE } from "../../../../api/_automation/leadEmail";
-import { errorOf, MEMBER, ORG, OTHER_OWNER, OUTSIDER, OWNER, VIEWER, world, WS, WS2, WS_OTHER } from "./helpers";
+import { readKey } from "../../../../api/_signroom/mailbox/crypto";
+import { errorOf, MEMBER, OTHER_OWNER, OUTSIDER, OWNER, VIEWER, world, WS, WS_OTHER } from "./helpers";
+import { fakeTransport, KEY, mailboxRow } from "../../signroom/server/mailboxFixtures";
 
 function setup(over: { email?: string | null; mail?: boolean } = {}) {
   const w = world({ mail: over.mail });
@@ -103,7 +105,7 @@ describe("an email to a lead, from the lead's page", () => {
     const s = setup({ mail: false });
     const out = await s.send();
     expect(out.status).toBe(503);
-    expect(errorOf(out)).toBe("The email could not be sent from here. Connect a mailbox in Email, or send it from your own mail program.");
+    expect(errorOf(out)).toBe("The email could not be sent from here. Check the CRM mailbox in CRM Settings → Email, or send it from your own mail program.");
     expect(s.w.store.activities().filter((a) => a.type === "email")).toHaveLength(0);
   });
 
@@ -117,45 +119,19 @@ describe("an email to a lead, from the lead's page", () => {
 });
 
 describe("the answer to an email to a lead", () => {
-  it("is sent to a mailbox whose inbox the app reads, and the email is kept so the answer can be found", async () => {
-    const s = setup();
-    s.w.store.seedReadMailbox({ organizationId: ORG, workspaceId: WS, address: "sales@studio.example" });
-    const out = await s.send(MEMBER);
-    expect(out.status).toBe(200);
-    expect(out.json).toEqual({ sentTo: "elena@northwind.example", tracked: true });
-    expect(s.w.resend.calls[0].body.reply_to).toBe("sales@studio.example");
-    expect(s.w.store.leadEmails()).toEqual([
-      expect.objectContaining({
-        organizationId: ORG, workspaceId: WS, contactId: s.lead.id, userId: MEMBER.id, toEmail: "elena@northwind.example",
-        subject: "Your website", body: "Hello Elena,\n\nHere is the plan we spoke about.\n\nSam", replyTo: "sales@studio.example",
-      }),
-    ]);
-  });
-
-  it("uses a mailbox of the whole organisation when the workspace has none of its own, and never another workspace's", async () => {
-    const s = setup();
-    s.w.store.seedReadMailbox({ organizationId: ORG, workspaceId: WS2, address: "retainers@studio.example" });
-    await s.send();
-    expect(s.w.resend.calls[0].body.reply_to).toBeUndefined();
-    expect(s.w.store.leadEmails()).toHaveLength(0);
-
-    s.w.store.seedReadMailbox({ organizationId: ORG, workspaceId: null, address: "hello@studio.example" });
-    await s.send();
-    expect(s.w.resend.calls[1].body.reply_to).toBe("hello@studio.example");
-    expect(s.w.store.leadEmails()).toHaveLength(1);
-  });
-
-  it("goes where it always did, and is not kept, when no mailbox's inbox is read", async () => {
+  it("is never asked for in a mailbox of the Email page: through the app's sender it keeps the workspace's own reply-to, and is not kept", async () => {
     const s = setup();
     const out = await s.send();
     expect(out.json).toEqual({ sentTo: "elena@northwind.example", tracked: false });
     expect(s.w.resend.calls[0].body.reply_to).toBeUndefined();
     expect(s.w.store.leadEmails()).toHaveLength(0);
+    // The automation server has no way left to look up a mailbox of the Email page.
+    expect("replyMailbox" in s.w.store).toBe(false);
   });
 
   it("still counts as sent when the email could not be kept", async () => {
     const s = setup();
-    s.w.store.seedReadMailbox({ organizationId: ORG, workspaceId: WS, address: "sales@studio.example" });
+    withCrmMailbox(s.w);
     s.w.store.failNext("recordLeadEmail", "relation does not exist");
     const out = await s.send();
     expect(out.status).toBe(200);
@@ -165,9 +141,19 @@ describe("the answer to an email to a lead", () => {
 
   it("keeps nothing when the email did not go out", async () => {
     const s = setup();
-    s.w.store.seedReadMailbox({ organizationId: ORG, workspaceId: WS, address: "sales@studio.example" });
-    s.w.resend.status = 500;
+    const transport = withCrmMailbox(s.w);
+    transport.failSend = Object.assign(new Error("boom"), { responseCode: 554 });
     await s.send();
     expect(s.w.store.leadEmails()).toHaveLength(0);
   });
 });
+
+/** The workspace's CRM mailbox (SMTP), so mail goes from it. */
+function withCrmMailbox(w: ReturnType<typeof world>) {
+  const transport = fakeTransport();
+  w.mail.key = readKey(KEY);
+  w.mail.transport = transport.factory;
+  w.mail.lookup = async () => [{ address: "142.250.27.108", family: 4 }];
+  w.mailStore.seedMailbox(mailboxRow({ workspace_id: WS, from_email: "sam@northwind.example", username: "sam@northwind.example" }));
+  return transport;
+}

@@ -16,6 +16,7 @@ import { PageHeader } from '@/components/common/PageHeader';
 import { CrmRulesSettings } from '@/components/crmHub/CrmRulesSettings';
 import { FieldDefsSettings } from '@/components/crmHub/FieldDefsSettings';
 import { EmailTemplatesSettings } from '@/components/crmHub/EmailTemplatesSettings';
+import { CrmEmailSettings } from '@/components/crmHub/email/CrmEmailSettings';
 import { OwnOnlySetting } from '@/components/crmHub/OwnOnlySetting';
 import { ChangeLog, RecycleBin } from '@/components/crmHub/CrmHistory';
 import { StatusPill } from '@/components/common/StatusPill';
@@ -48,7 +49,7 @@ const SettingsSection: React.FC<{
 );
 
 /** The tabs, so a link can open one: /crm/settings?section=templates. */
-const SECTIONS = ['general', 'pipeline', 'workspace', 'rules', 'fields', 'templates', 'bin', 'changes'];
+const SECTIONS = ['general', 'pipeline', 'workspace', 'rules', 'fields', 'email', 'templates', 'bin', 'changes'];
 
 export const CrmSettingsPage: React.FC = () => {
   const { selected } = useSelectedWorkspace();
@@ -76,6 +77,7 @@ export const CrmSettingsPage: React.FC = () => {
               <TabsTrigger value="workspace">Workspace</TabsTrigger>
               <TabsTrigger value="rules">Rules</TabsTrigger>
               <TabsTrigger value="fields">Custom fields</TabsTrigger>
+              <TabsTrigger value="email">Email</TabsTrigger>
               <TabsTrigger value="templates">Email templates</TabsTrigger>
               <TabsTrigger value="bin">Recycle bin</TabsTrigger>
               <TabsTrigger value="changes">Change log</TabsTrigger>
@@ -91,6 +93,7 @@ export const CrmSettingsPage: React.FC = () => {
           <TabsContent value="workspace"><WorkspaceSettings /></TabsContent>
           <TabsContent value="rules"><CrmRulesSettings /></TabsContent>
           <TabsContent value="fields"><FieldDefsSettings /></TabsContent>
+          <TabsContent value="email"><CrmEmailSettings /></TabsContent>
           <TabsContent value="templates"><EmailTemplatesSettings /></TabsContent>
           <TabsContent value="bin"><RecycleBin /></TabsContent>
           <TabsContent value="changes"><ChangeLog /></TabsContent>
@@ -143,7 +146,7 @@ const GeneralSettings: React.FC = () => {
         <div className="min-w-0">
           <p className="text-sm font-medium">Agreements and invoices</p>
           <p className="text-xs text-muted-foreground">
-            Your company details, logo and colours on documents, who they are sent from, and how long they are kept.
+            Your company details, logo and colours on documents, and how long they are kept. Who they are sent from is set in the Email tab.
           </p>
         </div>
         <Button variant="outline" asChild>

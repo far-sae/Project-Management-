@@ -9,11 +9,29 @@ import { email } from "./validate.js";
  * code, verifier or response body is ever put into an error.
  */
 export const CALLBACK_PATH = "/api/signroom/email-connection/callback";
-export const SCOPES = {
+/** What a connection made before the CRM could read answers allowed: sending only. Renewing one asks for no more than that. */
+export const SEND_SCOPES = {
   google: "openid email https://www.googleapis.com/auth/gmail.send",
   microsoft:
     "openid profile offline_access https://graph.microsoft.com/User.Read https://graph.microsoft.com/Mail.Send",
 };
+/** The permission to read the mailbox, so answers to CRM email can be shown in the CRM (only messages from addresses the CRM wrote to are ever looked at). */
+export const READ_SCOPE = {
+  google: "https://www.googleapis.com/auth/gmail.readonly",
+  microsoft: "https://graph.microsoft.com/Mail.Read",
+};
+/** What a sign-in asks for: sending and reading. */
+export const SCOPES = {
+  google: `${SEND_SCOPES.google} ${READ_SCOPE.google}`,
+  microsoft: `${SEND_SCOPES.microsoft} ${READ_SCOPE.microsoft}`,
+};
+
+/** Whether the scopes a provider granted (its token answer's `scope`) allow reading the mailbox. */
+export function scopeAllowsReading(provider: "google" | "microsoft", granted: string | undefined): boolean {
+  const words = String(granted ?? "").split(/\s+/).filter(Boolean);
+  if (provider === "google") return words.includes(READ_SCOPE.google);
+  return words.some((w) => w === READ_SCOPE.microsoft || w === "Mail.Read" || w.toLowerCase() === READ_SCOPE.microsoft.toLowerCase());
+}
 export const PROVIDER_HOSTS: ReadonlyArray<string> = Object.freeze([
   "oauth2.googleapis.com",
   "openidconnect.googleapis.com",
@@ -32,7 +50,14 @@ export const PROVIDER_UNCONFIRMED_MESSAGE =
   "Provider did not confirm acceptance. Check Sent mail before retrying.";
 const TENANT_MESSAGE = "Enter a valid Microsoft tenant ID or domain.";
 
-export type Secrets = { clientSecret?: string; accessToken?: string; refreshToken?: string; expires?: number };
+export type Secrets = {
+  clientSecret?: string;
+  accessToken?: string;
+  refreshToken?: string;
+  expires?: number;
+  /** The sign-in allowed reading the mailbox (READ_SCOPE). Missing on connections made before that was asked for. */
+  canRead?: boolean;
+};
 export type OAuthApp = { provider: "google" | "microsoft"; clientId: string; tenant: string };
 
 /** The tenant rule, minus the values that would climb or end a path ("." and ".."). */
@@ -99,7 +124,7 @@ export async function exchangeCode(
   code: string,
   redirectUri: string,
   verifier: string,
-): Promise<{ accessToken: string; refreshToken?: string; expiresIn: number }> {
+): Promise<{ accessToken: string; refreshToken?: string; expiresIn: number; scope?: string }> {
   const body = new URLSearchParams({
     grant_type: "authorization_code",
     code,
@@ -124,6 +149,7 @@ export async function exchangeCode(
     accessToken: data.access_token,
     refreshToken: typeof data.refresh_token === "string" && data.refresh_token ? data.refresh_token : undefined,
     expiresIn: Number(data.expires_in || 3600),
+    ...(typeof data.scope === "string" ? { scope: data.scope } : {}),
   };
 }
 
@@ -158,7 +184,7 @@ export async function renewAccess(f: typeof fetch, app: OAuthApp, secrets: Secre
     refresh_token: secrets.refreshToken,
   });
   if (secrets.clientSecret) body.set("client_secret", secrets.clientSecret);
-  if (app.provider === "microsoft") body.set("scope", SCOPES.microsoft);
+  if (app.provider === "microsoft") body.set("scope", secrets.canRead ? SCOPES.microsoft : SEND_SCOPES.microsoft);
   try {
     const response = await providerFetch(f, tokenUrl(app), { method: "POST", body });
     if (response.status === 400 || response.status === 401) return { kind: "refused" };
