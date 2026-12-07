@@ -3,6 +3,7 @@ import { AppError, StoreError } from "./errors.js";
 import { orgRoleOf, type OrgRole } from "./context.js";
 import { TEMPLATE_FILE_LIMIT, UPLOAD_TICKET_MS, type AiUsage, type CrmCompany, type EmailOAuth, type OAuthState, type StoredAgreement, type Store } from "./store.js";
 import type { MailboxRow } from "./mailbox/store.js";
+import type { CrmEmailSettings, CrmMailboxRow, MailboxReadingRow, MailboxReply } from "./crmEmailStore.js";
 import type {
   Agreement,
   AgreementTemplate,
@@ -47,6 +48,16 @@ export function fakeStore(): Store & {
   seedMailbox(row: MailboxRow): void;
   oauthRows(): EmailOAuth[];
   oauthStates(): OAuthState[];
+  /** Test helpers: the CRM's extra mailboxes (sr_crm_mailboxes) and how answers are read (sr_crm_mailbox_reading). */
+  crmMailboxRows(): CrmMailboxRow[];
+  seedCrmMailbox(row: CrmMailboxRow): void;
+  readingRows(): MailboxReadingRow[];
+  /** Test helper: a lead email (crm_lead_emails, written by the automation server) sent from a CRM mailbox. */
+  seedLeadEmail(e: { workspaceId: string; mailbox: string; address: string; sentAt: string; subject?: string }): void;
+  /** Test helper: fixes the time the store stamps on new rows (null: the real clock again). */
+  setClock(iso: string | null): void;
+  /** Test helper: the answers record_crm_mailbox_reply() recorded. */
+  crmReplies(): Array<MailboxReply & { id: string }>;
   /** Test helper: a TaskCalendar workspace inside an organisation (made if new). `ownerId` is the organisation's owner_id. */
   seedWorkspace(w: { id: string; organizationId: string; name?: string; ownerId?: string }): void;
   /** Test helper: sets (or replaces) a person's entry in the members list of the organisation that owns the workspace. */
@@ -100,6 +111,11 @@ export function fakeStore(): Store & {
   const mailboxes = new Map<string, MailboxRow>();
   const oauth = new Map<string, EmailOAuth>();
   const oauthPending = new Map<string, OAuthState>();
+  const crmMailboxes = new Map<string, CrmMailboxRow>();
+  const crmSettings = new Map<string, CrmEmailSettings>();
+  const reading = new Map<string, MailboxReadingRow>();
+  const leadEmails: Array<{ id: string; workspaceId: string; mailbox: string; address: string; sentAt: string; subject: string; repliedAt: string | null }> = [];
+  const crmReplies: Array<MailboxReply & { id: string }> = [];
   const HEX64 = /^[0-9a-f]{64}$/;
   /** The checks sr_mailboxes, sr_email_oauth and sr_email_oauth_states make, so a value the database would refuse fails here too. */
   const checkMailbox = (r: MailboxRow) => {
@@ -136,7 +152,9 @@ export function fakeStore(): Store & {
   const dropPending = (workspaceId: string) => {
     for (const [k, v] of oauthPending) if (v.workspaceId === workspaceId) oauthPending.delete(k);
   };
-  const now = () => new Date().toISOString();
+  /** Tests may fix the store's clock (setClock); otherwise it is the real one. */
+  let clock: string | null = null;
+  const now = () => clock ?? new Date().toISOString();
   const clone = <T>(v: T): T => structuredClone(v);
   const DAY_MS = 86_400_000;
   const HOUR_MS = 3_600_000;
@@ -763,6 +781,86 @@ export function fakeStore(): Store & {
       mailboxes.delete(workspaceId);
     },
     mailboxRows: () => [...mailboxes.values()].map((r) => clone(r)),
+
+    async listCrmMailboxes(workspaceId) {
+      return [...crmMailboxes.values()].filter((r) => r.workspace_id === workspaceId).sort((a, b) => a.created_at.localeCompare(b.created_at)).map(clone);
+    },
+    async insertCrmMailbox(row) {
+      const { updated_at: _updated, ...r } = row;
+      checkMailbox(r);
+      crmMailboxes.set(r.id, clone(r));
+    },
+    async markCrmMailbox(checked, patch) {
+      const r = crmMailboxes.get(checked.id);
+      if (!r || r.workspace_id !== checked.workspace_id || r.password_enc !== checked.password_enc) return false;
+      const next = { ...r, ...patch };
+      checkMailbox(next);
+      crmMailboxes.set(r.id, next);
+      return true;
+    },
+    async deleteCrmMailbox(workspaceId, id) {
+      const r = crmMailboxes.get(id);
+      if (r && r.workspace_id === workspaceId) crmMailboxes.delete(id);
+    },
+    crmMailboxRows: () => [...crmMailboxes.values()].map(clone),
+    seedCrmMailbox(row) {
+      checkMailbox(row);
+      crmMailboxes.set(row.id, clone(row));
+    },
+    async getCrmEmailSettings(workspaceId) {
+      const s = crmSettings.get(workspaceId);
+      return s ? clone(s) : null;
+    },
+    async saveCrmEmailSettings(workspaceId, settings) {
+      crmSettings.set(workspaceId, clone(settings));
+    },
+    async listMailboxReading(workspaceId) {
+      return [...reading.values()].filter((r) => r.workspace_id === workspaceId).map(clone);
+    },
+    async saveMailboxReading(row) {
+      reading.set(`${row.workspace_id}|${row.mailbox}`, clone(row));
+    },
+    async markMailboxReading(workspaceId, mailbox, patch) {
+      const key = `${workspaceId}|${mailbox}`;
+      const old = reading.get(key) ?? { workspace_id: workspaceId, mailbox, imap_host: null, imap_port: null, imap_username: null, imap_password_enc: null, checked_at: null, last_error: null };
+      reading.set(key, { ...old, ...patch });
+    },
+    async deleteMailboxReading(workspaceId, mailbox) {
+      reading.delete(`${workspaceId}|${mailbox}`);
+    },
+    readingRows: () => [...reading.values()].map(clone),
+    async countCrmSends(workspaceId, purposes, since) {
+      return [...deliveries.values()].filter((d) => d.workspaceId === workspaceId && purposes.includes(d.purpose ?? "") && d.status !== "failed" && d.created >= since).length;
+    },
+    async crmReadTargets(since) {
+      const seen = new Map<string, { workspaceId: string; mailbox: string }>();
+      for (const e of leadEmails) if (!e.repliedAt && e.sentAt >= since) seen.set(`${e.workspaceId}|${e.mailbox}`, { workspaceId: e.workspaceId, mailbox: e.mailbox });
+      return [...seen.values()];
+    },
+    async openLeadEmails(workspaceId, mailbox, since, limit) {
+      const first = new Map<string, string>();
+      for (const e of [...leadEmails].sort((a, b) => a.sentAt.localeCompare(b.sentAt)))
+        if (e.workspaceId === workspaceId && e.mailbox === mailbox && !e.repliedAt && e.sentAt >= since && !first.has(e.address)) first.set(e.address, e.sentAt);
+      return [...first.entries()].slice(0, limit).map(([address, sentAt]) => ({ address, sentAt }));
+    },
+    async recordCrmMailboxReply(r) {
+      // As record_crm_mailbox_reply(): the newest lead email of that workspace to that address, from that mailbox, sent before the answer; the first answer wins.
+      const e = leadEmails
+        .filter((x) => x.workspaceId === r.workspaceId && x.mailbox === r.mailbox && x.address === r.address.trim().toLowerCase() && x.sentAt <= r.at)
+        .sort((a, b) => b.sentAt.localeCompare(a.sentAt))[0];
+      if (!e || e.repliedAt) return null;
+      e.repliedAt = r.at;
+      const id = randomUUID();
+      crmReplies.push({ ...clone(r), address: r.address.trim().toLowerCase(), id });
+      return id;
+    },
+    seedLeadEmail(e) {
+      leadEmails.push({ id: randomUUID(), workspaceId: e.workspaceId, mailbox: e.mailbox, address: e.address.toLowerCase(), sentAt: e.sentAt, subject: e.subject ?? "", repliedAt: null });
+    },
+    crmReplies: () => crmReplies.map(clone),
+    setClock(iso) {
+      clock = iso;
+    },
     seedMailbox(row) {
       checkMailbox(row);
       mailboxes.set(row.workspace_id, clone(row));

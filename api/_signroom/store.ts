@@ -25,6 +25,8 @@ import type {
 } from "./shared/types.js";
 import { orgRoleOf, type OrgRole } from "./context.js";
 import { deleteMailbox, loadMailbox, markMailbox, upsertMailbox, type MailboxRow } from "./mailbox/store.js";
+import * as crm from "./crmEmailStore.js";
+import type { CrmEmailSettings, CrmMailboxRow, MailboxReadingRow, MailboxRef, MailboxReply, OpenLeadEmail } from "./crmEmailStore.js";
 
 /** An agreement plus the server-only compare-and-set counter (never sent to the browser). */
 export type StoredAgreement = Agreement & { rowVersion: number };
@@ -347,6 +349,29 @@ export interface Store {
   takeOAuthState(digest: string, browserDigest: string, now: number): Promise<OAuthState | null>;
   /** Deletes pending sign-ins that expired before `before` (epoch ms). */
   purgeOAuthStates(before: number): Promise<void>;
+
+  // ── the CRM's own email (migration 244, crmEmailStore.ts) ──
+  /** The workspace's extra SMTP mailboxes, oldest first. */
+  listCrmMailboxes(workspaceId: string): Promise<CrmMailboxRow[]>;
+  insertCrmMailbox(row: CrmMailboxRow & { updated_at: string }): Promise<void>;
+  /** Records a login result on the row exactly as it was checked. False when it has changed or gone since. */
+  markCrmMailbox(checked: CrmMailboxRow, patch: { verified_at: string | null; last_error: string | null }): Promise<boolean>;
+  deleteCrmMailbox(workspaceId: string, id: string): Promise<void>;
+  /** Null when the workspace never saved any (the defaults apply). */
+  getCrmEmailSettings(workspaceId: string): Promise<CrmEmailSettings | null>;
+  saveCrmEmailSettings(workspaceId: string, s: CrmEmailSettings): Promise<void>;
+  listMailboxReading(workspaceId: string): Promise<MailboxReadingRow[]>;
+  saveMailboxReading(row: MailboxReadingRow): Promise<void>;
+  markMailboxReading(workspaceId: string, mailbox: MailboxRef, patch: { checked_at: string; last_error: string | null }): Promise<void>;
+  deleteMailboxReading(workspaceId: string, mailbox: MailboxRef): Promise<void>;
+  /** Deliveries of these purposes since `since` that did not fail. */
+  countCrmSends(workspaceId: string, purposes: readonly string[], since: string): Promise<number>;
+  /** The CRM mailboxes with lead emails sent since `since` that still wait for an answer. */
+  crmReadTargets(since: string): Promise<Array<{ workspaceId: string; mailbox: MailboxRef }>>;
+  /** The addresses that mailbox wrote to since `since` with no answer yet, each with its first such email. */
+  openLeadEmails(workspaceId: string, mailbox: MailboxRef, since: string, limit: number): Promise<OpenLeadEmail[]>;
+  /** record_crm_mailbox_reply(): the answer's id, or null when it answers nothing (or was recorded already). */
+  recordCrmMailboxReply(r: MailboxReply): Promise<string | null>;
 }
 
 /** An upload ticket is good for this long. */
@@ -1731,6 +1756,21 @@ export function supabaseStore(sb: SupabaseClient): Store {
     upsertMailbox: (row) => upsertMailbox(sb, row),
     markMailbox: (checked, patch) => markMailbox(sb, checked, patch),
     deleteMailbox: (workspaceId) => deleteMailbox(sb, workspaceId),
+
+    listCrmMailboxes: (workspaceId) => crm.listCrmMailboxes(sb, workspaceId),
+    insertCrmMailbox: (row) => crm.insertCrmMailbox(sb, row),
+    markCrmMailbox: (checked, patch) => crm.markCrmMailbox(sb, checked, patch),
+    deleteCrmMailbox: (workspaceId, id) => crm.deleteCrmMailbox(sb, workspaceId, id),
+    getCrmEmailSettings: (workspaceId) => crm.loadCrmEmailSettings(sb, workspaceId),
+    saveCrmEmailSettings: (workspaceId, settings) => crm.saveCrmEmailSettings(sb, workspaceId, settings),
+    listMailboxReading: (workspaceId) => crm.listMailboxReading(sb, workspaceId),
+    saveMailboxReading: (row) => crm.saveMailboxReading(sb, row),
+    markMailboxReading: (workspaceId, mailbox, patch) => crm.markMailboxReading(sb, workspaceId, mailbox, patch),
+    deleteMailboxReading: (workspaceId, mailbox) => crm.deleteMailboxReading(sb, workspaceId, mailbox),
+    countCrmSends: (workspaceId, purposes, since) => crm.countCrmSends(sb, workspaceId, purposes, since),
+    crmReadTargets: (since) => crm.crmReadTargets(sb, since),
+    openLeadEmails: (workspaceId, mailbox, since, limit) => crm.openLeadEmails(sb, workspaceId, mailbox, since, limit),
+    recordCrmMailboxReply: (r) => crm.recordCrmMailboxReply(sb, r),
 
     async getEmailOAuth(workspaceId) {
       const r = await sb.from("sr_email_oauth").select("*").eq("workspace_id", workspaceId).maybeSingle();

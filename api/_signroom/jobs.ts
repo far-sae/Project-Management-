@@ -75,7 +75,16 @@ export function enqueue(d: MailDeps, job: NewJob): Promise<Job> {
 export type JobAttachment = { filename: string; hash: string };
 
 /** What a mail job carries, encrypted. */
-export type MailPayload = { to: string; subject: string; text: string; html?: string; tokenId?: string; attachments?: JobAttachment[] };
+export type MailPayload = {
+  to: string;
+  subject: string;
+  text: string;
+  html?: string;
+  tokenId?: string;
+  attachments?: JobAttachment[];
+  /** The CRM mailbox chosen in From when it was sent; left out: the default mailbox when the job runs. */
+  fromMailbox?: string;
+};
 
 /**
  * SR outbox.ts queueMail(): an agreement email as a job. The address, subject,
@@ -97,6 +106,7 @@ export async function queueMail(
     purpose: "invite" | "reminder" | "completion" | "notice";
     dedupe: string;
     attachments?: JobAttachment[];
+    fromMailbox?: string;
   },
 ): Promise<Job> {
   if (!d.jobKey) throw new AppError(UNAVAILABLE_MESSAGE, 503);
@@ -107,6 +117,7 @@ export async function queueMail(
     ...(m.html ? { html: m.html } : {}),
     tokenId: m.tokenId,
     ...(m.attachments?.length ? { attachments: m.attachments } : {}),
+    ...(m.fromMailbox ? { fromMailbox: m.fromMailbox } : {}),
   };
   return enqueue(d, {
     workspaceId: m.workspaceId,

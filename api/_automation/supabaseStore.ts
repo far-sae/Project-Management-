@@ -16,6 +16,7 @@ import type {
   Stage,
   StoredAgent,
   StoredApproval,
+  QueuedCrmEmail,
   StoredEvent,
   StoredRules,
   StoredRun,
@@ -161,6 +162,25 @@ function stepFrom(r: Row): StoredStep {
     approvedBy: r.approved_by ?? null,
     created: r.created_at,
     updated: r.updated_at,
+  };
+}
+
+function queuedFrom(r: Row): QueuedCrmEmail {
+  return {
+    id: String(r.id),
+    organizationId: String(r.organization_id),
+    workspaceId: String(r.workspace_id),
+    contactId: String(r.contact_id),
+    userId: r.user_id ?? null,
+    kind: r.kind === "meeting-invite" ? "meeting-invite" : "lead-email",
+    meetingId: r.meeting_id ?? null,
+    subject: String(r.subject ?? ""),
+    body: String(r.body_text ?? ""),
+    details: r.details && typeof r.details === "object" ? r.details : {},
+    fromMailbox: r.from_mailbox ?? null,
+    dueAt: String(r.due_at),
+    state: r.state,
+    attempts: Number(r.attempts ?? 0),
   };
 }
 
@@ -670,29 +690,6 @@ export function supabaseStore(sb: SupabaseClient): AutoStore {
       return suppressionReason((got.data[0] as Row).reason);
     },
 
-    async replyMailbox(organizationId, workspaceId) {
-      try {
-        // An answer can only be recorded once its table is there (migration 236): before that, mail goes as it always did.
-        const kept = await sb.from("crm_lead_emails").select("id").limit(1);
-        if (kept.error) return null;
-        const got = await sb
-          .from("email_accounts")
-          .select("from_email, workspace_id, imap_host, imap_status, created_at")
-          .eq("organization_id", organizationId)
-          .not("imap_host", "is", null);
-        if (got.error || !Array.isArray(got.data)) return null;
-        const rank = (r: Row) => (r.workspace_id === workspaceId ? 0 : 2) + (r.imap_status === "error" ? 1 : 0);
-        const usable = (got.data as Row[])
-          .filter((r) => String(r.imap_host ?? "").trim() !== "" && String(r.from_email ?? "").includes("@"))
-          // This workspace's own mailbox, or one of the whole organisation: never another workspace's.
-          .filter((r) => r.workspace_id === workspaceId || r.workspace_id === null)
-          .sort((x, y) => rank(x) - rank(y) || String(x.created_at ?? "").localeCompare(String(y.created_at ?? "")));
-        return usable.length > 0 ? String(usable[0].from_email).trim().toLowerCase() : null;
-      } catch {
-        return null;
-      }
-    },
-
     async recordLeadEmail(e) {
       const r = await sb.from("crm_lead_emails").insert({
         organization_id: e.organizationId,
@@ -703,9 +700,56 @@ export function supabaseStore(sb: SupabaseClient): AutoStore {
         subject: e.subject,
         body_text: e.body,
         reply_to: e.replyTo,
+        from_mailbox: e.fromMailbox,
         sent_at: e.sentAt,
       });
       if (r.error) throw new StoreError(r.error.message);
+    },
+
+    async queueCrmEmail(e) {
+      const data = must(
+        await sb
+          .from("crm_email_queue")
+          .insert({
+            organization_id: e.organizationId,
+            workspace_id: e.workspaceId,
+            contact_id: e.contactId,
+            user_id: e.userId,
+            kind: e.kind,
+            meeting_id: e.meetingId,
+            subject: e.subject,
+            body_text: e.body,
+            details: e.details,
+            from_mailbox: e.fromMailbox,
+            due_at: e.dueAt,
+          })
+          .select("id")
+          .single(),
+      ) as Row;
+      return String(data.id);
+    },
+
+    async listDueCrmEmails(now, limit) {
+      const data = must(await sb.from("crm_email_queue").select("*").eq("state", "queued").lte("due_at", now).order("due_at", { ascending: true }).limit(limit)) as Row[] | null;
+      return (data ?? []).map(queuedFrom);
+    },
+
+    async claimCrmEmail(id) {
+      const row = must(await sb.from("crm_email_queue").select("attempts").eq("id", id).eq("state", "queued").maybeSingle()) as Row | null;
+      if (!row) return null;
+      // One conditional update on the state: the claim that sends a queued email at most once.
+      const data = must(
+        await sb.from("crm_email_queue").update({ state: "sending", attempts: Number(row.attempts ?? 0) + 1 }).eq("id", id).eq("state", "queued").select("*").maybeSingle(),
+      ) as Row | null;
+      return data ? queuedFrom(data) : null;
+    },
+
+    async settleCrmEmail(id, patch) {
+      const o: Row = { state: patch.state };
+      if (patch.dueAt) o.due_at = patch.dueAt;
+      if (patch.error !== undefined) o.error = patch.error === null ? null : patch.error.slice(0, 300);
+      if (patch.state === "sent") o.sent_at = new Date().toISOString();
+      must(await sb.from("crm_email_queue").update(o).eq("id", id));
     },
 
     // ── events ──

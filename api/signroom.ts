@@ -10,6 +10,7 @@ import { UNAVAILABLE_MESSAGE } from "./_signroom/host/rateLimit.js";
 import { readKey } from "./_signroom/mailbox/crypto.js";
 import { systemLookup } from "./_signroom/mailbox/ssrf.js";
 import { nodemailerTransport } from "./_signroom/mailbox/transport.js";
+import { imapflowReader } from "./_signroom/crmImap.js";
 import { FAILED_MESSAGE, OAUTH_FAILED_PATH, route as realRoute, type RouteDeps, type RouteRequest, type RouteResult } from "./_signroom/router.js";
 import { TEMPLATE_MAX_BYTES, TEMPLATE_SIZE_MESSAGE } from "./_signroom/templates.js";
 import { RECEIPT_SIZE_MESSAGE } from "./_signroom/receiptReader.js";
@@ -227,6 +228,8 @@ function buildDeps(): RouteDeps | null {
     key: readKey(process.env.SIGNROOM_MAIL_KEY),
     transport: nodemailerTransport,
     lookup: systemLookup,
+    // Reads the answers to CRM email in SMTP mailboxes that have IMAP details (CRM Settings -> Email).
+    imap: imapflowReader,
     scan: { fetch, apiKey: process.env.CLOUDMERSIVE_API_KEY || undefined },
     jobKey: readJobKey(process.env.SIGNROOM_JOB_KEY),
     evidenceKey: readEvidenceKey(process.env),

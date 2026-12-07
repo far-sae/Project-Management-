@@ -133,7 +133,7 @@ describe("the SMTP mailbox", () => {
   it("a test the mailbox refuses unverifies it and logs without the password", async () => {
     const t = setup({ mailbox: mailboxRow() });
     t.transport.failSend = Object.assign(new Error("Invalid login app-password-1"), { code: "EAUTH", responseCode: 535 });
-    await expect(act(t, "test")).rejects.toMatchObject({ status: 502, message: "Your mailbox refused the password. Check the email connection in Document settings." });
+    await expect(act(t, "test")).rejects.toMatchObject({ status: 502, message: "Your mailbox refused the password. Check it in CRM Settings → Email." });
     expect(t.store.mailboxRows()[0].verified_at).toBeNull();
     expect(logged.mock.calls.length).toBeGreaterThan(0);
   });

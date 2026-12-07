@@ -848,6 +848,12 @@ function isMissingTable(error: { code?: string; message?: string } | null): bool
   return /crm_lead_emails/.test(error.message ?? '') && /does not exist|could not find/i.test(error.message ?? '');
 }
 
+/** True when a read failed only because crm_lead_emails.from_mailbox is not there yet (migration 244 not run). */
+function isMissingColumn(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  return /from_mailbox/.test(error.message ?? '') && (error.code === '42703' || error.code === 'PGRST204' || /does not exist|could not find/i.test(error.message ?? ''));
+}
+
 /**
  * The lead emails this organisation sent from lead pages in the CRM in the
  * same thirty days, newest first per address: what an answer is weighed
@@ -868,16 +874,29 @@ async function readLeadEmails(
   const floor = new Date(now.getTime() - SENT_LOOKBACK_MS).toISOString();
   const sent = new Map<string, LeadEmailSent>();
   let offset = 0;
+  // Only lead emails that asked for their answer here: one sent from the CRM's
+  // own mailbox (from_mailbox, migration 244) is answered in that mailbox and
+  // read by the CRM, never by this cycle. Before 244 there is no such column,
+  // and every lead email is one of the old kind.
+  let crmMailboxes = true;
 
   for (let page = 0; page < MAX_PAGES; page++) {
-    const res = await deps.db
-      .from('crm_lead_emails')
-      .select('id, to_email, sent_at, replied_at')
-      .eq('organization_id', organizationId)
-      .gte('sent_at', floor)
-      .order('sent_at', { ascending: false })
-      .order('id', { ascending: true })
-      .range(offset, offset + PAGE_SIZE - 1);
+    const query = () => {
+      const q = deps.db
+        .from('crm_lead_emails')
+        .select('id, to_email, sent_at, replied_at')
+        .eq('organization_id', organizationId)
+        .gte('sent_at', floor);
+      return (crmMailboxes ? q.is('from_mailbox', null) : q)
+        .order('sent_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(offset, offset + PAGE_SIZE - 1);
+    };
+    let res = await query();
+    if (res.error && crmMailboxes && isMissingColumn(res.error as { code?: string; message?: string })) {
+      crmMailboxes = false;
+      res = await query();
+    }
     if (res.error) {
       if (isMissingTable(res.error as { code?: string; message?: string })) return { sent: new Map(), ok: true };
       note(`organisation ${organizationId}`, `the lead emails sent from the CRM could not be read: ${res.error.message}`);

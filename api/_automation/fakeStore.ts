@@ -11,6 +11,7 @@ import type {
   Lead,
   NewActivity,
   NewLeadEmail,
+  QueuedCrmEmail,
   NewFollowUp,
   NewNotification,
   NewProject,
@@ -66,9 +67,10 @@ export type FakeAutoStore = AutoStore & {
   /** The address unsubscribes from the organisation's email. */
   leadUnsubscribes(organizationId: string, address: string, reason?: SuppressionReason): void;
   /** A mailbox of the Email area whose inbox the app reads; workspaceId null is one of the whole organisation. */
-  seedReadMailbox(m: { organizationId: string; workspaceId: string | null; address: string }): void;
   /** The lead emails kept so their answers can be matched. */
   leadEmails(): NewLeadEmail[];
+  /** Test helper: what crm_email_queue holds. */
+  crmEmailQueue(): QueuedCrmEmail[];
   personAddsLead(l: Partial<Lead> & { workspaceId: string }): Lead;
   personSetsLeadStatus(workspaceId: string, contactId: string, status: Lead["leadStatus"]): void;
   /** A person deletes a lead (or changes a field of it, with `patch`). */
@@ -132,7 +134,7 @@ export function fakeStore(): FakeAutoStore {
   /** CRM follow-ups a person added (the reminders read these); not the ones an agent creates. */
   const crmFollowUps: SeededFollowUp[] = [];
   const failing = new Map<string, string>();
-  const readMailboxes: Array<{ organizationId: string; workspaceId: string | null; address: string }> = [];
+  const crmQueue: QueuedCrmEmail[] = [];
   const leadEmails: NewLeadEmail[] = [];
 
   const fail = (method: string) => {
@@ -249,10 +251,8 @@ export function fakeStore(): FakeAutoStore {
     leadUnsubscribes(organizationId, address, reason = "unsubscribed") {
       suppressed.set(`${organizationId}|${address.trim().toLowerCase()}`, reason);
     },
-    seedReadMailbox(m) {
-      readMailboxes.push({ ...m });
-    },
     leadEmails: () => leadEmails.map(clone),
+    crmEmailQueue: () => crmQueue.map(clone),
     personAddsLead(l) {
       const lead = makeLead(l);
       emit(lead.workspaceId, "lead_created", lead.id, null, { source: lead.source || null, lifecycle_stage: lead.lifecycleStage, lead_status: lead.leadStatus });
@@ -618,14 +618,31 @@ export function fakeStore(): FakeAutoStore {
       return suppressed.get(`${organizationId}|${address.trim().toLowerCase()}`) ?? null;
     },
 
-    async replyMailbox(organizationId, workspaceId) {
-      const mine = readMailboxes.filter((m) => m.organizationId === organizationId);
-      return (mine.find((m) => m.workspaceId === workspaceId) ?? mine.find((m) => m.workspaceId === null))?.address ?? null;
-    },
-
     async recordLeadEmail(e) {
       fail("recordLeadEmail");
       leadEmails.push(clone(e));
+    },
+    async queueCrmEmail(e) {
+      fail("queueCrmEmail");
+      const id = randomUUID();
+      crmQueue.push({ ...clone(e), id, state: "queued", attempts: 0 });
+      return id;
+    },
+    async listDueCrmEmails(at, limit) {
+      return crmQueue.filter((q) => q.state === "queued" && q.dueAt <= at).sort((a, b) => a.dueAt.localeCompare(b.dueAt)).slice(0, limit).map(clone);
+    },
+    async claimCrmEmail(id) {
+      const q = crmQueue.find((x) => x.id === id);
+      if (!q || q.state !== "queued") return null;
+      q.state = "sending";
+      q.attempts += 1;
+      return clone(q);
+    },
+    async settleCrmEmail(id, patch) {
+      const q = crmQueue.find((x) => x.id === id);
+      if (!q) return;
+      q.state = patch.state;
+      if (patch.dueAt) q.dueAt = patch.dueAt;
     },
 
     // ── events ──

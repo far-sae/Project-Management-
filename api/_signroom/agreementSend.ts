@@ -1,3 +1,4 @@
+import { isMailboxRef } from "./crmEmailStore.js";
 import { randomUUID } from "node:crypto";
 import { completedEmail, inviteEmail } from "./agreementEmails.js";
 import type { SignedInUser } from "./context.js";
@@ -82,7 +83,7 @@ export async function invite(
   p: Participant,
   origin: string,
   purpose: "invite" | "reminder" | "complete",
-  opts: { rotate?: boolean; attachments?: JobAttachment[] } = {},
+  opts: { rotate?: boolean; attachments?: JobAttachment[]; fromMailbox?: string } = {},
 ): Promise<{ participant: Participant; jobId: string | null }> {
   const complete = purpose === "complete";
   const tokenPurpose = complete ? "complete" : "sign";
@@ -127,6 +128,7 @@ export async function invite(
       purpose: complete ? "completion" : purpose,
       dedupe: `${tokenPurpose}:${a.id}:${p.id}:${token.id}`,
       ...(!complete && opts.attachments?.length ? { attachments: opts.attachments } : {}),
+      ...(opts.fromMailbox ? { fromMailbox: opts.fromMailbox } : {}),
     });
     return { participant, jobId: job.id };
   } catch (e) {
@@ -199,7 +201,7 @@ export async function activate(
   ws: Workspace,
   a: StoredAgreement,
   origin: string,
-  opts: { attachments?: JobAttachment[] } = {},
+  opts: { attachments?: JobAttachment[]; fromMailbox?: string } = {},
 ): Promise<{ a: StoredAgreement; jobIds: string[] }> {
   const invited: Participant[] = [];
   const jobIds: string[] = [];
@@ -305,7 +307,9 @@ export async function sendAgreement(d: MailDeps, user: SignedInUser, id: string,
     throw new AppError("The draft changed. Review it again.", 409);
   }
   const attachments = attachPdf && a.documentHash ? [{ filename: pdfFilename(a.title), hash: a.documentHash }] : undefined;
-  const act = await activate(d, ctx.workspace, out, origin, { attachments });
+  // The CRM mailbox chosen in From goes with the first invitations; later emails go from the default one.
+  const fromMailbox = isMailboxRef(b.fromMailbox) ? b.fromMailbox : undefined;
+  const act = await activate(d, ctx.workspace, out, origin, { attachments, ...(fromMailbox ? { fromMailbox } : {}) });
   return publicAgreement(await afterJobs(d, act.a, act.jobIds));
 }
 

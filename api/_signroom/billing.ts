@@ -1,3 +1,4 @@
+import { isMailboxRef } from "./crmEmailStore.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { AppError } from "./errors.js";
 import { currentWorkspace, type SignedInUser } from "./context.js";
@@ -375,7 +376,7 @@ export const NOTHING_TO_SEND = "Choose to attach the PDF, add a link, or both.";
 export const SEND_HOW = "Choose how to send the document.";
 
 /** What the person chose for this email: their own subject and message (empty means the default), the PDF, the link. */
-export type SendOptions = { subject: string; message: string; attachPdf: boolean; includeLink: boolean };
+export type SendOptions = { subject: string; message: string; attachPdf: boolean; includeLink: boolean; fromMailbox?: string };
 
 /** One line: line breaks become spaces, trimmed, at most SUBJECT_MAX characters. */
 export const subjectOf = (v: unknown): string =>
@@ -400,7 +401,9 @@ export function sendOptionsOf(body: Body): SendOptions {
   const attachPdf = choiceOf(body.attachPdf, true);
   const includeLink = choiceOf(body.includeLink, false);
   if (!attachPdf && !includeLink) throw new AppError(NOTHING_TO_SEND);
-  return { subject: subjectOf(body.subject), message: messageOf(body.message), attachPdf, includeLink };
+  // The CRM mailbox chosen in From; anything else is the default mailbox.
+  const fromMailbox = isMailboxRef(body.fromMailbox) ? body.fromMailbox : undefined;
+  return { subject: subjectOf(body.subject), message: messageOf(body.message), attachPdf, includeLink, ...(fromMailbox ? { fromMailbox } : {}) };
 }
 
 /** The line the link goes under, at the very end of the email. */
@@ -486,6 +489,7 @@ export async function billingSend(
       purpose: payment ? "receipt" : "invoice",
       invoiceId: i.id,
       ...(attachments ? { attachments } : {}),
+      ...(options.fromMailbox ? { fromMailbox: options.fromMailbox } : {}),
     });
   } catch (e) {
     // The link was never delivered: it must not stay usable.

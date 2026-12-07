@@ -133,6 +133,7 @@ export function world(opts: { key?: boolean; mail?: boolean } = {}) {
   store.seedStages(WS_OTHER);
 
   const mailStore = documentsFakeStore();
+  mailStore.setClock(START);
   const resend = { calls: [] as Array<{ url: string; body: Record<string, any> }>, status: 200, fail: null as Error | null };
   const mail: MailDeps = {
     store: mailStore,
@@ -176,10 +177,12 @@ export function world(opts: { key?: boolean; mail?: boolean } = {}) {
     advance(ms: number) {
       now = new Date(now.getTime() + ms);
       store.setNow(now.toISOString());
+      mailStore.setClock(now.toISOString());
     },
     setNow(iso: string) {
       now = new Date(iso);
       store.setNow(iso);
+      mailStore.setClock(iso);
     },
     call,
     /** A call that must succeed: its JSON. */

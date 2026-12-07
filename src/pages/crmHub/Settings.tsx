@@ -143,7 +143,7 @@ const GeneralSettings: React.FC = () => {
         <div className="min-w-0">
           <p className="text-sm font-medium">Agreements and invoices</p>
           <p className="text-xs text-muted-foreground">
-            Your company details, logo and colours on documents, who they are sent from, and how long they are kept.
+            Your company details, logo and colours on documents, and how long they are kept. Who they are sent from is set in the Email tab.
           </p>
         </div>
         <Button variant="outline" asChild>
