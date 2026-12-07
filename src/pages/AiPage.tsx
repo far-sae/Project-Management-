@@ -3,6 +3,8 @@
 // each message: the person picks one, or leaves it on Auto. Each agent shows
 // what it is doing as it works; pressing it shows every step. Changes come as
 // a plan, and nothing changes until the person says "Yes, do it".
+import { PageCredits } from '@/components/credits/PageCredits';
+import { creditsChanged } from '@/services/creditsSignal';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useReducedMotion } from 'framer-motion';
@@ -214,6 +216,8 @@ export const AiPage: React.FC = () => {
     } catch (err) {
       setError(publicMessage(err, 'Something went wrong. Please try again.'));
     }
+    // Each agent's answer is paid for with credits: the balance at the top is read again.
+    creditsChanged();
     const done: Shown = { ...answer, content: answerText(runs), payload: { picked, runs } };
     patchMessage(answerId, () => done);
     const savedId = await keep(done, chatId);
@@ -279,7 +283,7 @@ export const AiPage: React.FC = () => {
             <span className="text-sm font-semibold">AI</span>
           </span>
         )}
-        right={null}
+        right={<PageCredits />}
       />
       <div className="flex min-h-0 flex-1">
         <aside className={cn('w-64 shrink-0 border-r border-border bg-background', listOpen ? 'absolute inset-y-0 left-0 z-30 mt-12 md:static md:mt-0' : 'hidden md:block')}>

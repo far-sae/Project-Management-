@@ -33,7 +33,10 @@ vi.mock('@/components/aiChat/useAiSetup', () => ({
     actor: { userId: 'u-sam', displayName: 'Sam', email: 'sam@northwind.example', photoURL: '', organizationId: 'org-north', hr: true },
   }),
 }));
-vi.mock('@/components/layout/AppHeader', () => ({ AppHeader: ({ left }: { left: React.ReactNode }) => <header>{left}</header> }));
+vi.mock('@/components/layout/AppHeader', () => ({ AppHeader: ({ left, right }: { left: React.ReactNode; right?: React.ReactNode }) => <header>{left}{right}</header> }));
+vi.mock('@/components/credits/PageCredits', () => ({ PageCredits: () => <span>Credits: 480 left</span> }));
+const creditSpy = vi.hoisted(() => vi.fn());
+vi.mock('@/services/creditsSignal', () => ({ creditsChanged: creditSpy, onCreditsChanged: () => () => {} }));
 vi.mock('@/hooks/useProjects', () => ({ useProjects: () => ({ projects: [{ projectId: 'p-web', name: 'Website launch' }] }) }));
 vi.mock('@/services/aiChat', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/services/aiChat')>();
@@ -100,6 +103,15 @@ afterEach(() => {
 });
 
 describe('the AI page', () => {
+  it('shows the team credits, and reads them again after the agents answered', async () => {
+    creditSpy.mockClear();
+    open();
+    expect(screen.getByText('Credits: 480 left')).toBeTruthy();
+    say('Make two tasks for the website launch');
+    expect(await screen.findByText('I will make two tasks in Website launch.')).toBeTruthy();
+    await waitFor(() => expect(creditSpy).toHaveBeenCalled());
+  });
+
   it('starts with the agents, Auto, and the person\'s past chats', async () => {
     open();
     expect(screen.getByRole('heading', { name: 'What can I do for you?' })).toBeTruthy();
