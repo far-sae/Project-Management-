@@ -234,6 +234,7 @@ export const ACCESS_PARTS: AccessPart[] = [
   action('send_invoice', 'Send invoice or receipt', 'Emailing an invoice or a receipt to a client.'),
   action('send_agreement', 'Send agreement', 'Sending an agreement to be signed.'),
   action('buy_number', 'Buy phone number', 'Buying a number for calls.'),
+  action('ai', 'AI agents', 'The AI page and Ask AI: agents that answer and plan changes.'),
 ];
 
 const PART_KEYS = new Set(ACCESS_PARTS.map((p) => p.key));

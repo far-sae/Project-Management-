@@ -178,7 +178,7 @@ export type StoredEvent = {
   created: string;
 };
 
-export type UsageFeature = "step" | "web" | "assistant" | "test" | "project_ai";
+export type UsageFeature = "step" | "web" | "assistant" | "test" | "project_ai" | "ai_chat";
 
 export type NewUsage = {
   workspaceId: string;

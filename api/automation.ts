@@ -22,6 +22,7 @@ import { BODY_TOO_LARGE_MESSAGE, DATABASE_KEY_MESSAGE, DATABASE_URL_MESSAGE, FAI
 import { route as realRoute, type RouteRequest, type RouteResult } from "./_automation/router.js";
 import { supabaseStore } from "./_automation/supabaseStore.js";
 import { supabaseProjectAiStore } from "./_automation/projectAiStore.js";
+import { supabaseAiChatStore } from "./_automation/aiChatStore.js";
 
 /**
  * CRM automation (the agents that carry a new lead to a running project): one
@@ -160,7 +161,7 @@ function buildDeps(keepAlive?: (work: Promise<unknown>) => void): AutoDeps | nul
   const secret = (process.env.EMAIL_UNSUBSCRIBE_SECRET ?? "").trim();
   const site = siteOrigin();
   const unsubscribeUrl = async (contactId: string): Promise<string | null> => (secret && site ? contactUnsubscribeUrl(site, contactId, secret) : null);
-  return { store: supabaseStore(sb), projects: supabaseProjectAiStore(sb), mail, claude: claudeClient(process.env.ANTHROPIC_API_KEY || undefined), unsubscribeUrl, credits: creditsOf(sb), ...(keepAlive ? { keepAlive } : {}) };
+  return { store: supabaseStore(sb), projects: supabaseProjectAiStore(sb), aiChat: supabaseAiChatStore(sb), mail, claude: claudeClient(process.env.ANTHROPIC_API_KEY || undefined), unsubscribeUrl, credits: creditsOf(sb), ...(keepAlive ? { keepAlive } : {}) };
 }
 
 /** refuseSignedOut already read the account with its token: its id and email go straight to the router. */

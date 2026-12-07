@@ -14,6 +14,7 @@ import { sendMeetingInvite } from "./meetings.js";
 import { FAILED_MESSAGE, NOT_FOUND_MESSAGE, setupSentence, TABLES_MISSING_MESSAGE } from "./messages.js";
 import { getOverview, setUp } from "./overview.js";
 import { planProjectChanges } from "./projectAi.js";
+import { aiTurn } from "./aiChat.js";
 import { getRules, listPeople, listWorkspaces, saveRules } from "./rules.js";
 import { runDue } from "./runner.js";
 import { getRun, listRuns, nudge, replied, stop } from "./runs.js";
@@ -57,6 +58,8 @@ async function userRoute(deps: AutoDeps, r: RouteRequest, user: SignedInUser): P
   if (head === "assistant" && n === 1 && post) return ok(await ask(deps, user, body));
   // The AI assistant of the project pages: a plan of task changes. It changes nothing; the page does, after "Yes, do it".
   if (head === "project-ai" && second === "plan" && n === 2 && post) return ok(await planProjectChanges(deps, user, body));
+  // The AI page: one agent's turn (an answer and, maybe, a plan). It changes nothing; the page does, after "Yes, do it".
+  if (head === "ai" && second === "turn" && n === 2 && post) return ok(await aiTurn(deps, user, body));
 
   if (head === "rules" && n === 1) {
     if (get) return ok(await getRules(deps, user));

@@ -206,3 +206,21 @@ describe('sidebar: Find leads', () => {
     expect(hrefOf('Find leads')).toBe('/find-leads');
   });
 });
+
+describe('sidebar: AI', () => {
+  it('the AI page comes first in the menu, with its own address', () => {
+    const all = labels();
+    const ai = all.find((l) => l.text === 'AI');
+    expect(ai?.href).toBe('/ai');
+    const names = all.map((l) => l.text);
+    expect(names.indexOf('AI')).toBeLessThan(names.indexOf('Project Management'));
+  });
+
+  it('is there for a member too, and gone when the owner closed "AI agents" for the person', () => {
+    state.organization = member();
+    expect(hrefOf('AI')).toBe('/ai');
+    cleanup();
+    state.organization = { ...member(), partOpen: (key: string) => key !== 'action_ai' } as typeof state.organization;
+    expect(hrefOf('AI')).toBeNull();
+  });
+});

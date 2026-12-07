@@ -1,0 +1,520 @@
+// The AI's answer, turned into the plan the person sees. The AI names things
+// by refs (P1, T3, L2…, and A1 for the first change of the same plan); here
+// each change is matched to the real thing the page read, checked, and given
+// the words the screen shows. Whatever does not fit is left out, with a note
+// in plain words. Nothing is changed here.
+import { agentOf, type RawAction } from '../../../api/_automation/shared/aiChat';
+import type { ProjectAiChanges, ProjectAiPerson, ProjectAiPriority } from '../../../api/_automation/shared/projectAi';
+import { countLeaveDays, LEAVE_TYPE_LABEL } from '@/lib/leave';
+import { PROJECTS_FULL_MESSAGE } from '@/lib/publicError';
+import type { AgentId, AiCtx, CtxColumn, CtxLead, CtxProject, InvoiceLine, PlanItem, PlanPayload, ResolvedPlan } from './types';
+
+/** The columns a new project starts with (the app's own five). */
+export const NEW_PROJECT_COLUMNS: CtxColumn[] = [
+  { id: 'undefined', title: 'Undefined task' },
+  { id: 'todo', title: 'To-do' },
+  { id: 'inprogress', title: 'On-Progress' },
+  { id: 'done', title: 'Done' },
+  { id: 'needreview', title: 'Need review' },
+];
+
+const TITLE_MAX = 200;
+const NAME_MAX = 120;
+const TEXT_MAX = 4000;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// ── small helpers ───────────────────────────────────────────────────────────
+
+const clip = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n').trim().slice(0, max).trim() : '');
+const oneLine = (v: unknown, max: number): string => clip(typeof v === 'string' ? v.replace(/\s+/g, ' ') : v, max);
+
+/** A column that means "finished". */
+export const isDoneColumn = (c: CtxColumn): boolean => c.id.toLowerCase() === 'done' || /^(done|complete|completed)$/i.test(c.title.trim());
+
+/** A real day near today (from a year back to five years ahead), or null. */
+export function realDay(value: unknown, today: string): string | null {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return null;
+  const v = value.trim();
+  const [y, m, d] = v.split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d));
+  if (t.getUTCFullYear() !== y || t.getUTCMonth() !== m - 1 || t.getUTCDate() !== d) return null;
+  const year = Number(today.slice(0, 4));
+  return y >= year - 1 && y <= year + 5 ? v : null;
+}
+
+/** "Fri 11 Dec" for a day (YYYY-MM-DD). */
+export function dayText(day: string | null | undefined): string {
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return 'no date';
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).replace(',', '');
+}
+
+const PRIORITY: Record<ProjectAiPriority, string> = { low: 'Low', medium: 'Medium', high: 'High' };
+export const leadName = (l: Pick<CtxLead, 'firstName' | 'lastName'>): string => `${l.firstName} ${l.lastName}`.trim();
+const statusWords = (s: string): string => (s ? s.replace(/_/g, ' ') : 'none');
+const money = (n: number): string => n.toFixed(2);
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** The first column a new task goes in: To-do when there is one, else the first that is not done. */
+function firstColumn(columns: CtxColumn[]): CtxColumn {
+  return columns.find((c) => c.id === 'todo') ?? columns.find((c) => !isDoneColumn(c)) ?? columns[0] ?? { id: 'todo', title: 'To-do' };
+}
+
+// ── the plan ────────────────────────────────────────────────────────────────
+
+type Built = PlanPayload & { head: string; details: string[]; needs: string | null; danger?: boolean };
+
+/**
+ * One agent's plan. `firstNumber`: how many changes the agents before it in
+ * the same answer planned, so every change of an answer has its own id.
+ */
+export function resolvePlan(agent: AgentId, raw: RawAction[], ctx: AiCtx, firstNumber = 0): ResolvedPlan {
+  const notes = new Set<string>();
+  const items: PlanItem[] = [];
+  if (raw.length === 0) return { items, notes: [] };
+  if (ctx.rights.viewer) return { items, notes: ['You can only look at things in this team, so nothing can be changed.'] };
+
+  const kinds = agentOf(agent).kinds as readonly string[];
+  /** The item each change of the AI's list became (A1 is the first). */
+  const made = new Map<number, PlanItem>();
+  let newProjects = 0;
+  let autoWorkspace: PlanItem | null = null;
+
+  const push = (b: Built): PlanItem => {
+    const item = { ...b, id: `a${firstNumber + items.length + 1}`, agent, danger: b.danger ?? false } as PlanItem;
+    items.push(item);
+    return item;
+  };
+  /** A1, A2…: an earlier change of this plan, of the kind wanted. */
+  const earlier = <K extends PlanItem['kind']>(ref: string | null, kind: K): Extract<PlanItem, { kind: K }> | null => {
+    const m = /^A(\d+)$/i.exec((ref ?? '').trim());
+    const item = m ? made.get(Number(m[1])) : undefined;
+    return item && item.kind === kind ? (item as Extract<PlanItem, { kind: K }>) : null;
+  };
+  const byRef = <T extends { ref: string }>(list: T[], ref: string | null): T | undefined => {
+    const r = (ref ?? '').trim().toUpperCase();
+    return r ? list.find((x) => x.ref.toUpperCase() === r) : undefined;
+  };
+  const person = (userId: string): ProjectAiPerson | null => {
+    const p = ctx.people.find((x) => x.userId === userId);
+    return p ? { userId: p.userId, name: p.name, email: p.email, photoURL: p.photoURL } : null;
+  };
+  const dayOf = (value: string | null): string | null | undefined => {
+    if (value === null || value.trim() === '') return undefined;
+    const d = realDay(value, ctx.today);
+    if (!d) notes.add('A date that is not a real day was left out.');
+    return d;
+  };
+  const viewOnly = (p: CtxProject): boolean => {
+    if (p.canChange) return false;
+    notes.add(`You can only look at the project ${p.name}, so its changes were left out.`);
+    return true;
+  };
+  const mayDelete = (what: string): boolean => {
+    if (ctx.rights.canDelete) return true;
+    notes.add(`You may not delete things, so “${what}” was left out.`);
+    return false;
+  };
+  const defaultWorkspace = (): { id: string | null; item: PlanItem | null; name: string } => {
+    const id = ctx.workspaceId ?? ctx.workspaces[0]?.id ?? null;
+    if (id) return { id, item: null, name: ctx.workspaces.find((w) => w.id === id)?.name ?? '' };
+    // No workspace at all: the project gets one, named after the team. It is in the plan like any change, so the person sees it.
+    if (!autoWorkspace) {
+      const name = oneLine(ctx.organizationName, NAME_MAX) || 'My work';
+      autoWorkspace = push({ kind: 'create_workspace', name, head: `New workspace: “${name}”`, details: ['Your projects are kept in workspaces.'], needs: null });
+    }
+    return { id: null, item: autoWorkspace, name: (autoWorkspace as Extract<PlanItem, { kind: 'create_workspace' }>).name };
+  };
+  const crmWorkspace = (lead?: { workspaceId: string | null } | null): string | null => lead?.workspaceId ?? ctx.workspaceId ?? ctx.workspaces[0]?.id ?? null;
+  /** A lead of the data (L1) or one this plan makes (A1). */
+  const leadOf = (ref: string | null): { id: string | null; item: PlanItem | null; name: string; workspaceId: string | null; email: string } | null => {
+    const listed = byRef(ctx.leads, ref);
+    if (listed) return { id: listed.id, item: null, name: leadName(listed), workspaceId: listed.workspaceId, email: listed.email };
+    const fresh = earlier(ref, 'create_lead');
+    if (fresh) return { id: null, item: fresh, name: leadName(fresh), workspaceId: fresh.workspaceId, email: fresh.email };
+    return null;
+  };
+
+  raw.forEach((a, index) => {
+    const number = index + 1;
+    if (!kinds.includes(a.type)) {
+      notes.add('A change this agent cannot make was left out.');
+      return;
+    }
+    const out = one(a);
+    if (out) made.set(number, out);
+  });
+
+  function one(a: RawAction): PlanItem | null {
+    switch (a.type) {
+      case 'create_workspace': {
+        const name = oneLine(a.name, NAME_MAX);
+        if (!name) {
+          notes.add('A new workspace without a name was left out.');
+          return null;
+        }
+        return push({ kind: 'create_workspace', name, head: `New workspace: “${name}”`, details: ['Your projects are kept in workspaces.'], needs: null });
+      }
+
+      case 'create_project': {
+        const name = oneLine(a.name, NAME_MAX);
+        if (!name) {
+          notes.add('A new project without a name was left out.');
+          return null;
+        }
+        let ws: { id: string | null; item: PlanItem | null; name: string };
+        const listed = byRef(ctx.workspaces, a.workspace);
+        const fresh = earlier(a.workspace, 'create_workspace');
+        if (listed) ws = { id: listed.id, item: null, name: listed.name };
+        else if (fresh) ws = { id: null, item: fresh, name: fresh.name };
+        else ws = defaultWorkspace();
+        newProjects += 1;
+        const limit = ctx.projectLimit;
+        if (limit && limit.limit !== null && limit.used + newProjects > limit.limit) notes.add(PROJECTS_FULL_MESSAGE);
+        const description = clip(a.description, TEXT_MAX);
+        return push({
+          kind: 'create_project', name, description, workspaceId: ws.id, workspaceItem: ws.item?.id ?? null, workspaceName: ws.name,
+          head: `New project: “${name}”`,
+          details: [ws.name ? `In ${ws.name}` : '', description].filter(Boolean),
+          needs: ws.item?.id ?? null,
+        });
+      }
+
+      case 'create_task': {
+        const listed = byRef(ctx.projects, a.project);
+        const fresh = earlier(a.project, 'create_project');
+        if (!listed && !fresh) {
+          notes.add('A new task was left out: its project could not be found.');
+          return null;
+        }
+        if (listed && viewOnly(listed)) return null;
+        const projectName = listed?.name ?? fresh!.name;
+        const columns = listed?.columns.length ? listed.columns : NEW_PROJECT_COLUMNS;
+        const memberIds = listed ? listed.memberIds : [ctx.me.userId];
+        const title = oneLine(a.title, TITLE_MAX);
+        if (!title) {
+          notes.add('A new task without a name was left out.');
+          return null;
+        }
+        let column = firstColumn(columns);
+        if (a.status && a.status.trim()) {
+          const c = columns.find((x) => x.id === a.status!.trim());
+          if (c) column = c;
+          else notes.add(`“${oneLine(a.status, 40)}” is not a column of ${projectName}, so it was left out.`);
+        }
+        let assignee: ProjectAiPerson | null = null;
+        if (a.assignee && a.assignee.trim()) {
+          const p = byRef(ctx.people, a.assignee);
+          if (p && memberIds.includes(p.userId)) assignee = person(p.userId);
+          else notes.add(p ? `${p.name || p.email} is not on the project ${projectName}, so “${title}” was not given to them.` : `A person was left out of “${title}”: they are not on the project.`);
+        }
+        const dueDate = dayOf(a.due_date) ?? null;
+        const description = clip(a.description, TEXT_MAX);
+        const priority: ProjectAiPriority = a.priority ?? 'medium';
+        return push({
+          kind: 'create_task', projectId: listed?.id ?? null, projectItem: fresh?.id ?? null, projectName, title, description,
+          status: column.id, statusLabel: column.title, dueDate, assignee, priority,
+          head: `New task: “${title}”`,
+          details: [projectName, column.title, dueDate ? `due ${dayText(dueDate)}` : '', assignee ? `for ${assignee.name || assignee.email}` : 'nobody on it', `${PRIORITY[priority]} priority`, description].filter(Boolean),
+          needs: fresh?.id ?? null,
+        });
+      }
+
+      case 'update_task':
+      case 'add_comment':
+      case 'delete_task': {
+        const task = byRef(ctx.tasks, a.task);
+        const project = task ? ctx.projects.find((p) => p.id === task.projectId) : undefined;
+        if (!task || !project) {
+          notes.add('A change was left out: its task could not be found.');
+          return null;
+        }
+        if (viewOnly(project)) return null;
+        if (a.type === 'add_comment') {
+          const text = clip(a.text, TEXT_MAX);
+          if (!text) return null;
+          return push({
+            kind: 'add_comment', taskId: task.id, projectId: project.id, projectName: project.name, taskTitle: task.title, text, visibleTo: project.memberIds,
+            head: `Comment on “${task.title}”`, details: [project.name, `“${text}”`], needs: null,
+          });
+        }
+        if (a.type === 'delete_task') {
+          if (!mayDelete(task.title)) return null;
+          return push({
+            kind: 'delete_task', taskId: task.id, projectId: project.id, projectName: project.name, taskTitle: task.title,
+            head: `Delete task “${task.title}”`, details: [project.name, 'It cannot be brought back.'], needs: null, danger: true,
+          });
+        }
+        const beforeColumn = project.columns.find((c) => c.id === task.status);
+        const was = {
+          title: task.title, status: task.status, statusLabel: beforeColumn?.title ?? task.status, dueDate: task.dueDay,
+          assignees: task.assignees, priority: task.priority,
+        };
+        const changes: ProjectAiChanges = {};
+        const details = [project.name];
+        const title = oneLine(a.title, TITLE_MAX);
+        if (title && title !== task.title) {
+          changes.title = title;
+          details.push(`Name: ${task.title} → ${title}`);
+        }
+        if (a.status && a.status.trim()) {
+          const c = project.columns.find((x) => x.id === a.status!.trim());
+          if (!c) notes.add(`“${oneLine(a.status, 40)}” is not a column of ${project.name}, so it was left out.`);
+          else if (c.id !== task.status) {
+            changes.status = c.id;
+            changes.statusLabel = c.title;
+            details.push(`Status: ${was.statusLabel} → ${c.title}`);
+          }
+        }
+        const due = dayOf(a.due_date);
+        if (due && due !== task.dueDay) {
+          changes.dueDate = due;
+          details.push(`Due: ${task.dueDay ? dayText(task.dueDay) : 'no date'} → ${dayText(due)}`);
+        }
+        if (a.assignee && a.assignee.trim()) {
+          const p = byRef(ctx.people, a.assignee);
+          if (!p || !project.memberIds.includes(p.userId)) {
+            notes.add(p ? `${p.name || p.email} is not on the project ${project.name}, so “${task.title}” was not given to them.` : `A person was left out of “${task.title}”: they are not on the project.`);
+          } else if (!(task.assignees.length === 1 && task.assignees[0].userId === p.userId)) {
+            changes.assignee = person(p.userId) ?? undefined;
+            details.push(`Person: ${task.assignees.map((x) => x.displayName).join(', ') || 'none'} → ${p.name || p.email}`);
+          }
+        }
+        if (a.priority && a.priority !== task.priority) {
+          changes.priority = a.priority;
+          details.push(`Priority: ${PRIORITY[task.priority]} → ${PRIORITY[a.priority]}`);
+        }
+        if (Object.keys(changes).length === 0) return null;
+        return push({
+          kind: 'update_task', taskId: task.id, projectId: project.id, projectName: project.name, taskTitle: task.title, changes, before: was,
+          head: `Change “${task.title}”`, details, needs: null,
+        });
+      }
+
+      case 'create_lead': {
+        const firstName = oneLine(a.first_name, 100);
+        if (!firstName) {
+          notes.add('A new lead without a name was left out.');
+          return null;
+        }
+        let email = oneLine(a.email, 200).toLowerCase();
+        if (email && !EMAIL.test(email)) {
+          notes.add(`“${email}” is not an email address, so it was left out.`);
+          email = '';
+        }
+        const lead = {
+          firstName, lastName: oneLine(a.last_name, 100), email, phone: oneLine(a.phone, 40), jobTitle: oneLine(a.job_title, 120),
+          company: oneLine(a.company, 120), notes: clip(a.notes, TEXT_MAX),
+        };
+        const name = leadName(lead);
+        return push({
+          kind: 'create_lead', workspaceId: crmWorkspace(), ...lead,
+          head: `New lead: “${name}”`,
+          details: [lead.company, lead.jobTitle, lead.email, lead.phone].filter(Boolean),
+          needs: null,
+        });
+      }
+
+      case 'update_lead':
+      case 'delete_lead': {
+        const lead = byRef(ctx.leads, a.lead);
+        if (!lead) {
+          notes.add('A change was left out: its lead could not be found.');
+          return null;
+        }
+        const name = leadName(lead);
+        if (a.type === 'delete_lead') {
+          if (!mayDelete(name)) return null;
+          return push({ kind: 'delete_lead', leadId: lead.id, leadName: name, head: `Delete lead “${name}”`, details: ['With their notes and follow-ups. It cannot be brought back.'], needs: null, danger: true });
+        }
+        const changes: Extract<PlanPayload, { kind: 'update_lead' }>['changes'] = {};
+        const details: string[] = [];
+        if (a.status && a.status.trim()) {
+          const s = a.status.trim();
+          if (!ctx.leadStatuses.includes(s)) notes.add(`“${oneLine(s, 40)}” is not a lead status, so it was left out.`);
+          else if (s !== lead.status) {
+            changes.leadStatus = s;
+            details.push(`Status: ${statusWords(lead.status)} → ${statusWords(s)}`);
+          }
+        }
+        const job = oneLine(a.job_title, 120);
+        if (job && job !== lead.jobTitle) {
+          changes.jobTitle = job;
+          details.push(`Job: ${lead.jobTitle || 'none'} → ${job}`);
+        }
+        const email = oneLine(a.email, 200).toLowerCase();
+        if (email && email !== lead.email) {
+          if (EMAIL.test(email)) {
+            changes.email = email;
+            details.push(`Email: ${lead.email || 'none'} → ${email}`);
+          } else notes.add(`“${email}” is not an email address, so it was left out.`);
+        }
+        const phone = oneLine(a.phone, 40);
+        if (phone && phone !== lead.phone) {
+          changes.phone = phone;
+          details.push(`Phone: ${lead.phone || 'none'} → ${phone}`);
+        }
+        if (Object.keys(changes).length === 0) return null;
+        return push({ kind: 'update_lead', leadId: lead.id, leadName: name, changes, head: `Change lead “${name}”`, details, needs: null });
+      }
+
+      case 'add_note': {
+        const lead = leadOf(a.lead);
+        const text = clip(a.text, TEXT_MAX);
+        if (!lead) {
+          notes.add('A note was left out: its lead could not be found.');
+          return null;
+        }
+        if (!text) return null;
+        return push({
+          kind: 'add_note', leadId: lead.id, leadItem: lead.item?.id ?? null, leadName: lead.name, workspaceId: crmWorkspace(lead), text,
+          head: `Note on “${lead.name}”`, details: [`“${text}”`], needs: lead.item?.id ?? null,
+        });
+      }
+
+      case 'add_follow_up': {
+        const lead = a.lead && a.lead.trim() ? leadOf(a.lead) : null;
+        if (a.lead && a.lead.trim() && !lead) notes.add('A follow-up was left out: its lead could not be found.');
+        if (a.lead && a.lead.trim() && !lead) return null;
+        const title = oneLine(a.title, TITLE_MAX);
+        if (!title) return null;
+        const workspaceId = crmWorkspace(lead);
+        if (!workspaceId) {
+          notes.add(`“${title}” was left out: a follow-up needs a workspace, and there is none yet.`);
+          return null;
+        }
+        const dueDate = dayOf(a.due_date) ?? null;
+        return push({
+          kind: 'add_follow_up', leadId: lead?.id ?? null, leadItem: lead?.item?.id ?? null, leadName: lead?.name ?? '', workspaceId, title, dueDate,
+          head: `Follow-up: “${title}”`,
+          details: [lead ? `For ${lead.name}` : '', dueDate ? `due ${dayText(dueDate)}` : 'no date'].filter(Boolean),
+          needs: lead?.item?.id ?? null,
+        });
+      }
+
+      case 'create_deal': {
+        const name = oneLine(a.name, NAME_MAX);
+        if (!name) {
+          notes.add('A new deal without a name was left out.');
+          return null;
+        }
+        const lead = a.lead && a.lead.trim() ? leadOf(a.lead) : null;
+        if (a.lead && a.lead.trim() && !lead) notes.add(`“${name}” is not linked to a lead: its lead could not be found.`);
+        const workspaceId = crmWorkspace(lead);
+        const stages = ctx.stages.filter((s) => !workspaceId || s.workspaceId === workspaceId);
+        const named = byRef(stages, a.stage);
+        if (a.stage && a.stage.trim() && !named) notes.add(`The stage of “${name}” could not be found, so it goes in the first stage.`);
+        const stage = named ?? stages.find((s) => s.status === 'open') ?? stages[0];
+        if (!stage) {
+          notes.add(`“${name}” was left out: the CRM has no deal stages in this workspace yet. Open CRM → Deals once to make them.`);
+          return null;
+        }
+        const value = typeof a.value === 'number' && Number.isFinite(a.value) && a.value >= 0 ? Math.round(a.value * 100) / 100 : 0;
+        const currency = typeof a.currency === 'string' && /^[a-z]{3}$/i.test(a.currency.trim()) ? a.currency.trim().toUpperCase() : null;
+        return push({
+          kind: 'create_deal', name, leadId: lead?.id ?? null, leadItem: lead?.item?.id ?? null, leadName: lead?.name ?? '', value, currency,
+          stageId: stage.id, stageName: stage.name, stageStatus: stage.status, workspaceId,
+          head: `New deal: “${name}”`,
+          details: [lead ? `For ${lead.name}` : '', `${money(value)} ${currency ?? ctx.currency}`, `Stage: ${stage.name}`].filter(Boolean),
+          needs: lead?.item?.id ?? null,
+        });
+      }
+
+      case 'move_deal': {
+        const deal = byRef(ctx.deals, a.deal);
+        const stage = deal ? byRef(ctx.stages.filter((s) => !deal.workspaceId || s.workspaceId === deal.workspaceId), a.stage) : undefined;
+        if (!deal || !stage) {
+          notes.add('A change was left out: its deal or stage could not be found.');
+          return null;
+        }
+        if (stage.id === deal.stageId) return null;
+        const from = ctx.stages.find((s) => s.id === deal.stageId)?.name ?? '';
+        return push({
+          kind: 'move_deal', dealId: deal.id, dealName: deal.name, contactId: deal.contactId, stageId: stage.id, stageName: stage.name, stageStatus: stage.status,
+          head: `Move deal “${deal.name}”`, details: [`Stage: ${from || 'none'} → ${stage.name}`], needs: null,
+        });
+      }
+
+      case 'draft_template':
+      case 'draft_campaign': {
+        const name = oneLine(a.name, NAME_MAX);
+        const subject = oneLine(a.subject, 300);
+        const body = clip(a.body, 20_000);
+        if (!name || !subject || !body) {
+          notes.add('An email without a name, a subject or any text was left out.');
+          return null;
+        }
+        const template = a.type === 'draft_template';
+        return push({
+          kind: a.type, workspaceId: ctx.workspaceId ?? ctx.workspaces[0]?.id ?? null, name, subject, body,
+          head: template ? `New email template: “${name}”` : `New campaign draft: “${name}” (not sent)`,
+          details: [`Subject: ${subject}`, body.length > 160 ? `${body.slice(0, 160)}…` : body],
+          needs: null,
+        });
+      }
+
+      case 'leave_request': {
+        const start = realDay(a.start_date, ctx.today);
+        const end = realDay(a.end_date, ctx.today);
+        if (!start || !end) {
+          notes.add('A leave request without real days was left out.');
+          return null;
+        }
+        if (end < start) {
+          notes.add('A leave request that ends before it starts was left out.');
+          return null;
+        }
+        const halfDay = a.half_day === true && start === end;
+        const days = countLeaveDays(start, end, [], halfDay);
+        if (days <= 0) {
+          notes.add('A leave request with no working days was left out.');
+          return null;
+        }
+        const label = LEAVE_TYPE_LABEL[a.leave_type] ?? 'Leave';
+        const when = start === end ? dayText(start) : `${dayText(start)} to ${dayText(end)}`;
+        const length = halfDay ? 'half a day' : plural(days, 'day', 'days');
+        const reason = clip(a.reason, 500);
+        return push({
+          kind: 'leave_request', leaveType: a.leave_type, startDate: start, endDate: end, days, halfDay, reason,
+          head: `${label}: ${when} (${length})`,
+          details: ['For you, waiting to be agreed', reason].filter(Boolean),
+          needs: null,
+        });
+      }
+
+      case 'draft_invoice': {
+        const lead = byRef(ctx.leads, a.customer);
+        if (!lead) {
+          notes.add('An invoice was left out: its customer could not be found.');
+          return null;
+        }
+        const name = leadName(lead);
+        if (!lead.email) {
+          notes.add(`${name} has no email, so no invoice was drafted for them.`);
+          return null;
+        }
+        const lines: InvoiceLine[] = (Array.isArray(a.lines) ? a.lines : [])
+          .map((l) => ({ description: oneLine(l?.description, 300), quantity: Number(l?.quantity), price: Number(l?.price) }))
+          .filter((l) => l.description && Number.isFinite(l.quantity) && l.quantity > 0 && l.quantity <= 100_000 && Number.isFinite(l.price) && l.price >= 0 && l.price <= 10_000_000)
+          .slice(0, 50);
+        if (lines.length === 0) {
+          notes.add('An invoice without lines was left out.');
+          return null;
+        }
+        const currency = typeof a.currency === 'string' && /^[a-z]{3}$/i.test(a.currency.trim()) ? a.currency.trim().toUpperCase() : null;
+        const shown = currency ?? ctx.currency;
+        const total = lines.reduce((n, l) => n + l.quantity * l.price, 0);
+        return push({
+          kind: 'draft_invoice', workspaceId: ctx.workspaceId ?? ctx.workspaces[0]?.id ?? null, customerName: name, customerEmail: lead.email,
+          currency, notes: clip(a.notes, 2000), lines,
+          head: `New invoice draft for “${name}” (not sent)`,
+          details: [...lines.map((l) => `${l.quantity} × ${l.description} at ${money(l.price)} ${shown}`), `Total before tax: ${money(total)} ${shown}`],
+          needs: null,
+        });
+      }
+    }
+    return null;
+  }
+
+  return { items, notes: [...notes] };
+}

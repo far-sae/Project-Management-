@@ -29,6 +29,7 @@ const TimelineOverview = React.lazy(() => import('@/pages/TimelineOverview').the
 const Settings = React.lazy(() => import('@/pages/Settings').then((m) => ({ default: m.Settings })));
 const CallCheck = React.lazy(() => import('@/pages/CallCheck').then((m) => ({ default: m.CallCheck })));
 const Inbox = React.lazy(() => import('@/pages/Inbox').then((m) => ({ default: m.Inbox })));
+const AiPage = React.lazy(() => import('@/pages/AiPage').then((m) => ({ default: m.AiPage })));
 const Workload = React.lazy(() => import('@/pages/Workload').then((m) => ({ default: m.Workload })));
 const TimeTracking = React.lazy(() => import('@/pages/TimeTracking').then((m) => ({ default: m.TimeTracking })));
 const ExpensesPage = React.lazy(() => import('@/pages/Expenses').then((m) => ({ default: m.Expenses })));
@@ -260,6 +261,15 @@ const router = createBrowserRouter(
               element: (
                 <ProtectedRoute requireSubscription requirePage="my_tasks">
                   {lazyAppRoute(<MyTasks />)}
+                </ProtectedRoute>
+              ),
+            },
+            {
+              // The AI page: open to everybody in a team unless the owner closed it (Team page → AI agents); the page itself says so.
+              path: '/ai',
+              element: (
+                <ProtectedRoute requireSubscription>
+                  {lazyAppRoute(<AiPage />)}
                 </ProtectedRoute>
               ),
             },
