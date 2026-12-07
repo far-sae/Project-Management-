@@ -77,30 +77,77 @@ export function formatCurrency(amount: number, code: string = DEFAULT_CURRENCY, 
   }
 }
 
+const tidyCode = (code: string | null | undefined): string => (code ?? '').trim().toUpperCase();
+
+/**
+ * The currency one item is in (a deal, an invoice, an expense, a salary...):
+ * its own when it was given one, otherwise the company's.
+ */
+export function itemCurrency(item: { currency?: string | null } | null | undefined, companyCurrency: string): string {
+  return tidyCode(item?.currency) || tidyCode(companyCurrency);
+}
+
 /**
  * The currency a service's amounts are in: its own when it was given one,
  * otherwise the company's.
  */
 export function accountCurrency(account: { currency?: string | null }, companyCurrency: string): string {
-  return (account.currency ?? '').trim().toUpperCase() || companyCurrency;
+  return itemCurrency(account, companyCurrency);
+}
+
+/** One amount in one currency. A missing currency means the company's. */
+export interface MoneyPart {
+  amount: number;
+  currency?: string | null;
+}
+
+/** A total in one currency. */
+export interface MoneyGroup {
+  currency: string;
+  amount: number;
 }
 
 /**
- * Amounts that may be in more than one currency, as one text: "£1,200 + $500".
- * Two currencies are never added together. The company's own currency comes
- * first, a currency with nothing in it is left out, and nothing at all is
- * zero in the company's currency.
+ * Adds money up without ever adding two currencies together: one total per
+ * currency. The company's own currency comes first, the others by code, and a
+ * currency that comes to nothing is left out.
  */
-export function formatByCurrency(
-  parts: { amount: number; currency: string }[],
+export function sumByCurrency(parts: MoneyPart[], companyCurrency: string): MoneyGroup[] {
+  const company = tidyCode(companyCurrency);
+  // Added up in hundredths so many small amounts do not drift.
+  const cents = new Map<string, number>();
+  for (const part of parts) {
+    const amount = Number(part.amount);
+    if (!Number.isFinite(amount)) continue;
+    const code = tidyCode(part.currency) || company;
+    cents.set(code, (cents.get(code) ?? 0) + Math.round(amount * 100));
+  }
+  return [...cents.entries()]
+    .filter(([, total]) => total !== 0)
+    .sort(([a], [b]) => (a === company ? -1 : b === company ? 1 : a.localeCompare(b)))
+    .map(([currency, total]) => ({ currency, amount: total / 100 }));
+}
+
+/**
+ * Amounts that may be in more than one currency, as one text: "£4,200 + $1,150".
+ * Two currencies are never added together. Nothing at all is zero in the
+ * company's currency.
+ */
+export function formatMoneyGroups(
+  parts: MoneyPart[],
   companyCurrency: string,
   opts: { maximumFractionDigits?: number } = {},
 ): string {
-  const sums = new Map<string, number>();
-  for (const part of parts) sums.set(part.currency, (sums.get(part.currency) ?? 0) + part.amount);
-  const codes = [...sums.keys()]
-    .filter((code) => Math.abs(sums.get(code) ?? 0) > 0.004)
-    .sort((a, b) => (a === companyCurrency ? -1 : b === companyCurrency ? 1 : a.localeCompare(b)));
-  if (codes.length === 0) return formatCurrency(0, companyCurrency, opts);
-  return codes.map((code) => formatCurrency(sums.get(code) ?? 0, code, opts)).join(' + ');
+  const groups = sumByCurrency(parts, companyCurrency);
+  if (groups.length === 0) return formatCurrency(0, tidyCode(companyCurrency) || DEFAULT_CURRENCY, opts);
+  return groups.map((g) => formatCurrency(g.amount, g.currency, opts)).join(' + ');
+}
+
+/** The older name of formatMoneyGroups. */
+export function formatByCurrency(
+  parts: MoneyPart[],
+  companyCurrency: string,
+  opts: { maximumFractionDigits?: number } = {},
+): string {
+  return formatMoneyGroups(parts, companyCurrency, opts);
 }
