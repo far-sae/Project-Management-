@@ -134,4 +134,33 @@ describe('email design', () => {
     expect(email.html).toContain('Invitation');
     expect(email.text).toContain('Sam has invited you to join "Website" as an admin.');
   });
+
+  it('says both roles in plain words when the team role is given', () => {
+    const email = renderInvitationEmail({
+      toEmail: 'priya@client.com',
+      inviterName: 'Sam',
+      projectName: 'Website',
+      inviteLink: 'https://taskcalendar.co.uk/accept-invite/t',
+      role: 'admin',
+      teamRole: 'admin',
+    });
+    expect(email.text).toContain('Sam has invited you to join "Website".');
+    expect(email.text).toContain('In the whole team you are an admin: you see and manage every project.');
+    expect(email.text).toContain('In the project "Website" you are an admin.');
+    expect(email.html).toContain('Role in the team');
+    expect(email.html).toContain('Role in the project');
+  });
+
+  it('tells a viewer they can only look', () => {
+    const email = renderInvitationEmail({
+      toEmail: 'tom@client.com',
+      inviterName: 'Dana',
+      projectName: 'App',
+      inviteLink: 'https://taskcalendar.co.uk/accept-invite/t',
+      role: 'viewer',
+      teamRole: 'viewer',
+    });
+    expect(email.text).toContain('In the whole team you are a viewer: you can look, but not change anything.');
+    expect(email.text).toContain('In the project "App" you are a viewer.');
+  });
 });

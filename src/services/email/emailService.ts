@@ -12,6 +12,8 @@ type InvitationEmailParams = {
   projectName: string;
   inviteLink: string;
   role: string;
+  /** The role in the whole team (admin, member or viewer). */
+  teamRole?: string;
 };
 
 /** `ok: false` may include the HTTP `status` and a human-readable `text`. */
@@ -74,6 +76,7 @@ export const sendInvitationEmail = async (
       projectName: params.projectName.trim(),
       inviteLink: params.inviteLink.trim(),
       role: params.role.trim(),
+      ...(params.teamRole ? { teamRole: params.teamRole.trim() } : {}),
     },
     "Invitation",
   );
@@ -114,10 +117,19 @@ export const sendNotificationEmail = async (params: {
   return sendViaFunction(body, "Notification");
 };
 
+const teamLine = (teamRole?: string): string =>
+  teamRole === 'admin'
+    ? '\nIn the whole team you are an admin: you see and manage every project.'
+    : teamRole === 'viewer'
+      ? '\nIn the whole team you are a viewer: you can look, but not change anything.'
+      : teamRole === 'member'
+        ? '\nIn the whole team you are a member: you see only the projects you are invited to.'
+        : '';
+
 export const openInvitationMailto = (params: InvitationEmailParams): void => {
   const subject = encodeURIComponent(`Invitation to join ${params.projectName}`);
   const body = encodeURIComponent(
-    `Hi,\n\n${params.inviterName} has invited you to join "${params.projectName}" as a ${params.role}.\n\nAccept the invitation here:\n${params.inviteLink}\n\nThis invitation expires in 7 days.\n\nRegards,\nTaskCalendar Team`,
+    `Hi,\n\n${params.inviterName} has invited you to join "${params.projectName}" as a ${params.role}.${teamLine(params.teamRole)}\n\nAccept the invitation here:\n${params.inviteLink}\n\nThis invitation expires in 7 days.\n\nRegards,\nTaskCalendar Team`,
   );
   window.location.href = `mailto:${params.toEmail}?subject=${subject}&body=${body}`;
 };

@@ -45,6 +45,8 @@ import { StatStrip } from '@/components/common/StatStrip';
 import { StatusPill } from '@/components/common/StatusPill';
 import { MemberContactActions } from '@/components/team/MemberContactActions';
 import { MoveMemberDialog } from '@/components/team/MoveMemberDialog';
+import { InviteRolePicker } from '@/components/team/InviteRolePicker';
+import { DEFAULT_INVITE_CHOICE, rolesFor, type InviteChoice } from '@/lib/inviteRoles';
 import { getInvitationEmailFailureHint, sendInvitationEmail } from '@/services/email/emailService';
 import { checkTeamMemberLimit, supabase } from '@/services/supabase';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -181,10 +183,9 @@ export const Team: React.FC = () => {
   const [addBusy, setAddBusy] = useState(false);
   const [roleBusyUserId, setRoleBusyUserId] = useState<string | null>(null);
   const [inviteEmail, setInviteEmail] = useState('');
-  // Combined role value: 'builtin:admin|member|viewer' or 'custom:<roleId>'.
-  // A custom pick grants the role on accept; the built-in `role` stays as a
-  // safe baseline ('member') so deleting the role later degrades gracefully.
-  const [inviteRoleValue, setInviteRoleValue] = useState<string>('builtin:member');
+  // The one "Role" choice: it stands for a role in the whole team and a role in
+  // this project. Only the owner may invite an admin of the whole team.
+  const [inviteChoice, setInviteChoice] = useState<InviteChoice>(DEFAULT_INVITE_CHOICE);
   const [selectedProject, setSelectedProject] = useState<string>('');
   const [invitations, setInvitations] = useState<ProjectInvitation[]>([]);
   const [projectMembers, setProjectMembers] = useState<ProjectMember[]>([]);
@@ -672,8 +673,8 @@ export const Team: React.FC = () => {
     const failed: { email: string; reason: string }[] = [];
     const manualLinks: { email: string; link: string; reason: string }[] = [];
 
-    const inviteBuiltinRole = inviteRoleValue.slice('builtin:'.length) as 'admin' | 'member' | 'viewer';
-    const inviteRoleLabel = inviteBuiltinRole;
+    // Somebody who is not the owner never sends an admin of the whole team (the database refuses it too).
+    const { teamRole, projectRole } = rolesFor(inviteChoice, isOwner);
 
     try {
       // Sequential — gives each createInvitation a clean turn for RLS / DB writes.
@@ -684,14 +685,14 @@ export const Team: React.FC = () => {
             user.displayName, user.email, projectOrgId,
             {
               projectId: selectedProject, inviteeEmail: email,
-              role: inviteBuiltinRole,
+              role: projectRole, orgRole: teamRole,
             },
           );
           setInvitations((prev) => [invitation, ...prev]);
           const inviteLink = `${window.location.origin}/accept-invite/${invitation.token}`;
           const emailResult = await sendInvitationEmail({
             toEmail: email, inviterName: user.displayName,
-            projectName: currentProject.name, inviteLink, role: inviteRoleLabel,
+            projectName: currentProject.name, inviteLink, role: projectRole, teamRole,
           });
           if (emailResult.ok) {
             sentTo.push(email);
@@ -1191,23 +1192,7 @@ export const Team: React.FC = () => {
                 </p>
               )}
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="role">Role</Label>
-              <Select value={inviteRoleValue} onValueChange={setInviteRoleValue}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="builtin:admin">
-                    <div className="flex items-center gap-2"><Shield className="h-4 w-4 text-muted-foreground" aria-hidden />Admin - Can manage members and settings</div>
-                  </SelectItem>
-                  <SelectItem value="builtin:member">
-                    <div className="flex items-center gap-2"><User className="h-4 w-4 text-muted-foreground" aria-hidden />Member - Can create and edit tasks</div>
-                  </SelectItem>
-                  <SelectItem value="builtin:viewer">
-                    <div className="flex items-center gap-2"><User className="h-4 w-4 text-muted-foreground" aria-hidden />Viewer - Read-only access</div>
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+            <InviteRolePicker isOwner={isOwner} value={inviteChoice} onChange={setInviteChoice} />
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowInviteModal(false)}>Cancel</Button>
