@@ -1,6 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { StoreError } from "../_signroom/errors.js";
-import type { AiOrg } from "./projectAiStore.js";
+
+/** The organisation's row as the access check reads it (owner_id and the members list). */
+export type AiOrg = { owner_id?: unknown; members?: unknown };
 
 /**
  * What the AI page's server reads (with the service role) to decide whether a

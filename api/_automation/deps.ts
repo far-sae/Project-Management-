@@ -2,7 +2,6 @@ import type { Credits } from "../_credits/credits.js";
 import type { MailDeps } from "../_signroom/mail.js";
 import type { AutoClaude } from "./ai.js";
 import type { AiChatStore } from "./aiChatStore.js";
-import type { ProjectAiStore } from "./projectAiStore.js";
 import type { AutoStore } from "./store.js";
 
 /**
@@ -24,8 +23,6 @@ export type AutoDeps = {
   now?: () => Date;
   /** The team's credits: an agent's step and the assistant are charged to them. Nothing is charged when left out. */
   credits?: Credits;
-  /** What the project AI assistant reads (projects, their organisation and tasks). It is not available when left out. */
-  projects?: ProjectAiStore;
   /** What the AI page's server reads to decide who may use which agent. The AI page is not available when left out. */
   aiChat?: AiChatStore;
   /** Keeps the function alive for work that goes on after the reply (Vercel's waitUntil when omitted). */

@@ -1,9 +1,9 @@
 /**
- * The AI assistant of the project pages: what the page and the server both
- * know. A person writes what they want done; the server answers with a plan
- * (a list of changes) and changes nothing. The page shows the plan, and only
- * after "Yes, do it" makes the ticked changes itself, with the person's own
- * sign-in, through the same task services a click uses.
+ * The task changes an AI plan can hold (the Projects agent of the AI page):
+ * what the page and the server both know. The server changes nothing; the
+ * page makes the ticked changes after "Yes, do it", with the person's own
+ * sign-in, through the same task services a click uses. ("Ask AI inside
+ * projects", which used these first, is gone.)
  */
 
 export type ProjectAiPriority = "low" | "medium" | "high";
@@ -56,32 +56,3 @@ export type ProjectAiUpdate = Base & { kind: "update_task"; taskId: string; task
 export type ProjectAiComment = Base & { kind: "add_comment"; taskId: string; taskTitle: string; text: string; visibleTo: string[] };
 
 export type ProjectAiAction = ProjectAiCreate | ProjectAiUpdate | ProjectAiComment;
-
-/** POST /api/automation/project-ai/plan */
-export type ProjectAiRequest = {
-  /** What the person wants done, in their own words. */
-  request: string;
-  /** The project of the page, or the projects on the dashboard. */
-  projectIds: string[];
-  /** The person's time zone (IANA), so "next Friday" is their Friday. */
-  timeZone: string;
-};
-
-export type ProjectAiPlan = {
-  /** The organisation the projects are in: the changes are made there. */
-  organizationId: string;
-  /** One or two plain sentences on what the plan does. */
-  summary: string;
-  /** Set when the AI could not tell what to do (which project?): nothing is planned then. */
-  question: string | null;
-  actions: ProjectAiAction[];
-  /** What was left out of the plan, in plain words (a person not on the project, a task that is not there). */
-  notes: string[];
-};
-
-/** Most changes one plan may have. */
-export const PROJECT_AI_MAX_ACTIONS = 50;
-/** Longest request a person may write. */
-export const PROJECT_AI_REQUEST_MAX = 1000;
-/** Most projects one request may look at (the dashboard sends the ones it shows). */
-export const PROJECT_AI_MAX_PROJECTS = 30;

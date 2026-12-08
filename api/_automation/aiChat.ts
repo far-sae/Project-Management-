@@ -7,7 +7,6 @@ import { isUuid } from "../_signroom/validate.js";
 import { AiError, aiAppError, askStructured } from "./ai.js";
 import type { SignedInUser } from "./context.js";
 import { nowOf, type AutoDeps } from "./deps.js";
-import { dayIn } from "./projectAi.js";
 import {
   AI_CHAT_HISTORY_MAX,
   AI_CHAT_HISTORY_TEXT_MAX,
@@ -18,7 +17,9 @@ import {
   AI_DATA_LINES_MAX,
   AI_DATA_SECTIONS_MAX,
   AI_PART,
+  VIEWER_AGENTS,
   agentOf,
+  agentPart,
   isAgentId,
   type AgentId,
   type AiActionKind,
@@ -49,30 +50,53 @@ export const MESSAGE_MESSAGE = `Write your message, in up to ${AI_CHAT_MESSAGE_M
 export const BAD_REQUEST_MESSAGE = "This could not be sent. Please reload the page and try again.";
 export const NOT_IN_TEAM_MESSAGE = "You are not in this team.";
 export const AGENT_CLOSED_MESSAGE = "This agent is not open for you. Ask the owner of your team.";
+export const AI_PAGE_CLOSED_MESSAGE = "The AI page is not open for you. Ask the owner of your team.";
 export const AI_CHAT_OFF_MESSAGE = "The AI is not available just now.";
 export const AI_CHAT_LIMIT_MESSAGE = `You have asked the AI ${AI_CHAT_PER_HOUR} times this hour. Try again in a little while.`;
 
 /** An agent that plans changes costs a plan; one that only answers costs a chat answer. */
 export const creditActionOf = (agent: AgentId): CreditAction => (agentOf(agent).kinds.length > 0 ? "ai_assistant" : "ai_chat");
 
+/** The day (YYYY-MM-DD) an instant falls on in a time zone. */
+export function dayIn(instant: Date, zone: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(instant);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
 // ── who may use which agent ─────────────────────────────────────────────────
 
 const given = (level: string | undefined) => level === "use" || level === "manage";
 
 /**
- * Whether a person may use an agent, as the database's has_area_access and
- * part_open say it: the owner always; an admin unless the owner closed that
- * page; a member when the owner gave it (Project Management unless closed);
- * a viewer only where nothing is needed, and only once the owner gave them the
- * AI page. The AI page itself ("action_ai") and,
- * for Money, CRM → Invoices can be closed on their own.
+ * Whether the AI page is open for a person (Team page, "Pages": "AI page").
+ * The agents can act across the app, so: the owner always; an admin unless
+ * the owner closed it; a member and a viewer only once the owner gave it (a
+ * row 'use'). An old "Ask AI inside projects" row (project_ai) gives nothing.
+ */
+export function aiPageOpen(role: OrgRole | null, rows: Record<string, string>): boolean {
+  if (!role) return false;
+  if (role === "owner") return true;
+  if (role === "admin") return rows[AI_PART] !== "off";
+  return given(rows[AI_PART]);
+}
+
+/**
+ * Whether a person may use an agent: the AI page is open for them, the
+ * agent's own switch is on ("AI · Sales"…: for an admin unless closed, for a
+ * member and a viewer only when given), and they may use that part of the
+ * app anyway, as the database's has_area_access and part_open say it (an
+ * admin unless the owner closed that page; a member when the owner gave it,
+ * Project Management unless closed; a viewer only Projects and Reports). For
+ * Money, CRM → Invoices must be open too. The owner always.
  */
 export function agentOpen(agent: AgentId, role: OrgRole | null, rows: Record<string, string>): boolean {
   if (!role) return false;
   if (role === "owner") return true;
-  if (rows[AI_PART] === "off") return false;
-  // A viewer has no AI until the owner gives the AI page (Team page, "Pages").
-  if (role === "viewer" && !given(rows[AI_PART])) return false;
+  if (!aiPageOpen(role, rows)) return false;
+  const key = agentPart(agent);
+  if (role === "admin" ? rows[key] === "off" : !given(rows[key])) return false;
+  if (role === "viewer" && !VIEWER_AGENTS.includes(agent)) return false;
   if (agent === "money" && rows.crm_invoices === "off") return false;
   const area = agentOf(agent).area;
   if (area === null) return true;
@@ -381,6 +405,7 @@ export async function aiTurn(deps: AutoDeps, user: SignedInUser, body: Record<st
   const role = org ? orgRoleOf(org, user.id) : null;
   if (!role) throw new AppError(NOT_IN_TEAM_MESSAGE, 403);
   const rows = role === "owner" ? {} : await store.access(input.organizationId, user.id);
+  if (!aiPageOpen(role, rows)) throw new AppError(AI_PAGE_CLOSED_MESSAGE, 403);
   if (!agentOpen(input.agent, role, rows)) throw new AppError(AGENT_CLOSED_MESSAGE, 403);
 
   // The workspace the use is recorded under: it must be one of this team's, open to the person.

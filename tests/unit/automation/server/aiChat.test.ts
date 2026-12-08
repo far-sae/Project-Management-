@@ -4,6 +4,7 @@ import { OUT_OF_CREDITS_MESSAGE } from "../../../../api/_credits/shared/actions"
 import { AI_FAILED_MESSAGE } from "../../../../api/_automation/messages";
 import {
   AGENT_CLOSED_MESSAGE,
+  AI_PAGE_CLOSED_MESSAGE,
   AI_CHAT_FEATURE,
   AI_CHAT_LIMIT_MESSAGE,
   AI_CHAT_OFF_MESSAGE,
@@ -11,12 +12,13 @@ import {
   MESSAGE_MESSAGE,
   NOT_IN_TEAM_MESSAGE,
   agentOpen,
+  aiPageOpen,
   creditActionOf,
 } from "../../../../api/_automation/aiChat";
 import type { AiChatStore } from "../../../../api/_automation/aiChatStore";
 import type { AiTurnReply, AiTurnRequest } from "../../../../api/_automation/shared/aiChat";
 import { fakeCredits } from "../../credits/fakeCredits";
-import { errorOf, MEMBER, ORG, OUTSIDER, OWNER, VIEWER, WS, WS_OTHER, world, type World } from "./helpers";
+import { errorOf, MEMBER, MEMBER2, ORG, OUTSIDER, OWNER, VIEWER, WS, WS_OTHER, world, type World } from "./helpers";
 
 /**
  * One agent's turn on the AI page: the page sends what it read (as data) and
@@ -43,6 +45,7 @@ function setUp(opts: { key?: boolean; empty?: boolean; access?: Record<string, R
     owner_id: OWNER.id,
     members: [
       { userId: MEMBER.id, role: "member", status: "active" },
+      { userId: MEMBER2.id, role: "admin", status: "active" },
       { userId: VIEWER.id, role: "viewer", status: "active" },
     ],
   };
@@ -162,7 +165,7 @@ describe("POST ai/turn", () => {
   });
 
   it("a viewer the owner gave the AI page is answered, never given a plan", async () => {
-    const { w } = setUp({ access: { [VIEWER.id]: { action_ai: "use" } } });
+    const { w } = setUp({ access: { [VIEWER.id]: { action_ai: "use", ai_projects: "use" } } });
     w.ai.next({ reply: "Here is the plan.", question: null, actions: [project] });
     const out = await okTurn(w, VIEWER);
     expect(out.actions).toEqual([]);
@@ -232,33 +235,91 @@ describe("POST ai/turn", () => {
   });
 
   it("refuses an agent whose page the owner closed for the person, and all agents when the AI page is closed", async () => {
-    const { w } = setUp({ access: { [MEMBER.id]: { crm: "use", email: "off" } } });
+    const { w } = setUp({ access: { [MEMBER.id]: { crm: "use", email: "off", action_ai: "use", ai_sales: "use", ai_email: "use" } } });
     w.ai.next({ reply: "ok", question: null, actions: [] });
     expect((await turn(w, MEMBER, body({ agent: "sales" }))).status).toBe(200);
     const email = await turn(w, MEMBER, body({ agent: "email" }));
     expect(email.status).toBe(403);
     expect(errorOf(email)).toBe(AGENT_CLOSED_MESSAGE);
-    const closed = setUp({ access: { [MEMBER.id]: { action_ai: "off" } } });
-    expect((await turn(closed.w, MEMBER, body({ agent: "reports" }))).status).toBe(403);
+    const closed = setUp({ access: { [MEMBER.id]: { action_ai: "off", ai_reports: "use" } } });
+    const out = await turn(closed.w, MEMBER, body({ agent: "reports" }));
+    expect(out.status).toBe(403);
+    expect(errorOf(out)).toBe(AI_PAGE_CLOSED_MESSAGE);
+  });
+
+  it("a member with no rows has no AI page: refused before anything is asked or charged", async () => {
+    const { w, wallet } = setUp();
+    const out = await turn(w, MEMBER, body({ agent: "reports" }));
+    expect(out.status).toBe(403);
+    expect(errorOf(out)).toBe("The AI page is not open for you. Ask the owner of your team.");
+    expect(w.ai.calls).toHaveLength(0);
+    expect(wallet.entries).toEqual([]);
+  });
+
+  it("a member the owner gave the AI page and one agent may use only that agent", async () => {
+    const { w } = setUp({ access: { [MEMBER.id]: { action_ai: "use", ai_reports: "use" } } });
+    w.ai.next({ reply: "12 tasks are open.", question: null, actions: [] });
+    expect((await turn(w, MEMBER, body({ agent: "reports" }))).status).toBe(200);
+    const projects = await turn(w, MEMBER, body({ agent: "projects" }));
+    expect(projects.status).toBe(403);
+    expect(errorOf(projects)).toBe(AGENT_CLOSED_MESSAGE);
+    // The AI page alone gives no agent.
+    const pageOnly = setUp({ access: { [MEMBER.id]: { action_ai: "use" } } });
+    expect((await turn(pageOnly.w, MEMBER, body({ agent: "reports" }))).status).toBe(403);
+  });
+
+  it("an admin has the AI until the owner closes it; the owner always", async () => {
+    const open = setUp();
+    open.w.ai.next({ reply: "ok", question: null, actions: [] });
+    expect((await turn(open.w, MEMBER2, body({ agent: "reports", workspaceId: null }))).status).toBe(200);
+    const closed = setUp({ access: { [MEMBER2.id]: { action_ai: "off" } } });
+    const out = await turn(closed.w, MEMBER2, body({ agent: "reports", workspaceId: null }));
+    expect(out.status).toBe(403);
+    expect(errorOf(out)).toBe(AI_PAGE_CLOSED_MESSAGE);
+    const agentClosed = setUp({ access: { [MEMBER2.id]: { ai_reports: "off" } } });
+    expect(errorOf(await turn(agentClosed.w, MEMBER2, body({ agent: "reports", workspaceId: null })))).toBe(AGENT_CLOSED_MESSAGE);
+  });
+
+  it("aiPageOpen: the owner always; an admin unless closed; a member and a viewer only when given", () => {
+    expect(aiPageOpen("owner", { action_ai: "off" })).toBe(true);
+    expect(aiPageOpen("admin", {})).toBe(true);
+    expect(aiPageOpen("admin", { action_ai: "off" })).toBe(false);
+    expect(aiPageOpen("member", {})).toBe(false);
+    expect(aiPageOpen("member", { action_ai: "use" })).toBe(true);
+    expect(aiPageOpen("member", { project_ai: "use" })).toBe(false);
+    expect(aiPageOpen("viewer", {})).toBe(false);
+    expect(aiPageOpen("viewer", { action_ai: "use" })).toBe(true);
+    expect(aiPageOpen(null, { action_ai: "use" })).toBe(false);
   });
 
   it("agentOpen: the owner always; an admin unless closed; a member only where given; Money also needs Invoices", () => {
+    const ai = (...agents: string[]) => Object.fromEntries([["action_ai", "use"], ...agents.map((a) => [`ai_${a}`, "use"])]);
     expect(agentOpen("email", "owner", { email: "off", action_ai: "off" })).toBe(true);
     expect(agentOpen("email", "admin", {})).toBe(true);
     expect(agentOpen("email", "admin", { email: "off" })).toBe(false);
+    expect(agentOpen("email", "admin", { ai_email: "off" })).toBe(false);
+    expect(agentOpen("email", "admin", { action_ai: "off" })).toBe(false);
+    // A member: the AI page, the agent's own switch, and the page the agent works in.
     expect(agentOpen("email", "member", {})).toBe(false);
-    expect(agentOpen("email", "member", { email: "use" })).toBe(true);
-    expect(agentOpen("projects", "member", {})).toBe(true);
-    expect(agentOpen("projects", "member", { dashboard: "off" })).toBe(false);
-    expect(agentOpen("hr", "member", {})).toBe(true);
-    // A viewer has no AI until the owner gives the AI page (Team -> Pages).
+    expect(agentOpen("email", "member", { email: "use" })).toBe(false);
+    expect(agentOpen("email", "member", { email: "use", ...ai("email") })).toBe(true);
+    expect(agentOpen("email", "member", { email: "use", ai_email: "use" })).toBe(false);
+    expect(agentOpen("email", "member", ai("email"))).toBe(false);
+    expect(agentOpen("projects", "member", {})).toBe(false);
+    expect(agentOpen("projects", "member", ai("projects"))).toBe(true);
+    expect(agentOpen("projects", "member", { dashboard: "off", ...ai("projects") })).toBe(false);
+    expect(agentOpen("hr", "member", ai("hr"))).toBe(true);
+    expect(agentOpen("hr", "member", ai("reports"))).toBe(false);
+    // A viewer has no AI until the owner gives the AI page and the agent (Team -> Pages).
     expect(agentOpen("reports", "viewer", {})).toBe(false);
-    expect(agentOpen("reports", "viewer", { action_ai: "use" })).toBe(true);
-    expect(agentOpen("projects", "viewer", { action_ai: "use" })).toBe(true);
-    expect(agentOpen("sales", "viewer", {})).toBe(false);
-    expect(agentOpen("money", "member", { crm: "use", crm_invoices: "off" })).toBe(false);
+    expect(agentOpen("reports", "viewer", { action_ai: "use" })).toBe(false);
+    expect(agentOpen("reports", "viewer", ai("reports"))).toBe(true);
+    expect(agentOpen("projects", "viewer", ai("projects"))).toBe(true);
+    expect(agentOpen("sales", "viewer", ai("sales"))).toBe(false);
+    expect(agentOpen("hr", "viewer", ai("hr"))).toBe(false);
+    expect(agentOpen("money", "member", { crm: "use", crm_invoices: "off", ...ai("money") })).toBe(false);
     expect(agentOpen("money", "admin", { crm_invoices: "off" })).toBe(false);
-    expect(agentOpen("money", "member", { crm: "manage" })).toBe(true);
+    expect(agentOpen("money", "member", { crm: "manage", ...ai("money") })).toBe(true);
     expect(agentOpen("projects", null, {})).toBe(false);
   });
 
