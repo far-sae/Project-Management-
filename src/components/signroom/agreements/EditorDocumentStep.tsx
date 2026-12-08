@@ -6,7 +6,7 @@ import { AI_REVIEW_SENTENCE } from '@/lib/signroom/aiDraft';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import PdfViewer from '@/components/signroom/PdfViewer';
 import type { Agreement } from '../../../../api/_signroom/shared/types';
 import { AgreementLivePreview } from './AgreementLivePreview';
@@ -15,6 +15,15 @@ import { BlanksPanel } from './BlanksPanel';
 import { blanksOf } from '../../../../api/_signroom/shared/agreementMarkup';
 import { Card, Notice } from './Card';
 import { usePartOpen } from '@/hooks/usePartOpen';
+
+/** edit: the words open in the editor. letterhead: the PDF with the company letterhead. asis: the PDF exactly as it is. */
+export type UploadMode = 'edit' | 'letterhead' | 'asis';
+
+const UPLOAD_MODES: Array<{ value: UploadMode; label: string }> = [
+  { value: 'edit', label: 'Editable text' },
+  { value: 'letterhead', label: 'PDF with my letterhead' },
+  { value: 'asis', label: 'PDF as it is' },
+];
 
 interface EditorDocumentStepProps {
   draft: Agreement;
@@ -26,8 +35,8 @@ interface EditorDocumentStepProps {
   onTitle: (title: string) => void;
   /** The whole new text of the agreement. */
   onText: (content: string) => void;
-  /** `letterhead` false: the PDF already has its own letterhead and is kept as it is. */
-  onUpload: (file: File, letterhead: boolean) => void;
+  /** What to do with an uploaded PDF: open its words to edit, or use the PDF with or without the letterhead. */
+  onUpload: (file: File, mode: UploadMode) => void;
   onWriteInstead: () => void;
   onPrepare: () => void;
   onDownloadSource: () => void;
@@ -45,7 +54,7 @@ export const EditorDocumentStep: React.FC<EditorDocumentStepProps> = ({
   const id = useId();
   const file = useRef<HTMLInputElement>(null);
   const blanksLeft = blanksOf(draft.content).length;
-  const [letterhead, setLetterhead] = useState(true);
+  const [mode, setMode] = useState<UploadMode>('edit');
 
   return (
     <Card
@@ -68,16 +77,23 @@ export const EditorDocumentStep: React.FC<EditorDocumentStepProps> = ({
             disabled={busy}
             onChange={(e) => {
               const chosen = e.target.files?.[0];
-              if (chosen) onUpload(chosen, letterhead);
+              if (chosen) onUpload(chosen, mode);
               e.target.value = '';
             }}
           />
           <Button type="button" variant="outline" disabled={busy} onClick={() => file.current?.click()}>
             <FileUp aria-hidden /> Upload PDF
           </Button>
-          <div className="flex items-center gap-2" title="Switch off when the PDF already has your letterhead">
-            <Switch id={`${id}-letterhead`} checked={letterhead} onCheckedChange={setLetterhead} disabled={busy} />
-            <Label htmlFor={`${id}-letterhead`} className="text-xs font-normal text-muted-foreground">Add my letterhead</Label>
+          <div className="flex items-center gap-2">
+            <Label htmlFor={`${id}-upload-as`} className="text-xs font-normal text-muted-foreground">Upload as</Label>
+            <Select value={mode} onValueChange={(v) => setMode(v as UploadMode)} disabled={busy}>
+              <SelectTrigger id={`${id}-upload-as`} aria-label="Upload as" className="h-9 w-[190px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {UPLOAD_MODES.map((m) => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}
+              </SelectContent>
+            </Select>
           </div>
         </div>
       )}

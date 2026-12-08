@@ -7,6 +7,9 @@ import type { Agreement, Branding, PageInfo, SignSlot } from "./shared/types.js"
 
 type Built = { bytes: Uint8Array; pages: PageInfo[] };
 
+/** The file inside an agreement PDF that holds its title and text (read back by src/lib/signroom/pdfWords.ts). */
+export const SOURCE_FILE = "agreement-source.json";
+
 /** The sample the design preview draws for "Agreement" (SR's branding-preview). */
 export const AGREEMENT_SAMPLE = {
   title: "Company branding preview",
@@ -316,6 +319,11 @@ export async function authoredPdf(
         color: rgb(0.5, 0.55, 0.5),
       }),
     );
+  // The text itself goes inside the PDF, so uploading it again opens the same words to edit.
+  if (clientSlots) await pdf.attach(new TextEncoder().encode(JSON.stringify({ title, content })), SOURCE_FILE, {
+    mimeType: "application/json",
+    description: "The agreement text",
+  });
   if (branding) {
     await drawBranding(pdf, branding, load);
     pdf.setKeywords([LETTERHEAD_MARK]);

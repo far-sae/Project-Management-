@@ -18,6 +18,8 @@ import { TextPromptDialog } from '@/components/signroom/agreements/TextPromptDia
 import { SAVE_STATE_LABEL, useAgreementDraft } from '@/components/signroom/agreements/useAgreementDraft';
 import { useConfirm } from '@/components/signroom/agreements/useConfirm';
 import { downloadAgreementPdf, messageOf, uploadAgreementPdf } from '@/components/signroom/agreements/files';
+import { readPdfWords } from '@/lib/signroom/pdfWords';
+import type { UploadMode } from '@/components/signroom/agreements/EditorDocumentStep';
 import type { Agreement, Client } from '../../../api/_signroom/shared/types';
 import { usePartOpen } from '@/hooks/usePartOpen';
 
@@ -191,6 +193,49 @@ const DraftEditor: React.FC<{
     } finally {
       setBusy(false);
     }
+  };
+
+  /** "Editable text": the PDF's words open in the editor. A PDF without words (a scan) is used as it is. */
+  const openWords = async (file: File) => {
+    setBusy(true);
+    let words: { title: string; content: string } | null = null;
+    try {
+      words = await readPdfWords(new Uint8Array(await file.arrayBuffer()));
+    } catch {
+      words = null;
+    } finally {
+      setBusy(false);
+    }
+    if (!words) {
+      toast.message('This PDF has no words to read (it may be a scan), so it is used as it is.');
+      await upload(file, true);
+      return;
+    }
+    const now = latest();
+    if (now.content.trim() || now.fields.length) {
+      const yes = await ask({
+        title: 'Replace the text?',
+        description: now.fields.length
+          ? 'Put the words from the PDF in place of the current document? This clears every placed field.'
+          : 'Put the words from the PDF in place of the text you have written?',
+        confirmLabel: 'Replace text',
+        cancelLabel: 'Keep my text',
+        destructive: true,
+      });
+      if (!yes) return;
+    }
+    clearApproved.current = true;
+    setWriteInstead(true);
+    update({
+      sourceKind: 'authored', content: words.content, documentHash: undefined, pages: [], fields: [],
+      ...(words.title && !now.title.trim() ? { title: words.title } : {}),
+    });
+    toast.success('The words from the PDF are in the editor. Check them, then change what you need.');
+  };
+
+  const choose = (file: File, mode: UploadMode) => {
+    if (mode === 'edit') void openWords(file);
+    else void upload(file, mode === 'letterhead');
   };
 
   const upload = async (file: File, letterhead = true) => {
@@ -382,7 +427,7 @@ const DraftEditor: React.FC<{
             uploaded={draft.sourceKind === 'upload' && !writeInstead}
             onTitle={(title) => update({ title })}
             onText={editText}
-            onUpload={(file) => void upload(file)}
+            onUpload={choose}
             onWriteInstead={() => void switchToWriting()}
             onPrepare={() => void prepare()}
             onDownloadSource={() => void downloadSource()}

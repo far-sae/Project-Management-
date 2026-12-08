@@ -25,6 +25,9 @@ vi.mock('@/hooks/useCrmHub', () => ({ useCrmCompanies: () => crm.companies, useC
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => auth }));
 vi.mock('@/services/supabase/config', () => ({ supabase: { storage } }));
 vi.mock('sonner', () => ({ toast }));
+// A PDF's words: none (a scan) unless a test gives some.
+const words = vi.hoisted(() => ({ read: vi.fn() }));
+vi.mock('@/lib/signroom/pdfWords', () => ({ readPdfWords: words.read }));
 vi.mock('@/components/signroom/PdfViewer', () => ({
   default: (props: { agreement?: { id: string; kind: string; version?: string }; fields?: unknown[]; onPlace?: (page: number, x: number, y: number) => void }) => (
     <div data-testid="pdf" data-fields={props.fields?.length ?? 0}>
@@ -206,8 +209,21 @@ describe('the document step', () => {
     expect(screen.getByRole('status').textContent).toContain('All changes saved');
   });
 
+  it('opens the words of an uploaded PDF in the editor, to change them', async () => {
+    stored = agreement({ fields: [], content: '' });
+    serve();
+    words.read.mockResolvedValueOnce({ title: 'Website agreement', content: ['## 1. Parties', 'Northwind Studio and Elena Rossi.'].join('\n') });
+    renderEditor();
+    const file = new File(['%PDF-1.7'], 'terms.pdf', { type: 'application/pdf' });
+    fireEvent.change(await screen.findByLabelText('Upload agreement PDF'), { target: { files: [file] } });
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('The words from the PDF are in the editor. Check them, then change what you need.'));
+    expect(screen.getByLabelText('Agreement content').textContent).toContain('Northwind Studio and Elena Rossi.');
+    expect(posted('agreements/a1/upload-url')).toEqual([]);
+  });
+
   it('uploads a PDF straight to storage with a signed link, then has the server check it', async () => {
     stored = agreement({ fields: [] });
+    words.read.mockResolvedValueOnce(null);
     serve({
       'agreements/a1/upload-url': () => ({ uploadId: 'up1', path: 'w/quarantine/up1.pdf', token: 'tok' }),
       'agreements/a1/upload': () => ({ ...stored, sourceKind: 'upload', documentHash: 'hash9', pages: [{ width: 595, height: 842 }, { width: 595, height: 842 }], revision: 4 }),

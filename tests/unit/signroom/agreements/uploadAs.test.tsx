@@ -1,5 +1,5 @@
-// Uploading a PDF: the letterhead is added unless the person switches it off,
-// for a PDF that already has its own letterhead.
+// Uploading a PDF: its words open in the editor, or the PDF is used with or
+// without the company letterhead.
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -31,17 +31,22 @@ const pick = () => {
 };
 
 describe('uploading a PDF', () => {
-  it('adds the letterhead unless told not to', () => {
+  it('opens the words to edit unless told otherwise', () => {
     const onUpload = show();
-    expect(screen.getByRole('switch', { name: 'Add my letterhead' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('combobox', { name: 'Upload as' }).textContent).toContain('Editable text');
     const file = pick();
-    expect(onUpload).toHaveBeenCalledWith(file, true);
+    expect(onUpload).toHaveBeenCalledWith(file, 'edit');
   });
 
-  it('keeps the PDF as it is when the letterhead is switched off', () => {
+  it('can use the PDF as it is, or with the letterhead', async () => {
     const onUpload = show();
-    fireEvent.click(screen.getByRole('switch', { name: 'Add my letterhead' }));
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Upload as' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('option', { name: 'PDF as it is' }));
     const file = pick();
-    expect(onUpload).toHaveBeenCalledWith(file, false);
+    expect(onUpload).toHaveBeenCalledWith(file, 'asis');
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Upload as' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('option', { name: 'PDF with my letterhead' }));
+    pick();
+    expect(onUpload).toHaveBeenLastCalledWith(expect.any(File), 'letterhead');
   });
 });
