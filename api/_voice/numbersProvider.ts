@@ -36,7 +36,8 @@ export const ANSWER_MS = 15_000;
 const LABEL_MAX = 64;
 
 const root = (a: ProviderAccount): string => `https://api.twilio.com/2010-04-01/Accounts/${a.accountSid}`;
-const auth = (a: ProviderAccount): Record<string, string> => ({
+/** How every request to the phone company signs in: the site's account, by its SID and Auth Token. Also used by the phone number check (../_prospect/phoneLookup.ts). */
+export const providerAuth = (a: Pick<ProviderAccount, "accountSid" | "authToken">): Record<string, string> => ({
   Authorization: "Basic " + Buffer.from(`${a.accountSid}:${a.authToken}`).toString("base64"),
   Accept: "application/json",
 });
@@ -49,7 +50,7 @@ async function ask(a: ProviderAccount, url: string, init: { method: string; form
       // A request that hangs would hold the whole call until the server gives up, with nothing settled.
       signal: AbortSignal.timeout(ANSWER_MS),
       method: init.method,
-      headers: init.form ? { ...auth(a), "Content-Type": "application/x-www-form-urlencoded" } : auth(a),
+      headers: init.form ? { ...providerAuth(a), "Content-Type": "application/x-www-form-urlencoded" } : providerAuth(a),
       ...(init.form ? { body: new URLSearchParams(init.form).toString() } : {}),
     });
   } catch {

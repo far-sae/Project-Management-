@@ -17,6 +17,8 @@ export interface LeadSearch {
   autoEnabled: boolean;
   autoDailyLimit: number;
   autoCategory: string;
+  /** The daily run checks the new people's phone numbers too (1 credit each). Migration 256; off before it. */
+  autoCheckPhones: boolean;
   lastRunAt: Date | null;
   lastRunAdded: number;
   lastRunNote: string;
@@ -28,6 +30,7 @@ type Row = Record<string, unknown>;
 const map = (row: Row): LeadSearch => ({
   id: String(row.id), name: String(row.name ?? ''), filters: (row.filters ?? {}) as ProspectFilters,
   autoEnabled: row.auto_enabled === true, autoDailyLimit: Number(row.auto_daily_limit) || 10, autoCategory: String(row.auto_category ?? ''),
+  autoCheckPhones: row.auto_check_phones === true,
   lastRunAt: row.last_run_at ? new Date(String(row.last_run_at)) : null, lastRunAdded: Number(row.last_run_added) || 0,
   lastRunNote: String(row.last_run_note ?? ''), totalAdded: Number(row.total_added) || 0,
 });
@@ -69,7 +72,7 @@ export async function createLeadSearch(organizationId: string, workspaceId: stri
 /** Changes a saved search: its filters, its name, or how it runs by itself. Only what is given is changed. */
 export async function updateLeadSearch(
   id: string,
-  patch: { name?: string; filters?: ProspectFilters; autoEnabled?: boolean; autoDailyLimit?: number; autoCategory?: string },
+  patch: { name?: string; filters?: ProspectFilters; autoEnabled?: boolean; autoDailyLimit?: number; autoCategory?: string; autoCheckPhones?: boolean },
 ): Promise<LeadSearch> {
   const row: Row = { updated_at: new Date().toISOString() };
   if (patch.name !== undefined) row.name = patch.name.trim().slice(0, SEARCH_NAME_MAX);
@@ -77,6 +80,7 @@ export async function updateLeadSearch(
   if (patch.autoEnabled !== undefined) row.auto_enabled = patch.autoEnabled;
   if (patch.autoDailyLimit !== undefined) row.auto_daily_limit = Math.min(AUTO_DAILY_MAX, Math.max(1, Math.round(patch.autoDailyLimit) || 1));
   if (patch.autoCategory !== undefined) row.auto_category = patch.autoCategory.trim().slice(0, 80);
+  if (patch.autoCheckPhones !== undefined) row.auto_check_phones = patch.autoCheckPhones;
   const { data, error } = await supabase.from('crm_lead_searches').update(row).eq('id', id).select('*').single();
   if (error) fail(error);
   return map(data as Row);

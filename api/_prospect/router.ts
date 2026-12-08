@@ -7,7 +7,11 @@ import { ORGS_SETTING, PDL_KEY_SETTING, VERIFY_KEY_SETTING, prospectWallet, type
 import { systemResolver, type MxResolver } from "./ownCheck.js";
 import { PdlError, pdlSearch } from "./pdl.js";
 import { VerifyError, checkEmails } from "./verify.js";
-import type { ProspectAssist, ProspectSearch, ProspectSetup, ProspectVerify } from "./shared/types.js";
+import { LookupRefused, checkPhones } from "./phoneLookup.js";
+import type { PhoneCheckStore } from "./phoneStore.js";
+import { PHONE_CHECK_MAX, PHONE_RECHECK_DAYS, currentPhoneCheck, isFreshCheck, type CheckedPhone } from "./shared/phone.js";
+import type { ProviderAccount } from "../_voice/numbersProvider.js";
+import type { ProspectAssist, ProspectPhoneCheck, ProspectSearch, ProspectSetup, ProspectVerify } from "./shared/types.js";
 
 /**
  * Finding leads with People Data Labs, reached as /api/voice/prospects/<path>
@@ -18,6 +22,8 @@ import type { ProspectAssist, ProspectSearch, ProspectSetup, ProspectVerify } fr
  *   POST prospects/search               people who match, with their details (1 People Data Labs credit each)
  *   POST prospects/assist               filters filled in from a description in plain words (AI; nothing is searched)
  *   POST prospects/verify               check emails: our own check, then MillionVerifier when it is set up
+ *   POST prospects/phone-check          check phone numbers with the phone company's look-up (1 credit each):
+ *                                       `phones` (Find leads), or `contactId` (a lead's page: the result is kept on the lead)
  *
  * Only the owner and admins of the workspace's organisation, and only an
  * organisation named in LEADS_ALLOWED_ORGS. The server never writes a lead:
@@ -46,6 +52,12 @@ export type ProspectDeps = {
   credits?: Credits;
   /** Every team may find leads once credits are switched on, paying from this wallet. Only the named teams when left out. */
   everyTeam?: EveryTeam;
+  /** The site's phone account, for checking phone numbers. Null (or left out) while calling is not set up. */
+  phoneAccount?: () => ProviderAccount | null;
+  /** The named teams (LEADS_ALLOWED_ORGS), read also when the lead search has no key: for checking phone numbers. */
+  leadOrgs?: () => string[];
+  /** Where phone checks are kept on the leads. Nothing is reused or kept when left out. */
+  phoneStore?: PhoneCheckStore;
 };
 
 /** Who pays for a request: the workspace's organisation, with the person who asked. */
@@ -73,6 +85,15 @@ export const VERIFY_CREDITS_MESSAGE = "Your MillionVerifier credits are used up.
 /** The most emails one request may check. */
 export const VERIFY_MAX = 100;
 export const VERIFY_COUNT_MESSAGE = `Check between 1 and ${VERIFY_MAX} emails at a time.`;
+/** Owner-only words (a customer reads a neutral sentence instead): which settings checking phone numbers needs. */
+export const PHONE_NOT_SET_UP_MESSAGE = "Checking phone numbers is not set up yet: it uses the calling settings (TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN) in Vercel's environment variables.";
+export const phoneOrgNotAllowedMessage = (organizationId: string): string =>
+  `Checking phone numbers is not switched on for this organisation: add ${organizationId} to ${ORGS_SETTING} in Vercel's environment variables.`;
+export const PHONE_KEY_REFUSED_MESSAGE = "Twilio did not accept the account settings. Check TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN in Vercel's environment variables.";
+export const PHONE_UNREACHABLE_MESSAGE = "The phone numbers could not be checked just now. Please try again.";
+export const PHONE_COUNT_MESSAGE = `Check between 1 and ${PHONE_CHECK_MAX} phone numbers at a time.`;
+export const LEAD_NOT_FOUND_MESSAGE = "This lead could not be found.";
+export const NO_PHONE_MESSAGE = "This lead has no phone number to check.";
 /** How many people one search may return (each costs a credit). */
 export const PDL_SIZES = [10, 25, 50, 100] as const;
 /** How many lead emails a search may leave out. */
@@ -105,14 +126,31 @@ async function readyConfig(d: ProspectDeps, organizationId: string): Promise<{ c
   return { config, credits };
 }
 
+/**
+ * The phone account and the wallet this organisation checks phone numbers
+ * with. The same teams as finding leads: the named ones (LEADS_ALLOWED_ORGS)
+ * before credits are switched on, every team after. It does not need the
+ * lead search's own key.
+ */
+async function phoneWallet(d: ProspectDeps, organizationId: string): Promise<{ account: ProviderAccount; credits: Credits } | { problem: string; status: number }> {
+  const account = d.phoneAccount?.() ?? null;
+  if (!account) return { problem: PHONE_NOT_SET_UP_MESSAGE, status: 503 };
+  const credits = await prospectWallet({ key: "", allowedOrgs: d.config()?.allowedOrgs ?? d.leadOrgs?.() ?? [] }, organizationId, d.credits, d.everyTeam);
+  if (!credits) return { problem: phoneOrgNotAllowedMessage(organizationId), status: 403 };
+  return { account, credits };
+}
+
 async function setup(d: ProspectDeps, r: RouteRequest): Promise<RouteResult> {
   const organizationId = await adminOrg(d, r, r.query?.workspaceId);
   const config = d.config();
-  const out: ProspectSetup = !config
+  const phone = await phoneWallet(d, organizationId);
+  const phones = "account" in phone ? { phoneCheck: true, phoneProblem: null } : { phoneCheck: false, phoneProblem: phone.problem };
+  const leads: ProspectSetup = !config
     ? { configured: false, ready: false, problem: NOT_SET_UP_MESSAGE }
     : (await prospectWallet(config, organizationId, d.credits, d.everyTeam))
       ? { configured: true, ready: true, problem: null, source: "pdl", verify: true, deepVerify: Boolean(config.verifyKey) }
       : { configured: true, ready: false, problem: orgNotAllowedMessage(organizationId) };
+  const out: ProspectSetup = { ...leads, ...phones };
   return { status: 200, json: out };
 }
 
@@ -192,6 +230,82 @@ async function verify(d: ProspectDeps, r: RouteRequest): Promise<RouteResult> {
   }
 }
 
+const UUID = /^[0-9a-fA-F-]{36}$/;
+
+/**
+ * Whether phone numbers are real, and what kind of line each is (1 credit for
+ * each different number sent to the phone company). A number checked in the
+ * workspace in the last 30 days is used again, for free. With `contactId`
+ * (a lead's page) the lead's own number is checked and the result is kept on
+ * the lead; with `phones` (Find leads) nothing is written.
+ */
+async function phones(d: ProspectDeps, r: RouteRequest, now: Date): Promise<RouteResult> {
+  const organizationId = await adminOrg(d, r, r.body.workspaceId);
+  const workspaceId = String(r.body.workspaceId);
+  const ready = await phoneWallet(d, organizationId);
+  if (!("account" in ready)) throw new AppError(ready.problem, ready.status);
+  const { account, credits } = ready;
+
+  const contactId = typeof r.body.contactId === "string" && UUID.test(r.body.contactId) ? r.body.contactId : null;
+  let numbers: string[];
+  let own: CheckedPhone | null = null;
+  if (r.body.contactId !== undefined) {
+    const lead = contactId && d.phoneStore ? await d.phoneStore.lead(contactId) : null;
+    // A lead of another workspace is no different from no lead at all.
+    if (!lead || lead.organizationId !== organizationId || lead.workspaceId !== workspaceId) throw new AppError(LEAD_NOT_FOUND_MESSAGE, 404);
+    if (!lead.phone?.trim()) throw new AppError(NO_PHONE_MESSAGE, 400);
+    numbers = [lead.phone];
+    const stored = currentPhoneCheck(lead.phone, lead.check);
+    if (stored?.status && stored.e164 && stored.checkedAt && isFreshCheck(stored.checkedAt, now)) {
+      own = { number: lead.phone, e164: stored.e164, status: stored.status, lineType: stored.lineType ?? "unknown", carrier: stored.carrier, country: null, checkedAt: stored.checkedAt };
+    }
+  } else {
+    const raw = Array.isArray(r.body.phones) ? r.body.phones : [];
+    if (raw.length === 0 || raw.length > PHONE_CHECK_MAX || !raw.every((p) => typeof p === "string" && p.length <= 40)) throw new AppError(PHONE_COUNT_MESSAGE, 400);
+    numbers = raw as string[];
+  }
+
+  const since = new Date(now.getTime() - PHONE_RECHECK_DAYS * 86_400_000).toISOString();
+  const known = async (e164s: string[]): Promise<Map<string, CheckedPhone>> => {
+    const out = new Map<string, CheckedPhone>();
+    if (own?.e164) out.set(own.e164, own);
+    if (d.phoneStore) {
+      try {
+        for (const c of await d.phoneStore.recent(organizationId, workspaceId, e164s.filter((e) => !out.has(e)), since)) if (c.e164 && !out.has(c.e164)) out.set(c.e164, c);
+      } catch {
+        /* not knowing only means checking again */
+      }
+    }
+    return out;
+  };
+  // Charged for the numbers sent to the phone company, before the first is sent; given back for the ones it could not check.
+  const payer = payerOf(organizationId, r);
+  const bill = billOf(credits, "phone-check");
+  let run: Awaited<ReturnType<typeof checkPhones>>;
+  try {
+    run = await checkPhones(account, numbers, { now, known, pay: (count) => bill.take({ ...payer, action: "phone_check", units: count }) });
+  } catch (e) {
+    await bill.undo();
+    if (e instanceof LookupRefused) {
+      console.error("[prospect] the phone number check was refused", e.status);
+      throw new AppError(PHONE_KEY_REFUSED_MESSAGE, 502);
+    }
+    throw e;
+  }
+  if (run.answered < run.asked) {
+    await bill.undo();
+    if (run.answered > 0) await credits.settle({ ...payer, action: "phone_check", units: run.answered, ref: newRef("phone-check") });
+    else throw new AppError(PHONE_UNREACHABLE_MESSAGE, 502);
+  }
+  const out: ProspectPhoneCheck = { results: run.results };
+  if (contactId) {
+    const result = run.results[0];
+    // A check the lead had already is not written again.
+    out.saved = own ? true : result?.checkedAt && d.phoneStore ? await d.phoneStore.save(contactId, result) : false;
+  }
+  return { status: 200, json: out };
+}
+
 /** One request in, one result out. `path` starts with "prospects". */
 export async function route(d: ProspectDeps, r: RouteRequest, now: Date = new Date()): Promise<RouteResult> {
   try {
@@ -200,6 +314,7 @@ export async function route(d: ProspectDeps, r: RouteRequest, now: Date = new Da
     if (r.path.length === 2 && a === "search" && r.method === "POST") return await search(d, r, now);
     if (r.path.length === 2 && a === "assist" && r.method === "POST") return await assist(d, r);
     if (r.path.length === 2 && a === "verify" && r.method === "POST") return await verify(d, r);
+    if (r.path.length === 2 && a === "phone-check" && r.method === "POST") return await phones(d, r, now);
     return { status: 404, json: { error: "not found" } };
   } catch (e) {
     if (e instanceof PdlError) e = pdlProblem(e);

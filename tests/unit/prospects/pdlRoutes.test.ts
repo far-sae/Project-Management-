@@ -8,7 +8,7 @@ import { AUTO_EVERY_HOURS, ORG_DAILY_MAX, runAutoSearches, type AutoSearch, type
 import { OLD_ORGS_SETTING, ORGS_SETTING, PDL_KEY_SETTING, VERIFY_KEY_SETTING, readProspectConfig } from "../../../api/_prospect/config";
 import type { MxResolver } from "../../../api/_prospect/ownCheck";
 import {
-  ADMINS_ONLY_MESSAGE, NOT_SET_UP_MESSAGE, PDL_CREDITS_MESSAGE, PDL_KEY_REFUSED_MESSAGE, VERIFY_CREDITS_MESSAGE, VERIFY_KEY_REFUSED_MESSAGE,
+  ADMINS_ONLY_MESSAGE, NOT_SET_UP_MESSAGE, PHONE_NOT_SET_UP_MESSAGE, PDL_CREDITS_MESSAGE, PDL_KEY_REFUSED_MESSAGE, VERIFY_CREDITS_MESSAGE, VERIFY_KEY_REFUSED_MESSAGE,
   orgNotAllowedMessage, route, type ProspectDeps,
 } from "../../../api/_prospect/router";
 import { EMAIL_CHECK_FIELD, EMAIL_CHECKED_FIELD, FOUND_FIELD, PDL_ID_FIELD, PDL_SOURCE } from "../../../api/_prospect/shared/lead";
@@ -88,7 +88,7 @@ describe("who may find leads", () => {
 
   it("is nobody until the organisation is named: the credits are one account's", async () => {
     const t = setUp({ env: { [PDL_KEY_SETTING]: "p" } });
-    expect((await t.ask("GET", "setup", {}, OWNER, { workspaceId: WS })).json).toEqual({ configured: true, ready: false, problem: orgNotAllowedMessage(ORG) });
+    expect((await t.ask("GET", "setup", {}, OWNER, { workspaceId: WS })).json).toEqual({ configured: true, ready: false, problem: orgNotAllowedMessage(ORG), phoneCheck: false, phoneProblem: PHONE_NOT_SET_UP_MESSAGE });
     expect(await t.ask("POST", "search", { workspaceId: WS, filters: { titles: ["CEO"] } })).toEqual({ status: 403, json: { error: orgNotAllowedMessage(ORG) } });
     expect(t.calls).toHaveLength(0);
   });
@@ -146,7 +146,7 @@ describe("who may find leads", () => {
 
   it("says what is missing when there is no key", async () => {
     const t = setUp({ env: {} });
-    expect((await t.ask("GET", "setup", {}, OWNER, { workspaceId: WS })).json).toEqual({ configured: false, ready: false, problem: NOT_SET_UP_MESSAGE });
+    expect((await t.ask("GET", "setup", {}, OWNER, { workspaceId: WS })).json).toEqual({ configured: false, ready: false, problem: NOT_SET_UP_MESSAGE, phoneCheck: false, phoneProblem: PHONE_NOT_SET_UP_MESSAGE });
     expect(NOT_SET_UP_MESSAGE).toContain("PDL_API_KEY");
   });
 
@@ -158,7 +158,7 @@ describe("who may find leads", () => {
 
 describe("the routes", () => {
   it("say the source, that emails are checked, and whether MillionVerifier checks too", async () => {
-    expect((await setUp().ask("GET", "setup", {}, OWNER, { workspaceId: WS })).json).toEqual({ configured: true, ready: true, problem: null, source: "pdl", verify: true, deepVerify: true });
+    expect((await setUp().ask("GET", "setup", {}, OWNER, { workspaceId: WS })).json).toEqual({ configured: true, ready: true, problem: null, source: "pdl", verify: true, deepVerify: true, phoneCheck: false, phoneProblem: PHONE_NOT_SET_UP_MESSAGE });
     const noDeep = setUp({ env: { [PDL_KEY_SETTING]: "p", [ORGS_SETTING]: ORG } });
     expect((await noDeep.ask("GET", "setup", {}, OWNER, { workspaceId: WS })).json).toMatchObject({ verify: true, deepVerify: false });
   });

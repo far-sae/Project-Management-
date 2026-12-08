@@ -26,9 +26,11 @@ interface Props {
   current: ProspectFilters | null;
   /** Puts a saved search's filters on the page. */
   onLoad: (filters: ProspectFilters) => void;
+  /** Phone numbers can be checked (1 credit each): a search may then check its new people's numbers too. */
+  phoneCheck?: boolean;
 }
 
-export const SavedSearches: React.FC<Props> = ({ organizationId, workspaceId, current, onLoad }) => {
+export const SavedSearches: React.FC<Props> = ({ organizationId, workspaceId, current, onLoad, phoneCheck = false }) => {
   const [searches, setSearches] = useState<LeadSearch[]>([]);
   const [ready, setReady] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -111,7 +113,7 @@ export const SavedSearches: React.FC<Props> = ({ organizationId, workspaceId, cu
     toast.success(`“${open.name}” was deleted.`);
   }, 'The search could not be deleted. Please try again.');
 
-  const saveAuto = (patch: { autoEnabled?: boolean; autoDailyLimit?: number; autoCategory?: string }, done?: string) => run(async () => {
+  const saveAuto = (patch: { autoEnabled?: boolean; autoDailyLimit?: number; autoCategory?: string; autoCheckPhones?: boolean }, done?: string) => run(async () => {
     if (!open) return;
     const changed = await updateLeadSearch(open.id, patch);
     setSearches((all) => all.map((s) => (s.id === changed.id ? changed : s)));
@@ -204,6 +206,22 @@ export const SavedSearches: React.FC<Props> = ({ organizationId, workspaceId, cu
             </label>
           </div>
 
+          {(phoneCheck || open.autoCheckPhones) && (
+            <label className="flex items-start gap-2 text-sm text-foreground">
+              <input
+                type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-primary" checked={open.autoCheckPhones} disabled={busy}
+                onChange={(e) => void saveAuto(
+                  { autoCheckPhones: e.target.checked },
+                  e.target.checked ? `“${open.name}” now checks the phone numbers of the people it finds.` : `“${open.name}” no longer checks phone numbers.`,
+                )}
+              />
+              <span className="min-w-0">
+                <span className="font-medium">Also check their phone numbers (1 credit each)</span>
+                <span className="block text-xs text-muted-foreground">A number that is not real is not saved. The person is still added, with their email.</span>
+              </span>
+            </label>
+          )}
+
           {confirmingAuto && (
             <div role="alertdialog" aria-label="Switch on finding leads by itself" className="flex flex-col gap-2 rounded-md border border-border bg-background p-3 text-sm">
               <p className="text-foreground">
@@ -212,6 +230,7 @@ export const SavedSearches: React.FC<Props> = ({ organizationId, workspaceId, cu
               </p>
               <p className="text-xs text-muted-foreground">
                 1 credit for each new person found. Each email is checked and only real ones are added. Nobody added already is paid for.
+                {open.autoCheckPhones && ' Their phone numbers are checked too, 1 credit each.'}
               </p>
               <div className="flex gap-2">
                 <Button type="button" size="sm" disabled={busy} onClick={() => void saveAuto({ autoEnabled: true, autoDailyLimit: limitNow, autoCategory: categoryText }, `“${open.name}” now finds leads by itself, up to ${limitNow} a day.`)}>

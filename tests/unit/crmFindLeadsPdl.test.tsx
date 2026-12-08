@@ -17,6 +17,8 @@ const h = vi.hoisted(() => ({
   prospectSetup: vi.fn(),
   searchPdl: vi.fn(),
   verifyProspectEmails: vi.fn(),
+  checkProspectPhones: vi.fn(),
+  internals: { visible: false },
   listLeadEmails: vi.fn(),
   createContact: vi.fn(),
   ensureCompaniesByName: vi.fn(),
@@ -25,11 +27,12 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('sonner', () => ({ toast: h.toast }));
+vi.mock('@/hooks/useInternalsVisible', () => ({ useInternalsVisible: () => h.internals.visible }));
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: { userId: 'u1' } }) }));
 vi.mock('@/context/OrganizationContext', () => ({ useOrganization: () => ({ isAdmin: true, isOwner: true, organization: { organizationId: 'org-1' } }) }));
 vi.mock('@/hooks/useCrmHub', () => ({ useCrmContacts: (kind?: unknown) => { h.kinds.push(kind); return h.leads; }, useWorkspaceForCreate: () => 'ws-1' }));
 vi.mock('@/services/prospects/client', () => ({
-  prospectSetup: h.prospectSetup, searchPdl: h.searchPdl, verifyProspectEmails: h.verifyProspectEmails,
+  prospectSetup: h.prospectSetup, searchPdl: h.searchPdl, verifyProspectEmails: h.verifyProspectEmails, checkProspectPhones: h.checkProspectPhones,
   searchProspects: vi.fn(), revealProspects: vi.fn(), prospectPhones: vi.fn(),
   errorSentence: (e: unknown) => (e instanceof Error && e.message ? e.message : 'The request could not be completed. Please try again.'),
 }));
@@ -68,7 +71,8 @@ const tick = (name: string) => fireEvent.click(screen.getByRole('checkbox', { na
 const row = (name: string) => screen.getByText(name).closest('tr') as HTMLElement;
 
 beforeEach(() => {
-  for (const fn of [h.prospectSetup, h.searchPdl, h.verifyProspectEmails, h.listLeadEmails, h.createContact, h.ensureCompaniesByName, h.downloadCSV, h.toast.success, h.toast.error, h.toast.warning, h.leads.refresh]) fn.mockReset();
+  h.internals.visible = false;
+  for (const fn of [h.checkProspectPhones, h.prospectSetup, h.searchPdl, h.verifyProspectEmails, h.listLeadEmails, h.createContact, h.ensureCompaniesByName, h.downloadCSV, h.toast.success, h.toast.error, h.toast.warning, h.leads.refresh]) fn.mockReset();
   h.leads.items = [];
   h.kinds.length = 0;
   h.prospectSetup.mockResolvedValue({ configured: true, ready: true, problem: null, source: 'pdl', verify: true, deepVerify: true });
@@ -273,5 +277,84 @@ describe('the page around the search', () => {
     expect(within(bar).getByText('1 chosen')).toBeTruthy();
     fireEvent.click(within(bar).getByRole('button', { name: 'Clear' }));
     expect((screen.getByRole('checkbox', { name: 'Choose Priya Nair' }) as HTMLInputElement).checked).toBe(false);
+  });
+});
+
+describe('checking phone numbers', () => {
+  const TOM_PHONE = '+447700900999';
+  const withPhones = (): ProspectSearch => ({ ...PAGE, found: [person('p1', 'Priya', 'priya@harbour.example'), person('p2', 'Tom', 'tom@harbour.example', { phone: TOM_PHONE }), PAGE.found![2]!] });
+  const phonesOn = () => h.prospectSetup.mockResolvedValue({ configured: true, ready: true, problem: null, source: 'pdl', verify: true, deepVerify: true, phoneCheck: true, phoneProblem: null });
+  beforeEach(() => {
+    h.checkProspectPhones.mockImplementation(async (_ws: string, phones: string[]) => ({
+      results: phones.map((number) => ({
+        number, e164: number, status: number === TOM_PHONE ? 'invalid' : 'valid', lineType: number === TOM_PHONE ? 'unknown' : 'mobile',
+        carrier: null, country: 'GB', checkedAt: '2026-12-07T09:00:00.000Z',
+      })),
+    }));
+  });
+
+  it('is a switch that says what it costs, off until switched on', async () => {
+    phonesOn();
+    h.searchPdl.mockResolvedValue(withPhones());
+    await show();
+    await runSearch();
+    const box = screen.getByRole('checkbox', { name: /Check phone numbers \(1 credit each\)/ }) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(h.checkProspectPhones).not.toHaveBeenCalled();
+    fireEvent.click(box);
+    await waitFor(() => expect(h.checkProspectPhones).toHaveBeenCalledWith('ws-1', ['+447700900123', TOM_PHONE]));
+    expect(await within(row('Priya Nair')).findByText('Mobile ✓')).toBeTruthy();
+    expect(within(row('Tom Nair')).getAllByText('Invalid').length).toBeGreaterThan(0);
+  });
+
+  it('is not shown, and nothing is said about set-up, to a customer while it is not switched on', async () => {
+    h.prospectSetup.mockResolvedValue({ configured: true, ready: true, problem: null, source: 'pdl', verify: true, deepVerify: true, phoneCheck: false, phoneProblem: 'Checking phone numbers is not set up yet: TWILIO_ACCOUNT_SID is missing.' });
+    await show();
+    expect(screen.queryByRole('checkbox', { name: /Check phone numbers/ })).toBeNull();
+    expect(document.body.textContent).not.toMatch(/TWILIO|not set up/);
+  });
+
+  it('puts the check in the spreadsheet', async () => {
+    phonesOn();
+    await show();
+    await runSearch();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Check phone numbers/ }));
+    await within(row('Priya Nair')).findByText('Mobile ✓');
+    fireEvent.click(screen.getByRole('button', { name: 'Download CSV' }));
+    const csv = String(h.downloadCSV.mock.calls[0]![1]);
+    expect(csv.split(/\r?\n/)[0]).toContain('Phone check');
+    expect(csv).toContain('Mobile ✓');
+  });
+
+  it('does not save a number that is not real; the person is still added, with their email', async () => {
+    phonesOn();
+    h.verifyProspectEmails.mockImplementation(async (_ws: string, emails: string[]) => ({ results: emails.map((email) => ({ email, status: 'valid', role: false, free: false })) }));
+    h.searchPdl.mockResolvedValue(withPhones());
+    await show();
+    await runSearch();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Check phone numbers/ }));
+    await waitFor(() => expect(h.checkProspectPhones).toHaveBeenCalled());
+    tick('Priya Nair'); tick('Tom Nair');
+    fireEvent.click(screen.getByRole('button', { name: /Add 2 to Email prospects/ }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Add to prospects' }));
+    await waitFor(() => expect(h.createContact).toHaveBeenCalledTimes(2));
+    expect(h.createContact).toHaveBeenCalledWith(expect.objectContaining({
+      email: 'priya@harbour.example', phone: '+447700900123', phoneCheck: expect.objectContaining({ status: 'valid', lineType: 'mobile' }),
+    }), 'u1');
+    const tom = h.createContact.mock.calls.find(([input]) => input.email === 'tom@harbour.example')![0];
+    expect(tom.phone).toBeNull();
+    expect(tom.phoneCheck).toBeUndefined();
+    expect(tom.customFields['Phone type']).toBeUndefined();
+    expect(h.toast.success).toHaveBeenCalledWith(expect.stringContaining('1 phone number was not real and was not saved.'));
+  });
+
+  it('says when the team is out of credits, and switches itself off', async () => {
+    phonesOn();
+    h.checkProspectPhones.mockRejectedValue(new Error('Your team is out of credits. Top up to continue.'));
+    await show();
+    await runSearch();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Check phone numbers/ }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Your team is out of credits. Top up to continue.');
+    expect((screen.getByRole('checkbox', { name: /Check phone numbers/ }) as HTMLInputElement).checked).toBe(false);
   });
 });

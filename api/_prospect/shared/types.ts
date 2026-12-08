@@ -1,3 +1,5 @@
+import type { CheckedPhone } from "./phone.js";
+
 /**
  * Finding leads in Apollo: what the server and the page say to each other.
  * Nothing here holds the Apollo key.
@@ -14,6 +16,10 @@ export type ProspectSetup = {
   verify?: boolean;
   /** MillionVerifier also checks the mailbox itself. */
   deepVerify?: boolean;
+  /** Phone numbers can be checked (1 credit each). Left out by an older server. */
+  phoneCheck?: boolean;
+  /** Why phone numbers cannot be checked, for the people who run the site. Null when they can. */
+  phoneProblem?: string | null;
 };
 
 export type LeadSource = "pdl" | "apollo";
@@ -28,6 +34,13 @@ export type EmailCheck = "valid" | "domain_ok" | "catch_all" | "unknown" | "inva
 export type CheckedEmail = { email: string; status: EmailCheck; role: boolean; free: boolean };
 
 export type ProspectVerify = { results: CheckedEmail[] };
+
+/** Checked phone numbers, one for each number asked about, in the same order. */
+export type ProspectPhoneCheck = {
+  results: CheckedPhone[];
+  /** A lead's page: whether the result was kept on the lead (false while the database is older). */
+  saved?: boolean;
+};
 
 /** What to search by. Every list is "any of these". */
 export type ProspectFilters = {

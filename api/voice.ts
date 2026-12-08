@@ -15,7 +15,8 @@ import { refuseVerdict, spend, userLimitKey } from "./_signroom/host/rateLimit.j
 import { ASSIST_PER_HOUR, assistLimitMessage } from "./_prospect/assist.js";
 import { runAutoSearches } from "./_prospect/auto.js";
 import { supabaseAutoStore } from "./_prospect/autoStore.js";
-import { readProspectConfig, type EveryTeam } from "./_prospect/config.js";
+import { readLeadOrgs, readProspectConfig, type EveryTeam } from "./_prospect/config.js";
+import { supabasePhoneCheckStore } from "./_prospect/phoneStore.js";
 import { route as prospectRoute } from "./_prospect/router.js";
 import { route as realRoute, webhook as realWebhook, WEBHOOKS, type RouteRequest, type RouteResult, type VoiceDeps, type Webhook, type WebhookRequest } from "./_voice/router.js";
 import { supabaseStore } from "./_voice/store.js";
@@ -301,6 +302,16 @@ export function everyTeamPays(sb: ReturnType<typeof adminClient> = adminClient()
   return sb ? { on: () => creditsEnforced(sb), credits: creditsOf(sb, { strict: true }) } : undefined;
 }
 
+/**
+ * The site's phone account for checking lead phone numbers (the phone
+ * company's look-up): the same account and sign-in calls use. Null while
+ * calling is not set up; the page then shows no phone check to a customer.
+ */
+export function phoneLookupAccount(): { fetch: typeof fetch; accountSid: string; authToken: string } | null {
+  const config = readConfig().config;
+  return config ? { fetch, accountSid: config.accountSid, authToken: config.authToken } : null;
+}
+
 export const NUMBER_TRIES_AN_HOUR = { buy: 10, search: 60, address: 5 } as const;
 export const numbersLimitMessage = (minutes: number): string => `Too many tries. Please try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
 
@@ -343,7 +354,13 @@ export default voiceHandler({
   webhook: realWebhook,
   build: buildDeps,
   authToken: () => readConfig().config?.authToken ?? null,
-  prospects: (deps, r) => prospectRoute({ store: deps.store, fetch: deps.fetch, config: () => readProspectConfig(), ai: prospectAi(), credits: deps.credits, everyTeam: everyTeamPays() }, r),
+  prospects: (deps, r) => {
+    const sb = adminClient();
+    return prospectRoute({
+      store: deps.store, fetch: deps.fetch, config: () => readProspectConfig(), ai: prospectAi(), credits: deps.credits, everyTeam: everyTeamPays(),
+      leadOrgs: () => readLeadOrgs(), phoneAccount: phoneLookupAccount, phoneStore: sb ? supabasePhoneCheckStore(sb) : undefined,
+    }, r);
+  },
   numbers: async (_deps, r) => {
     const d = numbersDeps();
     return d ? numbersRoute(d, r) : { status: 503, json: { error: UNAVAILABLE_MESSAGE } };
@@ -354,6 +371,6 @@ export default voiceHandler({
   },
   prospectsCron: async () => {
     const sb = adminClient();
-    return sb ? runAutoSearches({ store: supabaseAutoStore(sb), config: () => readProspectConfig(), fetch, now: () => new Date(), credits: creditsOf(sb), everyTeam: everyTeamPays() }) : null;
+    return sb ? runAutoSearches({ store: supabaseAutoStore(sb), config: () => readProspectConfig(), fetch, now: () => new Date(), credits: creditsOf(sb), everyTeam: everyTeamPays(), phoneAccount: phoneLookupAccount }) : null;
   },
 });

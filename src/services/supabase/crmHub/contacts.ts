@@ -10,6 +10,7 @@ import { tryLogActivity } from './activities';
 import { applyWorkspaceFilter } from './workspaceFilter';
 import { allRows } from './allRows';
 import { isProspectColumnMissing, onlyKind, withProspectColumn, type PersonKind } from '../prospectColumn';
+import { isPhoneCheckColumnMissing, phoneCheckColumns, storedCheckOf } from '../../../../api/_prospect/shared/phone';
 
 interface ContactRow {
   id: string;
@@ -30,6 +31,12 @@ interface ContactRow {
   custom_fields: Record<string, string> | null;
   /** Migration 235. Absent until it is run. */
   is_prospect?: boolean | null;
+  /** Migration 256: the last check of the phone number. Absent until it is run. */
+  phone_status?: string | null;
+  phone_line_type?: string | null;
+  phone_carrier?: string | null;
+  phone_checked_at?: string | null;
+  phone_checked_e164?: string | null;
   last_contacted_at: string | null;
   created_at: string;
   updated_at: string;
@@ -53,6 +60,7 @@ const mapContact = (r: ContactRow): CrmContact => ({
   category: r.category ?? null,
   customFields: r.custom_fields ?? {},
   isProspect: r.is_prospect === true,
+  phoneCheck: storedCheckOf(r as unknown as Record<string, unknown>),
   lastContactedAt: r.last_contacted_at ? new Date(r.last_contacted_at) : null,
   createdAt: new Date(r.created_at),
   updatedAt: new Date(r.updated_at),
@@ -113,11 +121,15 @@ export const createContact = async (input: CreateContactInput, ownerId: string |
     category: input.category?.trim() || null,
     custom_fields: input.customFields ?? {},
   };
-  const insert = (values: Record<string, unknown>) => supabase.from('crm_contacts').insert(values).select().single();
+  const insertOnce = (values: Record<string, unknown>) => supabase.from('crm_contacts').insert(values).select().single();
   // Named only for a prospect: a lead is what the column's default says.
-  const { data, error } = input.isProspect
-    ? await withProspectColumn((useColumn) => insert(useColumn ? { ...row, is_prospect: true } : row))
-    : await insert(row);
+  const insert = (values: Record<string, unknown>) => (input.isProspect
+    ? withProspectColumn((useColumn) => insertOnce(useColumn ? { ...values, is_prospect: true } : values))
+    : insertOnce(values));
+  // A phone check is kept with the person from migration 256 on; before that the person is added without it.
+  const checked = input.phoneCheck?.checkedAt ? { ...row, ...phoneCheckColumns(input.phoneCheck) } : null;
+  let { data, error } = await insert(checked ?? row);
+  if (error && checked && isPhoneCheckColumnMissing(error)) ({ data, error } = await insert(row));
   if (error) throw error;
   const contact = mapContact(data);
   tryLogActivity(
