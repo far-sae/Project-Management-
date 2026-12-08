@@ -90,19 +90,25 @@ describe('the round chat button', () => {
     fireEvent.click(button);
     expect(onActivate).not.toHaveBeenCalled();
     expect(px(button, 'top')).toBe(startTop - 40);
-    expect(JSON.parse(localStorage.getItem(KEY) as string)).toEqual({ side: 'right', y: startTop - 40 });
+    expect(JSON.parse(localStorage.getItem(KEY) as string)).toEqual({ x: 1216, y: startTop - 40 });
     // The next press opens it again.
     fireEvent.click(button);
     expect(onActivate).toHaveBeenCalledTimes(1);
   });
 
-  it('goes to the nearest side when let go', () => {
+  it('stays exactly where it is let go, anywhere on the screen', () => {
     const { button } = show();
     fireEvent.pointerDown(button, { pointerId: 1, button: 0, clientX: 1240, clientY: 760 });
     fireEvent.pointerMove(button, { pointerId: 1, clientX: 300, clientY: 400 });
     fireEvent.pointerUp(button, { pointerId: 1, clientX: 300, clientY: 400 });
-    expect(px(button, 'left')).toBe(MARGIN);
-    expect(JSON.parse(localStorage.getItem(KEY) as string).side).toBe('left');
+    // Moved 940 left and 360 up from its corner (1216, 736), and it stays there: no jump to a side.
+    expect(px(button, 'left')).toBe(1216 - 940);
+    expect(px(button, 'top')).toBe(736 - 360);
+    expect(JSON.parse(localStorage.getItem(KEY) as string)).toEqual({ x: 1216 - 940, y: 736 - 360 });
+    cleanup();
+    const again = show();
+    expect(px(again.button, 'left')).toBe(1216 - 940);
+    expect(px(again.button, 'top')).toBe(736 - 360);
   });
 
   it('cannot be dragged off the screen', () => {
@@ -111,7 +117,7 @@ describe('the round chat button', () => {
     fireEvent.pointerMove(button, { pointerId: 1, clientX: 1240, clientY: -500 });
     expect(px(button, 'top')).toBe(MARGIN);
     fireEvent.pointerUp(button, { pointerId: 1, clientX: 1240, clientY: -500 });
-    expect(JSON.parse(localStorage.getItem(KEY) as string)).toEqual({ side: 'right', y: MARGIN });
+    expect(JSON.parse(localStorage.getItem(KEY) as string)).toEqual({ x: 1216, y: MARGIN });
   });
 
   it('comes back where it was put, kept inside the window', () => {
@@ -156,8 +162,8 @@ describe('the round chat button', () => {
     fireEvent.keyDown(button, { key: 'ArrowUp' });
     expect(px(button, 'top')).toBe(top - 24);
     fireEvent.keyDown(button, { key: 'ArrowLeft' });
-    expect(px(button, 'left')).toBe(MARGIN);
-    expect(JSON.parse(localStorage.getItem(KEY) as string)).toEqual({ side: 'left', y: top - 24 });
+    expect(px(button, 'left')).toBe(1216 - 24);
+    expect(JSON.parse(localStorage.getItem(KEY) as string)).toEqual({ x: 1216 - 24, y: top - 24 });
     expect(onActivate).not.toHaveBeenCalled();
   });
 });

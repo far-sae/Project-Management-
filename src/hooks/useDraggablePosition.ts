@@ -1,13 +1,17 @@
 // Where a small floating button (the round chat buttons) sits on the screen.
 // It can be dragged with a mouse or a finger and nudged with the arrow keys;
-// when let go it goes to the nearest side, and the place is remembered in this
-// browser. It is always kept inside the window, also after the window gets
+// when let go it stays exactly where it was put, and the place is remembered in
+// this browser. It is always kept inside the window, also after the window gets
 // smaller.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
-/** A remembered place: which side of the window, and how far down. */
+/**
+ * A remembered place: how far from the left and from the top, in px. Places
+ * saved before the button could stand anywhere only say which side.
+ */
 export interface BubbleSpot {
-  side: 'left' | 'right';
+  x?: number;
+  side?: 'left' | 'right';
   y: number;
 }
 
@@ -35,9 +39,9 @@ function readSpot(key: string | null): BubbleSpot | null {
     const raw = window.localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<BubbleSpot>;
-    if ((parsed.side === 'left' || parsed.side === 'right') && typeof parsed.y === 'number' && Number.isFinite(parsed.y)) {
-      return { side: parsed.side, y: parsed.y };
-    }
+    if (typeof parsed.y !== 'number' || !Number.isFinite(parsed.y)) return null;
+    if (typeof parsed.x === 'number' && Number.isFinite(parsed.x)) return { x: parsed.x, y: parsed.y };
+    if (parsed.side === 'left' || parsed.side === 'right') return { side: parsed.side, y: parsed.y };
   } catch {
     /* a broken or blocked store: the button starts in its corner */
   }
@@ -91,7 +95,9 @@ export function useDraggablePosition({ storageKey, size = 48, margin = 16 }: Opt
   const maxX = view.width - size - margin;
   const minY = margin;
   const maxY = view.height - size - margin;
-  const restLeft = spot?.side === 'left' ? minX : Math.max(minX, maxX);
+  const restLeft = spot?.x !== undefined
+    ? clamp(spot.x, minX, maxX)
+    : spot?.side === 'left' ? minX : Math.max(minX, maxX);
   const restTop = clamp(spot?.y ?? maxY, minY, maxY);
 
   const save = useCallback((next: BubbleSpot) => {
@@ -111,7 +117,8 @@ export function useDraggablePosition({ storageKey, size = 48, margin = 16 }: Opt
     if (!p.moved) return;
     setDrag(null);
     clickGuardUntil.current = Date.now() + CLICK_GUARD_MS;
-    if (keep) save({ side: p.x + size / 2 < view.width / 2 ? 'left' : 'right', y: clamp(p.y, minY, maxY) });
+    // It stays where it was let go: no jump to a side.
+    if (keep) save({ x: clamp(p.x, minX, maxX), y: clamp(p.y, minY, maxY) });
   };
 
   const handlers: DraggablePosition['handlers'] = {
@@ -143,11 +150,10 @@ export function useDraggablePosition({ storageKey, size = 48, margin = 16 }: Opt
     onPointerCancel: (e) => finish(e, true),
     onKeyDown: (e) => {
       let next: BubbleSpot | null = null;
-      const side = spot?.side ?? 'right';
-      if (e.key === 'ArrowUp') next = { side, y: clamp(restTop - NUDGE, minY, maxY) };
-      else if (e.key === 'ArrowDown') next = { side, y: clamp(restTop + NUDGE, minY, maxY) };
-      else if (e.key === 'ArrowLeft') next = { side: 'left', y: restTop };
-      else if (e.key === 'ArrowRight') next = { side: 'right', y: restTop };
+      if (e.key === 'ArrowUp') next = { x: restLeft, y: clamp(restTop - NUDGE, minY, maxY) };
+      else if (e.key === 'ArrowDown') next = { x: restLeft, y: clamp(restTop + NUDGE, minY, maxY) };
+      else if (e.key === 'ArrowLeft') next = { x: clamp(restLeft - NUDGE, minX, maxX), y: restTop };
+      else if (e.key === 'ArrowRight') next = { x: clamp(restLeft + NUDGE, minX, maxX), y: restTop };
       if (!next) return;
       e.preventDefault();
       save(next);
