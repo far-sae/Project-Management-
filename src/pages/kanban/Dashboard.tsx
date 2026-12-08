@@ -7,6 +7,7 @@ import { formatDistanceToNow } from 'date-fns';
 
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
+import { canChangeProjectLock, canDeleteProject, canEditProject, canMoveProject, canDeleteWorkspaceWithData } from '@/lib/adminPowers';
 import { useProjects } from '@/hooks/useProjects';
 import { useAllTasks } from '@/hooks/useAllTasks';
 import { useActivity } from '@/hooks/useActivity';
@@ -181,7 +182,9 @@ const ActivityAvatar: React.FC<{ ev: Pick<ActivityEvent, 'photoURL' | 'displayNa
 export const Dashboard: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { organization, isAdmin: canEditWorkspaceMenu } = useOrganization();
+  const { organization, isAdmin: canEditWorkspaceMenu, isOwner: isOrgOwner } = useOrganization();
+  // The owner and Org admins run every project: edit, move and delete (lib/adminPowers.ts).
+  const runner = { userId: user?.userId, isOwner: isOrgOwner, isAdmin: canEditWorkspaceMenu };
   const location = useLocation();
   const { refreshSubscription } = useSubscription();
 
@@ -412,8 +415,8 @@ export const Dashboard: React.FC = () => {
   };
 
   const openEditProject = (project: Project) => {
-    if (project.ownerId !== user?.userId) {
-      toast.error('Only the project owner can edit this project.');
+    if (!canEditProject(runner, project)) {
+      toast.error('Only the project owner or an Org admin can edit this project.');
       return;
     }
     setEditingProject(project);
@@ -478,13 +481,17 @@ export const Dashboard: React.FC = () => {
   const handleEditProject = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingProject || !editName.trim()) return;
-    if (editingProject.ownerId !== user?.userId) {
-      toast.error('Only the project owner can edit this project.');
+    if (!canEditProject(runner, editingProject)) {
+      toast.error('Only the project owner or an Org admin can edit this project.');
       return;
     }
+    // The lock and PIN stay with the person who made the project: an Org admin changes the rest.
+    const mayLock = canChangeProjectLock(runner, editingProject);
 
     let lockPinHashPayload: string | null | undefined = undefined;
-    if (!editProjectLocked) {
+    if (!mayLock) {
+      lockPinHashPayload = undefined;
+    } else if (!editProjectLocked) {
       lockPinHashPayload = null;
       clearProjectLockUnlockedInSession(
         editingProject.projectId,
@@ -510,8 +517,8 @@ export const Dashboard: React.FC = () => {
         description: editDescription,
         startDate: editStartDate || null,
         endDate: editEndDate || null,
-        isLocked: editProjectLocked,
-        ...(lockPinHashPayload !== undefined ? { lockPinHash: lockPinHashPayload } : {}),
+        ...(mayLock ? { isLocked: editProjectLocked } : {}),
+        ...(mayLock && lockPinHashPayload !== undefined ? { lockPinHash: lockPinHashPayload } : {}),
       });
       if (success) {
         setEditingProject(null);
@@ -607,8 +614,8 @@ export const Dashboard: React.FC = () => {
 
   const openDeleteProjectDialog = (projectId: string, projectName: string) => {
     const project = projects.find((p) => p.projectId === projectId);
-    if (project && project.ownerId !== user?.userId) {
-      toast.error('Only the project owner can delete this project.');
+    if (project && !canDeleteProject(runner, project, mayDelete)) {
+      toast.error('Only the project owner or an Org admin can delete this project.');
       return;
     }
     setDeleteDialog({ open: true, type: 'project', id: projectId, name: projectName });
@@ -782,19 +789,19 @@ export const Dashboard: React.FC = () => {
               <Files className="w-4 h-4 mr-2" />
               Open
             </DropdownMenuItem>
-            {isOwner && (
+            {canEditProject(runner, project) && (
               <DropdownMenuItem onClick={() => openEditProject(project)}>
                 <Pencil className="w-4 h-4 mr-2" />
                 Edit
               </DropdownMenuItem>
             )}
-            {(isOwner || canEditWorkspaceMenu) && workspaces.length > 0 && (
+            {canMoveProject(runner, project) && workspaces.length > 0 && (
               <DropdownMenuItem onClick={() => setMoveProject(project)}>
                 <ArrowRightLeft className="w-4 h-4 mr-2" />
                 Move to workspace
               </DropdownMenuItem>
             )}
-            {isOwner && mayDelete && (
+            {canDeleteProject(runner, project, mayDelete) && (
               <DropdownMenuItem
                 className={MENU_ITEM_DANGER}
                 onClick={() => openDeleteProjectDialog(project.projectId, project.name)}
@@ -1582,6 +1589,7 @@ export const Dashboard: React.FC = () => {
               </div>
             </div>
 
+            {editingProject && canChangeProjectLock(runner, editingProject) && (
             <div className="space-y-3 rounded-lg border border-border p-4">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0 space-y-0.5">
@@ -1632,6 +1640,7 @@ export const Dashboard: React.FC = () => {
                 </div>
               )}
             </div>
+            )}
 
             <DialogFooter className={DIALOG_FOOTER}>
               <Button
@@ -1674,6 +1683,7 @@ export const Dashboard: React.FC = () => {
           setShowCreateWorkspaceModal(true);
         }}
         onSelectWorkspace={handleWorkspaceChange}
+        canDeleteWithData={canDeleteWorkspaceWithData({ isOwner: isOrgOwner })}
         loading={workspacesLoading}
         onRefresh={() => void refreshWorkspaces()}
       />

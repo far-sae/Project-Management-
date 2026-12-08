@@ -41,6 +41,8 @@ interface WorkspacesModalProps {
   onSelectWorkspace: (workspaceId: string) => void;
   loading?: boolean;
   onRefresh?: () => void;
+  /** "Delete with everything in it" is the owner's only (205_delete_workspace_with_data.sql). */
+  canDeleteWithData?: boolean;
 }
 
 export const WorkspacesModal: React.FC<WorkspacesModalProps> = ({
@@ -53,6 +55,7 @@ export const WorkspacesModal: React.FC<WorkspacesModalProps> = ({
   onSelectWorkspace,
   loading = false,
   onRefresh,
+  canDeleteWithData = false,
 }) => {
   const projectCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -158,7 +161,7 @@ export const WorkspacesModal: React.FC<WorkspacesModalProps> = ({
                           </DropdownMenuItem>
                         )}
                         {/* With everything in it: the database counts what goes first, and the person confirms. */}
-                        {workspaces.length > 1 && (
+                        {canDeleteWithData && workspaces.length > 1 && (
                           <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setDeleting(workspace)}>
                             <Trash2 className="mr-2 h-4 w-4" aria-hidden="true" />
                             Delete with everything in it

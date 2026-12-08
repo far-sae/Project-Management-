@@ -38,6 +38,7 @@ import { useWorkspaces } from '@/hooks/useWorkspaces';
 import { useOrganization } from '@/context/OrganizationContext';
 import { useSubscription } from '@/context/SubscriptionContext';
 import { removeOrganizationMember } from '@/services/supabase/organizations';
+import { canRemoveFromOrganization } from '@/lib/adminPowers';
 import { DEFAULT_COLUMNS } from '@/types';
 import { getOrganizationContracts, Contract } from '@/services/supabase/contracts';
 import { format } from 'date-fns';
@@ -82,7 +83,7 @@ export const Reports: React.FC = () => {
   const projects = useMemo(() => filterProjects(allProjects), [allProjects, filterProjects]);
   const tasks = useMemo(() => filterTasks(allTasks), [allTasks, filterTasks]);
   const { comments } = useUserComments(user?.userId ?? null);
-  const { organization, refreshOrganization, isAdmin } = useOrganization();
+  const { organization, refreshOrganization, isAdmin, isOwner: isOrgOwner } = useOrganization();
   const { hasFeature } = useSubscription();
   const companyCurrency = useOrgCurrency();
 
@@ -1127,7 +1128,7 @@ export const Reports: React.FC = () => {
                                 <div className="flex items-center gap-2 shrink-0">
                                   <span className="font-medium">{count}</span>
                                   <span className="text-xs text-muted-foreground">tasks</span>
-                                  {isAdmin && !isOwner ? (
+                                  {canRemoveFromOrganization({ userId: user?.userId, isOwner: isOrgOwner, isAdmin }, { userId: m.userId, role: m.role }, organization.ownerId) ? (
                                     <button
                                       type="button"
                                       onClick={(e) => { e.stopPropagation(); setMemberToRemove({ userId: m.userId, displayName }); }}
