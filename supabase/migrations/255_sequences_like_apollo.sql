@@ -7,6 +7,9 @@
 --   Part two: more kinds of step. A manual email (written or checked by a
 --   person before it goes), a phone call, a to-do and a LinkedIn reminder.
 --   The last four are TASKS for a person; doing one moves the person on.
+--   Part three: smarter sending. A/B versions of a step, a follow-up that
+--   replies to the subject the person actually got, chosen days and hours in
+--   the person's own time zone, more stop rules, and clicks.
 --
 -- Every sequence that exists keeps sending exactly as before: its steps are
 -- automatic emails, its delays are what they were, and nothing new switches
@@ -386,12 +389,15 @@ begin
 
   return query
   with msgs as (
+    -- Version A is the step's campaign, version B its second one (part three).
     select st.step_index as idx,
-           'a'::text as which,
+           case when m.campaign_id = st.campaign_b_id then 'b' else 'a' end as which,
            m.status, m.bounced_at, m.replied_at, m.opened_at, m.open_was_prefetch, m.clicked_at,
            m.to_email, m.campaign_id, m.organization_id
       from public.email_sequence_steps st
-      join public.email_messages m on m.campaign_id = st.campaign_id
+      join public.email_messages m
+        on m.campaign_id = st.campaign_id
+        or (st.campaign_b_id is not null and m.campaign_id = st.campaign_b_id)
      where st.sequence_id = p_sequence
        and m.status = 'sent'
   )
@@ -721,6 +727,12 @@ grant execute on function public.stop_enrollment(uuid, text) to service_role;
 -- task for a person instead of an email. The person then waits on it, with
 -- nothing scheduled, exactly as they wait on a queued email; doing the task
 -- (complete_sequence_task) moves them on.
+--
+-- And from part three: a sequence with a schedule takes a person only on its
+-- days and hours, in the person's own time zone when known; an A/B step sends
+-- version A or B, half and half, or the winner once one is picked; and a
+-- follow-up with no subject of its own replies to the subject the person
+-- actually got first (see the end of the function).
 
 create or replace function public.claim_sequence_enrollments(p_limit integer default 50)
 returns table (
@@ -745,6 +757,14 @@ begin
          and e.next_due_at is not null
          and e.next_due_at <= now()
          and s.status = 'active'
+         -- Outside its days and hours the person stays due, and is taken
+         -- once the window opens. A sequence without a schedule is always open.
+         and public.email_sequence_open_now(
+               s.schedule_enabled, s.send_days, s.send_start_hour, s.send_end_hour,
+               case when s.use_person_time_zone and nullif(btrim(e.time_zone), '') is not null
+                         and public.email_safe_timezone(e.time_zone) = e.time_zone
+                    then e.time_zone else s.time_zone end,
+               now())
        order by e.next_due_at
        limit greatest(p_limit, 0)
          for update of e skip locked
@@ -838,7 +858,16 @@ begin
            c.account_id as pin,
            st.id as step,
            st.kind as step_kind,
-           st.campaign_id as campaign,
+           -- Version B for half the people (the same half every time for a
+           -- given person and step), or the winner once one is picked. A
+           -- step without a version B sends A, as every step always has.
+           case
+             when st.campaign_b_id is null then st.campaign_id
+             when st.ab_winner = 'a' then st.campaign_id
+             when st.ab_winner = 'b' then st.campaign_b_id
+             when (hashtext(c.id::text || ':' || st.step_index::text) & 1) = 1 then st.campaign_b_id
+             else st.campaign_id
+           end as campaign,
            st.step_index as idx,
            coalesce(s.task_owner, s.created_by) as owner
       from claimed c
@@ -877,6 +906,38 @@ begin
     returning tk.id
   )
   select q.enrollment_id, q.id, q.step_index from queued q;
+
+  -- A follow-up with no subject of its own replies to the subject the person
+  -- actually got first. Saving a step writes "Re: " + version A's subject on
+  -- its campaign (saveStep), which is right for everybody who got A; somebody
+  -- who got version B, or a first email a person rewrote by hand, gets their
+  -- own "Re:" here, kept with the email (email_message_content). Nothing is
+  -- written when the campaign's subject is already the right one, so a
+  -- sequence without A/B sends exactly as before.
+  insert into public.email_message_content (message_id, organization_id, subject)
+  select m.id, m.organization_id, public.email_reply_subject(fc.got)
+    from public.email_messages m
+    join public.email_sequence_enrollments e on e.id = m.enrollment_id
+    join public.email_sequence_steps st on st.sequence_id = e.sequence_id and st.step_index = m.step_index
+    join public.email_campaigns mc on mc.id = m.campaign_id
+    join lateral (
+      select coalesce(nullif(btrim(own.subject), ''), c0.subject) as got
+        from public.email_messages m0
+        join public.email_campaigns c0 on c0.id = m0.campaign_id
+        left join public.email_message_content own on own.message_id = m0.id
+       where m0.enrollment_id = e.id
+         and m0.step_index = 0
+         and m0.status = 'sent'
+       order by m0.sent_at desc nulls last
+       limit 1
+    ) fc on true
+   where m.enrollment_id = any(v_ids)
+     and m.status = 'queued'
+     and m.step_index > 0
+     and btrim(case when m.campaign_id = st.campaign_b_id then coalesce(st.subject_b, '') else st.subject end) = ''
+     and coalesce(btrim(fc.got), '') <> ''
+     and public.email_reply_subject(fc.got) is distinct from mc.subject
+     and not exists (select 1 from public.email_message_content x where x.message_id = m.id);
 
   update public.email_sequence_enrollments e
      set status = 'completed',
@@ -1099,5 +1160,273 @@ $$;
 
 revoke all on function public.complete_sequence_task(uuid, text, text, text, text) from public, anon;
 grant execute on function public.complete_sequence_task(uuid, text, text, text, text) to authenticated, service_role;
+
+-- ══ Part three: smarter sending ════════════════════════════════════════
+--
+--   A/B        a step can have a version B (its own subject and words, on
+--              its own hidden campaign). People are split 50/50, each
+--              version is counted on its own, and once a winner is picked
+--              everybody after gets the winner.
+--   thread     a follow-up with no subject of its own replies to the subject
+--              the person actually got (159 already threads it with
+--              In-Reply-To and References; this makes the "Re:" right when
+--              the first step was an A/B test).
+--   schedule   send only on chosen days and hours, in the person's own time
+--              zone when it is known, else the sequence's. Off for every
+--              sequence that was there: they send as before.
+--   stop rules on reply, bounce and unsubscribe (always, as before), and
+--              now also when a meeting is booked with the lead, or the lead
+--              moves to a chosen step in the CRM.
+--   clicks     counted like opens (161), when the team switches them on.
+
+do $do$
+begin
+  if to_regclass('public.email_sequence_steps') is null or to_regclass('public.email_campaigns') is null then
+    raise notice 'The sequence tables are not there yet: run the email files (152 to 168) first, then this file again.';
+    return;
+  end if;
+
+  -- ── A/B ──
+  execute 'alter table public.email_sequence_steps add column if not exists subject_b text';
+  execute 'alter table public.email_sequence_steps add column if not exists body_html_b text';
+  execute 'alter table public.email_sequence_steps add column if not exists campaign_b_id uuid';
+  if not exists (select 1 from pg_constraint where conname = 'email_sequence_steps_campaign_b_fk') then
+    execute 'alter table public.email_sequence_steps add constraint email_sequence_steps_campaign_b_fk
+      foreign key (campaign_b_id) references public.email_campaigns(id) on delete set null';
+  end if;
+  execute 'alter table public.email_sequence_steps add column if not exists ab_winner text';
+  execute 'alter table public.email_sequence_steps drop constraint if exists email_sequence_steps_ab_winner_check';
+  execute $q$alter table public.email_sequence_steps add constraint email_sequence_steps_ab_winner_check
+    check (ab_winner is null or ab_winner in ('a','b')) not valid$q$;
+
+  -- ── schedule ──
+  execute 'alter table public.email_sequences add column if not exists schedule_enabled boolean not null default false';
+  execute $q$alter table public.email_sequences add column if not exists send_days integer[] not null default '{1,2,3,4,5}'$q$;
+  execute 'alter table public.email_sequences add column if not exists send_start_hour integer not null default 9';
+  execute 'alter table public.email_sequences add column if not exists send_end_hour integer not null default 17';
+  execute $q$alter table public.email_sequences add column if not exists time_zone text not null default 'UTC'$q$;
+  execute 'alter table public.email_sequences add column if not exists use_person_time_zone boolean not null default true';
+  execute 'alter table public.email_sequences drop constraint if exists email_sequences_send_hours_check';
+  execute $q$alter table public.email_sequences add constraint email_sequences_send_hours_check
+    check (send_start_hour between 0 and 23 and send_end_hour between 1 and 24 and send_start_hour < send_end_hour) not valid$q$;
+  -- ISO days, as the team's own send window has them (156): 1 is Monday, 7 is Sunday.
+  execute 'alter table public.email_sequences drop constraint if exists email_sequences_send_days_check';
+  execute $q$alter table public.email_sequences add constraint email_sequences_send_days_check
+    check (send_days <@ array[1,2,3,4,5,6,7]) not valid$q$;
+  execute 'alter table public.email_sequences drop constraint if exists email_sequences_time_zone_check';
+  execute $q$alter table public.email_sequences add constraint email_sequences_time_zone_check
+    check (char_length(time_zone) between 1 and 64) not valid$q$;
+
+  -- The person's own time zone, when the list or the CRM knows it.
+  execute 'alter table public.email_sequence_enrollments add column if not exists time_zone text';
+  execute 'alter table public.email_sequence_enrollments drop constraint if exists email_sequence_enrollments_time_zone_check';
+  execute $q$alter table public.email_sequence_enrollments add constraint email_sequence_enrollments_time_zone_check
+    check (time_zone is null or char_length(time_zone) <= 64) not valid$q$;
+
+  -- ── stop rules ──
+  -- Off for every sequence that was there (they stop as before); the app
+  -- switches it on for a new one.
+  execute 'alter table public.email_sequences add column if not exists stop_on_meeting boolean not null default false';
+  -- The CRM steps (crm_contacts.lead_status) that end the sequence for a lead.
+  execute $q$alter table public.email_sequences add column if not exists stop_on_lead_statuses text[] not null default '{}'$q$;
+
+  -- ── clicks ──
+  -- Off unless the team switches it on, like opens (161): which link a
+  -- customer's customer clicked is theirs to decide to record.
+  if to_regclass('public.email_settings') is not null then
+    execute 'alter table public.email_settings add column if not exists track_clicks boolean not null default false';
+  end if;
+end
+$do$;
+
+-- "Re: " in front, once.
+create or replace function public.email_reply_subject(p_subject text)
+returns text
+language plpgsql
+immutable
+set search_path = public, pg_catalog
+as $$
+begin
+  if p_subject is null then
+    return null;
+  end if;
+  if p_subject ~* '^\s*re\s*:' then
+    return p_subject;
+  end if;
+  return 'Re: ' || p_subject;
+end;
+$$;
+
+grant execute on function public.email_reply_subject(text) to authenticated, service_role;
+
+-- Whether a sequence may send now, for one person. A sequence without a
+-- schedule always may (the team's own send window still applies to every
+-- email, 156). A time zone that is not a real one counts as UTC.
+create or replace function public.email_sequence_open_now(
+  p_enabled boolean,
+  p_days integer[],
+  p_start integer,
+  p_end integer,
+  p_time_zone text,
+  p_at timestamptz default now()
+)
+returns boolean
+language plpgsql
+stable
+set search_path = public, pg_catalog
+as $$
+declare
+  v_local timestamp;
+  v_day integer;
+  v_hour integer;
+begin
+  if not coalesce(p_enabled, false) then
+    return true;
+  end if;
+  v_local := p_at at time zone public.email_safe_timezone(p_time_zone);
+  v_day := extract(isodow from v_local)::integer;
+  v_hour := extract(hour from v_local)::integer;
+  return v_day = any(coalesce(p_days, '{}'::integer[]))
+     and v_hour >= coalesce(p_start, 0)
+     and v_hour < coalesce(p_end, 24);
+end;
+$$;
+
+grant execute on function public.email_sequence_open_now(boolean, integer[], integer, integer, text, timestamptz) to authenticated, service_role;
+
+-- ── clicks ─────────────────────────────────────────────────────────────
+--
+-- Called by the link redirect behind every tracked link (api/email/open.ts),
+-- which has already checked the link's signature. The same shape as
+-- record_email_open (161): the team's switch is checked here, so switching
+-- clicks off stops recording them from mail already sent; the first click
+-- never moves and is what the campaign counts; every click adds to the count.
+create or replace function public.record_email_click(p_message uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_catalog
+as $$
+declare
+  v_first boolean;
+begin
+  if not exists (
+    select 1
+      from public.email_messages m
+      join public.email_settings s on s.organization_id = m.organization_id
+     where m.id = p_message
+       and s.track_clicks
+  ) then
+    return;
+  end if;
+
+  update public.email_messages m
+     set clicked_at = now()
+   where m.id = p_message
+     and m.status = 'sent'
+     and m.clicked_at is null;
+  v_first := found;
+
+  update public.email_messages m
+     set click_count = m.click_count + 1
+   where m.id = p_message
+     and m.status = 'sent';
+
+  if v_first then
+    update public.email_campaigns c
+       set clicked_count = c.clicked_count + 1
+      from public.email_messages m
+     where m.id = p_message
+       and c.id = m.campaign_id;
+  end if;
+end;
+$$;
+
+revoke all on function public.record_email_click(uuid) from public, anon, authenticated;
+grant execute on function public.record_email_click(uuid) to service_role;
+
+-- ── stop when a meeting is booked ──────────────────────────────────────
+--
+-- A meeting booked with the lead (221) ends every sequence that says
+-- "stop when a meeting is booked", for that lead: by the lead's record, or by
+-- the lead's address for somebody enrolled from a list. Never in the way of
+-- saving the meeting: any failure here is swallowed.
+create or replace function public.email_sequence_stop_on_meeting()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_catalog
+as $$
+declare
+  v_email text;
+begin
+  if new.contact_id is null or new.cancelled_at is not null then
+    return new;
+  end if;
+  begin
+    select lower(btrim(c.email)) into v_email from public.crm_contacts c where c.id = new.contact_id;
+    perform public.stop_enrollment(e.id, 'meeting_booked')
+       from public.email_sequence_enrollments e
+       join public.email_sequences s on s.id = e.sequence_id
+      where e.organization_id = new.organization_id
+        and e.status in ('active', 'paused')
+        and s.stop_on_meeting
+        and (e.contact_id = new.contact_id or (v_email is not null and lower(e.to_email) = v_email));
+  exception when others then
+    null;
+  end;
+  return new;
+end;
+$$;
+
+revoke all on function public.email_sequence_stop_on_meeting() from public, anon, authenticated;
+
+-- ── stop when the lead moves on in the CRM ─────────────────────────────
+create or replace function public.email_sequence_stop_on_lead_status()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_catalog
+as $$
+declare
+  v_email text;
+begin
+  if new.lead_status is not distinct from old.lead_status then
+    return new;
+  end if;
+  begin
+    v_email := lower(btrim(new.email));
+    perform public.stop_enrollment(e.id, 'lead_stage')
+       from public.email_sequence_enrollments e
+       join public.email_sequences s on s.id = e.sequence_id
+      where e.organization_id = new.organization_id
+        and e.status in ('active', 'paused')
+        and new.lead_status::text = any(s.stop_on_lead_statuses)
+        and (e.contact_id = new.id or (v_email is not null and v_email <> '' and lower(e.to_email) = v_email));
+  exception when others then
+    null;
+  end;
+  return new;
+end;
+$$;
+
+revoke all on function public.email_sequence_stop_on_lead_status() from public, anon, authenticated;
+
+do $do$
+begin
+  if to_regclass('public.crm_meetings') is not null then
+    execute 'drop trigger if exists email_sequence_stop_on_meeting on public.crm_meetings';
+    execute 'create trigger email_sequence_stop_on_meeting after insert on public.crm_meetings
+      for each row execute function public.email_sequence_stop_on_meeting()';
+  end if;
+  if to_regclass('public.crm_contacts') is not null
+     and exists (select 1 from information_schema.columns
+                  where table_schema = 'public' and table_name = 'crm_contacts' and column_name = 'lead_status') then
+    execute 'drop trigger if exists email_sequence_stop_on_lead_status on public.crm_contacts';
+    execute 'create trigger email_sequence_stop_on_lead_status after update of lead_status on public.crm_contacts
+      for each row execute function public.email_sequence_stop_on_lead_status()';
+  end if;
+end
+$do$;
 
 notify pgrst, 'reload schema';

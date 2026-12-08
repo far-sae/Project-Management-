@@ -252,6 +252,8 @@ interface EmailSettingsRow {
   jitter_max_ms: number;
   /** Nullable here, not in the column: a database that has not run 161 yet. */
   track_opens?: boolean | null;
+  /** 255; absent on a database that has not had it. */
+  track_clicks?: boolean | null;
 }
 
 /** Raw shape of the `crm_contacts` columns `contactsForCampaign` selects. */
@@ -430,6 +432,7 @@ export const mapEmailSettingsRow = (row: EmailSettingsRow): EmailSettings => ({
   // Null on a database that has not run migration 161 yet, which reads as off
   // — the same answer the column's own default gives.
   trackOpens: row.track_opens === true,
+  trackClicks: row.track_clicks === true,
 });
 
 /**
@@ -453,6 +456,7 @@ const defaultEmailSettings = (orgId: string, timezone: string = "UTC"): EmailSet
   // No settings row means nobody has been to this screen, which cannot mean
   // they asked to be tracking opens.
   trackOpens: false,
+  trackClicks: false,
 });
 
 // ── Accounts ──────────────────────────────────────────────────────────
@@ -802,11 +806,18 @@ export const saveEmailSettings = async (orgId: string, settings: EmailSettings):
     track_opens: settings.trackOpens,
   };
 
-  const { error } = await supabase
+  let { error } = await supabase
     .from("email_settings")
-    .upsert(row, { onConflict: "organization_id" });
+    .upsert({ ...row, track_clicks: settings.trackClicks === true }, { onConflict: "organization_id" });
 
   if (!error) return;
+
+  // The click switch is newer (255). A database without it keeps every other
+  // setting: clicks stay off, which is both the truth and the default.
+  if (error.code === "PGRST204") {
+    ({ error } = await supabase.from("email_settings").upsert(row, { onConflict: "organization_id" }));
+    if (!error) return;
+  }
 
   // PGRST204 is PostgREST saying the column is not in its schema cache, which
   // on this row means one thing: the database has not run migration 161.

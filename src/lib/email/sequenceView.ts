@@ -73,3 +73,81 @@ export function matchesPeopleTab(e: EmailEnrollment, tab: PeopleTabValue): boole
   if (tab === 'not_sent') return notSentYet(e);
   return peopleTab(e) === tab;
 }
+
+/* ---------------------------------------------------- smarter sending (255) */
+
+/** A time zone name the browser and the database both know, or null. */
+export function validTimeZone(name: unknown): string | null {
+  const tz = typeof name === 'string' ? name.trim() : '';
+  if (!tz || tz.length > 64) return null;
+  try {
+    new Intl.DateTimeFormat('en-GB', { timeZone: tz });
+    return tz;
+  } catch {
+    return null;
+  }
+}
+
+/** The person's own time zone from what came with them (a list column such as "time_zone"). */
+export function timeZoneOf(data: Record<string, unknown> | null | undefined): string | null {
+  if (!data) return null;
+  for (const [key, value] of Object.entries(data)) {
+    if (/^time[\s_-]?zone$/i.test(key.trim())) return validTimeZone(value);
+  }
+  return null;
+}
+
+export interface SequenceSchedule {
+  scheduleEnabled: boolean;
+  /** ISO days: 1 is Monday, 7 is Sunday. */
+  sendDays: number[];
+  sendStartHour: number;
+  sendEndHour: number;
+  timeZone: string;
+  usePersonTimeZone: boolean;
+}
+
+const DAY_SHORT = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+export const WEEK_DAYS = [1, 2, 3, 4, 5, 6, 7].map((d) => ({ value: d, label: DAY_SHORT[d] }));
+
+/** When a sequence sends, in one line. */
+export function scheduleSummary(s: SequenceSchedule): string {
+  if (!s.scheduleEnabled) return "Any day and time the team's own sending hours allow";
+  const days = [...s.sendDays].sort((a, b) => a - b).map((d) => DAY_SHORT[d]).filter(Boolean).join(', ');
+  const hours = `${s.sendStartHour}:00 to ${s.sendEndHour}:00`;
+  return s.usePersonTimeZone
+    ? `${days}, ${hours}, in each person's time zone (else ${s.timeZone})`
+    : `${days}, ${hours}, ${s.timeZone} time`;
+}
+
+/** Why a schedule cannot be saved, or null. */
+export function scheduleProblem(s: SequenceSchedule): string | null {
+  if (!s.scheduleEnabled) return null;
+  if (s.sendDays.length === 0) return 'Pick at least one day.';
+  if (!(s.sendStartHour < s.sendEndHour)) return 'The start must be before the end.';
+  if (!validTimeZone(s.timeZone)) return 'Pick a real time zone.';
+  return null;
+}
+
+/** What one version of a step did, for comparing A and B. */
+interface VersionNumbers { sent: number; delivered: number; opened: number; replied: number }
+
+/** Below this many sent each, A and B are too close to call. */
+export const AB_MIN_SENT = 20;
+
+/**
+ * The version doing better: more replies for what arrived, then more opens.
+ * Null while either has gone to too few people, or they are level. Only a
+ * suggestion: a person picks the winner.
+ */
+export function winnerOf(a: VersionNumbers, b: VersionNumbers): 'a' | 'b' | null {
+  if (a.sent < AB_MIN_SENT || b.sent < AB_MIN_SENT) return null;
+  const rate = (n: number, d: number) => (d > 0 ? n / d : 0);
+  const ra = rate(a.replied, a.delivered);
+  const rb = rate(b.replied, b.delivered);
+  if (ra !== rb) return ra > rb ? 'a' : 'b';
+  const oa = rate(a.opened, a.delivered);
+  const ob = rate(b.opened, b.delivered);
+  if (oa !== ob) return oa > ob ? 'a' : 'b';
+  return null;
+}

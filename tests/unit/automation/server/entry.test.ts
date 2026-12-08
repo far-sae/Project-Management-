@@ -305,8 +305,10 @@ describe("vercel.json", () => {
     // and the one for the social media autopilot.
     expect(v.rewrites).toContainEqual({ source: "/api/social/autopilot/:path*", destination: "/api/social/publish?autopilot=:path*" });
     expect(v.rewrites.findIndex((r: { source: string }) => r.source === "/api/social/autopilot/:path*")).toBeLessThan(spa);
-    // Six more belong to Claude's connector (tests/unit/mcp/routes.test.ts), one to Settings → Connectors (tests/unit/connectors/entry.test.ts).
-    expect(v.rewrites).toHaveLength(13);
+    // Six more belong to Claude's connector (tests/unit/mcp/routes.test.ts), one to Settings → Connectors (tests/unit/connectors/entry.test.ts),
+    // and one to tracked links in email (/api/email/click, tests/unit/emailOpenRoute.test.ts).
+    expect(v.rewrites).toHaveLength(14);
+    expect(v.rewrites.findIndex((r: { source: string }) => r.source === "/api/email/click")).toBeLessThan(spa);
   });
 
   it("gives the function 300 seconds and leaves the documents function as it was", () => {

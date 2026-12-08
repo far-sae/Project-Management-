@@ -2043,3 +2043,38 @@ describe('worker/lib/engine — an email with words of its own (255)', () => {
     expect(stub.reads).not.toContain('email_message_content');
   });
 });
+
+describe('worker/lib/engine — click tracking (255)', () => {
+  const withLink = campaignRow({ kind: 'sequence', body_html: '<p>See <a href="https://northwind.example/plans?a=1&amp;b=2">our plans</a></p>' });
+
+  it('leaves links alone unless the team switched clicks on', async () => {
+    const composer = makeComposer();
+    const stub = oneMailbox([claimedRow(1)], { settings: [trackingOn({ track_opens: false })], campaigns: [withLink] });
+    await runCycle(makeDeps(stub.db, makeMailer(okSend).createTransport, { buildRaw: composer.buildRaw }));
+    expect(String(composer.built[0].mail.html)).not.toContain('/api/email/click');
+  });
+
+  it('sends each web link through a signed click address, and keeps the Sent copy as written', async () => {
+    const composer = makeComposer();
+    const stub = oneMailbox([claimedRow(1)], { settings: [trackingOn({ track_opens: false, track_clicks: true })], campaigns: [withLink] });
+    await runCycle(makeDeps(stub.db, makeMailer(okSend).createTransport, { buildRaw: composer.buildRaw }));
+    const wire = String(composer.built[0].mail.html);
+    expect(wire).toContain('/api/email/click?m=msg-1&amp;u=https%3A%2F%2Fnorthwind.example%2Fplans%3Fa%3D1%26b%3D2&amp;t=');
+    expect(wire).not.toContain('href="https://northwind.example/plans');
+    // The second build is the sender's own copy for the Sent folder.
+    expect(composer.built).toHaveLength(2);
+    expect(String(composer.built[1].mail.html)).toContain('href="https://northwind.example/plans?a=1&amp;b=2"');
+    // And the plain-text part is left as it was.
+    expect(String(composer.built[0].mail.text)).not.toContain('/api/email/click');
+  });
+
+  it('never tracks a single send', async () => {
+    const composer = makeComposer();
+    const stub = oneMailbox([claimedRow(1)], {
+      settings: [trackingOn({ track_clicks: true })],
+      campaigns: [campaignRow({ kind: 'single', body_html: '<a href="https://northwind.example/">Home</a>' })],
+    });
+    await runCycle(makeDeps(stub.db, makeMailer(okSend).createTransport, { buildRaw: composer.buildRaw }));
+    expect(String(composer.built[0].mail.html)).not.toContain('/api/email/click');
+  });
+});

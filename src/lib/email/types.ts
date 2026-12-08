@@ -71,6 +71,20 @@ export interface EmailSequence {
   updatedAt: Date;
   /** Who gets this sequence's tasks (255). Null: the person who made it. */
   taskOwner?: string | null;
+  /** Send only on chosen days and hours (255). Off on every sequence made before. */
+  scheduleEnabled?: boolean;
+  /** ISO days: 1 is Monday, 7 is Sunday. */
+  sendDays?: number[];
+  sendStartHour?: number;
+  sendEndHour?: number;
+  /** The sequence's own time zone, used when a person's is not known. */
+  timeZone?: string;
+  /** Use each person's own time zone when it is known. */
+  usePersonTimeZone?: boolean;
+  /** Stop for a lead when a meeting is booked with them (255). */
+  stopOnMeeting?: boolean;
+  /** Stop for a lead who moves to one of these CRM steps (crm_contacts.lead_status). */
+  stopOnLeadStatuses?: string[];
 }
 
 export interface EmailSequenceStep {
@@ -94,6 +108,12 @@ export interface EmailSequenceStep {
   kind: SequenceStepKind;
   /** What the person doing a task step should do. Empty on an email step. */
   note: string;
+  /** Version B of an A/B test (255): its own subject and words, on its own hidden campaign. */
+  subjectB?: string | null;
+  bodyHtmlB?: string | null;
+  campaignBId?: string | null;
+  /** The version picked as the winner; everybody after gets it. */
+  abWinner?: 'a' | 'b' | null;
 }
 
 export interface EmailEnrollment {
@@ -342,6 +362,11 @@ export interface EmailSettings {
    * surveillance however ordinary it has become. See migration 161a.
    */
   trackOpens: boolean;
+  /**
+   * Whether links in bulk and sequence mail go through a click counter
+   * (migration 255). Off unless somebody turned it on, like opens.
+   */
+  trackClicks?: boolean;
 }
 
 /** A single INBOX message, as read over IMAP. Envelope only — no body. */

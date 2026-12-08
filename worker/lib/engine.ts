@@ -46,6 +46,8 @@ import { buildMessage, type BuiltMessage } from '@/lib/email/message';
 import { threadHeaders } from '@/lib/email/sequence';
 import { applySignature } from '@/lib/email/signature';
 import {
+  clickTokenSubject,
+  clickTrackingUrl,
   injectTrackingPixel,
   openPixelUrl,
   openTokenSubject,
@@ -65,6 +67,7 @@ import type {
   SendWindow,
 } from '@/lib/email/types';
 import { signUnsubscribeToken, unsubscribeUrl } from '@/lib/email/unsubscribe';
+import { rewriteLinks, trackableLinks } from '@/lib/email/clickTracking';
 
 import { OUT_OF_CREDITS_NOTE, settleSentEmail, teamCanSend } from './credits.js';
 import { domainOfEmail } from './dns.js';
@@ -142,6 +145,8 @@ interface EmailSettingsRow {
   jitter_min_ms: number;
   jitter_max_ms: number;
   track_opens: boolean | null;
+  /** 255; absent on a database that has not had it, which reads as off. */
+  track_clicks?: boolean | null;
 }
 
 interface AccountRow {
@@ -274,6 +279,7 @@ function toSettings(organizationId: string, row: EmailSettingsRow | undefined): 
       // No settings row means nobody has been to the settings screen, which
       // cannot mean they asked to be tracking opens.
       trackOpens: false,
+      trackClicks: false,
     };
   }
   return {
@@ -290,6 +296,7 @@ function toSettings(organizationId: string, row: EmailSettingsRow | undefined): 
     // Null on a database that has not run migration 161, which reads as off —
     // the same answer the column's own default gives.
     trackOpens: row.track_opens === true,
+    trackClicks: row.track_clicks === true,
   };
 }
 
@@ -945,17 +952,39 @@ async function sendBatch(
         unsubscribeUrl: unsubscribe,
       });
 
+      // The untracked HTML, kept for the Sent folder when anything below
+      // changes the wire copy.
+      const untracked = built.html;
+
+      // Clicks (migration 255): each web link goes through a signed click
+      // address that counts it and leads on. Bulk and sequence mail only,
+      // and only when the team switched it on. The token signs the message
+      // AND the address, so the link cannot be bent to lead anywhere else.
+      // The unsubscribe link is never touched, nor is the plain-text part.
+      if (settings.trackClicks && (campaign.kind === 'bulk' || campaign.kind === 'sequence')) {
+        const links = trackableLinks(built.html);
+        if (links.length > 0) {
+          const tracked = new Map<string, string>();
+          for (const link of links) {
+            const token = await signUnsubscribeToken(clickTokenSubject(row.message_id, link), deps.env.unsubscribeSecret);
+            tracked.set(link, clickTrackingUrl(deps.env.siteUrl, row.message_id, link, token));
+          }
+          built = { ...built, html: rewriteLinks(built.html, tracked) };
+        }
+      }
+
       // After buildMessage, so the pixel goes in once, into the final HTML,
       // rather than into the template where substitution could duplicate it.
       // It is deliberately NOT added to the plain-text part: a text/plain
       // alternative cannot load an image, and a bare tracking URL sitting in
       // the text of somebody's email is both useless and alarming to read.
       if (pixel) {
-        // The wire copy gets the pixel. `sentCopyHtml` keeps the version
-        // without it, for the Sent folder — see where the copy is built below.
-        sentCopyHtml = built.html;
         built = { ...built, html: injectTrackingPixel(built.html, pixel) };
       }
+      // The wire copy is tracked; `sentCopyHtml` keeps the version without
+      // the pixel or the click addresses, for the Sent folder — see where the
+      // copy is built below.
+      if (built.html !== untracked) sentCopyHtml = untracked;
 
       // A sequence follow-up belongs in the same conversation as the message
       // before it. Without In-Reply-To and References it opens a second

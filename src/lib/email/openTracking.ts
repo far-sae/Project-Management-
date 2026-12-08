@@ -145,3 +145,24 @@ export function injectTrackingPixel(html: string, url: string): string {
  * must never do is fail to return an image.
  */
 export const TRANSPARENT_GIF_BASE64 = 'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+/**
+ * What a tracked link's token is an HMAC OF: the message AND the address it
+ * leads to, scoped like the open token. So a tracked link cannot be edited to
+ * lead somewhere else (no open redirect), and is not an open or unsubscribe
+ * token either.
+ */
+export function clickTokenSubject(messageId: string, url: string): string {
+  return `click:${messageId}:${url}`;
+}
+
+/** The address a tracked link goes through on its way to `url`. */
+export function clickTrackingUrl(baseUrl: string, messageId: string, url: string, token: string): string {
+  const base = baseUrl.replace(/\/+$/, '');
+  return `${base}/api/email/click?m=${encodeURIComponent(messageId)}&u=${encodeURIComponent(url)}&t=${encodeURIComponent(token)}`;
+}
+
+/** Only a plain web address is tracked, and only a web address is ever led to. */
+export function isTrackableUrl(url: string): boolean {
+  return /^https?:\/\/[^\s/]/i.test(url.trim());
+}

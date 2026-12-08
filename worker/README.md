@@ -33,6 +33,14 @@ the follow-up lands in the same conversation. The ids come from the rows
 themselves: every Message-ID is derived as `<{email_messages.id}@{sender
 domain}>`, so the thread is reconstructable without a header ever being stored.
 
+A sequence email may carry words of its own in `email_message_content`
+(migration 255): a manual email a person wrote in the Tasks tab, or a follow-up
+replying to the subject of version B of an A/B test. Those words are used in
+place of the step's. When a team switches clicks on (`email_settings.track_clicks`),
+each web link in bulk and sequence mail is sent through a signed
+`/api/email/click` address; the copy filed in the Sent folder keeps the links
+as written.
+
 ## The other two loops
 
 The same process runs two slower loops beside the sender. They share nothing
@@ -44,7 +52,8 @@ with it but the shutdown flag.
   send path: reading a mailbox and sending from it are separate permissions at
   every provider.
 - **Sequences, every minute.** Turns enrollments whose next step has fallen due
-  into ordinary queued `email_messages` rows, and runs
+  into ordinary queued `email_messages` rows (or, for a call, a to-do, a
+  LinkedIn reminder or a manual email, into a task for a person), and runs
   `reconcile_stalled_enrollments()` first. It never sends — the send loop above
   picks those rows up with the pool, the caps, the warmup, the window and the
   suppression list all applied as they are to any other message. See

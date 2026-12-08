@@ -24,9 +24,12 @@ import { followUpSubject } from '@/lib/email/sequence';
 import {
   getSequence, saveStep, deleteStep, updateSequence, countStepMessages,
   enroll, listEnrollments, listStepStats,
-  pauseEnrollments, resumeEnrollments, removeEnrollments, type StepStats,
+  pauseEnrollments, resumeEnrollments, removeEnrollments, pickWinner, type StepStats,
 } from '@/services/supabase/emailSequences';
-import { dayNumbers, isEmailKind, STEP_KINDS, stepKindLabel, stepTitle } from '@/lib/email/sequenceView';
+import {
+  dayNumbers, isEmailKind, STEP_KINDS, stepKindLabel, stepTitle, winnerOf, type SequenceSchedule,
+} from '@/lib/email/sequenceView';
+import { SequenceScheduleCard, SequenceStopRulesCard, type StopRules } from './SequenceSettingsCards';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
@@ -65,6 +68,12 @@ interface StepForm {
   kind: SequenceStepKind;
   /** What the person doing a task step should do. */
   note: string;
+  /** An A/B test: version B of an automatic email. */
+  hasB: boolean;
+  subjectB: string;
+  bodyHtmlB: string;
+  campaignBId: string | null;
+  abWinner: 'a' | 'b' | null;
 }
 
 /**
@@ -102,7 +111,15 @@ const toForm = (step: EmailSequenceStep): StepForm => ({
   bodyHtml: step.bodyHtml,
   kind: step.kind ?? 'auto_email',
   note: step.note ?? '',
+  hasB: !!step.campaignBId,
+  subjectB: step.subjectB ?? '',
+  bodyHtmlB: step.bodyHtmlB ?? '',
+  campaignBId: step.campaignBId ?? null,
+  abWinner: step.abWinner ?? null,
 });
+
+/** A new step, or a copy, has no version B of its own yet. */
+const NO_B = { hasB: false, subjectB: '', bodyHtmlB: '', campaignBId: null, abWinner: null } as const;
 
 const sequenceStatusBadge = (status: SequenceStatus) => {
   switch (status) {
@@ -131,7 +148,9 @@ const differsFromSaved = (saved: EmailSequenceStep | undefined, form: StepForm):
     || saved.bodyHtml !== form.bodyHtml
     || String(saved.delayHours) !== form.delayHours
     || (saved.kind ?? 'auto_email') !== form.kind
-    || (saved.note ?? '') !== form.note;
+    || (saved.note ?? '') !== form.note
+    || !!saved.campaignBId !== form.hasB
+    || (form.hasB && ((saved.subjectB ?? '') !== form.subjectB || (saved.bodyHtmlB ?? '') !== form.bodyHtmlB));
 };
 
 /** The delay in the words a person thinks in. Days where the hours divide
@@ -455,7 +474,7 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
     setSavedSteps(steps);
     setForms(steps.map(toForm));
     const campaignIds = steps
-      .map((s) => s.campaignId)
+      .flatMap((s) => [s.campaignId, s.campaignBId ?? null])
       .filter((id): id is string => id !== null);
     const [counts, numbers] = await Promise.all([
       countStepMessages(campaignIds),
@@ -527,7 +546,8 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
   /** A step already sent to somebody. Its wording is fixed — including the
    *  subject people have already received — so nothing here edits it. */
   const isFrozen = (form: StepForm): boolean =>
-    !!form.campaignId && (sentCounts[form.campaignId] ?? 0) > 0;
+    (!!form.campaignId && (sentCounts[form.campaignId] ?? 0) > 0)
+    || (!!form.campaignBId && (sentCounts[form.campaignBId] ?? 0) > 0);
 
   const isDirty = (form: StepForm): boolean =>
     differsFromSaved(savedSteps.find((s) => s.stepIndex === form.stepIndex), form);
@@ -561,6 +581,12 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
         bodyHtml: form.bodyHtml,
         kind: form.kind,
         note: form.note,
+        // Version B only for an automatic email; left as it is unless it was added or taken off.
+        versionB: form.kind !== 'auto_email'
+          ? undefined
+          : form.hasB
+            ? { subject: form.subjectB, bodyHtml: form.bodyHtmlB }
+            : form.campaignBId ? null : undefined,
       });
       await loadSequence();
       toast.success(`Step ${form.stepIndex + 1} saved`);
@@ -591,6 +617,7 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
       bodyHtml: '',
       kind: 'auto_email',
       note: '',
+      ...NO_B,
     }]);
   };
 
@@ -612,6 +639,7 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
       bodyHtml: form.bodyHtml,
       kind: form.kind,
       note: form.note,
+      ...NO_B,
     }]);
     toast.success(`Step ${form.stepIndex + 1} copied to the end — save it to keep it`);
   };
@@ -818,6 +846,53 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
       toast.error(publicMessage(err, 'Failed to enroll recipients'));
     } finally {
       setEnrolling(false);
+    }
+  };
+
+  const handlePickWinner = async (form: StepForm, winner: 'a' | 'b' | null) => {
+    if (!form.id) return;
+    try {
+      await pickWinner(form.id, winner);
+      await loadSequence();
+      toast.success(winner ? `Version ${winner.toUpperCase()} is the winner` : 'Back to half and half');
+    } catch (err) {
+      toast.error(publicMessage(err, 'Could not pick the winner'));
+    }
+  };
+
+  const schedule = useMemo<SequenceSchedule | null>(() => (sequence ? {
+    scheduleEnabled: sequence.scheduleEnabled ?? false,
+    sendDays: sequence.sendDays ?? [1, 2, 3, 4, 5],
+    sendStartHour: sequence.sendStartHour ?? 9,
+    sendEndHour: sequence.sendEndHour ?? 17,
+    timeZone: sequence.timeZone ?? 'UTC',
+    usePersonTimeZone: sequence.usePersonTimeZone ?? true,
+  } : null), [sequence]);
+
+  const stopRules = useMemo<StopRules | null>(() => (sequence ? {
+    onMeeting: sequence.stopOnMeeting ?? false,
+    onLeadStatuses: sequence.stopOnLeadStatuses ?? [],
+  } : null), [sequence]);
+
+  const handleSaveSchedule = async (value: SequenceSchedule) => {
+    if (!sequence) return;
+    try {
+      await updateSequence(sequence.id, { schedule: value });
+      setSequence({ ...sequence, ...value });
+      toast.success('Sending times saved');
+    } catch (err) {
+      toast.error(publicMessage(err, 'Could not save the sending times'));
+    }
+  };
+
+  const handleSaveStopRules = async (value: StopRules) => {
+    if (!sequence) return;
+    try {
+      await updateSequence(sequence.id, { stopRules: value });
+      setSequence({ ...sequence, stopOnMeeting: value.onMeeting, stopOnLeadStatuses: value.onLeadStatuses });
+      toast.success('Stop rules saved');
+    } catch (err) {
+      toast.error(publicMessage(err, 'Could not save the stop rules'));
     }
   };
 
@@ -1047,9 +1122,45 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
                       </div>
                     </div>
                     {/* What this step did, once it has gone to somebody. */}
-                    {numbers && numbers.total.sent > 0 && (
+                    {numbers && numbers.total.sent > 0 && !(numbers.a && numbers.b) && (
                       <div className="border-b border-border px-4 py-3">
                         <SequenceStepNumbers numbers={numbers.total} label={`Step ${form.stepIndex + 1} numbers`} />
+                      </div>
+                    )}
+                    {/* An A/B test: each version on its own, and the winner picked by a person. */}
+                    {numbers?.a && numbers?.b && form.id && (
+                      <div className="space-y-3 border-b border-border px-4 py-3">
+                        {(['a', 'b'] as const).map((v) => (
+                          <div key={v} className="space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="text-sm font-medium">
+                                Version {v.toUpperCase()}
+                                {form.abWinner === v && <Badge className="ml-2">Winner</Badge>}
+                              </p>
+                              {form.abWinner !== v && (
+                                <Button size="sm" variant="outline" onClick={() => void handlePickWinner(form, v)}>
+                                  Pick {v.toUpperCase()} as winner
+                                </Button>
+                              )}
+                            </div>
+                            <SequenceStepNumbers numbers={numbers[v]!} label={`Step ${form.stepIndex + 1} version ${v.toUpperCase()}`} />
+                          </div>
+                        ))}
+                        <p className="text-xs text-muted-foreground">
+                          {form.abWinner
+                            ? `Everybody who reaches this step now gets version ${form.abWinner.toUpperCase()}.`
+                            : (() => {
+                              const lead = winnerOf(numbers.a!, numbers.b!);
+                              return lead
+                                ? `Version ${lead.toUpperCase()} is doing better so far. Half get A, half get B, until you pick.`
+                                : 'Half get A, half get B, until you pick a winner.';
+                            })()}
+                          {form.abWinner && (
+                            <Button size="sm" variant="link" className="h-auto px-1 py-0" onClick={() => void handlePickWinner(form, null)}>
+                              Split half and half again
+                            </Button>
+                          )}
+                        </p>
                       </div>
                     )}
                     {!isOpen ? (
@@ -1209,6 +1320,57 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
                           Personalize with {mergeFields.map((f) => `{{${f}}}`).join(', ')} in the subject or body.
                         </p>
                       </div>
+                      {form.kind === 'auto_email' && !form.hasB && !frozen && (
+                        <div>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setForm(form.stepIndex, (f) => ({ ...f, hasB: true, subjectB: f.subjectB || f.subject, bodyHtmlB: f.bodyHtmlB || f.bodyHtml }))}
+                          >
+                            <Plus className="mr-2 h-4 w-4" />Add version B (A/B test)
+                          </Button>
+                        </div>
+                      )}
+                      {form.kind === 'auto_email' && form.hasB && (
+                        <div className="space-y-3 rounded-lg border border-dashed border-border p-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-sm font-medium">Version B</p>
+                            {!frozen && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setForm(form.stepIndex, (f) => ({ ...f, hasB: false }))}
+                              >
+                                Take version B off
+                              </Button>
+                            )}
+                          </div>
+                          <p className="text-xs text-muted-foreground">
+                            Half the people get version A above, half get this one. Each is counted on its own, and you pick the winner.
+                          </p>
+                          <div className="space-y-2">
+                            <Label htmlFor={`step-${form.stepIndex}-subject-b`}>Subject B</Label>
+                            <Input
+                              id={`step-${form.stepIndex}-subject-b`}
+                              value={form.subjectB}
+                              disabled={frozen}
+                              placeholder={form.stepIndex === 0 ? '' : 'Leave blank to reply in the same thread'}
+                              onChange={(e) => setForm(form.stepIndex, (f) => ({ ...f, subjectB: e.target.value }))}
+                            />
+                          </div>
+                          <div className="space-y-2">
+                            <Label>Message B</Label>
+                            <RichTextEditor
+                              value={form.bodyHtmlB}
+                              mergeFields={mergeFields}
+                              disabled={frozen}
+                              onChange={(html) => setForm(form.stepIndex, (f) => ({ ...f, bodyHtmlB: html }))}
+                            />
+                          </div>
+                        </div>
+                      )}
                       </>)}
                       {!frozen && (
                         <div className="flex justify-end">
@@ -1311,6 +1473,9 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
                 </div>
               </CardContent>
             </Card>
+
+            {schedule && <SequenceScheduleCard value={schedule} onSave={handleSaveSchedule} />}
+            {stopRules && <SequenceStopRulesCard value={stopRules} onSave={handleSaveStopRules} />}
 
             <Card>
               <CardHeader><CardTitle>Status</CardTitle></CardHeader>

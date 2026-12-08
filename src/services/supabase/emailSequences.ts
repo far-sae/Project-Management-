@@ -3,6 +3,7 @@ import { logger } from "@/lib/logger";
 import { dedupeRecipients, normalizeEmail } from "@/lib/email/suppression";
 import { followUpSubject } from "@/lib/email/sequence";
 import { createCampaign, setCampaignStatus, type Recipient } from "./email";
+import { timeZoneOf, type SequenceSchedule } from "@/lib/email/sequenceView";
 import type {
   EmailEnrollment,
   EmailSequence,
@@ -24,6 +25,14 @@ interface EmailSequenceRow {
   created_at: string;
   updated_at: string;
   task_owner?: string | null;
+  schedule_enabled?: boolean | null;
+  send_days?: number[] | null;
+  send_start_hour?: number | null;
+  send_end_hour?: number | null;
+  time_zone?: string | null;
+  use_person_time_zone?: boolean | null;
+  stop_on_meeting?: boolean | null;
+  stop_on_lead_statuses?: string[] | null;
 }
 
 /** Raw shape of an `email_sequence_steps` row (migration 158b). */
@@ -39,6 +48,10 @@ interface EmailSequenceStepRow {
   /** 255; absent on a database that has not had it, which reads as an automatic email. */
   kind?: SequenceStepKind | null;
   note?: string | null;
+  subject_b?: string | null;
+  body_html_b?: string | null;
+  campaign_b_id?: string | null;
+  ab_winner?: "a" | "b" | null;
 }
 
 /** Raw shape of an `email_sequence_enrollments` row (migration 158c). */
@@ -75,6 +88,10 @@ export interface CreateSequenceInput {
 export interface UpdateSequenceInput {
   name?: string;
   status?: SequenceStatus;
+  /** Sending days and hours (255). */
+  schedule?: SequenceSchedule;
+  /** The two stop rules a sequence chooses (255). Reply, bounce and unsubscribe always stop. */
+  stopRules?: { onMeeting: boolean; onLeadStatuses: string[] };
 }
 
 export interface SaveStepInput {
@@ -87,6 +104,11 @@ export interface SaveStepInput {
   kind?: SequenceStepKind;
   /** What the person doing a task step should do. */
   note?: string;
+  /**
+   * Version B of an automatic email (255). Left out: version B is left as it
+   * is. Null: there is no version B (any there was is taken off).
+   */
+  versionB?: { subject: string; bodyHtml: string } | null;
 }
 
 /**
@@ -131,6 +153,14 @@ export const mapSequenceRow = (row: EmailSequenceRow): EmailSequence => ({
   createdAt: new Date(row.created_at),
   updatedAt: new Date(row.updated_at),
   taskOwner: row.task_owner ?? null,
+  scheduleEnabled: row.schedule_enabled ?? false,
+  sendDays: row.send_days ?? [1, 2, 3, 4, 5],
+  sendStartHour: row.send_start_hour ?? 9,
+  sendEndHour: row.send_end_hour ?? 17,
+  timeZone: row.time_zone ?? "UTC",
+  usePersonTimeZone: row.use_person_time_zone ?? true,
+  stopOnMeeting: row.stop_on_meeting ?? false,
+  stopOnLeadStatuses: row.stop_on_lead_statuses ?? [],
 });
 
 export const mapStepRow = (row: EmailSequenceStepRow): EmailSequenceStep => ({
@@ -147,6 +177,10 @@ export const mapStepRow = (row: EmailSequenceStepRow): EmailSequenceStep => ({
   createdAt: new Date(row.created_at),
   kind: row.kind ?? "auto_email",
   note: row.note ?? "",
+  subjectB: row.subject_b ?? null,
+  bodyHtmlB: row.body_html_b ?? null,
+  campaignBId: row.campaign_b_id ?? null,
+  abWinner: row.ab_winner ?? null,
 });
 
 export const mapEnrollmentRow = (row: EmailEnrollmentRow): EmailEnrollment => ({
@@ -381,16 +415,22 @@ export const listSteps = async (sequenceId: string): Promise<EmailSequenceStep[]
  * it stands rather than advancing past the step, which is exactly right.
  */
 export const createSequence = async (input: CreateSequenceInput): Promise<EmailSequence> => {
-  const { data, error } = await supabase
+  const base = {
+    organization_id: input.organizationId,
+    workspace_id: input.workspaceId ?? null,
+    created_by: input.createdBy ?? null,
+    name: input.name,
+  };
+  // A new sequence stops for a lead once a meeting is booked with them (255).
+  // A database without that rule makes the sequence as before.
+  let { data, error } = await supabase
     .from("email_sequences")
-    .insert({
-      organization_id: input.organizationId,
-      workspace_id: input.workspaceId ?? null,
-      created_by: input.createdBy ?? null,
-      name: input.name,
-    })
+    .insert({ ...base, stop_on_meeting: true })
     .select()
     .single();
+  if (error && error.code === "PGRST204") {
+    ({ data, error } = await supabase.from("email_sequences").insert(base).select().single());
+  }
 
   if (error) {
     logger.error("Failed to create email sequence:", error);
@@ -422,6 +462,18 @@ export const updateSequence = async (id: string, input: UpdateSequenceInput): Pr
   const row: Record<string, unknown> = {
     ...(input.name !== undefined ? { name: input.name } : {}),
     ...(input.status !== undefined ? { status: input.status } : {}),
+    ...(input.schedule !== undefined ? {
+      schedule_enabled: input.schedule.scheduleEnabled,
+      send_days: [...new Set(input.schedule.sendDays)].sort((a, b) => a - b),
+      send_start_hour: input.schedule.sendStartHour,
+      send_end_hour: input.schedule.sendEndHour,
+      time_zone: input.schedule.timeZone,
+      use_person_time_zone: input.schedule.usePersonTimeZone,
+    } : {}),
+    ...(input.stopRules !== undefined ? {
+      stop_on_meeting: input.stopRules.onMeeting,
+      stop_on_lead_statuses: input.stopRules.onLeadStatuses,
+    } : {}),
     updated_at: new Date().toISOString(),
   };
 
@@ -692,11 +744,93 @@ export const saveStep = async (input: SaveStepInput): Promise<EmailSequenceStep>
     step = { ...step, campaignId: campaign.id };
   }
 
+  if (kind === "auto_email" && input.versionB !== undefined) {
+    step = await saveVersionB(sequence, step, input, stepZeroSubject);
+  }
+
   if (input.stepIndex === 0) {
     await reresolveInheritedSubjects(steps, resolvedSubject);
   }
 
   return step;
+};
+
+/**
+ * Version B of an automatic email step (migration 255), on its own hidden
+ * campaign so it is sent, counted and threaded exactly like version A. Null
+ * takes version B off: the step goes back to sending A to everybody, and B's
+ * campaign is deleted unless something was sent from it.
+ */
+const saveVersionB = async (
+  sequence: EmailSequence,
+  step: EmailSequenceStep,
+  input: SaveStepInput,
+  stepZeroSubject: string,
+): Promise<EmailSequenceStep> => {
+  const b = input.versionB;
+  if (!b) {
+    if (!step.campaignBId && !step.subjectB && !step.bodyHtmlB) return step;
+    const { error } = await supabase
+      .from("email_sequence_steps")
+      .update({ campaign_b_id: null, subject_b: null, body_html_b: null, ab_winner: null })
+      .eq("id", step.id);
+    if (error) {
+      logger.error("Failed to take version B off a step:", error);
+      throw error;
+    }
+    if (step.campaignBId) {
+      const counts = await countStepMessages([step.campaignBId]);
+      if ((counts[step.campaignBId] ?? 0) === 0) {
+        await supabase.from("email_campaigns").delete().eq("id", step.campaignBId);
+      }
+    }
+    return { ...step, campaignBId: null, subjectB: null, bodyHtmlB: null, abWinner: null };
+  }
+
+  if (b.bodyHtml.trim() === "") throw new Error("Write the message for version B, or take version B off.");
+  if (input.stepIndex === 0 && b.subject.trim() === "") throw new Error("Version B needs a subject.");
+  const resolved = input.stepIndex === 0 ? b.subject.trim() : followUpSubject(b.subject, stepZeroSubject);
+  const name = `${stepCampaignName(sequence.name, step.stepIndex)} (B)`;
+
+  let campaignBId = step.campaignBId ?? null;
+  if (campaignBId) {
+    await updateStepCampaign(campaignBId, { name, subject: resolved, bodyHtml: b.bodyHtml });
+  } else {
+    const campaign = await createCampaign({
+      organizationId: sequence.organizationId,
+      workspaceId: sequence.workspaceId,
+      createdBy: sequence.createdBy,
+      accountId: null,
+      kind: "sequence",
+      name,
+      subject: resolved,
+      bodyHtml: b.bodyHtml,
+    });
+    await setCampaignStatus(campaign.id, "sending");
+    campaignBId = campaign.id;
+  }
+
+  const { error } = await supabase
+    .from("email_sequence_steps")
+    .update({ campaign_b_id: campaignBId, subject_b: b.subject, body_html_b: b.bodyHtml })
+    .eq("id", step.id);
+  if (error) {
+    logger.error("Failed to save version B:", error);
+    throw error;
+  }
+  return { ...step, campaignBId, subjectB: b.subject, bodyHtmlB: b.bodyHtml };
+};
+
+/**
+ * Picks the A/B winner: everybody who reaches this step from now on gets it.
+ * Null goes back to splitting half and half.
+ */
+export const pickWinner = async (stepId: string, winner: "a" | "b" | null): Promise<void> => {
+  const { error } = await supabase.from("email_sequence_steps").update({ ab_winner: winner }).eq("id", stepId);
+  if (error) {
+    logger.error("Failed to pick the A/B winner:", error);
+    throw error;
+  }
 };
 
 /**
@@ -710,16 +844,20 @@ const reresolveInheritedSubjects = async (
   steps: EmailSequenceStep[],
   stepZeroSubject: string,
 ): Promise<void> => {
-  const inheriting = steps.filter(
-    (s) => s.stepIndex > 0 && s.subject.trim() === "" && s.campaignId !== null,
-  );
-  if (inheriting.length === 0) return;
+  // Version A and version B (255) alike: each inherits when its own subject is blank.
+  const campaignIds = steps.flatMap((s) => {
+    if (s.stepIndex === 0) return [];
+    const out: string[] = [];
+    if (s.subject.trim() === "" && s.campaignId) out.push(s.campaignId);
+    if ((s.subjectB ?? "").trim() === "" && s.campaignBId) out.push(s.campaignBId);
+    return out;
+  });
+  if (campaignIds.length === 0) return;
 
-  const counts = await countStepMessages(inheriting.map((s) => s.campaignId as string));
+  const counts = await countStepMessages(campaignIds);
 
   const inherited = followUpSubject("", stepZeroSubject);
-  for (const s of inheriting) {
-    const campaignId = s.campaignId as string;
+  for (const campaignId of campaignIds) {
     if ((counts[campaignId] ?? 0) > 0) continue;
     await updateStepCampaign(campaignId, { subject: inherited });
   }
@@ -806,6 +944,7 @@ export const enroll = async (
   let skipped = unique.length - fresh.length;
   let added = 0;
 
+  let withTimeZone = true;
   const toRow = (r: Recipient) => ({
     sequence_id: sequenceId,
     organization_id: orgId,
@@ -815,11 +954,18 @@ export const enroll = async (
     merge_data: r.mergeData ?? {},
     current_step: 0,
     next_due_at: new Date().toISOString(),
+    // The person's own time zone, when the list has one (255). Only written
+    // when known, so a database without the column takes the rest as before.
+    ...(withTimeZone && timeZoneOf(r.mergeData) ? { time_zone: timeZoneOf(r.mergeData) } : {}),
   });
 
   for (let i = 0; i < fresh.length; i += ENROLL_CHUNK_SIZE) {
     const chunk = fresh.slice(i, i + ENROLL_CHUNK_SIZE);
-    const { error } = await supabase.from("email_sequence_enrollments").insert(chunk.map(toRow));
+    let { error } = await supabase.from("email_sequence_enrollments").insert(chunk.map(toRow));
+    if (error && error.code === "PGRST204" && withTimeZone) {
+      withTimeZone = false;
+      ({ error } = await supabase.from("email_sequence_enrollments").insert(chunk.map(toRow)));
+    }
 
     if (!error) {
       added += chunk.length;
