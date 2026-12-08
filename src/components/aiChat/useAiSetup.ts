@@ -2,7 +2,7 @@
 // act as the person: their team, their workspace, their rights. All of it from
 // the app's own contexts, so the page agrees with the menu and the Team page.
 import { useMemo } from 'react';
-import { AGENTS, AI_PART, type AgentId } from '../../../api/_automation/shared/aiChat';
+import { AGENTS, AI_PART, agentPart, type AgentId } from '../../../api/_automation/shared/aiChat';
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
 import { useSubscription } from '@/context/SubscriptionContext';
@@ -18,7 +18,7 @@ export type AiSetup = {
   ready: boolean;
   /** The owner closed the AI page for this person (Team page → AI agents), or there is no team. */
   closed: boolean;
-  /** The agents this person may use, in the usual order. */
+  /** The agents this person may use, in the usual order. Empty: none is switched on for them. */
   agents: AgentId[];
   organizationId: string | null;
   /** What an agent reads with; `focusProjectId` and `now` are filled in per message. */
@@ -61,8 +61,10 @@ export function useAiSetup(): AiSetup {
       money: !viewer && open.invoices,
       reports: true,
     };
-    return AGENTS.map((a) => a.id).filter((id) => can[id]);
-  }, [closed, org.isViewer, open]);
+    // Each agent also has its own switch (Team page, "Pages": "AI · Sales"…): off for a member and a viewer
+    // until given, on for an admin until closed. Only the agents the person has are shown anywhere on the page.
+    return AGENTS.map((a) => a.id).filter((id) => can[id] && partOpen(agentPart(id)));
+  }, [closed, org.isViewer, open, partOpen]);
 
   const workspaceId = scope.selected?.workspaceId ?? scope.preferredWorkspaceId ?? null;
   const rights = useMemo(() => ({

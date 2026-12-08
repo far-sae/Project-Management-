@@ -94,6 +94,13 @@ export const AiPage: React.FC = () => {
     if (isAgentId(askedAgent) && setup.agents.includes(askedAgent)) setPicked(askedAgent);
     // Only when the page opens or the address changes.
   }, [askedAgent, setup.ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  // One agent only: there is nothing for Auto to choose, so that agent is the one. An agent the person
+  // no longer has is never kept.
+  const onlyAgent = setup.agents.length === 1 ? setup.agents[0] : null;
+  useEffect(() => {
+    if (onlyAgent) setPicked(onlyAgent);
+    else setPicked((old) => (old === 'auto' || setup.agents.includes(old) ? old : 'auto'));
+  }, [onlyAgent, setup.agents.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!orgId) return;
@@ -177,7 +184,7 @@ export const AiPage: React.FC = () => {
     if (!message || busy || !setup.ready) return;
     const env = setup.env(focusProjectId);
     if (!env) return;
-    const agents = picked === 'auto' ? routeAgents(message, setup.agents) : setup.agents.includes(picked) ? [picked] : [];
+    const agents = onlyAgent ? [onlyAgent] : picked === 'auto' ? routeAgents(message, setup.agents) : setup.agents.includes(picked) ? [picked] : [];
     if (agents.length === 0) {
       setError('No agent is open for you. Ask the owner of your team.');
       return;
@@ -257,12 +264,18 @@ export const AiPage: React.FC = () => {
     return m?.payload.runs?.find((r) => r.agent === panel.agent) ?? null;
   }, [panel, messages]);
 
-  if (setup.ready && setup.closed) {
+  // Closed for this person, or open with no agent switched on (Team page, "Pages"): one plain sentence, no chat box.
+  const shut = setup.ready && setup.closed
+    ? 'The AI page is not open for you. Ask the owner of your team.'
+    : setup.ready && setup.agents.length === 0
+      ? 'No AI agents are switched on for you. Ask the owner of your team.'
+      : null;
+  if (shut) {
     return (
       <div className="flex h-full flex-col">
         <AppHeader left={<span className="text-sm font-semibold">AI</span>} right={null} />
         <div className="flex flex-1 items-center justify-center p-6 text-center">
-          <p className="max-w-sm text-sm text-muted-foreground">The AI page is not open for you. Ask the owner of your team.</p>
+          <p className="max-w-sm text-sm text-muted-foreground">{shut}</p>
         </div>
       </div>
     );
@@ -345,7 +358,7 @@ export const AiPage: React.FC = () => {
           <div className="border-t border-border bg-background px-4 py-3">
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <AgentPicker value={picked} agents={setup.agents} onChange={setPicked} disabled={busy} />
+                <AgentPicker value={onlyAgent ?? picked} agents={setup.agents} onChange={setPicked} disabled={busy} />
                 {focusProject && (
                   <span className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
                     About: {focusProject.name}
@@ -374,7 +387,7 @@ export const AiPage: React.FC = () => {
                   value={text}
                   maxLength={AI_CHAT_MESSAGE_MAX}
                   rows={1}
-                  placeholder={picked === 'auto' ? 'Ask anything, or say what should be done…' : `Ask the ${agentOf(picked).name} agent…`}
+                  placeholder={(onlyAgent ?? picked) === 'auto' ? 'Ask anything, or say what should be done…' : `Ask the ${agentOf((onlyAgent ?? picked) as AgentId).name} agent…`}
                   className="max-h-40 min-h-[40px] flex-1 resize-none border-0 bg-transparent shadow-none focus-visible:ring-0"
                   onChange={(e) => setText(e.target.value)}
                   onKeyDown={(e) => {

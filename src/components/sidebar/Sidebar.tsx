@@ -34,7 +34,7 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { isAppOwner } from '@/lib/app-owner';
 import { useOrganization } from '@/context/OrganizationContext';
-import { ACCESS_AREAS, type AccessArea } from '@/lib/memberAccess';
+import { ACCESS_AREAS, aiMenuOpen, type AccessArea } from '@/lib/memberAccess';
 import { useSubscription } from '@/context/SubscriptionContext';
 import type { PageKey } from '@/lib/pageCatalog';
 import { useProjectChrome } from '@/context/ProjectChromeContext';
@@ -127,7 +127,8 @@ export const Sidebar: React.FC = () => {
   const closedPages = isOrgAdminOrOwner || isViewer ? '' : QUICK_ITEMS_MEMBER.filter((i) => !canAccessPage(i.page)).map((i) => i.href).join(',');
   // A page or Find leads that the owner closed for this admin (the owner is never limited).
   const partOpen = usePartOpen();
-  const aiOpen = partOpen('action_ai');
+  // The AI page: the owner gives it (and one agent at least) to a member or a viewer; an admin has it until closed.
+  const aiOpen = aiMenuOpen(partOpen);
   const closedForAdmin = isOrgAdminOrOwner && !isOrgOwner
     ? QUICK_ITEMS_FULL.filter((i) => {
         const area = AREA_OF_HREF[i.href] ?? (i.href === '/find-leads' ? 'crm' : undefined);

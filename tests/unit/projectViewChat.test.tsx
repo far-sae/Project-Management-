@@ -137,6 +137,11 @@ describe('project page chat', () => {
     expect(within(screen.getByRole('banner')).queryByRole('button', { name: /chat/i })).toBeNull();
   });
 
+  it('has no Ask AI button: the AI page in the menu does that now', async () => {
+    await renderPage();
+    expect(screen.queryByRole('button', { name: /Ask AI/i })).toBeNull();
+  });
+
   it('opens the chat window from the round button and minimises it again', async () => {
     await renderPage();
     fireEvent.click(screen.getByRole('button', { name: /^Project chat/ }));

@@ -1,5 +1,6 @@
-// "Ask AI" on the project pages opens the AI page with the Projects agent
-// chosen, and on a project page with that project as what the chat is about.
+// "Ask AI" on the Project Management home page opens the AI page with the
+// Projects agent chosen. It is there only when the AI page and the Projects
+// agent are open for the person. There is no Ask AI inside projects any more.
 import React from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -23,11 +24,11 @@ const Where = () => {
   return <p data-testid="where">{`${l.pathname}${l.search}`}</p>;
 };
 
-const show = (projectIds: string[], page: 'project_management' | 'dashboard' = 'project_management') =>
+const show = (projectIds: string[] = []) =>
   render(
-    <MemoryRouter initialEntries={['/project/p-web']}>
+    <MemoryRouter initialEntries={['/dashboard']}>
       <Routes>
-        <Route path="*" element={<><AskAiButton projectIds={projectIds} page={page} /><Where /></>} />
+        <Route path="*" element={<><AskAiButton projectIds={projectIds} page="dashboard" /><Where /></>} />
       </Routes>
     </MemoryRouter>,
   );
@@ -40,37 +41,37 @@ afterEach(() => {
 });
 
 describe('the Ask AI button', () => {
-  it('on a project page opens the AI page with the Projects agent and that project', () => {
-    show(['p-web']);
-    fireEvent.click(screen.getByRole('button', { name: 'Ask AI' }));
-    expect(screen.getByTestId('where').textContent).toBe('/ai?agent=projects&project=p-web');
-  });
-
   it('on the home page opens the Projects agent, also for a new account with no project yet', () => {
-    show([], 'dashboard');
+    show([]);
     fireEvent.click(screen.getByRole('button', { name: 'Ask AI' }));
     expect(screen.getByTestId('where').textContent).toBe('/ai?agent=projects');
     expect(askAiPath(['a', 'b'])).toBe('/ai?agent=projects');
   });
 
-  it('is gone when the owner switched the AI off for the person (here or for the whole AI page)', () => {
-    h.closed = new Set(['project_ai']);
-    show(['p-web']);
+  it('is gone when the AI page or the Projects agent is not open for the person', () => {
+    h.closed = new Set(['action_ai']);
+    show();
     expect(screen.queryByRole('button', { name: 'Ask AI' })).toBeNull();
     cleanup();
-    h.closed = new Set(['action_ai']);
-    show(['p-web']);
+    h.closed = new Set(['ai_projects']);
+    show();
     expect(screen.queryByRole('button', { name: 'Ask AI' })).toBeNull();
   });
 
+  it('an old "Ask AI inside projects" switch changes nothing', () => {
+    h.closed = new Set(['project_ai']);
+    show();
+    expect(screen.getByRole('button', { name: 'Ask AI' })).toBeTruthy();
+  });
+
   it('is gone when Project Management is closed for the person, and for a viewer', () => {
-    h.closedPages = new Set(['project_management']);
-    show(['p-web']);
+    h.closedPages = new Set(['dashboard']);
+    show();
     expect(screen.queryByRole('button', { name: 'Ask AI' })).toBeNull();
     cleanup();
     h.closedPages = new Set();
     h.viewer = true;
-    show(['p-web']);
+    show();
     expect(screen.queryByRole('button', { name: 'Ask AI' })).toBeNull();
   });
 });

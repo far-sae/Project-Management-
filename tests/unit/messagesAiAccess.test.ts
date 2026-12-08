@@ -1,13 +1,15 @@
 // The owner chooses, for one person on Team -> Pages, whether they have the
-// Messages button and whom they may write to, and the AI: the AI page and the
-// Ask AI button inside projects. A member and an admin have all of it until
-// the owner closes something; a viewer messages only people of their projects
-// and has no AI until the owner gives it.
+// Messages button and whom they may write to, and the AI page. A member and an
+// admin have Messages until the owner closes it; a viewer messages only people
+// of their projects. The AI page (the agents can act across the app) is off for
+// a member and a viewer until the owner gives it, and on for an admin until the
+// owner closes it. There is no Ask AI switch inside projects any more.
 import { describe, expect, it } from 'vitest';
 import {
-  ACCESS_PARTS, PART_SECTIONS, VIEWER_PARTS, closedParts, partOpenFor, partsOf, sectionOf,
+  ACCESS_PARTS, PART_SECTIONS, VIEWER_PARTS, aiKeysAdminMayGive, aiMenuOpen, closedParts, isPartKey, partOpenFor, partsOf, sectionOf,
 } from '@/lib/memberAccess';
 import { mayMessage, projectPeopleOf } from '@/lib/messageAccess';
+import { AGENT_IDS, AGENT_PARTS, AI_KEYS } from '../../api/_automation/shared/aiChat';
 
 describe('the Messages and AI groups on Team -> Pages', () => {
   it('Messages has its switch and the choice of whom they can message', () => {
@@ -20,39 +22,69 @@ describe('the Messages and AI groups on Team -> Pages', () => {
     for (const p of parts) expect(p.hint).toBeTruthy();
   });
 
-  it('AI is one group: the AI page and Ask AI inside projects', () => {
+  it('AI is one group: the AI page and one switch per agent. Ask AI inside projects is gone', () => {
     expect(sectionOf('ai')?.label).toBe('AI');
+    expect(sectionOf('ai')?.hint).not.toMatch(/Ask AI/);
     expect(partsOf('ai').map((p) => [p.key, p.label])).toEqual([
       ['action_ai', 'AI page (chat with agents)'],
-      ['project_ai', 'Ask AI inside projects'],
+      ['ai_projects', 'AI · Projects'],
+      ['ai_sales', 'AI · Sales (CRM)'],
+      ['ai_email', 'AI · Email & marketing'],
+      ['ai_hr', 'AI · HR'],
+      ['ai_money', 'AI · Money'],
+      ['ai_reports', 'AI · Reports'],
     ]);
-    // Not in the other groups any more.
+    expect(partsOf('ai')[0].hint).toBe('Off unless you switch it on. The agents can work across the app.');
+    // An agent means nothing without the AI page.
+    for (const p of partsOf('ai').slice(1)) expect(p.needs).toBe('action_ai');
+    // The same keys as the server's agents.
+    expect(partsOf('ai').map((p) => p.key)).toEqual([...AI_KEYS]);
+    for (const id of AGENT_IDS) expect(partsOf('ai').some((p) => p.key === AGENT_PARTS[id])).toBe(true);
+    // Not in the other groups, and no "Ask AI inside projects" anywhere.
     expect(partsOf('actions').some((p) => p.key === 'action_ai')).toBe(false);
-    expect(partsOf('project').some((p) => p.key === 'project_ai')).toBe(false);
-    expect(ACCESS_PARTS.filter((p) => p.key === 'action_ai' || p.key === 'project_ai')).toHaveLength(2);
+    expect(ACCESS_PARTS.some((p) => p.key === 'project_ai' || /Ask AI/.test(p.label))).toBe(false);
+    expect(isPartKey('project_ai')).toBe(false);
     expect(PART_SECTIONS.find((s) => s.id === 'ai')?.group).toBe('Work');
   });
 
-  it('a viewer is shown Messages, whom they can message and the AI page, and not Ask AI', () => {
-    expect(VIEWER_PARTS).toEqual(['messages', 'messages_anyone', 'action_ai']);
+  it('a viewer is shown Messages, whom they can message, the AI page and the agents a viewer can have', () => {
+    expect(VIEWER_PARTS).toEqual(['messages', 'messages_anyone', 'action_ai', 'ai_projects', 'ai_reports']);
   });
 });
 
 describe('who has what before the owner chooses', () => {
-  it('a member and an admin: Messages to everyone, the AI page and Ask AI', () => {
+  it('a member and an admin: Messages to everyone', () => {
     for (const role of ['member', 'admin'] as const) {
       expect(partOpenFor({}, 'messages', role)).toBe(true);
       expect(partOpenFor({}, 'messages_anyone', role)).toBe(true);
-      expect(partOpenFor({}, 'action_ai', role)).toBe(true);
-      expect(partOpenFor({}, 'project_ai', role)).toBe(true);
     }
+  });
+
+  it('the AI page and each agent: off for a member until given, on for an admin until closed', () => {
+    expect(partOpenFor({}, 'action_ai', 'member')).toBe(false);
+    expect(partOpenFor({ action_ai: 'use' }, 'action_ai', 'member')).toBe(true);
+    expect(partOpenFor({ action_ai: 'off' }, 'action_ai', 'member')).toBe(false);
+    expect(partOpenFor({}, 'action_ai', 'admin')).toBe(true);
+    expect(partOpenFor({ action_ai: 'off' }, 'action_ai', 'admin')).toBe(false);
+    // An old "Ask AI inside projects" row gives nothing.
+    expect(partOpenFor({ project_ai: 'use' }, 'action_ai', 'member')).toBe(false);
+    for (const key of AI_KEYS) {
+      expect(partOpenFor({}, key, 'member')).toBe(false);
+      expect(partOpenFor({ [key]: 'use' }, key, 'member')).toBe(true);
+      expect(partOpenFor({}, key, 'admin')).toBe(true);
+      expect(partOpenFor({ [key]: 'off' }, key, 'admin')).toBe(false);
+    }
+    const allOff = Object.fromEntries(AI_KEYS.map((k) => [k, 'off']));
+    expect(closedParts({}, 'member')).toEqual(allOff);
+    const { action_ai: _page, ai_email: _email, ...rest } = allOff;
+    expect(closedParts({ action_ai: 'use', ai_email: 'use' }, 'member')).toEqual(rest);
+    expect(closedParts({}, 'admin')).toEqual({});
   });
 
   it('a viewer: Messages, only to people in their projects, and no AI', () => {
     expect(partOpenFor({}, 'messages', 'viewer')).toBe(true);
     expect(partOpenFor({}, 'messages_anyone', 'viewer')).toBe(false);
     expect(partOpenFor({}, 'action_ai', 'viewer')).toBe(false);
-    expect(partOpenFor({}, 'project_ai', 'viewer')).toBe(false);
     // Other parts are not closed for a viewer by these rules.
     expect(partOpenFor({}, 'project_board', 'viewer')).toBe(true);
   });
@@ -67,9 +99,34 @@ describe('who has what before the owner chooses', () => {
   });
 
   it('the parts a viewer has closed are the ones the window shows as off', () => {
-    expect(closedParts({}, 'viewer')).toEqual({ messages_anyone: 'off', action_ai: 'off', project_ai: 'off' });
-    expect(closedParts({ action_ai: 'use', messages: 'off' }, 'viewer')).toEqual({ messages: 'off', messages_anyone: 'off', project_ai: 'off' });
-    expect(closedParts({ messages_anyone: 'off' })).toEqual({ messages_anyone: 'off' });
+    const aiOff = Object.fromEntries(AI_KEYS.map((k) => [k, 'off']));
+    expect(closedParts({}, 'viewer')).toEqual({ messages_anyone: 'off', ...aiOff });
+    const { action_ai: _page, ...agentsOff } = aiOff;
+    expect(closedParts({ action_ai: 'use', messages: 'off' }, 'viewer')).toEqual({ messages: 'off', messages_anyone: 'off', ...agentsOff });
+    expect(closedParts({ messages_anyone: 'off' }, 'admin')).toEqual({ messages_anyone: 'off' });
+  });
+});
+
+describe('what an admin may give on Team -> Pages', () => {
+  it('only the AI switches, and only those the admin has', () => {
+    const all = { partOpen: () => true, canAccessPage: () => true };
+    expect(aiKeysAdminMayGive(all)).toEqual([...AI_KEYS]);
+    // No AI page: nothing to give.
+    expect(aiKeysAdminMayGive({ ...all, partOpen: (k) => k !== 'action_ai' })).toEqual([]);
+    // Without the CRM page: not Sales, not Money.
+    expect(aiKeysAdminMayGive({ ...all, canAccessPage: (p) => p !== 'crm' })).toEqual(['action_ai', 'ai_projects', 'ai_email', 'ai_hr', 'ai_reports']);
+    // Without CRM -> Invoices or with Email closed.
+    expect(aiKeysAdminMayGive({ ...all, partOpen: (k) => k !== 'crm_invoices' })).not.toContain('ai_money');
+    expect(aiKeysAdminMayGive({ ...all, canAccessPage: (p) => p !== 'email' })).not.toContain('ai_email');
+    // An agent the owner closed for the admin.
+    expect(aiKeysAdminMayGive({ ...all, partOpen: (k) => k !== 'ai_hr' })).not.toContain('ai_hr');
+  });
+
+  it('the AI menu item: the AI page and at least one agent', () => {
+    expect(aiMenuOpen(() => true)).toBe(true);
+    expect(aiMenuOpen((k) => k !== 'action_ai')).toBe(false);
+    expect(aiMenuOpen((k) => k === 'action_ai')).toBe(false);
+    expect(aiMenuOpen((k) => k === 'action_ai' || k === 'ai_email')).toBe(true);
   });
 });
 
