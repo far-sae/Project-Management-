@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { HeaderClock } from '@/components/time/HeaderClock';
 // From the events module, never from CommandPalette: importing the component
 // that imports this one is what produced a temporal dead zone error in the
 // production bundle. See commandEvents.ts.
@@ -85,6 +86,8 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           >
             <HelpCircle className="w-4 h-4" />
           </Button>
+          {/* The clock is in the top bar of every page that has one (not in the menu). Built in here, so no page has to ask for it. */}
+          <HeaderClock />
           {right}
         </div>
       </div>

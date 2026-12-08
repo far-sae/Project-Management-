@@ -50,7 +50,6 @@ import { usePartOpen } from '@/hooks/usePartOpen';
 import { QuickMenu } from './QuickMenu';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { ThemeQuickToggle } from './ThemeQuickToggle';
-import { SidebarClock } from '@/components/time/SidebarClock';
 import { NotificationBell } from '@/components/notifications/NotificationBell';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -479,17 +478,10 @@ export const Sidebar: React.FC = () => {
         </nav>
       </div>
 
-      {/* The clock, always in sight (not inside the Account panel): members
-          cannot reach /time, so they start and end their shift here from any
-          page. Viewers have no shifts. */}
-      {!isViewer && (
-        <div className="shrink-0 border-t border-border px-2 pt-2">
-          <SidebarClock />
-        </div>
-      )}
+      {/* The clock is in the top bar of the pages now (AppHeader, HeaderClock). */}
 
       {/* Bottom: account panel slides up from bottom on open */}
-      <div className={cn('shrink-0 overflow-hidden p-2', isViewer && 'border-t border-border')}>
+      <div className="shrink-0 overflow-hidden border-t border-border p-2">
         <AnimatePresence mode="wait" initial={false}>
           {!footerExpanded ? (
             <motion.button
@@ -614,8 +606,6 @@ export const Sidebar: React.FC = () => {
           <TaskCalendarLogo sizeClass="h-6 w-6" />
           <span className="font-semibold text-sm text-foreground truncate">TaskCalendar</span>
         </Link>
-        {/* The menu is folded away on a phone: the clock stays here as an icon. */}
-        {!isViewer && <SidebarClock compact />}
         <NotificationBell />
       </div>
       {/* Spacer so page content below the fixed mobile top bar isn't covered. */}

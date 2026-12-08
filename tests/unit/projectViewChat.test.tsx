@@ -38,6 +38,8 @@ const h = vi.hoisted(() => {
   };
 });
 
+// The clock in the top bar has its own tests (hrClockMenu.test.tsx).
+vi.mock('@/components/time/HeaderClock', () => ({ HeaderClock: () => null }));
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => h.auth }));
 vi.mock('@/context/OrganizationContext', () => ({ useOrganization: () => h.org }));
 vi.mock('@/context/ProjectChromeContext', () => ({ usePublishProjectChrome: () => undefined }));
@@ -89,7 +91,6 @@ vi.mock('@/components/kanban/DoneTasksView', () => ({ DoneTasksView: () => null 
 vi.mock('@/components/mindmap/ProjectMindMap', () => ({ ProjectMindMap: () => null }));
 vi.mock('@/components/subscription/TrialBanner', () => ({ TrialBanner: () => null }));
 vi.mock('@/components/ai/AIProjectHealth', () => ({ AIProjectHealth: () => null }));
-vi.mock('@/components/time/ClockButton', () => ({ ClockButton: () => null }));
 vi.mock('@/components/views/SavedViewsMenu', () => ({ SavedViewsMenu: () => null }));
 vi.mock('@/components/crmHub/ProjectDealChip', () => ({ ProjectDealChip: () => null }));
 vi.mock('@/components/presence/PresenceAvatars', () => ({ PresenceAvatars: () => null }));
