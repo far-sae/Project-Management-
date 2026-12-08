@@ -408,3 +408,31 @@ describe('AgreementDetailPage', () => {
     });
   });
 });
+
+describe('a document sent to read (no signature needed)', () => {
+  const sentToRead = (): Agreement => completed({
+    needsSignature: false,
+    participants: [
+      person('p1', 'Elena Rossi', 'elena@northwind.example', { role: 'copy' }),
+      person('p2', 'Tom Okafor', 'tom@northwind.example', { role: 'copy', order: 2 }),
+    ],
+    fields: [],
+    deadline: '',
+  });
+
+  it('shows it is done and that no signature was asked for, without signing words', async () => {
+    stored = sentToRead();
+    serve();
+    renderPage();
+    expect(await screen.findByText('No signature')).toBeTruthy();
+    expect(screen.getByText('Completed')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Sent to read' })).toBeTruthy();
+    expect(screen.getByText('Everyone got the PDF by email. No signature was asked for.')).toBeTruthy();
+    expect(screen.queryByText('Everyone has signed')).toBeNull();
+    expect(screen.queryByText(/of \d+ signed/)).toBeNull();
+    expect(screen.queryByText('No signing deadline', { exact: false })).toBeNull();
+    expect(screen.getAllByText('Got the PDF')).toHaveLength(2);
+    expect(button(/^Document PDF$/)).toBeTruthy();
+  });
+});
+

@@ -41,9 +41,9 @@ export const progressLabel = (p: Pick<Participant, 'role' | 'progress'>): string
 export const sentLabel = (a: Pick<AgreementSummary, 'sentAt' | 'senderReleasePending'>): string =>
   a.senderReleasePending ? 'Not sent to company' : a.sentAt ? shortDate(a.sentAt) : 'Not sent';
 
-export const activityNote = (a: Pick<AgreementSummary, 'status'>): string =>
+export const activityNote = (a: Pick<AgreementSummary, 'status' | 'needsSignature'>): string =>
   a.status === 'Draft' ? 'Draft saved'
-    : a.status === 'Completed' ? 'All signatures collected'
+    : a.status === 'Completed' ? (a.needsSignature === false ? 'Sent to read' : 'All signatures collected')
       : a.status === 'Awaiting signatures' ? 'Waiting for recipient'
         : a.status;
 

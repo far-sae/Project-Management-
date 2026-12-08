@@ -292,3 +292,20 @@ describe('AgreementsPage', () => {
     expect(within(await screen.findByRole('dialog')).getByText('New agreement')).toBeTruthy();
   });
 });
+
+describe('a document sent to read (no signature needed)', () => {
+  it('says "No signature" under its status, and that it was sent to read', async () => {
+    rows = [agreement({
+      id: 'a9', title: 'Welcome pack', status: 'Completed', completedAt: '2026-12-08T09:00:00.000Z', needsSignature: false,
+      participants: [person('p1', 'Elena Rossi', 'elena@northwind.example', { role: 'copy' })],
+    })];
+    serve();
+    renderPage();
+    const row = await screen.findByRole('link', { name: 'Welcome pack' }).then((l) => l.closest('tr') as HTMLElement);
+    expect(within(row).getByText('Completed')).toBeTruthy();
+    expect(within(row).getByText('No signature')).toBeTruthy();
+    expect(within(row).getByText('Sent to read')).toBeTruthy();
+    expect(within(row).queryByText('All signatures collected')).toBeNull();
+  });
+});
+

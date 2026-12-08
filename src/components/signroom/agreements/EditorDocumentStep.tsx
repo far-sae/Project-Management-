@@ -15,6 +15,7 @@ import { BlanksPanel } from './BlanksPanel';
 import { blanksOf } from '../../../../api/_signroom/shared/agreementMarkup';
 import { Card, Notice } from './Card';
 import { usePartOpen } from '@/hooks/usePartOpen';
+import { cn } from '@/lib/utils';
 
 /** edit: the words open in the editor. letterhead: the PDF with the company letterhead. asis: the PDF exactly as it is. */
 export type UploadMode = 'edit' | 'letterhead' | 'asis';
@@ -44,11 +45,15 @@ interface EditorDocumentStepProps {
   onDraftWithAi?: () => void;
   /** The text came from an AI draft and the person has not saved since: keep the reminder to check it in view. */
   aiWritten?: boolean;
+  /** "Needs the client's signature" (true) or "No signature needed" (false). Without a handler the choice is not shown. */
+  needsSignature?: boolean;
+  onNeedsSignature?: (needsSignature: boolean) => void;
 }
 
 /** Step 1: the document itself, written here or uploaded as a PDF, and the exact PDF signers will see. */
 export const EditorDocumentStep: React.FC<EditorDocumentStepProps> = ({
   draft, workspaceId, busy, uploaded, onTitle, onText, onUpload, onWriteInstead, onPrepare, onDownloadSource, onDraftWithAi, aiWritten = false,
+  needsSignature = true, onNeedsSignature,
 }) => {
   const mayExport = usePartOpen()('action_export'); // the owner can close Export and download for one person
   const id = useId();
@@ -104,6 +109,8 @@ export const EditorDocumentStep: React.FC<EditorDocumentStepProps> = ({
           <Input id={`${id}-title`} value={draft.title} maxLength={150} onChange={(e) => onTitle(e.target.value)} />
         </div>
 
+        {onNeedsSignature && <SignatureChoice value={needsSignature} disabled={busy} onChange={onNeedsSignature} />}
+
         {uploaded ? (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-secondary/50 px-4 py-3">
             <div className="flex min-w-0 items-center gap-3">
@@ -130,7 +137,10 @@ export const EditorDocumentStep: React.FC<EditorDocumentStepProps> = ({
               <BlanksPanel content={draft.content} onFill={onText} disabled={busy} />
             </div>
             {workspaceId && (
-              <AgreementLivePreview workspaceId={workspaceId} agreementId={draft.id} title={draft.title} content={draft.content} className="order-3 min-w-0 xl:order-none" />
+              <AgreementLivePreview
+                workspaceId={workspaceId} agreementId={draft.id} title={draft.title} content={draft.content}
+                needsSignature={needsSignature} className="order-3 min-w-0 xl:order-none"
+              />
             )}
           </div>
           <div className="order-2 flex min-w-0 flex-col gap-2 xl:order-none xl:col-start-1 xl:row-start-1" data-testid="agreement-writing">
@@ -155,7 +165,7 @@ export const EditorDocumentStep: React.FC<EditorDocumentStepProps> = ({
               </p>
               <Button type="button" disabled={busy || blanksLeft > 0} onClick={onPrepare}>
                 {busy && <Loader2 className="animate-spin" aria-hidden />}
-                {busy ? 'Preparing…' : draft.documentHash ? 'Rebuild PDF' : 'Prepare signing PDF'}
+                {busy ? 'Preparing…' : draft.documentHash ? 'Rebuild PDF' : needsSignature ? 'Prepare signing PDF' : 'Prepare PDF'}
                 {!busy && <ArrowRight aria-hidden />}
               </Button>
             </div>
@@ -189,3 +199,45 @@ export const EditorDocumentStep: React.FC<EditorDocumentStepProps> = ({
 };
 
 export default EditorDocumentStep;
+
+const CHOICES: Array<{ value: boolean; label: string; note: string }> = [
+  { value: true, label: 'Needs the client’s signature', note: 'The client signs online. The PDF has boxes for their initials and signature.' },
+  { value: false, label: 'No signature needed (send to read)', note: 'The client gets the PDF by email. No boxes, nothing to sign.' },
+];
+
+/** Whether the client signs the document, or only gets it to read. */
+const SignatureChoice: React.FC<{ value: boolean; disabled?: boolean; onChange: (value: boolean) => void }> = ({ value, disabled, onChange }) => {
+  const id = useId();
+  return (
+    <div role="radiogroup" aria-labelledby={`${id}-label`} className="flex flex-col gap-1.5">
+      <span id={`${id}-label`} className="text-sm font-medium leading-none">Signature</span>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {CHOICES.map((c) => (
+          <label
+            key={String(c.value)}
+            className={cn(
+              'flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 text-sm transition-colors',
+              value === c.value ? 'border-foreground bg-secondary' : 'border-border hover:bg-secondary/60',
+              disabled && 'cursor-not-allowed opacity-60',
+            )}
+          >
+            <input
+              type="radio"
+              name={`${id}-signature`}
+              className="mt-0.5 h-4 w-4 accent-current"
+              checked={value === c.value}
+              disabled={disabled}
+              aria-labelledby={`${id}-${c.value}-name`}
+              aria-describedby={`${id}-${c.value}-note`}
+              onChange={() => onChange(c.value)}
+            />
+            <span className="min-w-0">
+              <span id={`${id}-${c.value}-name`} className="block font-medium text-foreground">{c.label}</span>
+              <span id={`${id}-${c.value}-note`} className="block text-xs text-muted-foreground">{c.note}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+};

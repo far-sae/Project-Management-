@@ -35,6 +35,8 @@ type GuestDocument = {
   sourceHash: string;
   othersPending: number;
   artifacts: string[];
+  /** false: sent to read ("No signature needed"); there is nothing to sign. */
+  needsSignature?: boolean;
 };
 
 type Stage = 'loading' | 'entry' | 'code' | 'document' | 'signed' | 'declined' | 'unavailable';
@@ -84,6 +86,8 @@ const Progress: React.FC<{ stage: Stage; complete: boolean }> = ({ stage, comple
 export const GuestSigning: React.FC<{ access: string }> = ({ access }) => {
   const id = useId();
   const [entryPurpose, setEntryPurpose] = useState('sign');
+  /** The link is for a document sent to read, with no signature asked for. */
+  const [toReadEntry, setToReadEntry] = useState(false);
   const [stage, setStage] = useState<Stage>('loading');
   const [doc, setDoc] = useState<GuestDocument | null>(null);
   const [code, setCode] = useState('');
@@ -110,9 +114,10 @@ export const GuestSigning: React.FC<{ access: string }> = ({ access }) => {
     let active = true;
     void (async () => {
       try {
-        const intro = await guest.call<{ purpose: string }>('guest/intro', { access });
+        const intro = await guest.call<{ purpose: string; needsSignature?: boolean }>('guest/intro', { access });
         if (!active) return;
         setEntryPurpose(intro.purpose);
+        setToReadEntry(intro.needsSignature === false);
         try {
           // A session from an earlier visit is still good: go straight to the document.
           await loadDocument();
@@ -192,7 +197,7 @@ export const GuestSigning: React.FC<{ access: string }> = ({ access }) => {
 
   if (stage !== 'document' || !doc) {
     const complete = entryPurpose === 'complete';
-    const heading = stage === 'entry' ? (complete ? 'Your completed agreement is ready' : 'You’re invited to sign')
+    const heading = stage === 'entry' ? (toReadEntry ? 'A document for you to read' : complete ? 'Your completed agreement is ready' : 'You’re invited to sign')
       : stage === 'code' ? 'Enter the code we emailed you'
         : stage === 'signed' ? 'You’ve signed'
           : stage === 'declined' ? 'Agreement declined'
@@ -271,6 +276,7 @@ export const GuestSigning: React.FC<{ access: string }> = ({ access }) => {
   }
 
   const complete = doc.purpose === 'complete';
+  const toRead = doc.needsSignature === false;
 
   return (
     <>
@@ -294,7 +300,9 @@ export const GuestSigning: React.FC<{ access: string }> = ({ access }) => {
           <div>
             <h1 className="break-words text-2xl font-semibold tracking-tight">{doc.title}</h1>
             <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-              {complete
+              {toRead
+                ? 'Sent to you to read. No signature is asked for.'
+                : complete
                 ? 'Completed and ready to download.'
                 : `Prepared for ${doc.name}. Read the document, complete your fields and give explicit consent.`}
             </p>
@@ -308,14 +316,16 @@ export const GuestSigning: React.FC<{ access: string }> = ({ access }) => {
                 <CheckCheck className="h-5 w-5" />
               </span>
               <div>
-                <h2 id={`${id}-files`} className="text-sm font-semibold">Everyone has signed</h2>
+                <h2 id={`${id}-files`} className="text-sm font-semibold">{toRead ? 'Nothing to sign' : 'Everyone has signed'}</h2>
                 <p className="text-sm text-muted-foreground">Your downloads are the same immutable files available to the sender.</p>
               </div>
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
               {[
-                { title: 'Signed agreement', note: 'Final PDF', icon: <Download aria-hidden />, task: () => downloadGuestPdf(guest, 'final') },
-                { title: 'Completion record', note: 'Consent, timeline and digests', icon: <ShieldCheck aria-hidden />, task: () => downloadGuestPdf(guest, 'completion') },
+                toRead
+                  ? { title: 'The document', note: 'PDF', icon: <Download aria-hidden />, task: () => downloadGuestPdf(guest, 'final') }
+                  : { title: 'Signed agreement', note: 'Final PDF', icon: <Download aria-hidden />, task: () => downloadGuestPdf(guest, 'final') },
+                { title: 'Completion record', note: toRead ? 'Timeline and digests' : 'Consent, timeline and digests', icon: <ShieldCheck aria-hidden />, task: () => downloadGuestPdf(guest, 'completion') },
                 { title: 'Evidence export', note: 'PDFs and signed manifest', icon: <Download aria-hidden />, task: () => downloadGuestExport(guest) },
               ].map((file) => (
                 <button

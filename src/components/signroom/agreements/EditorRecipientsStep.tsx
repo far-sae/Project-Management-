@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
-import type { Agreement, Participant } from '../../../../api/_signroom/shared/types';
+import { asksForSignature, type Agreement, type Participant } from '../../../../api/_signroom/shared/types';
 import { EmailComposer } from '@/components/crmHub/EmailComposer';
 import { Card, CheckRow } from './Card';
 
@@ -27,6 +27,8 @@ interface EditorRecipientsStepProps {
 export const EditorRecipientsStep: React.FC<EditorRecipientsStepProps> = ({ draft, me, update }) => {
   const id = useId();
   const people = draft.participants;
+  // "No signature needed": everybody gets the document, nobody signs.
+  const signs = asksForSignature(draft);
 
   const patch = (participantId: string, change: Partial<Participant>) =>
     update({ participants: people.map((p) => (p.id === participantId ? { ...p, ...change } : p)) });
@@ -78,11 +80,16 @@ export const EditorRecipientsStep: React.FC<EditorRecipientsStepProps> = ({ draf
   };
 
   return (
-    <Card title="Who needs to sign?" note="The client signs. Add them, or pick them from the CRM. Copy recipients receive completion access only.">
+    <Card
+      title={signs ? 'Who needs to sign?' : 'Who gets it?'}
+      note={signs
+        ? 'The client signs. Add them, or pick them from the CRM. Copy recipients receive completion access only.'
+        : 'Everyone here gets the PDF by email. No signature is asked for.'}
+    >
       <div className="flex flex-col gap-4 p-4">
         {people.length === 0 ? (
           <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">
-            No recipients yet. Add the person who needs to sign.
+            {signs ? 'No recipients yet. Add the person who needs to sign.' : 'No recipients yet. Add the person who gets the document.'}
           </p>
         ) : (
           <ol className="flex flex-col gap-3">
@@ -99,7 +106,7 @@ export const EditorRecipientsStep: React.FC<EditorRecipientsStepProps> = ({ draf
                   <Label htmlFor={`${id}-${p.id}-email`}>Email address</Label>
                   <Input id={`${id}-${p.id}-email`} type="email" value={p.email} maxLength={254} autoComplete="off" onChange={(e) => patch(p.id, { email: e.target.value })} />
                 </div>
-                <div className="flex w-44 flex-col gap-1.5">
+                {signs && <div className="flex w-44 flex-col gap-1.5">
                   <Label htmlFor={`${id}-${p.id}-role`}>Role</Label>
                   <Select
                     value={p.role}
@@ -114,7 +121,7 @@ export const EditorRecipientsStep: React.FC<EditorRecipientsStepProps> = ({ draf
                       <SelectItem value="copy">Completion copy</SelectItem>
                     </SelectContent>
                   </Select>
-                </div>
+                </div>}
                 <Button
                   type="button"
                   size="icon"
@@ -143,7 +150,7 @@ export const EditorRecipientsStep: React.FC<EditorRecipientsStepProps> = ({ draf
           </Popover>
         </div>
 
-        <div className="flex flex-col gap-1 rounded-lg border border-border px-3 py-2">
+        {signs && <div className="flex flex-col gap-1 rounded-lg border border-border px-3 py-2">
           {/* Only the client signs. An older draft that was set to "I sign first" can still be switched off here. */}
           {draft.senderFirst && (
             <CheckRow checked onChange={(checked) => { if (!checked) stopSigningFirst(); }}>
@@ -157,18 +164,21 @@ export const EditorRecipientsStep: React.FC<EditorRecipientsStepProps> = ({ draf
               The list above sets the order. Copy recipients are invited only after completion.
             </span>
           </CheckRow>
-        </div>
+        </div>}
 
         {/* The invitation the client gets: from a template, typed, or written by AI. The signing link is added to it. */}
         <EmailComposer
           kind="agreement"
           workspaceId={draft.workspaceId}
-          values={{ name: draft.participants.find((p) => p.role === 'signer')?.name ?? '', title: draft.title }}
+          values={{ name: (signs ? draft.participants.find((p) => p.role === 'signer') : draft.participants[0])?.name ?? '', title: draft.title }}
           value={{ subject: draft.subject, body: draft.message }}
           onChange={(next) => update({ subject: next.subject, message: next.body })}
           subjectMax={150}
           bodyMax={2000}
-          placeholders={{ subject: `Please sign: ${draft.title}`, body: 'A short note to introduce the agreement.' }}
+          placeholders={{
+            subject: signs ? `Please sign: ${draft.title}` : `For you to read: ${draft.title}`,
+            body: signs ? 'A short note to introduce the agreement.' : 'A short note to introduce the document.',
+          }}
         />
       </div>
     </Card>

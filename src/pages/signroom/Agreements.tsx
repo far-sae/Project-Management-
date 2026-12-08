@@ -17,7 +17,7 @@ import { Label } from '@/components/ui/label';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
-import { AgreementStatusPill, PutAwayNote } from '@/components/signroom/agreements/AgreementStatus';
+import { AgreementStatusPill, NoSignatureNote, PutAwayNote } from '@/components/signroom/agreements/AgreementStatus';
 import { AgreementRowActions, agreementPath } from '@/components/signroom/agreements/AgreementRowActions';
 import { AgreementPreviewDialog } from '@/components/signroom/agreements/AgreementPreviewDialog';
 import { NewAgreementDialog } from '@/components/signroom/agreements/NewAgreementDialog';
@@ -310,6 +310,7 @@ export const AgreementsPage: React.FC = () => {
                             <td className="px-3 py-2">
                               <div className="flex flex-col items-start gap-1">
                                 <AgreementStatusPill status={a.status} />
+                                <NoSignatureNote agreement={a} />
                                 <PutAwayNote agreement={a} />
                               </div>
                             </td>

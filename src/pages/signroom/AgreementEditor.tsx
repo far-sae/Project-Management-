@@ -20,7 +20,7 @@ import { useConfirm } from '@/components/signroom/agreements/useConfirm';
 import { downloadAgreementPdf, messageOf, uploadAgreementPdf } from '@/components/signroom/agreements/files';
 import { readPdfWords } from '@/lib/signroom/pdfWords';
 import type { UploadMode } from '@/components/signroom/agreements/EditorDocumentStep';
-import type { Agreement, Client } from '../../../api/_signroom/shared/types';
+import { asksForSignature, type Agreement, type Client } from '../../../api/_signroom/shared/types';
 import { usePartOpen } from '@/hooks/usePartOpen';
 
 const STEPS = [
@@ -123,16 +123,20 @@ const DraftEditor: React.FC<{
   const sendKey = useRef(newId());
   const top = useRef<HTMLElement>(null);
 
+  // "No signature needed": nothing to place, so there is no Fields step.
+  const signs = asksForSignature(draft);
+  const steps = signs ? STEPS : STEPS.filter((s) => s.key !== 'fields');
   // The step is part of the address, so a reload or a shared link lands on the same step.
-  const step = Math.max(0, STEPS.findIndex((s) => s.key === params.get('step')));
+  const step = Math.max(0, steps.findIndex((s) => s.key === params.get('step')));
+  const stepKey: StepKey = steps[step].key;
   const goTo = (index: number) => {
     const next = new URLSearchParams(params);
     if (index === 0) next.delete('step');
-    else next.set('step', STEPS[index].key);
+    else next.set('step', steps[index].key);
     setParams(next, { replace: true });
     top.current?.scrollIntoView?.({ block: 'start' });
   };
-  const goToKey = (key: StepKey) => goTo(STEPS.findIndex((s) => s.key === key));
+  const goToKey = (key: StepKey) => goTo(Math.max(0, steps.findIndex((s) => s.key === key)));
 
   /**
    * A save the person asked for (Save draft, a step, preparing the PDF, sending). The reminder that the text was
@@ -187,7 +191,7 @@ const DraftEditor: React.FC<{
         clearFields: clearApproved.current,
       }));
       setWriteInstead(false);
-      toast.success('The exact signing PDF is ready to review.');
+      toast.success(asksForSignature(saved) ? 'The exact signing PDF is ready to review.' : 'The PDF is ready to review.');
     } catch (e) {
       toast.error(messageOf(e));
     } finally {
@@ -264,6 +268,32 @@ const DraftEditor: React.FC<{
     }
   };
 
+  /**
+   * "Needs the client's signature" or "No signature needed". Placed fields go either way (it asks first), and a
+   * document written here is made again, with or without the client's boxes.
+   */
+  const chooseSignature = async (needsSignature: boolean) => {
+    const now = latest();
+    if (needsSignature === asksForSignature(now)) return;
+    if (now.fields.length) {
+      const yes = await ask({
+        title: 'Change the signature choice?',
+        description: needsSignature
+          ? 'This removes every placed field. Prepare the PDF again afterwards.'
+          : 'This removes every placed field. Nothing is signed, so no fields are needed.',
+        confirmLabel: 'Yes, change it',
+        cancelLabel: 'Keep it',
+      });
+      if (!yes) return;
+      clearApproved.current = true;
+    }
+    update({
+      needsSignature,
+      fields: [],
+      ...(now.sourceKind === 'authored' ? { documentHash: undefined, pages: [] } : {}),
+    });
+  };
+
   const switchToWriting = async () => {
     if (latest().fields.length) {
       const yes = await ask({
@@ -291,15 +321,19 @@ const DraftEditor: React.FC<{
   const next = async () => {
     const saved = await save();
     if (!saved) return;
-    if (step === 0 && !saved.documentHash) {
+    if (stepKey === 'document' && !saved.documentHash) {
       toast.error('Prepare the PDF or upload a document before continuing.');
       return;
     }
-    if (step === 1 && !saved.participants.some((p) => p.role === 'signer' && p.name && p.email)) {
-      toast.error('Add at least one named signer with an email address.');
-      return;
+    if (stepKey === 'recipients') {
+      // Sent to read: everybody only receives it, so any one person with an address is enough.
+      const readers = !asksForSignature(saved);
+      if (!saved.participants.some((p) => (readers || p.role === 'signer') && p.name && p.email)) {
+        toast.error(readers ? 'Add at least one person with an email address.' : 'Add at least one named signer with an email address.');
+        return;
+      }
     }
-    goTo(Math.min(STEPS.length - 1, step + 1));
+    goTo(Math.min(steps.length - 1, step + 1));
   };
 
   const leave = async () => {
@@ -321,6 +355,11 @@ const DraftEditor: React.FC<{
         idempotencyKey: sendKey.current,
       });
       adopt(sent);
+      if (!asksForSignature(saved) && (sent.status === 'Completed' || sent.status === 'Finalising')) {
+        toast.success('Sent. Everyone gets the PDF by email. No signature is asked for.');
+        navigate(`/crm/agreements/${sent.id}`);
+        return;
+      }
       const message = sent.status !== 'Awaiting signatures'
         ? 'This agreement was cancelled while it was being sent.'
         : saved.senderFirst
@@ -390,7 +429,7 @@ const DraftEditor: React.FC<{
 
         <nav aria-label="Steps">
           <ol className="flex flex-wrap gap-1.5">
-            {STEPS.map((s, i) => (
+            {steps.map((s, i) => (
               <li key={s.key} className="min-w-0 flex-1 basis-36">
                 <button
                   type="button"
@@ -419,7 +458,7 @@ const DraftEditor: React.FC<{
           </ol>
         </nav>
 
-        {step === 0 ? (
+        {stepKey === 'document' ? (
           <EditorDocumentStep
             draft={draft}
             workspaceId={draft.workspaceId}
@@ -433,10 +472,12 @@ const DraftEditor: React.FC<{
             onDownloadSource={() => void downloadSource()}
             onDraftWithAi={() => setDraftingWithAi(true)}
             aiWritten={aiWritten}
+            needsSignature={signs}
+            onNeedsSignature={(value) => void chooseSignature(value)}
           />
-        ) : step === 1 ? (
+        ) : stepKey === 'recipients' ? (
           <EditorRecipientsStep draft={draft} me={me} update={update} />
-        ) : step === 2 ? (
+        ) : stepKey === 'fields' ? (
           <EditorFieldsStep draft={draft} update={update} onGoTo={goToKey} me={me} />
         ) : (
           <EditorReviewStep
@@ -461,7 +502,7 @@ const DraftEditor: React.FC<{
             <ArrowLeft aria-hidden /> {step ? 'Back' : 'Close draft'}
           </Button>
           <div className="flex flex-wrap items-center gap-2">
-            {step === STEPS.length - 1 && (
+            {step === steps.length - 1 && (
               <Button
                 variant="outline"
                 disabled={busy}
@@ -470,27 +511,47 @@ const DraftEditor: React.FC<{
                 <Copy aria-hidden /> Save as template
               </Button>
             )}
-            {step < STEPS.length - 1 ? (
+            {step < steps.length - 1 ? (
               <Button disabled={busy} onClick={() => void next()}>
                 Save and continue <ArrowRight aria-hidden />
               </Button>
             ) : maySend && (
-              <Button disabled={busy || !eligible || special || blockers.length > 0} onClick={() => (draft.senderFirst ? void send() : setAskSend(true))}>
-                {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}
-                {busy ? 'Preparing…' : draft.senderFirst ? 'Prepare for my first signature' : 'Send agreement'}
-              </Button>
+              signs ? (
+                <Button disabled={busy || !eligible || special || blockers.length > 0} onClick={() => (draft.senderFirst ? void send() : setAskSend(true))}>
+                  {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}
+                  {busy ? 'Preparing…' : draft.senderFirst ? 'Prepare for my first signature' : 'Send agreement'}
+                </Button>
+              ) : (
+                // Sent to read: nothing to sign, so no signing confirmation. It still asks before it sends.
+                <Button disabled={busy || blockers.length > 0} onClick={() => setAskSend(true)}>
+                  {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}
+                  {busy ? 'Sending…' : 'Send to read'}
+                </Button>
+              )
             )}
           </div>
         </div>
       </div>
-      <ConfirmSend
-        open={askSend}
-        onOpenChange={setAskSend}
-        title="Send this agreement?"
-        to={draft.participants.filter((p) => p.role === 'signer').map((p) => p.name || p.email).join(', ') || 'the client'}
-        what={draft.subject || `Please sign: ${draft.title}`}
-        onYes={() => { setAskSend(false); void send(); }}
-      />
+      {signs ? (
+        <ConfirmSend
+          open={askSend}
+          onOpenChange={setAskSend}
+          title="Send this agreement?"
+          to={draft.participants.filter((p) => p.role === 'signer').map((p) => p.name || p.email).join(', ') || 'the client'}
+          what={draft.subject || `Please sign: ${draft.title}`}
+          onYes={() => { setAskSend(false); void send(); }}
+        />
+      ) : (
+        <ConfirmSend
+          open={askSend}
+          onOpenChange={setAskSend}
+          title="Send this document to read?"
+          to={draft.participants.map((p) => p.name || p.email).join(', ') || 'the client'}
+          what={draft.subject || `For you to read: ${draft.title}`}
+          note="No signature is asked for. The PDF is attached to the email."
+          onYes={() => { setAskSend(false); void send(); }}
+        />
+      )}
 
       {confirmDialog}
       <AiDraftDialog

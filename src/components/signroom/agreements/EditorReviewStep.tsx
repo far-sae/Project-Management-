@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/select';
 import { StatusPill } from '@/components/common/StatusPill';
 import PdfViewer from '@/components/signroom/PdfViewer';
-import type { Agreement } from '../../../../api/_signroom/shared/types';
+import { asksForSignature, type Agreement } from '../../../../api/_signroom/shared/types';
 import { Card, CheckRow, Notice } from './Card';
 
 const REMINDERS: { days: number; label: string }[] = [
@@ -50,6 +50,8 @@ export const EditorReviewStep: React.FC<EditorReviewStepProps> = ({
 }) => {
   const id = useId();
   const [preview, setPreview] = useState(false);
+  // "No signature needed": nobody signs, so there is no deadline, no reminders and no signing confirmation.
+  const signs = asksForSignature(draft);
   const reminders = REMINDERS.some((r) => r.days === draft.reminderDays)
     ? REMINDERS
     : [...REMINDERS, { days: draft.reminderDays, label: `Every ${draft.reminderDays} days` }];
@@ -57,7 +59,7 @@ export const EditorReviewStep: React.FC<EditorReviewStepProps> = ({
   return (
     <Card
       title="One last look"
-      note="The PDF, recipients, fields and consent version freeze when you send."
+      note={signs ? 'The PDF, recipients, fields and consent version freeze when you send.' : 'The PDF and the recipients freeze when you send.'}
       action={draft.documentHash && (
         <Button type="button" variant="outline" onClick={() => setPreview(!preview)} aria-expanded={preview}>
           <Eye aria-hidden /> {preview ? 'Hide recipient preview' : 'Recipient preview'}
@@ -73,7 +75,9 @@ export const EditorReviewStep: React.FC<EditorReviewStepProps> = ({
             <div className="min-w-0">
               <p className="truncate text-sm font-medium">{draft.title}</p>
               <p className="text-xs tabular-nums text-muted-foreground">
-                {draft.pages.length} pages · {draft.fields.length} fields · {draft.sequential ? 'Signing in order' : 'Any signing order'}
+                {signs
+                  ? `${draft.pages.length} pages · ${draft.fields.length} fields · ${draft.sequential ? 'Signing in order' : 'Any signing order'}`
+                  : `${draft.pages.length} pages · No signature needed`}
               </p>
             </div>
           </div>
@@ -83,7 +87,7 @@ export const EditorReviewStep: React.FC<EditorReviewStepProps> = ({
         {draft.participants.length > 0 && (
           <ul className="rounded-lg border border-border">
             {draft.participants.map((p, i) => {
-              const copy = p.role === 'copy';
+              const copy = p.role === 'copy' || !signs;
               const placed = hasRequiredSignature(draft.fields, p.id);
               return (
                 <li key={p.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border/60 px-4 py-2.5 last:border-0">
@@ -98,11 +102,13 @@ export const EditorReviewStep: React.FC<EditorReviewStepProps> = ({
                   </div>
                   <div className="flex items-center gap-3 text-xs">
                     <span className="tabular-nums text-muted-foreground">
-                      {copy ? 'Completion copy' : `Signer${draft.sequential ? ` ${p.order}` : ''}`}
+                      {!signs ? 'Gets the PDF' : copy ? 'Completion copy' : `Signer${draft.sequential ? ` ${p.order}` : ''}`}
                     </span>
-                    <span className={copy ? 'text-muted-foreground' : placed ? 'text-success' : 'text-destructive'}>
-                      {copy ? 'No signing access' : placed ? 'Signature placed' : 'Signature missing'}
-                    </span>
+                    {signs && (
+                      <span className={copy ? 'text-muted-foreground' : placed ? 'text-success' : 'text-destructive'}>
+                        {copy ? 'No signing access' : placed ? 'Signature placed' : 'Signature missing'}
+                      </span>
+                    )}
                   </div>
                 </li>
               );
@@ -110,7 +116,7 @@ export const EditorReviewStep: React.FC<EditorReviewStepProps> = ({
           </ul>
         )}
 
-        <div className="grid gap-3 sm:grid-cols-2">
+        {signs && <div className="grid gap-3 sm:grid-cols-2">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={`${id}-deadline`}>Signing deadline (23:59 UTC)</Label>
             <Input
@@ -131,9 +137,9 @@ export const EditorReviewStep: React.FC<EditorReviewStepProps> = ({
               </SelectContent>
             </Select>
           </div>
-        </div>
+        </div>}
 
-        <fieldset className="rounded-lg border border-border px-4 py-3">
+        {signs && <fieldset className="rounded-lg border border-border px-4 py-3">
           <legend className="px-1 text-sm font-semibold">Ordinary agreements only</legend>
           <p className="text-sm text-muted-foreground">
             Deeds, witnessing, notarisation and special execution requirements are outside this release.
@@ -156,13 +162,13 @@ export const EditorReviewStep: React.FC<EditorReviewStepProps> = ({
               I confirm this is an ordinary agreement without special execution requirements.
             </CheckRow>
           )}
-        </fieldset>
+        </fieldset>}
 
         {onFromMailbox && (
           <FromMailboxField workspaceId={workspaceId ?? null} value={fromMailbox ?? ''} onChange={onFromMailbox} />
         )}
 
-        {onAttachPdf && (
+        {signs && onAttachPdf && (
           <CheckRow checked={Boolean(attachPdf)} onChange={onAttachPdf}>
             Attach a copy of the PDF to the email
             <span className="block text-xs text-muted-foreground">They sign online with the link in the email either way.</span>
@@ -181,7 +187,9 @@ export const EditorReviewStep: React.FC<EditorReviewStepProps> = ({
         {sendError && <Notice tone="danger" role="alert">{sendError}</Notice>}
 
         <Notice icon={<ShieldCheck />}>
-          {draft.senderFirst
+          {!signs
+            ? 'When you send, everyone above gets the PDF by email: attached, and as a link. No signature is asked for. The agreement is then done.'
+            : draft.senderFirst
             ? 'Nobody else is invited until you have signed and chosen to send. Invitations are then emailed to each signer in turn.'
             : 'Invitations are emailed to the signers when you send. Copy recipients are emailed once everyone has signed.'}
         </Notice>
@@ -191,7 +199,7 @@ export const EditorReviewStep: React.FC<EditorReviewStepProps> = ({
             <h3 className="text-sm font-semibold">Read-only recipient preview · no signing privileges</h3>
             <PdfViewer
               agreement={{ id: draft.id, kind: 'source', version: draft.documentHash }}
-              fields={draft.fields}
+              fields={signs ? draft.fields : []}
               recipientNames={signerNames(draft.participants)}
             />
           </div>

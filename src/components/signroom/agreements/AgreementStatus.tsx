@@ -9,10 +9,15 @@ export const AgreementStatusPill: React.FC<{ status: AgreementSummary['status'];
 );
 
 /** How far one recipient is, or that they only receive a copy at the end. */
-export const RecipientPill: React.FC<{ participant: Pick<Participant, 'role' | 'progress'> }> = ({ participant }) => (
+export const RecipientPill: React.FC<{ participant: Pick<Participant, 'role' | 'progress'>; label?: string }> = ({ participant, label }) => (
   <StatusPill tone={participant.role === 'copy' ? 'muted' : statusTone(participant.progress)}>
-    {progressLabel(participant)}
+    {label ?? progressLabel(participant)}
   </StatusPill>
+);
+
+/** "No signature": the agreement was set to be sent to read, so nobody signs it. */
+export const NoSignatureNote: React.FC<{ agreement: Pick<AgreementSummary, 'needsSignature'> }> = ({ agreement }) => (
+  agreement.needsSignature === false ? <span className="text-xs text-muted-foreground">No signature</span> : null
 );
 
 /** "In Trash" or "Archived", when the agreement has been put away. */

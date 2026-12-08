@@ -3,7 +3,8 @@
  * network. Positions and sizes are fractions of the page (0 to 1), as the
  * documents server stores them.
  */
-import type { Agreement, Field, FieldKind, Participant } from '../../../api/_signroom/shared/types';
+import { asksForSignature, type Agreement, type Field, type FieldKind, type Participant } from '../../../api/_signroom/shared/types';
+import { hasClientSlots } from '../../../api/_signroom/shared/clientSigning';
 
 export const FIELD_LABELS: Record<FieldKind, string> = {
   signature: 'Signature',
@@ -101,6 +102,7 @@ const validEmail = (value: string): boolean => {
  * still checks things the browser cannot see, such as whether email can be sent).
  */
 export function sendBlockers(draft: Agreement, me: { email: string }, now: number = Date.now()): string[] {
+  if (!asksForSignature(draft)) return readBlockers(draft);
   const out: string[] = [];
   const signers = draft.participants.filter((p) => p.role === 'signer');
   if (!draft.documentHash || !draft.pages.length) out.push('Prepare and review the PDF first.');
@@ -117,6 +119,23 @@ export function sendBlockers(draft: Agreement, me: { email: string }, now: numbe
   if (draft.senderFirst && (signers.length < 2 || cleanEmail(signers[0].email) !== cleanEmail(me.email))) {
     out.push('Sign-first requires you as the first signer and at least one other signer.');
   }
+  return out;
+}
+
+/**
+ * A draft sent to read ("No signature needed"): the server's checks for it.
+ * Nobody signs, so no signer, no signature field and no deadline are asked for.
+ */
+function readBlockers(draft: Agreement): string[] {
+  const out: string[] = [];
+  if (!draft.documentHash || !draft.pages.length || hasClientSlots(draft.pages)) out.push('Prepare and review the PDF first.');
+  if (!draft.participants.length) out.push('Add at least one person with an email address.');
+  if (draft.participants.length > 12) out.push('Use at most 12 recipients.');
+  if (draft.participants.some((p) => !p.name.trim())) out.push('Every recipient needs a name.');
+  if (draft.participants.some((p) => !validEmail(p.email))) out.push('Enter a valid email address.');
+  const emails = draft.participants.map((p) => cleanEmail(p.email));
+  if (new Set(emails).size !== emails.length) out.push('Use unique email addresses for recipients.');
+  if (/\{\{[^}]+\}\}/.test(draft.content)) out.push('Resolve all template placeholders.');
   return out;
 }
 
@@ -143,6 +162,8 @@ export const savePayload = (draft: Agreement, clearFields: boolean) => ({
   reminderDays: draft.reminderDays,
   subject: draft.subject,
   message: draft.message,
+  // Said only once it has been chosen, so a draft nobody switched saves as before.
+  ...(draft.needsSignature !== undefined ? { needsSignature: draft.needsSignature } : {}),
   clearFields,
 });
 

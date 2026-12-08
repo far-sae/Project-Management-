@@ -99,7 +99,7 @@ export const AgreementsPanel: React.FC<AgreementsPanelProps> = ({ companyId, dea
                     <AgreementStatusPill status={a.status} />
                   </div>
                   <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">
-                    {a.type} · {signers > 0 ? `${signed} of ${signers} signed · ` : ''}Updated {shortDate(a.updated)}
+                    {a.type} · {a.needsSignature === false ? 'No signature · ' : signers > 0 ? `${signed} of ${signers} signed · ` : ''}Updated {shortDate(a.updated)}
                     {a.archivedAt ? ' · Archived' : ''}
                   </p>
                 </li>

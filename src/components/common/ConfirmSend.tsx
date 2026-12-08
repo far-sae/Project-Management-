@@ -18,8 +18,10 @@ export const ConfirmSend: React.FC<{
   what?: string;
   /** The yes button's words: "Yes, send it" unless given. */
   yesLabel?: string;
+  /** One more short sentence, when the person must know it before sending. */
+  note?: string;
   onYes: () => void;
-}> = ({ open, onOpenChange, title = 'Send this email?', to, what, yesLabel = 'Yes, send it', onYes }) => (
+}> = ({ open, onOpenChange, title = 'Send this email?', to, what, yesLabel = 'Yes, send it', note, onYes }) => (
   <AlertDialog open={open} onOpenChange={onOpenChange}>
     <AlertDialogContent>
       <AlertDialogHeader>
@@ -27,6 +29,7 @@ export const ConfirmSend: React.FC<{
         <AlertDialogDescription>
           To <span className="font-medium text-foreground">{to}</span>
           {what ? <>, <span className="font-medium text-foreground">“{what}”</span></> : null}. It cannot be taken back once it is sent.
+          {note ? <> {note}</> : null}
         </AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>

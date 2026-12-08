@@ -334,3 +334,24 @@ describe('a completed agreement', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('Evidence export becomes available after completion.');
   });
 });
+
+describe('a document sent to read (no signature needed)', () => {
+  it('says it is to read on the entry step', async () => {
+    routes['guest/intro'] = () => json({ ok: true, purpose: 'complete', needsSignature: false });
+    routes['guest/document'] = () => json({ error: 'Verify your invited email to continue.' }, 401);
+    open();
+    expect(await screen.findByRole('heading', { name: 'A document for you to read' })).toBeTruthy();
+  });
+
+  it('offers the document to open, says nothing about signing, and asks for no signature', async () => {
+    verified({ purpose: 'complete', needsSignature: false, fields: [], status: 'Completed', artifacts: ['final', 'completion', 'export'] });
+    routes['guest/artifact-url'] = () => json({ url: 'https://storage.example/file', filename: 'final.pdf' });
+    open();
+    expect(await screen.findByText('Sent to you to read. No signature is asked for.')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Nothing to sign' })).toBeTruthy();
+    expect(screen.queryByText('Everyone has signed')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Signed agreement/ })).toBeNull();
+    fireEvent.click(button(/The document/));
+    await waitFor(() => expect(calls.map((c) => c.url)).toContain('/api/signroom/guest/artifact-url?kind=final&download=1'));
+  });
+});

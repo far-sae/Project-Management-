@@ -71,6 +71,19 @@ describe('sendBlockers', () => {
   it('is empty when everything the server asks for is there', () => {
     expect(sendBlockers(draft(), me, NOW)).toEqual([]);
   });
+  it('no signature needed: a copy-only list with no fields and an old deadline is enough', () => {
+    const toRead = { needsSignature: false, fields: [], deadline: '2020-01-01' };
+    expect(sendBlockers(draft({ ...toRead, participants: [person('t', 'Tom Okafor', 'tom@northwind.example', 'copy')] }), me, NOW)).toEqual([]);
+    expect(sendBlockers(draft({ ...toRead, participants: [] }), me, NOW)).toEqual(['Add at least one person with an email address.']);
+    // A PDF that still keeps the client's boxes is made again first.
+    const boxed = [{ width: 595, height: 842, slots: [{ kind: 'initials' as const, x: 0.8, y: 0.9, width: 0.1, height: 0.04 }] }];
+    expect(sendBlockers(draft({ ...toRead, pages: boxed }), me, NOW)).toEqual(['Prepare and review the PDF first.']);
+  });
+  it('the save says the choice only once it has been made', () => {
+    expect(savePayload(draft(), false)).not.toHaveProperty('needsSignature');
+    expect(savePayload(draft({ needsSignature: false }), false)).toMatchObject({ needsSignature: false });
+    expect(savePayload(draft({ needsSignature: true }), false)).toMatchObject({ needsSignature: true });
+  });
   it('asks for the PDF', () => {
     expect(sendBlockers(draft({ documentHash: undefined, pages: [] }), me, NOW)).toContain('Prepare and review the PDF first.');
   });

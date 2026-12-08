@@ -20,7 +20,7 @@ export const brandingPreviewPdf = (workspaceId: string, body: Record<string, unk
  * A draft agreement as the PDF it would become, from the text on screen
  * (POST agreements/:id/preview). Nothing is stored by it.
  */
-export const agreementPreviewPdf = (workspaceId: string, agreementId: string, body: { title: string; content: string }): Promise<Blob> =>
+export const agreementPreviewPdf = (workspaceId: string, agreementId: string, body: { title: string; content: string; needsSignature?: boolean }): Promise<Blob> =>
   pdfFromPost(workspaceId, `agreements/${encodeURIComponent(agreementId)}/preview`, body);
 
 async function pdfFromPost(workspaceId: string, path: string, body: Record<string, unknown>): Promise<Blob> {

@@ -20,12 +20,14 @@ interface Props {
   agreementId: string;
   title: string;
   content: string;
+  /** false: "No signature needed", drawn without the client's initials and signature boxes. Not given: as the saved draft. */
+  needsSignature?: boolean;
   /** How long typing must rest before the page is drawn again. */
   delayMs?: number;
   className?: string;
 }
 
-export const AgreementLivePreview: React.FC<Props> = ({ workspaceId, agreementId, title, content, delayMs = 1200, className }) => {
+export const AgreementLivePreview: React.FC<Props> = ({ workspaceId, agreementId, title, content, needsSignature, delayMs = 1200, className }) => {
   const [url, setUrl] = useState<string | null>(null);
   const [problem, setProblem] = useState('');
   const [pending, setPending] = useState(false);
@@ -53,7 +55,7 @@ export const AgreementLivePreview: React.FC<Props> = ({ workspaceId, agreementId
     lookSeen.current = look;
     const timer = setTimeout(() => {
       const mine = ++latest.current;
-      agreementPreviewPdf(workspaceId, agreementId, { title, content })
+      agreementPreviewPdf(workspaceId, agreementId, { title, content, ...(needsSignature === undefined ? {} : { needsSignature }) })
         .then((blob) => {
           if (mine !== latest.current) return;
           const next = URL.createObjectURL(blob);
@@ -71,7 +73,7 @@ export const AgreementLivePreview: React.FC<Props> = ({ workspaceId, agreementId
         });
     }, wait);
     return () => clearTimeout(timer);
-  }, [workspaceId, agreementId, title, content, delayMs, empty, look]);
+  }, [workspaceId, agreementId, title, content, needsSignature, delayMs, empty, look]);
 
   // Leaving the editor frees the page that was shown.
   useEffect(() => () => {

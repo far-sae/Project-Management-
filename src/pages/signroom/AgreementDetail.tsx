@@ -18,7 +18,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import PdfViewer from '@/components/signroom/PdfViewer';
 import { DeliveryLog } from '@/components/signroom/DeliveryLog';
-import { AgreementStatusPill, RecipientPill } from '@/components/signroom/agreements/AgreementStatus';
+import { AgreementStatusPill, NoSignatureNote, RecipientPill } from '@/components/signroom/agreements/AgreementStatus';
 import { Card, Notice } from '@/components/signroom/agreements/Card';
 import { SenderFirstSigning } from '@/components/signroom/agreements/SenderFirstSigning';
 import { TextPromptDialog } from '@/components/signroom/agreements/TextPromptDialog';
@@ -153,6 +153,8 @@ export const AgreementDetailPage: React.FC = () => {
   };
 
   const { signed, signers } = signedCount(a);
+  // "No signature needed": sent to read, so the page speaks of sending, not signing.
+  const toRead = a.needsSignature === false;
   const deal = a.dealId ? deals.find((d) => d.id === a.dealId) : undefined;
   const signsFirst = Boolean(a.senderReleasePending) && a.status === 'Awaiting signatures' && a.senderId === user?.userId;
   const names = Object.fromEntries(a.participants.map((p) => [p.id, p.name]));
@@ -169,6 +171,7 @@ export const AgreementDetailPage: React.FC = () => {
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                 <h1 className="min-w-0 break-words text-2xl font-semibold tracking-tight text-foreground">{a.title}</h1>
                 <AgreementStatusPill status={a.status} />
+                <NoSignatureNote agreement={a} />
               </div>
               <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
                 {forClient && (forClient.crmCompanyId
@@ -181,7 +184,7 @@ export const AgreementDetailPage: React.FC = () => {
                 )}
                 <span>{forClient ? '· ' : ''}{a.type}</span>
                 <span className="tabular-nums">
-                  · Created {shortDate(a.created)} · {a.deadline ? `Deadline ${shortDate(a.deadline)}` : 'No signing deadline'}
+                  · Created {shortDate(a.created)}{toRead ? '' : ` · ${a.deadline ? `Deadline ${shortDate(a.deadline)}` : 'No signing deadline'}`}
                 </span>
               </p>
             </div>
@@ -230,16 +233,23 @@ export const AgreementDetailPage: React.FC = () => {
               <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-success text-success-foreground">
                 <Check className="h-4 w-4" />
               </span>
-              <div className="min-w-0">
-                <h2 className="text-sm font-semibold text-success-soft-foreground">Everyone has signed</h2>
-                <p className="text-sm text-success-soft-foreground">
-                  The final files are immutable and shared with authorised recipients through verified download invitations.
-                </p>
-              </div>
+              {toRead ? (
+                <div className="min-w-0">
+                  <h2 className="text-sm font-semibold text-success-soft-foreground">Sent to read</h2>
+                  <p className="text-sm text-success-soft-foreground">Everyone got the PDF by email. No signature was asked for.</p>
+                </div>
+              ) : (
+                <div className="min-w-0">
+                  <h2 className="text-sm font-semibold text-success-soft-foreground">Everyone has signed</h2>
+                  <p className="text-sm text-success-soft-foreground">
+                    The final files are immutable and shared with authorised recipients through verified download invitations.
+                  </p>
+                </div>
+              )}
             </div>
             {may.export && (
               <div className="flex flex-wrap items-center gap-2">
-                <Button onClick={() => void download('final')}><Download aria-hidden /> Signed PDF</Button>
+                <Button onClick={() => void download('final')}><Download aria-hidden /> {toRead ? 'Document PDF' : 'Signed PDF'}</Button>
                 <Button variant="outline" onClick={() => void download('completion')}>Completion record</Button>
                 <Button variant="outline" onClick={() => void exportZip()}>Export evidence <ArrowRight aria-hidden /></Button>
               </div>
@@ -248,8 +258,12 @@ export const AgreementDetailPage: React.FC = () => {
         )}
         {a.status === 'Finalising' && (
           <Notice role="status" icon={<RotateCcw />}>
-            All signatures are accepted. We are generating the final PDF, completion record and signed evidence manifest.
-            This page updates automatically.
+            {toRead
+              ? 'Sent. We are making the record and emailing the PDF to everyone. This page updates automatically.'
+              : <>
+                All signatures are accepted. We are generating the final PDF, completion record and signed evidence manifest.
+                This page updates automatically.
+              </>}
           </Notice>
         )}
 
@@ -261,7 +275,9 @@ export const AgreementDetailPage: React.FC = () => {
           <div className="flex min-w-0 flex-col gap-6">
             <Card
               title="People and progress"
-              note={<span className="tabular-nums">{signed} of {signers} signed · {a.sequential ? 'Signing in order' : 'Any signing order'}</span>}
+              note={toRead
+                ? <span className="tabular-nums">{a.participants.length === 1 ? '1 person gets' : `${a.participants.length} people get`} the PDF · No signature asked for</span>
+                : <span className="tabular-nums">{signed} of {signers} signed · {a.sequential ? 'Signing in order' : 'Any signing order'}</span>}
             >
               {a.participants.length === 0 ? (
                 <p className="px-4 py-6 text-center text-sm text-muted-foreground">No recipients yet.</p>
@@ -281,7 +297,7 @@ export const AgreementDetailPage: React.FC = () => {
                           </div>
                         </div>
                         <div className="flex flex-col items-end gap-0.5">
-                          <RecipientPill participant={p} />
+                          <RecipientPill participant={p} label={toRead ? (a.status === 'Completed' ? 'Got the PDF' : 'Gets the PDF') : undefined} />
                           {delivery && <span className="text-xs text-muted-foreground">Delivery: {delivery}</span>}
                           {p.signedAt && <time dateTime={p.signedAt} className="text-xs tabular-nums text-muted-foreground">{utcDateTime(p.signedAt)}</time>}
                         </div>
@@ -334,7 +350,7 @@ export const AgreementDetailPage: React.FC = () => {
                     </p>
                     <code className="mt-1 block break-all text-xs">{a.frozen.sourceHash}</code>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Consent {a.frozen.consent.version} · Server UTC timestamps · Email access verified
+                      {toRead ? 'No signature asked for · Server UTC timestamps' : `Consent ${a.frozen.consent.version} · Server UTC timestamps · Email access verified`}
                     </p>
                   </details>
                 )}
