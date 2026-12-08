@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AutoSearch, AutoStore, CompanySeed, NewLead } from "./auto.js";
 import { APOLLO_ID_FIELD, PDL_ID_FIELD, companyKeyOf } from "./shared/lead.js";
 import { withProspectColumn } from "../_lib/prospectColumn.js";
+import { isPhoneCheckColumnMissing, phoneCheckColumns } from "./phoneStore.js";
 
 /**
  * The database behind finding leads by itself, with the service role: the run
@@ -25,21 +26,26 @@ const LEADS_MAX = 50_000;
 export function supabaseAutoStore(sb: SupabaseClient): AutoStore {
   return {
     async dueSearches(before, limit) {
-      const { data, error } = await sb
+      const read = (columns: string) => sb
         .from("crm_lead_searches")
-        .select("id, organization_id, workspace_id, name, filters, auto_daily_limit, auto_category, created_by, total_added")
+        .select(columns)
         .eq("auto_enabled", true)
         .or(`last_run_at.is.null,last_run_at.lt.${before}`)
         .order("last_run_at", { ascending: true, nullsFirst: true })
         .limit(limit);
+      const base = "id, organization_id, workspace_id, name, filters, auto_daily_limit, auto_category, created_by, total_added";
+      let { data, error } = await read(`${base}, auto_check_phones`);
+      // Before 256 there is no phone setting: every search is read without it, and checks no phones.
+      if (error && /auto_check_phones/.test(error.message ?? "")) ({ data, error } = await read(base));
       if (error) {
         if (notSetUp(error)) return [];
         throw new Error("auto searches could not be read");
       }
-      return ((data ?? []) as Row[]).map((row): AutoSearch => ({
+      return ((data ?? []) as unknown as Row[]).map((row): AutoSearch => ({
         id: String(row.id), organizationId: String(row.organization_id), workspaceId: String(row.workspace_id), name: String(row.name ?? ""),
         filters: row.filters, dailyLimit: Number(row.auto_daily_limit) || 1, category: String(row.auto_category ?? ""),
         createdBy: row.created_by ? String(row.created_by) : null, totalAdded: Number(row.total_added) || 0,
+        checkPhones: row.auto_check_phones === true,
       }));
     },
 
@@ -118,7 +124,11 @@ export function supabaseAutoStore(sb: SupabaseClient): AutoStore {
         lifecycle_stage: "lead", lead_status: "new", source: lead.source, category: lead.category || null, custom_fields: lead.customFields,
       };
       // A prospect of the Email page, not a CRM lead (migration 235; as before until it is run).
-      const { error } = await withProspectColumn((useColumn) => sb.from("crm_contacts").insert(useColumn ? { ...row, is_prospect: true } : row));
+      const insert = (values: Row) => withProspectColumn((useColumn) => sb.from("crm_contacts").insert(useColumn ? { ...values, is_prospect: true } : values));
+      const checked = lead.phoneCheck?.checkedAt ? { ...row, ...phoneCheckColumns(lead.phoneCheck) } : null;
+      let { error } = await insert(checked ?? row);
+      // The phone check is kept from 256 on; before that the person is added without it.
+      if (error && checked && isPhoneCheckColumnMissing(error)) ({ error } = await insert(row));
       if (error) throw new Error("a lead could not be added");
     },
 

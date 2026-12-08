@@ -70,6 +70,7 @@ import { UnqualifiedDialog, unqualifiedNote } from '@/components/crmHub/Unqualif
 import { localInputValue, loggedDescription, occurredAtFrom } from '@/lib/crmLoggedActivity';
 import { OUTCOME_LABEL, OUTCOMES, type CallOutcome } from '../../../api/_voice/shared/types';
 import { CallDialog } from '@/components/crmHub/CallDialog';
+import { LeadPhoneCheck } from '@/components/crmHub/PhoneCheck';
 import { CallRecording, recordedCallId } from '@/components/crmHub/CallRecording';
 import { useCalling } from '@/hooks/useCalling';
 import {
@@ -997,7 +998,10 @@ export const CrmContactDetailPage: React.FC = () => {
                 </Detail>
                 <Detail label="Phone">
                   {contact.phone && (
-                    <a href={`tel:${contact.phone}`} className="tabular-nums hover:underline">{contact.phone}</a>
+                    <>
+                      <a href={`tel:${contact.phone}`} className="tabular-nums hover:underline">{contact.phone}</a>
+                      <LeadPhoneCheck contact={contact} onChecked={(phoneCheck) => setContact((c) => (c ? { ...c, phoneCheck } : c))} />
+                    </>
                   )}
                 </Detail>
                 <Detail label="Job title">{contact.jobTitle}</Detail>

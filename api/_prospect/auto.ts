@@ -8,6 +8,9 @@ import { PdlError, pdlSearch } from "./pdl.js";
 import { PDL_SOURCE, companyKeyOf, pdlLeadOf, type ProspectLead } from "./shared/lead.js";
 import type { FullProspectFilters } from "./shared/types.js";
 import { VerifyError, checkEmails } from "./verify.js";
+import { LookupRefused, checkPhones } from "./phoneLookup.js";
+import type { CheckedPhone } from "./shared/phone.js";
+import type { ProviderAccount } from "../_voice/numbersProvider.js";
 
 /**
  * Finding leads by itself. A saved search (crm_lead_searches) that somebody
@@ -22,7 +25,10 @@ import { VerifyError, checkEmails } from "./verify.js";
  *  - at most ORG_DAILY_MAX new people a day for a whole organisation;
  *  - only organisations named in LEADS_ALLOWED_ORGS, until credits are switched on: then every team, with its own credits;
  *  - nobody who is a lead already is paid for, and a search with nothing to
- *    search by is not run.
+ *    search by is not run;
+ *  - phone numbers are checked (1 credit each) only when the search's own
+ *    setting says so (off by default); a team that cannot pay for that still
+ *    gets its people, unchecked. A number that is not real is not kept.
  * What a run did is written on the search, in words the owner reads.
  */
 
@@ -47,6 +53,8 @@ export type AutoSearch = {
   /** Who saved the search: the new leads are theirs. */
   createdBy: string | null;
   totalAdded: number;
+  /** Check the new people's phone numbers too (1 credit each). Off when left out. */
+  checkPhones?: boolean;
 };
 
 export type NewLead = {
@@ -62,6 +70,8 @@ export type NewLead = {
   source: string;
   category: string;
   customFields: Record<string, string>;
+  /** What the phone check found, when the number was checked. */
+  phoneCheck?: CheckedPhone | null;
 };
 
 export type CompanySeed = { name: string } & Record<string, unknown>;
@@ -90,6 +100,8 @@ export type AutoDeps = {
   credits?: Credits;
   /** Every team may find leads once credits are switched on, paying from this wallet. Only the named teams when left out. */
   everyTeam?: EveryTeam;
+  /** The site's phone account, for the searches that check phone numbers. Null (or left out) while calling is not set up. */
+  phoneAccount?: () => ProviderAccount | null;
 };
 
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
@@ -109,7 +121,7 @@ function pdlNote(e: PdlError): string {
 type Known = { apolloIds: Set<string>; emails: Set<string> };
 
 /** Writes the leads, with their companies, and marks them known. */
-async function insertAll(d: AutoDeps, search: AutoSearch, leads: ProspectLead[], source: string, known: Known): Promise<number> {
+async function insertAll(d: AutoDeps, search: AutoSearch, leads: ProspectLead[], source: string, known: Known, phoneChecks: Map<string, CheckedPhone> = new Map()): Promise<number> {
   const companies = leads.flatMap((lead) => (lead.company ? [lead.company] : []));
   const companyIds = companies.length ? await d.store.companyIds(search.organizationId, search.workspaceId, companies, search.createdBy) : new Map<string, string>();
   let added = 0;
@@ -119,6 +131,7 @@ async function insertAll(d: AutoDeps, search: AutoSearch, leads: ProspectLead[],
       companyId: lead.company ? companyIds.get(companyKeyOf(lead.company.name)) ?? null : null,
       firstName: lead.firstName, lastName: lead.lastName, email: lead.email, phone: lead.phone, jobTitle: lead.jobTitle,
       source, category: search.category.trim(), customFields: lead.customFields,
+      ...(lead.phone && phoneChecks.get(lead.phone)?.checkedAt ? { phoneCheck: phoneChecks.get(lead.phone) } : {}),
     });
     known.emails.add(lead.email.toLowerCase());
     known.apolloIds.add(lead.apolloId);
@@ -180,12 +193,60 @@ async function runPdl(d: AutoDeps, config: ProspectConfig, credits: Credits, sea
   }
   const passes = (s: string | undefined) => s === "valid" || s === "domain_ok";
   const keep = fresh.filter((p) => passes(status.get(p.email.toLowerCase())));
-  const added = await insertAll(d, search, keep.map((p) => pdlLeadOf(p, status.get(p.email.toLowerCase()) ?? "unknown", today)), PDL_SOURCE, known);
+  const phones = search.checkPhones ? await checkAutoPhones(d, credits, search, payer, keep.flatMap((p) => (p.phone ? [p.phone] : []))) : { checks: new Map<string, CheckedPhone>(), note: "" };
+  // A number that is not real is not kept; the person is, with their email.
+  const invalid = (p: (typeof keep)[number]) => Boolean(p.phone) && phones.checks.get(p.phone ?? "")?.status === "invalid";
+  const leads = keep.map((p) => pdlLeadOf(invalid(p) ? { ...p, phone: "" } : p, status.get(p.email.toLowerCase()) ?? "unknown", today));
+  const added = await insertAll(d, search, leads, PDL_SOURCE, known, phones.checks);
   const failed = fresh.length - keep.length;
   const what = added > 0 ? `Added ${count(added, "new prospect", "new prospects")}` : "No new prospects were added";
   let note = `${what}. ${found}.`;
   if (failed > 0) note += ` ${count(failed, "email", "emails")} failed the check and ${failed === 1 ? "was" : "were"} left out.`;
+  const notReal = keep.filter(invalid).length;
+  if (notReal > 0) note += ` ${count(notReal, "phone number was", "phone numbers were")} not real and ${notReal === 1 ? "was" : "were"} left out.`;
+  note += phones.note;
   return { added, note };
+}
+
+/**
+ * The phone check of a search that asks for it: paid first (1 credit for each
+ * number sent), given back for the numbers the phone company could not check.
+ * It never stops the people from being added: without it they are added
+ * unchecked, and the note says why.
+ */
+async function checkAutoPhones(
+  d: AutoDeps, credits: Credits, search: AutoSearch, payer: { organizationId: string; workspaceId: string; userId: string | null }, numbers: string[],
+): Promise<{ checks: Map<string, CheckedPhone>; note: string }> {
+  const checks = new Map<string, CheckedPhone>();
+  if (numbers.length === 0) return { checks, note: "" };
+  const account = d.phoneAccount?.() ?? null;
+  if (!account) {
+    console.error("[prospect] phone numbers could not be checked: calling is not set up");
+    return { checks, note: " Phone numbers were not checked today." };
+  }
+  const ref = newRef(`phone-auto:${search.id}`);
+  let paid = false;
+  try {
+    const run = await checkPhones(account, numbers, {
+      now: d.now(),
+      pay: async (units) => {
+        await credits.charge({ ...payer, action: "phone_check", units, ref });
+        paid = true;
+      },
+    });
+    if (run.answered < run.asked) {
+      await credits.refund(ref);
+      if (run.answered > 0) await credits.settle({ ...payer, action: "phone_check", units: run.answered, ref: newRef(`phone-auto:${search.id}`) });
+    }
+    for (const r of run.results) if (r.checkedAt) checks.set(r.number, r);
+    return { checks, note: run.asked > 0 && run.answered === 0 ? " Phone numbers could not be checked today." : "" };
+  } catch (e) {
+    if (paid) await credits.refund(ref);
+    if (e instanceof AppError && e.status === 402) return { checks: new Map(), note: " Phone numbers were not checked: your team is out of credits." };
+    if (e instanceof LookupRefused) console.error("[prospect] the phone number check was refused", e.status);
+    else console.error("[prospect] the phone number check failed", e instanceof Error ? e.name : "unknown");
+    return { checks: new Map(), note: " Phone numbers could not be checked today." };
+  }
 }
 
 async function runOne(d: AutoDeps, config: ProspectConfig, search: AutoSearch): Promise<{ added: number; note: string }> {

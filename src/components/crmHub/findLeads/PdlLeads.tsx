@@ -7,7 +7,11 @@
 // added (catch-all ones when asked), each saying where it came from and what
 // the check found. They are added as prospects of the Email page, not as CRM
 // leads (migration 235): "Move to CRM" there makes one a lead.
-import React, { useMemo, useState } from 'react';
+//
+// Phone numbers can be checked too (1 credit each, when the switch is on):
+// real or not, and mobile, landline or internet. A number that is not real is
+// not saved with the person; the person is still added, with their email.
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Loader2, MailCheck, UserPlus, Users, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
@@ -18,7 +22,11 @@ import { downloadCSV, toCSV } from '@/lib/csv';
 import { EMPTY_FORM, activeFilters, filtersToForm, formToFilters, isEmptySearch, withoutFilter, type FilterForm } from '@/lib/findLeadsForm';
 import { publicMessage } from '@/lib/publicError';
 import { cn } from '@/lib/utils';
-import { errorSentence, searchPdl, verifyProspectEmails } from '@/services/prospects/client';
+import { checkProspectPhones, errorSentence, searchPdl, verifyProspectEmails } from '@/services/prospects/client';
+import { isOutOfCredits } from '@/lib/outOfCredits';
+import { OutOfCreditsHint } from '@/components/credits/OutOfCreditsHint';
+import { SetupHint } from '@/components/common/SetupHint';
+import { PhoneCheckBadge } from '@/components/crmHub/PhoneCheck';
 import { ensureCompaniesByName } from '@/services/supabase/crmHub/companies';
 import { createContact, listLeadEmails } from '@/services/supabase/crmHub/contacts';
 import { AiAssist } from '@/components/crmHub/findLeads/AiAssist';
@@ -36,6 +44,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PDL_ID_FIELD, PDL_SOURCE, pdlLeadOf } from '../../../../api/_prospect/shared/lead';
 import type { EmailCheck, ProspectFilters, RevealedPerson } from '../../../../api/_prospect/shared/types';
+import { PHONE_CHECK_COLUMN, PHONE_CHECK_MAX, phoneBadge, type CheckedPhone } from '../../../../api/_prospect/shared/phone';
 import { usePartOpen } from '@/hooks/usePartOpen';
 
 const BOX = 'rounded-lg border border-border bg-card';
@@ -65,9 +74,13 @@ interface Props {
   organizationId: string;
   /** MillionVerifier checks each mailbox too, after our own check. */
   deepVerify: boolean;
+  /** Phone numbers can be checked from here (1 credit each). */
+  phoneCheck?: boolean;
+  /** Why they cannot, for the people who run the site only. */
+  phoneProblem?: string | null;
 }
 
-export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVerify }) => {
+export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVerify, phoneCheck = false, phoneProblem = null }) => {
   const { user } = useAuth();
   // Leads and prospects alike: "already added" means either.
   const { items: leads, refresh: refreshLeads } = useCrmContacts('all');
@@ -91,6 +104,14 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
   const [category, setCategory] = useState('');
   const [alsoCatchAll, setAlsoCatchAll] = useState(false);
   const [added, setAdded] = useState<Set<string>>(() => new Set());
+  /** Check the phone numbers of the people shown (1 credit each). Off until switched on. */
+  const [phonesOn, setPhonesOn] = useState(false);
+  /** What the check found, by the number as it is written. */
+  const [phoneChecks, setPhoneChecks] = useState<Map<string, CheckedPhone>>(() => new Map());
+  const [checkingPhones, setCheckingPhones] = useState(false);
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+  /** Numbers already sent once while the switch is on, so a failure is not tried again and again. */
+  const triedPhones = useRef<Set<string>>(new Set());
 
   const filtersNow = useMemo(() => formToFilters(form), [form]);
   const on = useMemo(() => activeFilters(form), [form]);
@@ -153,6 +174,46 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
     return next;
   };
 
+  /** Checks these phone numbers (each different one once); returns what was found. Throws with the server's sentence. */
+  const checkPhoneNumbers = async (numbers: string[]): Promise<Map<string, CheckedPhone>> => {
+    const got = new Map<string, CheckedPhone>();
+    const todo = [...new Set(numbers.filter(Boolean))];
+    for (let i = 0; i < todo.length; i += PHONE_CHECK_MAX) {
+      const answer = await checkProspectPhones(workspaceId, todo.slice(i, i + PHONE_CHECK_MAX));
+      for (const r of answer.results) if (r.checkedAt || r.e164 === null) got.set(r.number, r);
+    }
+    setPhoneChecks((old) => new Map([...old, ...got]));
+    return got;
+  };
+
+  // While the switch is on, the numbers of the people shown are checked as they come.
+  useEffect(() => {
+    if (!phonesOn || !phoneCheck || !people) return;
+    const todo = [...new Set(people.map((p) => p.phone ?? '').filter((n) => n && !phoneChecks.has(n) && !triedPhones.current.has(n)))];
+    if (todo.length === 0) return;
+    for (const n of todo) triedPhones.current.add(n);
+    let alive = true;
+    setCheckingPhones(true);
+    setPhoneError(null);
+    checkPhoneNumbers(todo)
+      .catch((err) => {
+        if (!alive) return;
+        const sentence = errorSentence(err);
+        setPhoneError(sentence);
+        // Out of credits: the switch goes off, so nothing more is tried.
+        if (isOutOfCredits(sentence)) setPhonesOn(false);
+      })
+      .finally(() => { if (alive) setCheckingPhones(false); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phonesOn, phoneCheck, people]);
+
+  const switchPhones = (on: boolean) => {
+    triedPhones.current = new Set();
+    setPhoneError(null);
+    setPhonesOn(on);
+  };
+
   const checkChosen = async () => {
     const list = shown.filter((p) => (chosen.length ? chosen.includes(p.id) : true) && p.email !== '');
     setChecking(true);
@@ -180,16 +241,34 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
       };
       const existing = new Set((await listLeadEmails(organizationId, workspaceId)).map((e) => e.trim().toLowerCase()));
       const fresh = picked.filter((p) => safe(p) && !existing.has(p.email.toLowerCase()));
+      // With the switch on, the numbers not checked yet are checked first. If that fails, the people are added unchecked.
+      const phonesNow = new Map(phoneChecks);
+      let phonesSkipped: string | null = null;
+      if (phonesOn && phoneCheck) {
+        const todo = fresh.map((p) => p.phone ?? '').filter((n) => n && !phonesNow.has(n));
+        if (todo.length) {
+          try {
+            for (const [n, r] of await checkPhoneNumbers(todo)) phonesNow.set(n, r);
+          } catch (err) {
+            phonesSkipped = errorSentence(err);
+          }
+        }
+      }
+      const phoneOf = (p: RevealedPerson): CheckedPhone | null => (p.phone ? phonesNow.get(p.phone) ?? null : null);
+      // A number that is not real is not saved: the person is, with their email.
+      const notReal = (p: RevealedPerson): boolean => phoneOf(p)?.status === 'invalid';
       const today = new Date().toISOString().slice(0, 10);
-      const made = fresh.map((p) => pdlLeadOf(p, statusOf(p), today));
+      const made = fresh.map((p) => pdlLeadOf(notReal(p) ? { ...p, phone: '' } : p, statusOf(p), today));
       const companies = made.flatMap((lead) => (lead.company ? [lead.company] : []));
       const companyIds = companies.length ? await ensureCompaniesByName(organizationId, workspaceId, companies, user?.userId ?? null) : new Map<string, string>();
       let count = 0;
-      for (const lead of made) {
+      for (const [i, lead] of made.entries()) {
+        const phoneResult = notReal(fresh[i]) ? null : phoneOf(fresh[i]);
         await createContact({
           organizationId, workspaceId, firstName: lead.firstName, lastName: lead.lastName, email: lead.email, phone: lead.phone, jobTitle: lead.jobTitle,
           companyId: lead.company ? companyIds.get(companyKey(lead.company.name)) ?? null : null,
           source: PDL_SOURCE, customFields: lead.customFields, isProspect: true,
+          ...(phoneResult?.checkedAt ? { phoneCheck: phoneResult } : {}),
           ...(category.trim() ? { category: category.trim().slice(0, CATEGORY_MAX) } : {}),
         }, user?.userId ?? null);
         count += 1;
@@ -197,7 +276,9 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
       const left = chosen.length - count;
       setAdded((old) => new Set([...old, ...fresh.map((p) => p.id)]));
       setChosen([]);
-      toast.success(`Added ${plural(count, 'person', 'people')} to Email prospects.${left > 0 ? ` ${left} ${left === 1 ? 'was' : 'were'} left out: ${left === 1 ? 'its' : 'their'} email is not safe to write to.` : ''}`);
+      const dropped = fresh.filter(notReal).length;
+      toast.success(`Added ${plural(count, 'person', 'people')} to Email prospects.${left > 0 ? ` ${left} ${left === 1 ? 'was' : 'were'} left out: ${left === 1 ? 'its' : 'their'} email is not safe to write to.` : ''}${dropped > 0 ? ` ${plural(dropped, 'phone number was', 'phone numbers were')} not real and ${dropped === 1 ? 'was' : 'were'} not saved.` : ''}`);
+      if (phonesSkipped) toast.error(`The phone numbers were not checked. ${phonesSkipped}`);
       void refreshLeads();
     } catch (err) {
       toast.error(err instanceof Error && err.name === 'ProspectError' ? errorSentence(err) : publicMessage(err, 'The people could not be added. Please try again.'));
@@ -211,6 +292,7 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
     const rows = shown.map((p) => ({
       'First name': p.firstName, 'Last name': p.lastName, 'Job title': p.title, Company: p.company?.name ?? '', 'Company website': p.company?.website ?? '',
       'Company size': p.company?.sizeRange ?? '', Email: p.email, 'Email check': checks.get(p.email.toLowerCase()) ?? '', Phone: p.phone ?? '',
+      [PHONE_CHECK_COLUMN]: p.phone && phoneChecks.has(p.phone) ? phoneBadge(phoneChecks.get(p.phone)).text : '',
       LinkedIn: p.linkedinUrl, City: p.city, Region: p.state, Country: p.country,
     }));
     downloadCSV(`leads-found-${new Date().toISOString().slice(0, 10)}.csv`, toCSV(rows));
@@ -233,7 +315,7 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[20rem_minmax(0,1fr)]">
         <div className="flex flex-col gap-4 lg:sticky lg:top-0 lg:max-h-[calc(100vh-1.5rem)] lg:overflow-y-auto lg:pr-1">
-          <SavedSearches organizationId={organizationId} workspaceId={workspaceId} current={nothingToSearch ? null : filtersNow} onLoad={(filters) => { setForm(filtersToForm(filters)); setProblem(null); }} />
+          <SavedSearches organizationId={organizationId} workspaceId={workspaceId} phoneCheck={phoneCheck} current={nothingToSearch ? null : filtersNow} onLoad={(filters) => { setForm(filtersToForm(filters)); setProblem(null); }} />
           <FilterPanel
             source="pdl" form={form} onChange={(patch) => setForm((old) => ({ ...old, ...patch }))}
             onSearch={askToSearch} onClear={() => { setForm(EMPTY_FORM); setProblem(null); }} searching={searching} problem={problem}
@@ -255,6 +337,31 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
               ))}
             </ul>
           )}
+
+          {phoneCheck ? (
+            <div className={cn(BOX, 'flex flex-col gap-1 px-4 py-3')}>
+              <label className="flex items-start gap-2 text-sm text-foreground">
+                <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-primary" checked={phonesOn} onChange={(e) => switchPhones(e.target.checked)} />
+                <span className="min-w-0">
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    Check phone numbers (1 credit each)
+                    {checkingPhones && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" aria-label="Checking phone numbers" />}
+                  </span>
+                  <span className="block text-xs text-muted-foreground">
+                    Shows if each number is real, and if it is a mobile, a landline or an internet number. A number that is not real is not saved. A number checked in the last 30 days is free.
+                  </span>
+                </span>
+              </label>
+              {phoneError && (
+                <div className="flex flex-col gap-0.5 pl-6">
+                  <p role="alert" className="text-xs text-destructive">{phoneError}</p>
+                  <OutOfCreditsHint message={phoneError} className="text-xs" />
+                </div>
+              )}
+            </div>
+          ) : phoneProblem ? (
+            <p className="text-xs text-muted-foreground"><SetupHint other={null}>{phoneProblem}</SetupHint></p>
+          ) : null}
 
           {!people && <ExampleSearches onPick={(patch) => { setForm({ ...EMPTY_FORM, ...patch }); setProblem(null); }} />}
           {people && shown.length === 0 && notice('Nobody new matches. Try fewer or wider filters.')}
@@ -347,7 +454,14 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
                                   </span>
                                 ) : <span className="text-muted-foreground">No email</span>}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">{p.phone || '—'}</td>
+                          <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">
+                            {p.phone ? (
+                              <span className="flex flex-col items-start gap-1">
+                                <span>{p.phone}</span>
+                                {phoneChecks.has(p.phone) && <PhoneCheckBadge check={phoneChecks.get(p.phone)} />}
+                              </span>
+                            ) : '—'}
+                          </td>
                         </tr>
                       );
                     })}

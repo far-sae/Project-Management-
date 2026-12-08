@@ -9,7 +9,7 @@
 import { publicMessage } from '@/lib/publicError';
 import { creditsChanged } from '@/services/creditsSignal';
 import { supabase } from '@/services/supabase/config';
-import type { ProspectAssist, ProspectFilters, ProspectSearch, ProspectSetup, ProspectVerify } from '../../../api/_prospect/shared/types';
+import type { ProspectAssist, ProspectFilters, ProspectPhoneCheck, ProspectSearch, ProspectSetup, ProspectVerify } from '../../../api/_prospect/shared/types';
 
 const BASE = '/api/voice/prospects/';
 
@@ -92,3 +92,15 @@ export const searchPdl = (
 /** Whether emails are real (MillionVerifier), at most 100 at a time. Uses one MillionVerifier credit each. */
 export const verifyProspectEmails = (workspaceId: string, emails: string[]): Promise<ProspectVerify> =>
   json<ProspectVerify>('verify', { workspaceId, emails });
+
+/**
+ * Whether phone numbers are real, and what kind of line each is (mobile,
+ * landline, internet). One credit for each number checked; a number checked
+ * in this workspace in the last 30 days is not charged again. At most 100 at a time.
+ */
+export const checkProspectPhones = (workspaceId: string, phones: string[]): Promise<ProspectPhoneCheck> =>
+  json<ProspectPhoneCheck>('phone-check', { workspaceId, phones });
+
+/** Checks a lead's own phone number and keeps the result on the lead (1 credit, unless it was checked in the last 30 days). */
+export const checkLeadPhone = (workspaceId: string, contactId: string): Promise<ProspectPhoneCheck> =>
+  json<ProspectPhoneCheck>('phone-check', { workspaceId, contactId });

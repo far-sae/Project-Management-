@@ -107,7 +107,7 @@ export async function fetchCreditUsage(days: number): Promise<CreditUsage | null
 export const USAGE_AREAS: Array<{ key: string; label: string; actions: string[] }> = [
   { key: 'ai', label: 'AI', actions: ['ai_short', 'ai_big', 'ai_agent_step', 'ai_agent_web', 'ai_assistant', 'ai_chat', 'meeting_minute'] },
   { key: 'email', label: 'Email', actions: ['email_sent', 'email_check'] },
-  { key: 'leads', label: 'Finding leads', actions: ['lead_found'] },
+  { key: 'leads', label: 'Finding leads', actions: ['lead_found', 'phone_check'] },
   { key: 'calls', label: 'Calls', actions: ['call_minute_home', 'call_minute_abroad'] },
   { key: 'numbers', label: 'Phone numbers', actions: ['phone_number_month_us', 'phone_number_month_uk'] },
   { key: 'social', label: 'Social media', actions: ['social_post', 'social_ai', 'social_research', 'social_picture', 'social_video_second'] },

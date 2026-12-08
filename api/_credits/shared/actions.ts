@@ -26,6 +26,7 @@ export const CREDIT_ACTIONS = [
   "social_video_second",
   "phone_number_month_us",
   "phone_number_month_uk",
+  "phone_check",
 ] as const;
 export type CreditAction = (typeof CREDIT_ACTIONS)[number];
 
@@ -50,6 +51,7 @@ export const CREDIT_LABEL: Record<CreditAction, string> = {
   social_video_second: "AI video, per second",
   phone_number_month_us: "US phone number, per month",
   phone_number_month_uk: "UK phone number, per month",
+  phone_check: "Check of one phone number",
 };
 
 /** The one sentence a person sees when their team cannot pay for an action. */

@@ -70,7 +70,12 @@ export const CrmFindLeadsPage: React.FC<{
     );
   }
   if (!setup.ready || !organizationId) return shell(notice(publicText(setup.problem ?? 'Finding leads is not set up yet.')));
-  return shell(<PdlLeads workspaceId={workspaceId} organizationId={organizationId} deepVerify={setup.deepVerify === true} />);
+  return shell(
+    <PdlLeads
+      workspaceId={workspaceId} organizationId={organizationId} deepVerify={setup.deepVerify === true}
+      phoneCheck={setup.phoneCheck === true} phoneProblem={setup.phoneProblem ?? null}
+    />,
+  );
 };
 
 export default CrmFindLeadsPage;

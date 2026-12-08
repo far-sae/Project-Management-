@@ -28,15 +28,19 @@ export type ProspectConfig = {
   verifyKey?: string | null;
 };
 
+/** The organisations named in LEADS_ALLOWED_ORGS (or the older APOLLO_ALLOWED_ORGS), lowercase. Also without a People Data Labs key (checking phone numbers uses them). */
+export function readLeadOrgs(env: Record<string, string | undefined> = process.env): string[] {
+  return [...new Set(`${env[ORGS_SETTING] ?? ""},${env[OLD_ORGS_SETTING] ?? ""}`
+    .split(",")
+    .map((id) => id.trim().toLowerCase())
+    .filter(Boolean))];
+}
+
 /** The settings, or null while there is no People Data Labs key. */
 export function readProspectConfig(env: Record<string, string | undefined> = process.env): ProspectConfig | null {
   const key = (env[PDL_KEY_SETTING] ?? "").trim();
   if (!key) return null;
-  const allowedOrgs = [...new Set(`${env[ORGS_SETTING] ?? ""},${env[OLD_ORGS_SETTING] ?? ""}`
-    .split(",")
-    .map((id) => id.trim().toLowerCase())
-    .filter(Boolean))];
-  return { key, allowedOrgs, verifyKey: (env[VERIFY_KEY_SETTING] ?? "").trim() || null };
+  return { key, allowedOrgs: readLeadOrgs(env), verifyKey: (env[VERIFY_KEY_SETTING] ?? "").trim() || null };
 }
 
 export const orgMayProspect = (config: ProspectConfig, organizationId: string): boolean =>

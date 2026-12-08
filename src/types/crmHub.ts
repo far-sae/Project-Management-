@@ -1,6 +1,7 @@
 // CRM Hub types — mirror the SQL schema in migration 144.
 import type { FollowUpKind, FollowUpRepeat } from '@/lib/crmFollowUpKinds';
 import type { DealLine } from '@/lib/crmQuote';
+import type { CheckedPhone, StoredPhoneCheck } from '../../api/_prospect/shared/phone';
 
 export type LifecycleStage =
   | 'subscriber'
@@ -111,6 +112,12 @@ export interface CrmContact {
    * False for everybody until that is run.
    */
   isProspect?: boolean;
+  /**
+   * What the last check of a phone number found (migration 256), and which
+   * number it was for. Read it through currentPhoneCheck(): a check of an
+   * older number says nothing about this one. Null when never checked.
+   */
+  phoneCheck?: StoredPhoneCheck | null;
   lastContactedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -235,9 +242,11 @@ export interface CreateContactInput {
   customFields?: Record<string, string> | null;
   /** Add the person as a prospect of the Email page, not as a CRM lead (Find leads does). */
   isProspect?: boolean;
+  /** What a check of the phone number found (Find leads), kept with the person. */
+  phoneCheck?: CheckedPhone | null;
 }
 
-export type UpdateContactInput = Partial<Omit<CreateContactInput, 'organizationId' | 'isProspect'>> & {
+export type UpdateContactInput = Partial<Omit<CreateContactInput, 'organizationId' | 'isProspect' | 'phoneCheck'>> & {
   /** Who looks after this lead. */
   ownerId?: string | null;
 };
