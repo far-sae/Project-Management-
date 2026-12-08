@@ -7,6 +7,14 @@ import type { ProjectPeopleRow } from '@/lib/messageAccess';
 
 type Row = Record<string, unknown>;
 
+/** The people of the team whose Messages the owner switched off (258_messages_access.sql). Nobody on any failure. */
+export async function fetchMessageClosedPeople(organizationId: string): Promise<string[]> {
+  if (!organizationId) return [];
+  const { data, error } = await supabase.rpc('message_closed_people', { p_org: organizationId });
+  if (error || !Array.isArray(data)) return [];
+  return (data as unknown[]).map((row) => (typeof row === 'string' ? row : String((row as Row)?.message_closed_people ?? ''))).filter(Boolean);
+}
+
 /** Nothing on any failure: the person then sees only the conversations they already have. */
 export async function fetchMyProjectPeople(organizationId: string): Promise<ProjectPeopleRow[]> {
   if (!organizationId) return [];

@@ -11713,17 +11713,28 @@ notify pgrst, 'reload schema';
 --
 --   3. may_message(organisation, recipient): true when the signed-in person
 --      may write to the recipient in that team: both are in the team; the
+--      recipient has Messages on (somebody whose Messages is off gets no
+--      messages, not even from the owner: the owner can switch it on); the
 --      owner always may; else Messages must be on, and either "everyone" is
 --      open or the two share a project of that team.
 --
 --   4. A message without its team gets the team the two are both in (the
---      oldest one), so the rule above always has a team to look at.
+--      oldest one), so the rule above always has a team to look at
+--      (shared_org).
 --
 --   5. A RESTRICTIVE insert policy on direct_messages: a message is only kept
 --      when may_message says yes. It takes away and never gives: the older
 --      policy (033) still asks that the sender is the person signed in.
 --      Reading, marking read and the conversations already there are not
 --      changed: a person still reads their own conversations.
+--
+--   6. Emoji reactions (181) follow the same rule: a RESTRICTIVE insert policy
+--      on direct_message_reactions lets a person react only in a conversation
+--      they may still write in (may_react). Taking a reaction back stays open.
+--
+--   7. message_closed_people(organisation): the people of the team whose
+--      Messages is off, so the screens can leave them out of the list of
+--      people. Only somebody in that team gets an answer.
 --
 -- Safe to run more than once. It changes nothing when the tables it needs
 -- (033 direct messages, 213/214 people's pages) are not there yet. No check
@@ -11795,6 +11806,28 @@ begin
   execute 'revoke all on function public.access_part_open(uuid, uuid, text) from public, anon, authenticated';
   execute 'grant execute on function public.access_part_open(uuid, uuid, text) to service_role';
 
+  -- The oldest team two people are both in (for a message or a reaction that has no team).
+  execute $q$
+    create or replace function public.shared_org(p_a uuid, p_b uuid)
+    returns uuid
+    language sql
+    stable
+    security definer
+    set search_path = public
+    as $f$
+      select o.organization_id
+      from public.organizations o
+      where (o.owner_id = p_a
+             or o.members @> jsonb_build_array(jsonb_build_object('userId', p_a::text)))
+        and public.org_role_of(o.organization_id, p_a) is not null
+        and public.org_role_of(o.organization_id, p_b) is not null
+      order by o.created_at
+      limit 1;
+    $f$
+  $q$;
+  execute 'revoke all on function public.shared_org(uuid, uuid) from public, anon, authenticated';
+  execute 'grant execute on function public.shared_org(uuid, uuid) to service_role';
+
   -- ── 3. May the signed-in person write to this one? ────────────────────────
   execute $q$
     create or replace function public.may_message(p_org uuid, p_recipient uuid)
@@ -11813,6 +11846,10 @@ begin
       end if;
       my_role := public.org_role_of(p_org, me);
       if my_role is null or public.org_role_of(p_org, p_recipient) is null then
+        return false;
+      end if;
+      -- Somebody whose Messages is off gets no messages, from anybody.
+      if not public.access_part_open(p_org, p_recipient, 'messages') then
         return false;
       end if;
       if my_role = 'owner' then
@@ -11853,14 +11890,7 @@ begin
     as $f$
     begin
       if new.organization_id is null then
-        select o.organization_id into new.organization_id
-        from public.organizations o
-        where (o.owner_id = new.sender_id
-               or o.members @> jsonb_build_array(jsonb_build_object('userId', new.sender_id::text)))
-          and public.org_role_of(o.organization_id, new.sender_id) is not null
-          and public.org_role_of(o.organization_id, new.recipient_id) is not null
-        order by o.created_at
-        limit 1;
+        new.organization_id := public.shared_org(new.sender_id, new.recipient_id);
       end if;
       return new;
     end;
@@ -11877,6 +11907,64 @@ begin
       as restrictive for insert to authenticated
       with check (public.may_message(organization_id, recipient_id))
   $q$;
+
+  -- ── 6. A reaction only where the person may still write ───────────────────
+  execute $q$
+    create or replace function public.may_react(p_message uuid)
+    returns boolean
+    language plpgsql
+    stable
+    security definer
+    set search_path = public
+    as $f$
+    declare
+      me uuid := auth.uid();
+      m record;
+      other uuid;
+    begin
+      select sender_id, recipient_id, organization_id into m from public.direct_messages where message_id = p_message;
+      if not found or me is null then
+        return false;
+      end if;
+      other := case when m.sender_id = me then m.recipient_id when m.recipient_id = me then m.sender_id else null end;
+      if other is null then
+        return false;
+      end if;
+      return public.may_message(coalesce(m.organization_id, public.shared_org(m.sender_id, m.recipient_id)), other);
+    end;
+    $f$
+  $q$;
+  execute 'revoke all on function public.may_react(uuid) from public, anon';
+  execute 'grant execute on function public.may_react(uuid) to authenticated, service_role';
+  if to_regclass('public.direct_message_reactions') is not null then
+    execute 'drop policy if exists direct_message_reactions_may_react on public.direct_message_reactions';
+    execute $q$
+      create policy direct_message_reactions_may_react on public.direct_message_reactions
+        as restrictive for insert to authenticated
+        with check (public.may_react(message_id))
+    $q$;
+  end if;
+
+  -- ── 7. Who in the team has Messages off ───────────────────────────────────
+  execute $q$
+    create or replace function public.message_closed_people(p_org uuid)
+    returns setof uuid
+    language sql
+    stable
+    security definer
+    set search_path = public
+    as $f$
+      select a.user_id
+      from public.org_member_access a
+      where a.organization_id = p_org
+        and a.area = 'messages'
+        and a.level = 'off'
+        and public.org_role_of(p_org, auth.uid()) is not null
+        and coalesce(public.org_role_of(p_org, a.user_id), 'owner') <> 'owner';
+    $f$
+  $q$;
+  execute 'revoke all on function public.message_closed_people(uuid) from public, anon';
+  execute 'grant execute on function public.message_closed_people(uuid) to authenticated, service_role';
 end
 $do$;
 

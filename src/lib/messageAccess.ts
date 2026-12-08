@@ -35,12 +35,18 @@ export type MessageRule = {
   anyone: boolean;
   /** The people of their projects; null while they are being read. */
   projectPeople: Set<string> | null;
+  /** The people of the team whose Messages the owner switched off: they get no messages, from anybody. */
+  closedPeople?: Set<string> | null;
 };
 
-/** yes: may write. no: may not (the conversation is read-only). checking: the projects are still being read. */
-export type MayMessage = 'yes' | 'no' | 'checking';
+/**
+ * yes: may write. no: may not (the conversation is read-only). off: that person
+ * has Messages off and gets no messages. checking: the projects are still being read.
+ */
+export type MayMessage = 'yes' | 'no' | 'off' | 'checking';
 
 export function mayMessage(rule: MessageRule, userId: string): MayMessage {
+  if (rule.closedPeople?.has(userId)) return 'off';
   if (rule.isOwner) return 'yes';
   if (!rule.on) return 'no';
   if (rule.anyone) return 'yes';
@@ -52,5 +58,7 @@ export function mayMessage(rule: MessageRule, userId: string): MayMessage {
 export const READ_ONLY_NOTE = 'You can read this conversation, but you cannot write to this person. Ask the owner of your team.';
 /** Said when the database refuses a message. */
 export const NOT_ALLOWED_MESSAGE = 'You cannot send messages to this person. Ask the owner of your team.';
+/** Said when the person written to has Messages off. */
+export const RECIPIENT_OFF_MESSAGE = 'This person cannot get messages right now.';
 /** Said when somebody whose Messages are off tries to open a chat. */
 export const MESSAGES_OFF_MESSAGE = 'Messages are switched off for you. Ask the owner of your team.';

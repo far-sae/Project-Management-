@@ -97,3 +97,12 @@ describe('whom a person may write to', () => {
     expect(mayMessage({ isOwner: false, on: true, anyone: false, projectPeople: null }, 'priya')).toBe('checking');
   });
 });
+
+describe('somebody whose Messages is off', () => {
+  it('gets no messages from anybody, the owner too', () => {
+    const closedPeople = new Set(['priya']);
+    expect(mayMessage({ isOwner: true, on: true, anyone: true, projectPeople: null, closedPeople }, 'priya')).toBe('off');
+    expect(mayMessage({ isOwner: false, on: true, anyone: true, projectPeople: null, closedPeople }, 'priya')).toBe('off');
+    expect(mayMessage({ isOwner: false, on: true, anyone: true, projectPeople: null, closedPeople }, 'dana')).toBe('yes');
+  });
+});

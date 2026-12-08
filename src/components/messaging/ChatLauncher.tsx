@@ -138,7 +138,7 @@ const Launcher: React.FC = () => {
   // conversation with anybody else stays in the list, to read.
   const { status } = access;
   const lines = useMemo(
-    () => chatList([...members, ...others], threads, me, search, (id) => status(id) === 'yes'),
+    () => chatList([...members, ...others], threads, me, search, (id) => status(id) === 'yes', (id) => status(id) === 'off'),
     [members, others, threads, me, search, status],
   );
   // Only what can be opened counts: a conversation with somebody who is gone is not in the list, nor in the count.

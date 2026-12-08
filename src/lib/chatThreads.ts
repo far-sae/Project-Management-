@@ -79,9 +79,13 @@ export function chatList(
   people: ChatPerson[], threads: DmThread[], me: string, search: string,
   /** Whom `me` may write to. Somebody else is listed only when there is a conversation with them, to read. */
   mayWrite?: (userId: string) => boolean,
+  /** People left out altogether (their Messages is off). */
+  hidden?: (userId: string) => boolean,
 ): ChatLine[] {
   const known = new Map<string, ChatPerson>();
-  for (const person of people) if (person.userId && person.userId !== me && !known.has(person.userId)) known.set(person.userId, person);
+  for (const person of people) {
+    if (person.userId && person.userId !== me && !known.has(person.userId) && !hidden?.(person.userId)) known.set(person.userId, person);
+  }
 
   const lines: ChatLine[] = [];
   for (const thread of threads) {

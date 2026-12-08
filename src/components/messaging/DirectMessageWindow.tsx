@@ -31,7 +31,8 @@ import { toast } from 'sonner';
 import { useLastSeen } from '@/hooks/useLastSeen';
 import { usePresenceStatusOf } from '@/context/OrgPresenceContext';
 import { useMessageAccess } from '@/hooks/useMessageAccess';
-import { NOT_ALLOWED_MESSAGE, READ_ONLY_NOTE } from '@/lib/messageAccess';
+import { NOT_ALLOWED_MESSAGE, READ_ONLY_NOTE, RECIPIENT_OFF_MESSAGE } from '@/lib/messageAccess';
+import { fetchMessageClosedPeople } from '@/services/supabase/messageAccess';
 import type { PresencePeer } from '@/hooks/usePresence';
 
 export interface DirectMessageRecipient {
@@ -99,7 +100,8 @@ export const DirectMessageWindow: React.FC<DirectMessageWindowProps> = ({
   const { otherTyping, notifyTyping } = useDmTyping(user?.userId, recipientId);
   // Whom the owner lets this person write to (Team page, "Pages"). Reading stays open.
   const writing = useMessageAccess().status(recipientId);
-  const readOnly = writing === 'no';
+  // 'off': that person has Messages off and gets no messages. Either way: read, no writing, no reactions.
+  const readOnly = writing === 'no' || writing === 'off';
 
   useEffect(() => {
     if (!user?.userId) return;
@@ -134,7 +136,7 @@ export const DirectMessageWindow: React.FC<DirectMessageWindowProps> = ({
 
   const handleToggleReaction = useCallback(
     async (messageId: string, emoji: string) => {
-      if (!user?.userId) return;
+      if (!user?.userId || writing !== 'yes') return;
       try {
         await toggleDirectMessageReaction({ messageId, userId: user.userId, emoji });
         reloadReactionsRef.current();
@@ -142,7 +144,7 @@ export const DirectMessageWindow: React.FC<DirectMessageWindowProps> = ({
         toast.error(publicMessage(e, 'Could not update the reaction'));
       }
     },
-    [user?.userId],
+    [user?.userId, writing],
   );
 
   // Mark messages as read while the window is open (not while minimised).
@@ -232,8 +234,10 @@ export const DirectMessageWindow: React.FC<DirectMessageWindowProps> = ({
       const raw = (e as { message?: unknown } | null)?.message;
       const lower = typeof raw === 'string' ? raw.toLowerCase() : '';
       if (code === '42501' || lower.includes('row-level security')) {
-        // The owner closed Messages, or this person, for them (Team page, "Pages"); the database said no.
-        toast.error(NOT_ALLOWED_MESSAGE);
+        // The owner closed Messages, or this person, for them, or the other person has Messages off
+        // (Team page, "Pages"); the database said no. Say which.
+        const closed = organizationId ? await fetchMessageClosedPeople(organizationId) : [];
+        toast.error(closed.includes(recipientId) ? RECIPIENT_OFF_MESSAGE : NOT_ALLOWED_MESSAGE);
       } else {
         toast.error(publicMessage(e, 'Could not send the message. Please try again.'));
       }
@@ -474,7 +478,7 @@ export const DirectMessageWindow: React.FC<DirectMessageWindowProps> = ({
                     photoURL={recipient.photoURL}
                     createdAt={msg.createdAt}
                     actions={
-                      reactionsUnavailable ? undefined : (
+                      reactionsUnavailable || readOnly ? undefined : (
                         <ReactionButton
                           mine={mine}
                           open={reactionMenuForId === msg.messageId}
@@ -531,7 +535,7 @@ export const DirectMessageWindow: React.FC<DirectMessageWindowProps> = ({
 
       {readOnly ? (
         <p role="note" className="shrink-0 border-t border-border px-3 py-2.5 text-xs text-muted-foreground">
-          {READ_ONLY_NOTE}
+          {writing === 'off' ? RECIPIENT_OFF_MESSAGE : READ_ONLY_NOTE}
         </p>
       ) : (
       <div className="shrink-0 px-2.5 pb-2.5 pt-1">

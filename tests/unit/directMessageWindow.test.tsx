@@ -11,7 +11,8 @@ const h = vi.hoisted(() => ({
   toggle: vi.fn(async () => undefined),
   typing: false,
   notifyTyping: vi.fn(),
-  may: 'yes' as 'yes' | 'no' | 'checking',
+  may: 'yes' as 'yes' | 'no' | 'off' | 'checking',
+  closedPeople: [] as string[],
   insert: vi.fn(),
   toast: { error: vi.fn(), warning: vi.fn(), info: vi.fn(), success: vi.fn() },
 }));
@@ -19,6 +20,7 @@ const h = vi.hoisted(() => ({
 vi.mock('sonner', () => ({ toast: h.toast }));
 // Whom I may write to (Team page, "Who they can message") has its own tests.
 vi.mock('@/hooks/useMessageAccess', () => ({ useMessageAccess: () => ({ on: true, status: () => h.may }) }));
+vi.mock('@/services/supabase/messageAccess', () => ({ fetchMessageClosedPeople: async () => h.closedPeople }));
 
 vi.mock('@/context/AuthContext', () => ({
   useAuth: () => ({ user: { userId: 'me', displayName: 'Me', organizationId: 'org1' } }),
@@ -83,6 +85,7 @@ beforeEach(() => {
   h.toggle.mockClear();
   h.notifyTyping.mockClear();
   h.may = 'yes';
+  h.closedPeople = [];
   h.insert.mockReset();
   h.toast.error.mockReset();
   HTMLElement.prototype.scrollTo = vi.fn();
@@ -159,6 +162,29 @@ describe('a conversation with somebody the person may no longer write to', () =>
     expect(screen.getByText('You can read this conversation, but you cannot write to this person. Ask the owner of your team.')).toBeTruthy();
     expect(screen.queryByPlaceholderText(/message alice/i)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Send message' })).toBeNull();
+  });
+
+  it('has no reaction buttons: a reaction is writing too', () => {
+    h.may = 'no';
+    open();
+    expect(screen.queryAllByRole('button', { name: 'Add reaction' })).toHaveLength(0);
+  });
+
+  it('says so when the other person has Messages off', () => {
+    h.may = 'off';
+    open();
+    expect(screen.getByText('This person cannot get messages right now.')).toBeTruthy();
+    expect(screen.queryByPlaceholderText(/message alice/i)).toBeNull();
+    expect(screen.queryAllByRole('button', { name: 'Add reaction' })).toHaveLength(0);
+  });
+
+  it('when the database refuses because the other person has Messages off, says that', async () => {
+    h.insert.mockRejectedValue({ code: '42501', message: 'new row violates row-level security policy' });
+    h.closedPeople = ['alice'];
+    open();
+    fireEvent.change(screen.getByPlaceholderText(/message alice/i), { target: { value: 'Hi' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith('This person cannot get messages right now.'));
   });
 
   it('waits to send while it is not yet known', () => {

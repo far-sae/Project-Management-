@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
 import { mayMessage, projectPeopleOf, type MayMessage } from '@/lib/messageAccess';
-import { fetchMyProjectPeople } from '@/services/supabase/messageAccess';
+import { fetchMessageClosedPeople, fetchMyProjectPeople } from '@/services/supabase/messageAccess';
 
 export type MessageAccess = {
   /** "Messages" is on: the button, the chats and the alerts are there. */
@@ -66,10 +66,22 @@ export function useMessageAccess(): MessageAccess {
   }, [limited, organizationId, me]);
 
   // Without a team or a person there is nobody of their projects to find.
+  // Who has Messages off: they are left out of the list and get no messages (from anybody, the owner too).
+  const [closed, setClosed] = useState<{ key: string; set: Set<string> } | null>(null);
+  useEffect(() => {
+    if (!on || !organizationId) return undefined;
+    let alive = true;
+    void fetchMessageClosedPeople(organizationId).then((ids) => {
+      if (alive) setClosed({ key: organizationId, set: new Set(ids) });
+    });
+    return () => { alive = false; };
+  }, [on, organizationId]);
+  const closedPeople = closed && closed.key === organizationId ? closed.set : null;
+
   const projectPeople = !organizationId || !me ? new Set<string>() : people && people.key === key ? people.set : null;
   const status = useCallback(
-    (userId: string) => mayMessage({ isOwner, on, anyone, projectPeople }, userId),
-    [isOwner, on, anyone, projectPeople],
+    (userId: string) => mayMessage({ isOwner, on, anyone, projectPeople, closedPeople }, userId),
+    [isOwner, on, anyone, projectPeople, closedPeople],
   );
   return { on, status };
 }

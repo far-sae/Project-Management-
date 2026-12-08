@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   isOwner: false,
   fetchMyDmRows: vi.fn(),
   fetchMyProjectPeople: vi.fn(),
+  fetchMessageClosedPeople: vi.fn(),
   insert: vi.fn(),
   toast: { error: vi.fn(), info: vi.fn(), success: vi.fn(), warning: vi.fn() },
 }));
@@ -41,7 +42,7 @@ vi.mock('@/services/supabase/dmThreads', () => ({
   fetchChatPeople: async () => [],
   subscribeToMyDms: () => () => undefined,
 }));
-vi.mock('@/services/supabase/messageAccess', () => ({ fetchMyProjectPeople: h.fetchMyProjectPeople }));
+vi.mock('@/services/supabase/messageAccess', () => ({ fetchMyProjectPeople: h.fetchMyProjectPeople, fetchMessageClosedPeople: h.fetchMessageClosedPeople }));
 vi.mock('@/components/messaging/DirectMessageWindow', () => ({
   DirectMessageWindow: (props: { recipient: { displayName: string } }) => <div data-testid="dm-window">{props.recipient.displayName}</div>,
 }));
@@ -70,6 +71,7 @@ beforeEach(() => {
   h.isOwner = false;
   h.fetchMyDmRows.mockReset().mockResolvedValue([row('tom', 'sam', 'About the brochure', '2026-12-01T10:00:00Z')]);
   h.fetchMyProjectPeople.mockReset().mockResolvedValue([{ ownerId: 'dana', members: [{ userId: 'sam' }] }]);
+  h.fetchMessageClosedPeople.mockReset().mockResolvedValue([]);
   h.toast.info.mockReset();
   localStorage.clear();
 });
@@ -80,6 +82,15 @@ describe('Messages switched on, to everyone (what a member has)', () => {
     const people = await openList();
     await waitFor(() => expect(people()).toEqual(['Chat with Tom Okafor, 1 unread', 'Chat with Dana', 'Chat with Olivia', 'Chat with Priya Nair']));
     expect(h.fetchMyProjectPeople).not.toHaveBeenCalled();
+  });
+});
+
+describe('somebody whose Messages is off', () => {
+  it('is not in the list at all, also with an older conversation', async () => {
+    h.fetchMessageClosedPeople.mockResolvedValue(['tom', 'priya']);
+    const people = await openList();
+    await waitFor(() => expect(people()).toEqual(['Chat with Dana', 'Chat with Olivia']));
+    expect(h.fetchMessageClosedPeople).toHaveBeenCalledWith('org1');
   });
 });
 
