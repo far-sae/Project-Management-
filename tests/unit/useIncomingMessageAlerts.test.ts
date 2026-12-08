@@ -57,6 +57,11 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('useIncomingMessageAlerts', () => {
+  it('does not listen at all when the owner switched Messages off for the person', () => {
+    renderHook(() => useIncomingMessageAlerts('me', false));
+    expect(m.handler).toBeNull();
+  });
+
   it('listens for direct messages sent to me', () => {
     renderHook(() => useIncomingMessageAlerts('me'));
     expect(m.filter).toBe('recipient_id=eq.me');

@@ -11,6 +11,7 @@ import { supabase } from '@/services/supabase/config';
 import { subscribeCallInbox } from '@/services/calling/callInbox';
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
+import { useMessagesOn } from '@/hooks/useMessageAccess';
 import { isMediaSupported } from '@/services/webrtc/mediaUtils';
 import { explainConnectError } from '@/lib/callTroubleshoot';
 import { callBackContext, showMissedCallNotification } from '@/services/calling/missedCall';
@@ -190,8 +191,9 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({
   const { user } = useAuth();
   // Unlock ring audio on first click + offer desktop call notifications.
   useCallAlerts(Boolean(user?.userId));
-  // Chime + desktop pop-up for direct messages, wherever you are in the app.
-  useIncomingMessageAlerts(user?.userId);
+  // Chime + desktop pop-up for direct messages, wherever you are in the app. Not when the owner
+  // switched Messages off for this person.
+  useIncomingMessageAlerts(user?.userId, useMessagesOn());
   const { isViewer: isViewerOrg } = useOrganization();
   const canInviteGuests = !isViewerOrg;
   const [state, setState] = useState<CallState>(IDLE_STATE);

@@ -173,6 +173,8 @@ export type AccessPart = {
   tab?: string;
   /** A choice of two instead of on and off: the words for open and for closed. */
   choice?: { on: string; off: string };
+  /** Another part that must be open for this one to mean anything (it cannot be chosen while that one is off). */
+  needs?: string;
 };
 
 export const PART_SECTIONS: Array<{ id: PartSection; label: string; group: 'Work' | 'Settings' | 'Actions'; hint: string }> = [
@@ -228,12 +230,12 @@ export const ACCESS_PARTS: AccessPart[] = [
   { key: 'messages', area: 'messages', label: 'Messages', hint: 'Off: no Messages button, no direct messages and no message alerts.' },
   {
     key: 'messages_anyone', area: 'messages', label: 'Who they can message', hint: 'Only people in their projects: people who are on a project with them.',
-    choice: { on: 'Everyone in the team', off: 'Only people in their projects' },
+    choice: { on: 'Everyone in the team', off: 'Only people in their projects' }, needs: 'messages',
   },
   // The AI: the AI page, and "Ask AI", which plans task changes from plain words (on the project page and on the
   // Project Management home page). Ask AI needs the AI page too: it opens the AI page.
   { key: 'action_ai', area: 'ai', label: 'AI page (chat with agents)', hint: 'The AI page in the menu, where agents answer and plan changes.' },
-  { key: 'project_ai', area: 'ai', label: 'Ask AI inside projects', hint: 'The Ask AI button on project pages. Needs the AI page on too.' },
+  { key: 'project_ai', area: 'ai', label: 'Ask AI inside projects', hint: 'The Ask AI button on project pages. Needs the AI page on too.', needs: 'action_ai' },
   // Settings, and inviting people.
   tabOf('settings', 'profile', 'Profile'), tabOf('settings', 'appearance', 'Appearance'), tabOf('settings', 'notifications', 'Notifications'),
   tabOf('settings', 'security', 'Security'), tabOf('settings', 'subscription', 'Plan and credits'), tabOf('settings', 'capacity', 'Capacity'),

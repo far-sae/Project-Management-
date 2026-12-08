@@ -62,9 +62,13 @@ function preview(body: unknown): string {
  * front) for every direct message sent to the signed-in user — not only
  * when that chat window happens to be open.
  */
-export function useIncomingMessageAlerts(userId: string | null | undefined): void {
+export function useIncomingMessageAlerts(
+  userId: string | null | undefined,
+  /** False when the owner switched Messages off for this person (Team page, "Pages"): no alerts then. */
+  enabled = true,
+): void {
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || !enabled) return;
     const channel = supabase
       .channel(`dm-alerts-${userId}-${Math.random().toString(36).slice(2, 9)}`)
       .on(
@@ -101,5 +105,5 @@ export function useIncomingMessageAlerts(userId: string | null | undefined): voi
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [userId]);
+  }, [userId, enabled]);
 }

@@ -15,6 +15,7 @@ import { ChevronDown, FolderKanban, MessagesSquare, Search } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
 import { DM_RECEIVED_EVENT } from '@/hooks/useIncomingMessageAlerts';
+import { useMessageAccess, useMessagesOn } from '@/hooks/useMessageAccess';
 import { useProjects } from '@/hooks/useProjects';
 import { chatList, threadsOf, unreadTotal, type ChatLine, type ChatPerson, type DmRow } from '@/lib/chatThreads';
 import { cn } from '@/lib/utils';
@@ -79,6 +80,7 @@ const Launcher: React.FC = () => {
   const { organization } = useOrganization();
   const { openChat } = useChatDock();
   const navigate = useNavigate();
+  const access = useMessageAccess();
   const me = user?.userId ?? '';
   const [rows, setRows] = useState<DmRow[]>([]);
   /** People who wrote and are not in the organisation's list. */
@@ -132,7 +134,13 @@ const Launcher: React.FC = () => {
     return () => { alive = false; };
   }, [unknown]);
 
-  const lines = useMemo(() => chatList([...members, ...others], threads, me, search), [members, others, threads, me, search]);
+  // Only the people the owner lets this person write to (Team page, "Who they can message"); an older
+  // conversation with anybody else stays in the list, to read.
+  const { status } = access;
+  const lines = useMemo(
+    () => chatList([...members, ...others], threads, me, search, (id) => status(id) === 'yes'),
+    [members, others, threads, me, search, status],
+  );
   // Only what can be opened counts: a conversation with somebody who is gone is not in the list, nor in the count.
   const unread = useMemo(() => {
     const listed = new Set([...members, ...others].map((p) => p.userId));
@@ -232,7 +240,7 @@ const Launcher: React.FC = () => {
                 return (
                   <li key={line.userId}>
                     <button
-                      type="button" onClick={() => pick(line)} aria-label={`Chat with ${line.displayName}${waiting > 0 ? `, ${waiting} unread` : ''}`}
+                      type="button" onClick={() => pick(line)} aria-label={`Chat with ${line.displayName}${waiting > 0 ? `, ${waiting} unread` : ''}${line.readOnly ? ' (read only)' : ''}`}
                       className="flex min-h-[3rem] w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     >
                       <span className="relative shrink-0">
@@ -241,6 +249,7 @@ const Launcher: React.FC = () => {
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className={cn('block truncate text-sm text-foreground', waiting > 0 ? 'font-semibold' : 'font-medium')}>{line.displayName}</span>
+                        {line.readOnly && <span className="block truncate text-xs text-muted-foreground">Read only</span>}
                         {line.thread?.last && (
                           <span className={cn('block truncate text-xs', waiting > 0 ? 'text-foreground' : 'text-muted-foreground')}>{line.thread.lastFromMe ? 'You: ' : ''}{line.thread.last}</span>
                         )}
@@ -265,10 +274,12 @@ const Launcher: React.FC = () => {
 /** A project page has a chat of its own, in the same corner: two chat buttons side by side are one too many. */
 export const hasOwnChat = (pathname: string): boolean => /^\/project\/[^/]+/.test(pathname);
 
-/** Put on a page (the signed-in layout) to have the Messages button there. It shows nothing where there is no dock, and nothing on a project page. */
+/** Put on a page (the signed-in layout) to have the Messages button there. It shows nothing where there is no dock, nothing on a project page, and nothing for a person whose Messages the owner switched off. */
 export const ChatLauncher: React.FC = () => {
   const { launcherSlot, setLauncherOn } = useChatDock();
-  const wanted = !hasOwnChat(useLocation().pathname);
+  // The owner can switch Messages off for one person (Team page, "Pages"): then there is no button.
+  const messagesOn = useMessagesOn();
+  const wanted = !hasOwnChat(useLocation().pathname) && messagesOn;
   useEffect(() => {
     setLauncherOn?.(wanted);
     return () => setLauncherOn?.(false);

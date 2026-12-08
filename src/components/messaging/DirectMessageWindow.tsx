@@ -30,6 +30,8 @@ import { format, isSameDay } from 'date-fns';
 import { toast } from 'sonner';
 import { useLastSeen } from '@/hooks/useLastSeen';
 import { usePresenceStatusOf } from '@/context/OrgPresenceContext';
+import { useMessageAccess } from '@/hooks/useMessageAccess';
+import { NOT_ALLOWED_MESSAGE, READ_ONLY_NOTE } from '@/lib/messageAccess';
 import type { PresencePeer } from '@/hooks/usePresence';
 
 export interface DirectMessageRecipient {
@@ -95,6 +97,9 @@ export const DirectMessageWindow: React.FC<DirectMessageWindowProps> = ({
   const [reactionMenuForId, setReactionMenuForId] = useState<string | null>(null);
   const reloadReactionsRef = useRef<() => void>(() => {});
   const { otherTyping, notifyTyping } = useDmTyping(user?.userId, recipientId);
+  // Whom the owner lets this person write to (Team page, "Pages"). Reading stays open.
+  const writing = useMessageAccess().status(recipientId);
+  const readOnly = writing === 'no';
 
   useEffect(() => {
     if (!user?.userId) return;
@@ -160,7 +165,7 @@ export const DirectMessageWindow: React.FC<DirectMessageWindowProps> = ({
   }, [messages, reactionRows, otherTyping, loading, minimized]);
 
   const handleSend = useCallback(async () => {
-    if (!user?.userId) return;
+    if (!user?.userId || writing !== 'yes') return;
     const body = input.trim();
     if (!body && pendingFiles.length === 0) return;
     setSending(true);
@@ -223,19 +228,19 @@ export const DirectMessageWindow: React.FC<DirectMessageWindowProps> = ({
       setPendingFiles([]);
       if (fileInputRef.current) fileInputRef.current.value = '';
     } catch (e) {
-      const raw = e instanceof Error ? e.message : '';
-      const lower = raw.toLowerCase();
-      if (lower.includes('does not exist') || lower.includes('relation') || lower.includes('pgrst205')) {
-        toast.error(
-          'Direct messages aren’t enabled on this workspace yet. Apply migration 033_direct_messages.sql in Supabase.',
-        );
+      const code = (e as { code?: unknown } | null)?.code;
+      const raw = (e as { message?: unknown } | null)?.message;
+      const lower = typeof raw === 'string' ? raw.toLowerCase() : '';
+      if (code === '42501' || lower.includes('row-level security')) {
+        // The owner closed Messages, or this person, for them (Team page, "Pages"); the database said no.
+        toast.error(NOT_ALLOWED_MESSAGE);
       } else {
-        toast.error(raw || 'Could not send message');
+        toast.error(publicMessage(e, 'Could not send the message. Please try again.'));
       }
     } finally {
       setSending(false);
     }
-  }, [recipientId, user?.userId, input, pendingFiles, organizationId]);
+  }, [recipientId, user?.userId, input, pendingFiles, organizationId, writing]);
 
   const onPickFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
@@ -524,6 +529,11 @@ export const DirectMessageWindow: React.FC<DirectMessageWindowProps> = ({
         )}
       </div>
 
+      {readOnly ? (
+        <p role="note" className="shrink-0 border-t border-border px-3 py-2.5 text-xs text-muted-foreground">
+          {READ_ONLY_NOTE}
+        </p>
+      ) : (
       <div className="shrink-0 px-2.5 pb-2.5 pt-1">
         {pendingFiles.length > 0 && (
           <div className="mb-2 flex flex-wrap gap-1.5">
@@ -587,7 +597,7 @@ export const DirectMessageWindow: React.FC<DirectMessageWindowProps> = ({
             type="button"
             size="icon"
             className="shrink-0 rounded-full"
-            disabled={!user || sending || (!input.trim() && pendingFiles.length === 0)}
+            disabled={!user || sending || writing !== 'yes' || (!input.trim() && pendingFiles.length === 0)}
             onClick={() => void handleSend()}
             aria-label="Send message"
             title="Send (Enter) · Shift+Enter for a new line"
@@ -596,6 +606,7 @@ export const DirectMessageWindow: React.FC<DirectMessageWindowProps> = ({
           </Button>
         </div>
       </div>
+      )}
     </section>
   );
 };

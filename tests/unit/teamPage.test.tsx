@@ -168,7 +168,7 @@ describe('the pages of one person, chosen by the owner', () => {
   const isOn = (dialog: HTMLElement, label: string) => toggle(dialog, label).getAttribute('aria-checked') === 'true';
   const ALL_OFF = { dashboard: 'off', projects_analytics: 'off', workload: 'off', inbox: 'off', reports: 'off', crm: 'off', calls: 'off', email: 'off', social: 'off', hr: 'off' } as const;
 
-  it('is a button on the row of a member and of an admin, and not on the owner or a viewer', async () => {
+  it('is a button on the row of a member, an admin and a viewer, and not on the owner', async () => {
     renderTeam();
     await screen.findByText('Alice');
     await waitFor(() => expect(pagesButton('Alice')).toBeTruthy());
@@ -176,7 +176,60 @@ describe('the pages of one person, chosen by the owner', () => {
     expect(pagesButton('Alice')?.textContent).toBe('Pages: standard');
     expect(pagesButton('Tom')?.textContent).toBe('Pages: all');
     expect(pagesButton('Mia Owner')).toBeNull();
-    expect(pagesButton('Dana')).toBeNull();
+    // A viewer only looks: the owner chooses only their Messages and the AI.
+    expect(pagesButton('Dana')?.textContent).toBe('Messages and AI');
+  });
+
+  it('has Messages and AI as groups of their own, open for a member to start with', async () => {
+    const dialog = await openPages();
+    expect(isOn(dialog, 'Messages: Messages')).toBe(true);
+    const who = within(dialog).getByLabelText('Messages: Who they can message') as HTMLSelectElement;
+    expect(who.value).toBe('on');
+    expect(Array.from(who.options).map((o) => o.textContent)).toEqual(['Everyone in the team', 'Only people in their projects']);
+    expect(isOn(dialog, 'AI: AI page (chat with agents)')).toBe(true);
+    expect(isOn(dialog, 'AI: Ask AI inside projects')).toBe(true);
+    // Not in the other cards any more.
+    expect(within(dialog).queryByRole('switch', { name: 'Actions: AI agents' })).toBeNull();
+    expect(within(dialog).queryByRole('switch', { name: 'Project page: AI assistant' })).toBeNull();
+    fireEvent.change(who, { target: { value: 'off' } });
+    fireEvent.click(toggle(dialog, 'AI: Ask AI inside projects'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.saveMemberPages).toHaveBeenCalledTimes(1));
+    expect(h.saveMemberPages.mock.calls[0]?.[4]).toEqual({ messages_anyone: 'off', project_ai: 'off' });
+  });
+
+  it('cannot choose whom they message while Messages is off, nor Ask AI while the AI page is off', async () => {
+    const dialog = await openPages();
+    fireEvent.click(toggle(dialog, 'Messages: Messages'));
+    expect((within(dialog).getByLabelText('Messages: Who they can message') as HTMLSelectElement).disabled).toBe(true);
+    fireEvent.click(toggle(dialog, 'AI: AI page (chat with agents)'));
+    expect(toggle(dialog, 'AI: Ask AI inside projects').hasAttribute('disabled')).toBe(true);
+  });
+
+  it('for a viewer shows only Messages and the AI page: only people in their projects and no AI to start with', async () => {
+    const dialog = await openPages('Dana');
+    expect(within(dialog).getByRole('heading', { name: 'What Dana can see' })).toBeTruthy();
+    expect(dialog.textContent).toContain('Dana is a viewer');
+    expect(within(dialog).queryByRole('switch', { name: 'CRM' })).toBeNull();
+    expect(within(dialog).queryByRole('switch', { name: 'Actions: Delete' })).toBeNull();
+    expect(within(dialog).queryByRole('switch', { name: 'AI: Ask AI inside projects' })).toBeNull();
+    expect(isOn(dialog, 'Messages: Messages')).toBe(true);
+    expect((within(dialog).getByLabelText('Messages: Who they can message') as HTMLSelectElement).value).toBe('off');
+    expect(isOn(dialog, 'AI: AI page (chat with agents)')).toBe(false);
+    fireEvent.change(within(dialog).getByLabelText('Messages: Who they can message'), { target: { value: 'on' } });
+    fireEvent.click(toggle(dialog, 'AI: AI page (chat with agents)'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.saveAdminPages).toHaveBeenCalledTimes(1));
+    expect(h.saveAdminPages.mock.calls[0]).toEqual(['org1', 'dana', [], ['messages'], 'me', { messages_anyone: 'use', action_ai: 'use' }]);
+    expect(h.saveMemberPages).not.toHaveBeenCalled();
+  });
+
+  it('switches Messages off for a viewer', async () => {
+    const dialog = await openPages('Dana');
+    fireEvent.click(toggle(dialog, 'Messages: Messages'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.saveAdminPages).toHaveBeenCalledTimes(1));
+    expect(h.saveAdminPages.mock.calls[0]).toEqual(['org1', 'dana', ['messages'], ['messages_anyone', 'action_ai'], 'me', {}]);
   });
 
   it('is for the owner only: an admin sees no Pages button and reads nobody\'s pages', async () => {

@@ -1,5 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
+import { useMessagesOn } from '@/hooks/useMessageAccess';
+import { MESSAGES_OFF_MESSAGE } from '@/lib/messageAccess';
 import { DM_RECEIVED_EVENT, type DmReceivedDetail } from '@/hooks/useIncomingMessageAlerts';
 import { DirectMessageWindow } from './DirectMessageWindow';
 import {
@@ -65,6 +68,8 @@ const DEFAULT_INSET_REM = 1;
 export const ChatDockProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user } = useAuth();
   const userId = user?.userId;
+  // The owner can switch Messages off for one person (Team page, "Pages"): no chat opens, none comes in.
+  const messagesOn = useMessagesOn();
   const [store, setStore] = useState<{ owner: string | undefined; dock: ChatDockState }>(() => ({
     owner: userId,
     dock: loadDock(userId),
@@ -88,7 +93,7 @@ export const ChatDockProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // A new message from someone: add their chat as a bar (unread count shows).
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || !messagesOn) return;
     const onDm = (e: Event) => {
       const d = (e as CustomEvent<DmReceivedDetail>).detail;
       if (!d?.senderId || d.senderId === userId) return;
@@ -99,7 +104,7 @@ export const ChatDockProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
     window.addEventListener(DM_RECEIVED_EVENT, onDm);
     return () => window.removeEventListener(DM_RECEIVED_EVENT, onDm);
-  }, [userId, dispatch]);
+  }, [userId, dispatch, messagesOn]);
 
   const [insetRem, setInsetRem] = useState<number | null>(null);
   const [launcherOn, setLauncherOn] = useState(false);
@@ -109,19 +114,23 @@ export const ChatDockProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     () => ({
       openChat: (recipient) => {
         if (!recipient.userId || recipient.userId === userId) return;
+        if (!messagesOn) {
+          toast.info(MESSAGES_OFF_MESSAGE);
+          return;
+        }
         dispatch({ type: 'open', recipient, maxExpanded: maxExpandedForViewport() });
       },
       setRightInset: setInsetRem,
       launcherSlot,
       setLauncherOn,
     }),
-    [dispatch, userId, launcherSlot],
+    [dispatch, userId, launcherSlot, messagesOn],
   );
 
   return (
     <ChatDockContext.Provider value={api}>
       {children}
-      {userId && (dock.chats.length > 0 || launcherOn) && (
+      {userId && ((messagesOn && dock.chats.length > 0) || launcherOn) && (
         <div
           // z-45: above the project chat (z-40), below dialogs (z-50).
           className="pointer-events-none fixed bottom-0 left-2 right-2 z-[45] flex flex-row-reverse items-end gap-2 overflow-x-auto sm:left-auto sm:right-[var(--chat-dock-right)] sm:max-w-[calc(100vw-var(--chat-dock-right)-1rem)]"
@@ -130,7 +139,7 @@ export const ChatDockProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         >
           {/* The "Messages" button: first, so it is the one nearest the corner. Its own box is not there for the layout. */}
           {launcherOn && <div ref={setLauncherSlot} className="contents" />}
-          {dock.chats.map((c) => (
+          {messagesOn && dock.chats.map((c) => (
             <DirectMessageWindow
               key={c.recipient.userId}
               recipient={c.recipient}
