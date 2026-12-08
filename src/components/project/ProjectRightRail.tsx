@@ -26,6 +26,7 @@ import { MentionTextarea } from '@/components/mentions/MentionTextarea';
 import { EmojiPickerButton } from '@/components/ui/emoji-picker';
 import { ReactionButton, ReactionChips, groupReactions } from '@/components/messaging/ChatReactions';
 import { useChatDock, useChatDockInset } from '@/components/messaging/ChatDock';
+import { FloatingBubble } from '@/components/common/FloatingBubble';
 import { useCall } from '@/hooks/useCall';
 import { isMediaSupported } from '@/services/webrtc/mediaUtils';
 import { cn } from '@/lib/utils';
@@ -76,9 +77,9 @@ interface ProjectRightRailProps {
   presenceByUserId?: Map<string, PresencePeer>;
 }
 
-/** How far (rem) one-to-one chats stay from the right edge: past the open window, or past the Chat bar. */
+/** How far (rem) one-to-one chats stay from the right edge: past the open window, or past the round Chat button in its first place. */
 const DOCK_INSET_OPEN = 25.5;
-const DOCK_INSET_BAR = 8.5;
+const DOCK_INSET_BAR = 4.5;
 
 const ROLE_LABELS: Record<string, string> = {
   owner: 'Owner',
@@ -437,7 +438,7 @@ export const ProjectRightRail: React.FC<ProjectRightRailProps> = ({
    *  (Teams style): it minimises to a bar instead of vanishing and stays
    *  open across pages. */
   const { openChat } = useChatDock();
-  // One-to-one chats sit to the left of the open window, or of the Chat bar.
+  // One-to-one chats sit to the left of the open window, or of the round Chat button.
   useChatDockInset(open ? DOCK_INSET_OPEN : DOCK_INSET_BAR);
 
   const openDirectMessage = useCallback(
@@ -916,43 +917,19 @@ export const ProjectRightRail: React.FC<ProjectRightRailProps> = ({
 
   const railWidth = 'w-[calc(100vw-1.5rem)] sm:w-[min(23.5rem,calc(100vw-2.5rem))]';
 
-  // Closed: a small bar on the bottom edge of the page, the same shape as a
-  // minimised one-to-one chat. It replaces the round button that used to
-  // float over the board.
+  // Closed: a small round button in the brand colour that the person can drag
+  // anywhere on the screen; its place is remembered per person.
   if (!open) {
-    const barLabel = unreadCount > 0
-      ? `Open project chat, ${unreadCount} unread`
-      : 'Open project chat';
     return (
-      <div
+      <FloatingBubble
+        label={unreadCount > 0 ? `Project chat, ${unreadCount} unread` : 'Project chat'}
+        icon={MessageSquare}
+        unread={unreadCount}
+        storageKey={user?.userId ? `taskcalendar:bubble:project-chat:${user.userId}` : null}
+        onActivate={() => onOpenChange(true)}
         // z-40 sits above the page but below dialogs and popovers (z-50).
-        className="pointer-events-none fixed bottom-0 right-3 z-40 sm:right-4"
-      >
-        <button
-          type="button"
-          onClick={() => onOpenChange(true)}
-          aria-label={barLabel}
-          title={`${project.name} · ${dedupedMembers.length} members`}
-          className={cn(
-            // The brand colour: blue in light mode, orange in dark mode.
-            'pointer-events-auto inline-flex h-10 items-center gap-2 rounded-t-lg bg-primary px-3.5',
-            'text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90',
-            'shadow-[0_-4px_16px_rgba(0,0,0,0.08)]',
-            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-          )}
-        >
-          <MessageSquare className="h-4 w-4" aria-hidden />
-          <span>Chat</span>
-          {unreadCount > 0 && (
-            <span
-              aria-hidden
-              className="min-w-[18px] rounded-full bg-primary-foreground px-[5px] text-center text-xs font-semibold leading-[18px] text-primary tabular-nums"
-            >
-              {unreadCount > 99 ? '99+' : unreadCount}
-            </span>
-          )}
-        </button>
-      </div>
+        zClassName="z-40"
+      />
     );
   }
 

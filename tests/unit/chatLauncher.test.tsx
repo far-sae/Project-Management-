@@ -79,6 +79,28 @@ describe('the Messages button', () => {
     expect(screen.queryByRole('region', { name: 'Messages' })).toBeNull();
   });
 
+  it('is a small round button in the brand colour, with the count as a red badge', async () => {
+    const button = await show();
+    await waitFor(() => expect(button.getAttribute('aria-label')).toBe('Messages, 2 unread'));
+    expect(button.className).toContain('rounded-full');
+    expect(button.className).toContain('bg-primary ');
+    expect(button.textContent).toBe('2');
+    expect((button.querySelector('[data-badge]') as HTMLElement).className).toContain('bg-destructive');
+  });
+
+  it('can be dragged without opening, and remembers its place for this person', async () => {
+    const button = await show();
+    fireEvent.pointerDown(button, { pointerId: 1, button: 0, clientX: 500, clientY: 500 });
+    fireEvent.pointerMove(button, { pointerId: 1, clientX: 500, clientY: 460 });
+    fireEvent.pointerUp(button, { pointerId: 1, clientX: 500, clientY: 460 });
+    fireEvent.click(button);
+    expect(screen.queryByRole('region', { name: 'Messages' })).toBeNull();
+    expect(localStorage.getItem('taskcalendar:bubble:messages:me')).toBeTruthy();
+    // A press without a drag still opens it.
+    fireEvent.click(button);
+    expect(await screen.findByRole('region', { name: 'Messages' })).toBeTruthy();
+  });
+
   it('says nothing about unread when everything is read', async () => {
     h.rows = [row('me', 'tom', 'See the invoice', '2026-11-27T12:00:00Z')];
     const button = await show();

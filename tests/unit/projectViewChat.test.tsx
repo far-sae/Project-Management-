@@ -1,5 +1,5 @@
-// The project page: the chat lives at the bottom only. A small Chat bar on the
-// bottom edge opens the chat window; the header has no chat button.
+// The project page: the chat lives at the bottom only. A small round Chat
+// button (that can be moved) opens the chat window; the header has no chat button.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
@@ -125,30 +125,31 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('project page chat', () => {
-  it('has the Chat bar at the bottom and no chat button in the header', async () => {
+  it('has the round Chat button and no chat button in the header', async () => {
     await renderPage();
     expect(screen.getByTestId('board')).toBeTruthy();
     expect(screen.queryByRole('complementary', { name: 'Project chat' })).toBeNull();
     // The count arrives with the messages, a moment after the page itself.
-    const bar = await screen.findByRole('button', { name: 'Open project chat, 2 unread' });
-    expect(bar.parentElement?.className).toContain('bottom-0');
+    const bar = await screen.findByRole('button', { name: 'Project chat, 2 unread' });
+    // A small round button, not a bar along the bottom.
+    expect(bar.className).toContain('rounded-full');
     expect(within(screen.getByRole('banner')).queryByRole('button', { name: /chat/i })).toBeNull();
   });
 
-  it('opens the chat window from the bar and minimises it again', async () => {
+  it('opens the chat window from the round button and minimises it again', async () => {
     await renderPage();
-    fireEvent.click(screen.getByRole('button', { name: /Open project chat/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Project chat/ }));
     const panel = screen.getByRole('complementary', { name: 'Project chat' });
     expect(within(panel).getByText('Staging is updated')).toBeTruthy();
 
     fireEvent.click(within(panel).getByRole('button', { name: 'Minimize project chat' }));
     expect(screen.queryByRole('complementary', { name: 'Project chat' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Open project chat' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Project chat' })).toBeTruthy();
   });
 
   it('remembers that the chat was left open', async () => {
     await renderPage();
-    fireEvent.click(screen.getByRole('button', { name: /Open project chat/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Project chat/ }));
     cleanup();
     await renderPage();
     expect(screen.getByRole('complementary', { name: 'Project chat' })).toBeTruthy();
@@ -157,7 +158,7 @@ describe('project page chat', () => {
   it('keeps the chat available in the other views of the project', async () => {
     await renderPage();
     fireEvent.click(screen.getByRole('button', { name: 'List' }));
-    fireEvent.click(screen.getByRole('button', { name: /Open project chat/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Project chat/ }));
     expect(screen.getByRole('complementary', { name: 'Project chat' })).toBeTruthy();
   });
 });
@@ -173,14 +174,14 @@ describe('the parts of a project the owner switched off for one person', () => {
     // The first view that is open is shown instead of the Board.
     expect(views().getByRole('button', { name: /List/ }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByTestId('board')).toBeNull();
-    expect(screen.queryByRole('button', { name: /Open project chat/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Project chat/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Import / Export' })).toBeNull();
   });
 
   it('take the Team and Feed tabs out of the chat window, and keep the chat', async () => {
     h.closed = new Set(['project_team', 'project_feed']);
     await renderPage();
-    fireEvent.click(screen.getByRole('button', { name: /Open project chat/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Project chat/ }));
     const panel = screen.getByRole('complementary', { name: 'Project chat' });
     expect(within(panel).getByRole('tab', { name: 'Chat' })).toBeTruthy();
     expect(within(panel).queryByRole('tab', { name: 'Team' })).toBeNull();
@@ -198,7 +199,7 @@ describe('the parts of a project the owner switched off for one person', () => {
     for (const name of [/Board/, /List/, /Timeline/, /Mind map/, /Done/]) expect(views().getByRole('button', { name })).toBeTruthy();
     expect(screen.getByTestId('board')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Import / Export' })).toBeTruthy();
-    fireEvent.click(await screen.findByRole('button', { name: /Open project chat/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Project chat/ }));
     const panel = screen.getByRole('complementary', { name: 'Project chat' });
     for (const name of ['Chat', 'Team', 'Feed']) expect(within(panel).getByRole('tab', { name })).toBeTruthy();
     expect(within(panel).getByRole('button', { name: 'Voice call everyone in this project' })).toBeTruthy();
@@ -207,7 +208,7 @@ describe('the parts of a project the owner switched off for one person', () => {
   it('take the call buttons out of the chat window when Calls and meetings is off', async () => {
     h.closed = new Set(['project_calls']);
     await renderPage();
-    fireEvent.click(screen.getByRole('button', { name: /Open project chat/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Project chat/ }));
     const panel = screen.getByRole('complementary', { name: 'Project chat' });
     expect(within(panel).queryByRole('button', { name: 'Voice call everyone in this project' })).toBeNull();
   });
