@@ -56,6 +56,25 @@ describe('reading the words of an uploaded PDF', () => {
   }, 30000);
 });
 
+describe('lines that are not wrapped', () => {
+  it('keeps short lines one under the other apart, and still joins a line that wrapped', async () => {
+    const own = [
+      '- **Commencement Date** means 10/12/2026.',
+      '**Project** means the design, build and launch of the Client website.',
+      '**Project Fee** means the fixed price of £6,000.',
+      long,
+    ].join('\n');
+    const made = await authoredPdf('Definitions', own, brand);
+    const out = await readPdfWords(made.bytes, { pdfjs: await pdfjs(), useSource: false });
+    expect(out!.content.split('\n')).toEqual([
+      '- Commencement Date means 10/12/2026.',
+      'Project means the design, build and launch of the Client website.',
+      'Project Fee means the fixed price of £6,000.',
+      long,
+    ]);
+  }, 30000);
+});
+
 describe('turning lines of a page into agreement text', () => {
   const line = (over: Partial<PdfLine>): PdfLine => ({ page: 1, cells: ['Words'], x: 48, y: 700, size: 12, ...over });
 

@@ -68,6 +68,29 @@ describe('the agreement page', () => {
     ]);
   });
 
+  it('opens the formatting where the words are, on a right click', () => {
+    render(<Harness start="Pay now." seen={vi.fn()} />);
+    const page = screen.getByRole('textbox', { name: 'Agreement content' });
+    fireEvent.contextMenu(page, { clientX: 120, clientY: 300 });
+    const menu = screen.getByRole('menu', { name: 'Format' });
+    for (const name of ['Bold', 'Italic', 'Underline', 'Heading 1', 'Heading 2', 'Heading 3', 'Normal text', 'Bulleted list', 'Numbered list', 'Align left', 'Align centre', 'Align right', 'Clear formatting']) {
+      expect(within(menu).getByRole('menuitem', { name })).toBeTruthy();
+    }
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Bold' }));
+    expect(exec).toHaveBeenCalledWith('bold', false, undefined);
+    expect(screen.queryByRole('menu', { name: 'Format' })).toBeNull();
+  });
+
+  it('closes the right-click menu with Escape, and leaves the browser menu to Shift + right click', () => {
+    render(<Harness start="Pay now." seen={vi.fn()} />);
+    const page = screen.getByRole('textbox', { name: 'Agreement content' });
+    fireEvent.contextMenu(page);
+    fireEvent.keyDown(screen.getByRole('menu', { name: 'Format' }), { key: 'Escape' });
+    expect(screen.queryByRole('menu', { name: 'Format' })).toBeNull();
+    fireEvent.contextMenu(page, { shiftKey: true });
+    expect(screen.queryByRole('menu', { name: 'Format' })).toBeNull();
+  });
+
   it('inserts a table and a page break', () => {
     render(<Harness start="Text" seen={vi.fn()} />);
     const bar = screen.getByRole('toolbar', { name: 'Document formatting' });

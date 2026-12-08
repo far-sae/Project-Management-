@@ -7,7 +7,7 @@
 // A `contentEditable` page driven by `document.execCommand`, like the email
 // editor: that API is old but every browser has it, and it needs no editor
 // library. The page is read back into text after every change.
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AlignCenter, AlignLeft, AlignRight, Bold, Braces, FilePlus, Heading1, Heading2, Heading3, Italic, List, ListOrdered,
   Minus, Pilcrow, Redo2, RemoveFormatting, Table, Underline, Undo2,
@@ -40,6 +40,94 @@ const Tool: React.FC<{ label: string; icon: React.ReactNode; onClick: () => void
 
 const Divider: React.FC = () => <span aria-hidden className="mx-0.5 h-5 w-px shrink-0 bg-border" />;
 
+/** What the right-click menu offers, in groups: the formatting used most while writing. */
+const MENU: Array<Array<{ label: string; icon: React.ReactNode; command: string; argument?: string }>> = [
+  [
+    { label: 'Bold', icon: <Bold />, command: 'bold' },
+    { label: 'Italic', icon: <Italic />, command: 'italic' },
+    { label: 'Underline', icon: <Underline />, command: 'underline' },
+  ],
+  [
+    { label: 'Normal text', icon: <Pilcrow />, command: 'formatBlock', argument: '<p>' },
+    { label: 'Heading 1', icon: <Heading1 />, command: 'formatBlock', argument: '<h1>' },
+    { label: 'Heading 2', icon: <Heading2 />, command: 'formatBlock', argument: '<h2>' },
+    { label: 'Heading 3', icon: <Heading3 />, command: 'formatBlock', argument: '<h3>' },
+  ],
+  [
+    { label: 'Bulleted list', icon: <List />, command: 'insertUnorderedList' },
+    { label: 'Numbered list', icon: <ListOrdered />, command: 'insertOrderedList' },
+  ],
+  [
+    { label: 'Align left', icon: <AlignLeft />, command: 'justifyLeft' },
+    { label: 'Align centre', icon: <AlignCenter />, command: 'justifyCenter' },
+    { label: 'Align right', icon: <AlignRight />, command: 'justifyRight' },
+  ],
+  [{ label: 'Clear formatting', icon: <RemoveFormatting />, command: 'removeFormat' }],
+];
+
+/**
+ * The formatting, opened with a right click where the words are, so a long
+ * document needs no trip back to the toolbar. Shift + right click keeps the
+ * browser's own menu (spelling, paste).
+ */
+const FormatMenu: React.FC<{ at: { x: number; y: number }; onPick: (command: string, argument?: string) => void; onClose: () => void }> = ({ at, onPick, onClose }) => {
+  const box = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState(at);
+  // Kept inside the window, also near its right or bottom edge.
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const { width, height } = el.getBoundingClientRect();
+    setPlace({
+      x: Math.max(8, Math.min(at.x, window.innerWidth - width - 8)),
+      y: Math.max(8, Math.min(at.y, window.innerHeight - height - 8)),
+    });
+    el.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+  }, [at]);
+  useEffect(() => {
+    const away = (e: Event) => { if (!box.current?.contains(e.target as Node)) onClose(); };
+    window.addEventListener('mousedown', away);
+    window.addEventListener('scroll', onClose, true);
+    window.addEventListener('resize', onClose);
+    return () => {
+      window.removeEventListener('mousedown', away);
+      window.removeEventListener('scroll', onClose, true);
+      window.removeEventListener('resize', onClose);
+    };
+  }, [onClose]);
+  const move = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Escape') { e.preventDefault(); onClose(); return; }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const items = Array.from(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+    const now = items.indexOf(document.activeElement as HTMLElement);
+    items[(now + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+  };
+  return (
+    <div
+      ref={box} role="menu" aria-label="Format" onKeyDown={move} onContextMenu={(e) => e.preventDefault()}
+      style={{ left: place.x, top: place.y }}
+      className="fixed z-50 w-52 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+    >
+      {MENU.map((group, g) => (
+        <div key={g} className={cn(g > 0 && 'mt-1 border-t border-border pt-1')}>
+          {group.map((item) => (
+            <button
+              key={item.label} type="button" role="menuitem" tabIndex={-1}
+              onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(item.command, item.argument)}
+              className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-secondary focus:bg-secondary focus:outline-none [&_svg]:h-4 [&_svg]:w-4"
+            >
+              {item.icon}
+              {item.label}
+            </button>
+          ))}
+        </div>
+      ))}
+      <p className="mt-1 border-t border-border px-2 pt-1.5 pb-0.5 text-[11px] leading-snug text-muted-foreground">Shift + right click: the browser menu (spelling, paste)</p>
+    </div>
+  );
+};
+
 /** A name for a blank: snake_case words, as the AI writes them. */
 const blankName = (label: string): string => label.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
 
@@ -51,6 +139,8 @@ export const AgreementTextEditor: React.FC<Props> = ({ value, onChange, disabled
   const [asking, setAsking] = useState(false);
   const [blank, setBlank] = useState('');
   const [state, setState] = useState({ bold: false, italic: false, underline: false });
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  const closeMenu = useCallback(() => setMenuAt(null), []);
 
   // After every draw: a new value from outside (an AI draft, a filled blank), or a change the page refused
   // (it asked first, and the answer was no), is drawn again. While typing, the value is what the page shows.
@@ -125,9 +215,18 @@ export const AgreementTextEditor: React.FC<Props> = ({ value, onChange, disabled
     emit();
   };
 
+  // A right click on the page opens the formatting there; Shift + right click keeps the browser's menu.
+  const openMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (disabled || e.shiftKey) return;
+    e.preventDefault();
+    remember();
+    setMenuAt({ x: e.clientX, y: e.clientY });
+  };
+
   return (
     <div className={cn('flex min-w-0 flex-col rounded-md border border-input bg-background focus-within:ring-2 focus-within:ring-ring', className)}>
-      <div role="toolbar" aria-label="Document formatting" className="flex flex-nowrap items-center gap-0.5 overflow-x-auto border-b border-border px-1 py-1">
+      {/* The toolbar stays at the top of the screen while a long document scrolls under it. */}
+      <div role="toolbar" aria-label="Document formatting" className="sticky top-0 z-10 flex flex-nowrap items-center gap-0.5 overflow-x-auto rounded-t-md border-b border-border bg-background px-1 py-1">
         <Tool label="Undo" icon={<Undo2 />} onClick={() => exec('undo')} disabled={disabled} />
         <Tool label="Redo" icon={<Redo2 />} onClick={() => exec('redo')} disabled={disabled} />
         <Divider />
@@ -191,6 +290,7 @@ export const AgreementTextEditor: React.FC<Props> = ({ value, onChange, disabled
         onKeyUp={remember}
         onMouseUp={remember}
         onPaste={paste}
+        onContextMenu={openMenu}
         className={cn(
           'agreement-page min-h-[28rem] max-w-none overflow-y-auto px-5 py-4 font-serif text-base leading-7 text-foreground focus-visible:outline-none',
           'empty:before:pointer-events-none empty:before:text-muted-foreground empty:before:content-[attr(data-placeholder)]',
@@ -201,6 +301,13 @@ export const AgreementTextEditor: React.FC<Props> = ({ value, onChange, disabled
           '[&_.agreement-page-break]:my-3 [&_.agreement-page-break]:select-none [&_.agreement-page-break]:border-y [&_.agreement-page-break]:border-dashed [&_.agreement-page-break]:border-border [&_.agreement-page-break]:py-1 [&_.agreement-page-break]:text-center [&_.agreement-page-break]:font-sans [&_.agreement-page-break]:text-xs [&_.agreement-page-break]:text-muted-foreground',
         )}
       />
+      {menuAt && (
+        <FormatMenu
+          at={menuAt}
+          onClose={closeMenu}
+          onPick={(command, argument) => { setMenuAt(null); exec(command, argument); }}
+        />
+      )}
     </div>
   );
 };

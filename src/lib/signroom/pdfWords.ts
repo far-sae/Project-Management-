@@ -17,6 +17,9 @@ export interface PdfLine {
   /** The baseline, from the bottom of the page (bigger is higher). */
   y: number;
   size: number;
+  /** Where the line's last word ends, and how wide its first word is: they tell a wrapped line from a new one. */
+  end?: number;
+  first?: number;
 }
 
 interface PdfItem {
@@ -64,7 +67,9 @@ export function linesOfPage(items: PdfItem[], page: number): PdfLine[] {
       end = item.x + item.w;
     }
     cells.push(cell.trim());
-    return { page, cells: cells.map((c) => c.replace(/\s+/g, ' ')), x: row[0].x, y: row[0].y, size };
+    const firstWord = row[0].str.trim().split(/\s+/)[0] ?? '';
+    const first = row[0].str.trim() ? (row[0].w * firstWord.length) / Math.max(1, row[0].str.trim().length) : 0;
+    return { page, cells: cells.map((c) => c.replace(/\s+/g, ' ')), x: row[0].x, y: row[0].y, size, end, first };
   });
 }
 
@@ -77,7 +82,11 @@ export function wordsToMarkup(all: PdfLine[]): { title: string; content: string 
   const pagesWith = new Map<string, Set<number>>();
   for (const l of all) pagesWith.set(key(l), (pagesWith.get(key(l)) ?? new Set()).add(l.page));
   const repeatAt = Math.max(2, Math.ceil(pageCount / 2));
+  // On a page made by this app the footer sits under the "Client initials" box.
+  const initialsAt = new Map<number, number>();
+  for (const l of all) if (l.cells.join(' ') === 'Client initials') initialsAt.set(l.page, l.y);
   const lines = all.filter((l) => {
+    if (initialsAt.has(l.page) && l.y < initialsAt.get(l.page)! - 1) return false;
     const text = l.cells.join(' ');
     if (APP_LINES.has(text) || isPageNumber(text)) return false;
     return pageCount < 2 || (pagesWith.get(key(l))?.size ?? 0) < repeatAt;
@@ -91,12 +100,18 @@ export function wordsToMarkup(all: PdfLine[]): { title: string; content: string 
   }
   const body = [...weight.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 12;
 
+  // The title is the biggest line near the top of the first page; what stands above it is the letterhead.
   let title = '';
-  const first = lines[0];
-  if (first && first.page === lines[0].page && first.cells.length === 1 && first.size >= body * 1.5) {
-    title = first.cells[0];
-    lines.shift();
+  const top = lines.slice(0, 8).filter((l) => l.page === lines[0]?.page && l.cells.length === 1);
+  const biggest = top.reduce<PdfLine | null>((b, l) => (!b || l.size > b.size ? l : b), null);
+  if (biggest && biggest.size >= body * 1.5) {
+    title = biggest.cells[0];
+    lines.splice(0, lines.indexOf(biggest) + 1);
   }
+
+  // How far the words of each page reach to the right: a line stops short of it only where the writer ended it.
+  const rightEdge = new Map<number, number>();
+  for (const l of lines) if (l.cells.length === 1 && l.end !== undefined) rightEdge.set(l.page, Math.max(rightEdge.get(l.page) ?? 0, l.end));
 
   type Kind = 'text' | 'bullet' | 'heading' | 'row';
   const out: string[] = [];
@@ -124,7 +139,9 @@ export function wordsToMarkup(all: PdfLine[]): { title: string; content: string 
     // A wrapped line of the same paragraph or bullet: it carries on where the last one stopped.
     const carriesOn = prev && kind === 'text' && (prev.kind === 'text' || prev.kind === 'bullet')
       && prev.page === l.page && Math.abs(prev.size - l.size) < 0.3
-      && gap > 0 && gap <= l.size * 1.9 && l.x >= prev.textX - 2;
+      && gap > 0 && gap <= l.size * 1.9 && l.x >= prev.textX - 2
+      // Wrapped only when the first word of this line would not have fitted at the end of the last one.
+      && (prev.end === undefined || l.first === undefined || prev.end + l.size * 0.3 + l.first > (rightEdge.get(l.page) ?? Infinity) - 1);
     if (carriesOn) {
       out[out.length - 1] += ` ${text}`;
       prev = { ...l, kind: prev!.kind, textX: prev!.textX };
