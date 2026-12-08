@@ -1,7 +1,9 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { env, serviceClient } from '../_lib/context';
 import { verifyUnsubscribeToken } from '../_lib/unsubscribe';
-import { isPrefetch, openTokenSubject, TRANSPARENT_GIF_BASE64 } from '../_lib/openTracking';
+import {
+  clickTokenSubject, isPrefetch, isTrackableUrl, openTokenSubject, TRANSPARENT_GIF_BASE64,
+} from '../_lib/openTracking';
 
 const GIF = Buffer.from(TRANSPARENT_GIF_BASE64, 'base64');
 
@@ -52,7 +54,64 @@ function pixel(res: VercelResponse): void {
  * route exists to record and classify: `isPrefetch` is what tells it apart
  * from a person, and the screen shows the two separately.
  */
+/**
+ * A tracked link (migration 255), reached as /api/email/click (vercel.json
+ * sends it here: every API slot is taken). It counts the click and leads on.
+ *
+ * It leads ONLY where the signature says: the token signs the message and the
+ * address together, so a link edited to point somewhere else is refused with
+ * a short page and nobody is sent anywhere. A known mail scanner is led on
+ * and not counted. Counting never stands in the way of leading on.
+ */
+async function click(req: VercelRequest, res: VercelResponse): Promise<void> {
+  const refuse = () => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.status(400).send(
+      '<!doctype html><meta charset="utf-8"><title>Link not working</title>' +
+        '<p style="font-family:system-ui,sans-serif;padding:24px">This link does not work. ' +
+        'Please ask the person who sent it for a new one.</p>',
+    );
+  };
+
+  const messageId = String(req.query.m ?? '');
+  const url = String(req.query.u ?? '');
+  const token = String(req.query.t ?? '');
+  if (!messageId || !token || !isTrackableUrl(url)) return refuse();
+
+  let ok = false;
+  try {
+    ok = await verifyUnsubscribeToken(clickTokenSubject(messageId, url), token, env('EMAIL_UNSUBSCRIBE_SECRET'));
+  } catch {
+    ok = false;
+  }
+  if (!ok) return refuse();
+
+  if (req.method === 'GET') {
+    try {
+      const agent = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : null;
+      if (!isPrefetch(agent, null, new Date())) {
+        const { error } = await serviceClient().rpc('record_email_click', { p_message: messageId });
+        if (error) console.error('click: could not record', error.message);
+      }
+    } catch (err) {
+      console.error('click: unexpected failure', (err as Error)?.message ?? err);
+    }
+  }
+
+  res.setHeader('Location', url);
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.status(302).send('');
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  // A tracked link carries the address it leads to; the pixel never does.
+  if (req.query.u !== undefined) {
+    return click(req, res);
+  }
+
   // HEAD is what some proxies send first. It gets the headers and no body,
   // which Vercel handles from the same response, and it is not an open.
   if (req.method !== 'GET' && req.method !== 'HEAD') {

@@ -8,7 +8,7 @@ describe('the parts of a page', () => {
     expect(partsOf('crm').filter((p) => !p.sub).map((p) => p.label)).toEqual([
       'Overview', 'Leads', 'Inbox', 'Companies', 'Deals', 'Agreements', 'Invoices', 'Accounts', 'Follow-ups', 'Automation', 'Activity', 'Reports', 'Tags', 'Settings', 'Find leads',
     ]);
-    expect(partsOf('email').map((p) => p.label)).toEqual(['Prospects', 'Groups', 'Templates', 'Campaigns', 'Sequences', 'Inbox', 'Accounts', 'Suppression', 'Settings']);
+    expect(partsOf('email').map((p) => p.label)).toEqual(['Prospects', 'Groups', 'Templates', 'Campaigns', 'Sequences', 'Tasks', 'Inbox', 'Accounts', 'Suppression', 'Settings']);
     expect(partsOf('hr').map((p) => p.label)).toEqual(['Overview', 'People', 'Attendance', 'Leave', 'Time tracking', 'Payroll', 'Expenses', 'Income', 'Documents']);
     expect(partsOf('social').map((p) => p.label)).toEqual(['Posts', 'Calendar', 'Accounts', 'Analytics', 'Autopilot']);
     for (const part of ACCESS_PARTS) {

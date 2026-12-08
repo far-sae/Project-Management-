@@ -46,6 +46,8 @@ import { buildMessage, type BuiltMessage } from '@/lib/email/message';
 import { threadHeaders } from '@/lib/email/sequence';
 import { applySignature } from '@/lib/email/signature';
 import {
+  clickTokenSubject,
+  clickTrackingUrl,
   injectTrackingPixel,
   openPixelUrl,
   openTokenSubject,
@@ -65,6 +67,7 @@ import type {
   SendWindow,
 } from '@/lib/email/types';
 import { signUnsubscribeToken, unsubscribeUrl } from '@/lib/email/unsubscribe';
+import { rewriteLinks, trackableLinks } from '@/lib/email/clickTracking';
 
 import { OUT_OF_CREDITS_NOTE, settleSentEmail, teamCanSend } from './credits.js';
 import { domainOfEmail } from './dns.js';
@@ -142,6 +145,8 @@ interface EmailSettingsRow {
   jitter_min_ms: number;
   jitter_max_ms: number;
   track_opens: boolean | null;
+  /** 255; absent on a database that has not had it, which reads as off. */
+  track_clicks?: boolean | null;
 }
 
 interface AccountRow {
@@ -274,6 +279,7 @@ function toSettings(organizationId: string, row: EmailSettingsRow | undefined): 
       // No settings row means nobody has been to the settings screen, which
       // cannot mean they asked to be tracking opens.
       trackOpens: false,
+      trackClicks: false,
     };
   }
   return {
@@ -290,6 +296,7 @@ function toSettings(organizationId: string, row: EmailSettingsRow | undefined): 
     // Null on a database that has not run migration 161, which reads as off —
     // the same answer the column's own default gives.
     trackOpens: row.track_opens === true,
+    trackClicks: row.track_clicks === true,
   };
 }
 
@@ -803,6 +810,9 @@ async function sendBatch(
   const byCampaign = new Map(
     ((campaignRes.data ?? []) as unknown as CampaignRow[]).map((c) => [c.id, c]),
   );
+  // The words a sequence email carries of its own (migration 255): a manual
+  // email a person wrote, or a follow-up replying to version B's subject.
+  const ownWords = await readOwnWords(deps, note, rows, who);
 
   for (let i = 0; i < rows.length; i++) {
     if (stopped(deps)) {
@@ -917,9 +927,10 @@ async function sendBatch(
           pixel = openPixelUrl(deps.env.siteUrl, row.message_id, openToken);
         }
       }
+      const own = ownWords.get(row.message_id);
       built = buildMessage({
         kind: campaign.kind,
-        subject: campaign.subject,
+        subject: own?.subject?.trim() ? own.subject : campaign.subject,
         // The signature of the mailbox that is ACTUALLY sending this, applied
         // here and not while composing — because which mailbox takes a given
         // message is decided by claim_email_batch() at send time, from
@@ -933,10 +944,34 @@ async function sendBatch(
         // Before substitution, so a signature may itself use merge fields and
         // so a body naming {{signature}} never arrives with the braces
         // showing when the mailbox has none.
-        bodyHtml: applySignature(campaign.body_html, String(account.signature_html ?? '')),
+        bodyHtml: applySignature(
+          own?.body_html?.trim() ? own.body_html : campaign.body_html,
+          String(account.signature_html ?? ''),
+        ),
         mergeData: row.merge_data ?? {},
         unsubscribeUrl: unsubscribe,
       });
+
+      // The untracked HTML, kept for the Sent folder when anything below
+      // changes the wire copy.
+      const untracked = built.html;
+
+      // Clicks (migration 255): each web link goes through a signed click
+      // address that counts it and leads on. Bulk and sequence mail only,
+      // and only when the team switched it on. The token signs the message
+      // AND the address, so the link cannot be bent to lead anywhere else.
+      // The unsubscribe link is never touched, nor is the plain-text part.
+      if (settings.trackClicks && (campaign.kind === 'bulk' || campaign.kind === 'sequence')) {
+        const links = trackableLinks(built.html);
+        if (links.length > 0) {
+          const tracked = new Map<string, string>();
+          for (const link of links) {
+            const token = await signUnsubscribeToken(clickTokenSubject(row.message_id, link), deps.env.unsubscribeSecret);
+            tracked.set(link, clickTrackingUrl(deps.env.siteUrl, row.message_id, link, token));
+          }
+          built = { ...built, html: rewriteLinks(built.html, tracked) };
+        }
+      }
 
       // After buildMessage, so the pixel goes in once, into the final HTML,
       // rather than into the template where substitution could duplicate it.
@@ -944,11 +979,12 @@ async function sendBatch(
       // alternative cannot load an image, and a bare tracking URL sitting in
       // the text of somebody's email is both useless and alarming to read.
       if (pixel) {
-        // The wire copy gets the pixel. `sentCopyHtml` keeps the version
-        // without it, for the Sent folder — see where the copy is built below.
-        sentCopyHtml = built.html;
         built = { ...built, html: injectTrackingPixel(built.html, pixel) };
       }
+      // The wire copy is tracked; `sentCopyHtml` keeps the version without
+      // the pixel or the click addresses, for the Sent folder — see where the
+      // copy is built below.
+      if (built.html !== untracked) sentCopyHtml = untracked;
 
       // A sequence follow-up belongs in the same conversation as the message
       // before it. Without In-Reply-To and References it opens a second
@@ -1176,6 +1212,44 @@ async function sendBatch(
  *     buffers are whole message sources, so the notes below are counts, and
  *     `short` caps whatever the IMAP error itself says.
  */
+/**
+ * The subject and body of the sequence emails in this batch that have words of
+ * their own (email_message_content, migration 255), keyed by message id.
+ *
+ * Only asked when the batch holds a sequence email: a campaign email never has
+ * any. A failed read, or a database that has not had 255, sends every email
+ * with its step's words, which is what it did before; it is noted once.
+ */
+async function readOwnWords(
+  deps: CycleDeps,
+  note: Note,
+  rows: ClaimedRow[],
+  who: string,
+): Promise<Map<string, { subject: string | null; body_html: string | null }>> {
+  const out = new Map<string, { subject: string | null; body_html: string | null }>();
+  const ids = rows.filter((r) => r.enrollment_id).map((r) => r.message_id);
+  if (ids.length === 0) return out;
+  try {
+    const { data, error } = await deps.db
+      .from('email_message_content')
+      .select('message_id, subject, body_html')
+      .in('message_id', ids);
+    if (error) {
+      // 42P01 / PGRST205: the table is not there yet, which is not news.
+      if (!/42P01|PGRST205/.test(String((error as { code?: string }).code ?? ''))) {
+        note(who, `the words of a sequence email could not be read: ${error.message}`);
+      }
+      return out;
+    }
+    for (const r of (data ?? []) as Array<{ message_id: string; subject: string | null; body_html: string | null }>) {
+      out.set(String(r.message_id), { subject: r.subject ?? null, body_html: r.body_html ?? null });
+    }
+  } catch (err) {
+    note(who, `the words of a sequence email could not be read: ${short(err)}`);
+  }
+  return out;
+}
+
 /**
  * The ids of the messages already SENT in this enrollment, oldest step first.
  *

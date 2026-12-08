@@ -205,7 +205,7 @@ export const ACCESS_PARTS: AccessPart[] = [
   crm('settings', 'Settings', '/crm/settings'),
   crm('find_leads', 'Find leads', '/find-leads'),
   tabOf('email', 'prospects', 'Prospects'), tabOf('email', 'groups', 'Groups'), tabOf('email', 'templates', 'Templates'),
-  tabOf('email', 'campaigns', 'Campaigns'), tabOf('email', 'sequences', 'Sequences'), tabOf('email', 'replies', 'Inbox'),
+  tabOf('email', 'campaigns', 'Campaigns'), tabOf('email', 'sequences', 'Sequences'), tabOf('email', 'tasks', 'Tasks'), tabOf('email', 'replies', 'Inbox'),
   tabOf('email', 'accounts', 'Accounts'), tabOf('email', 'suppression', 'Suppression'), tabOf('email', 'settings', 'Settings'),
   tabOf('hr', 'overview', 'Overview'), tabOf('hr', 'people', 'People'), tabOf('hr', 'attendance', 'Attendance'), tabOf('hr', 'leave', 'Leave'),
   tabOf('hr', 'time-tracking', 'Time tracking'), tabOf('hr', 'payroll', 'Payroll'), tabOf('hr', 'expenses', 'Expenses'),

@@ -5,21 +5,23 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { Switch } from '@/components/ui/switch';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
 } from '@/components/ui/dialog';
 import {
-  Loader2, RefreshCw, Mail, ChevronRight, Plus, Play, PauseCircle, AlertTriangle,
+  Loader2, RefreshCw, Mail, Plus, Play, PauseCircle, AlertTriangle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import { useAuth } from '@/context/AuthContext';
 import {
   listSequences, listStepCounts, listEnrollmentCounts, listSequenceDeliveryCounts, createSequence,
-  countStepsWaitingOnPausedMailbox,
-  type SequenceCounts, type SequenceDeliveryCounts,
+  countStepsWaitingOnPausedMailbox, listSequenceStats, updateSequence,
+  type SequenceStats,
 } from '@/services/supabase/emailSequences';
 import type { EmailSequence, SequenceStatus } from '@/lib/email/types';
+import { percent } from '@/lib/email/sequenceView';
 import { SequenceEditor } from './SequenceEditor';
 
 interface SequencesTabProps {
@@ -27,8 +29,38 @@ interface SequencesTabProps {
   workspaceId: string | null;
 }
 
-const EMPTY_COUNTS: SequenceCounts = { active: 0, replied: 0, stopped: 0, completed: 0 };
-const EMPTY_DELIVERY: SequenceDeliveryCounts = { scheduled: 0, sent: 0, delivered: 0, bounced: 0, replies: 0 };
+const EMPTY_STATS: SequenceStats = {
+  steps: 0, people: 0, active: 0, paused: 0, finished: 0, replied: 0, bounced: 0, unsubscribed: 0,
+  stopped: 0, sent: 0, delivered: 0, opened: 0, clicked: 0, repliedMessages: 0,
+};
+
+/**
+ * The older counts, for a database that has not had 255: the list still
+ * shows steps, people and replies rather than nothing at all.
+ */
+async function olderStats(ids: string[]): Promise<Record<string, SequenceStats>> {
+  const [steps, people, delivery] = await Promise.all([
+    listStepCounts(ids), listEnrollmentCounts(ids), listSequenceDeliveryCounts(ids),
+  ]);
+  const out: Record<string, SequenceStats> = {};
+  for (const id of ids) {
+    const p = people?.[id];
+    const d = delivery?.[id];
+    out[id] = {
+      ...EMPTY_STATS,
+      steps: steps?.[id] ?? 0,
+      active: p?.active ?? 0,
+      finished: p?.completed ?? 0,
+      replied: p?.replied ?? 0,
+      stopped: p?.stopped ?? 0,
+      people: (p?.active ?? 0) + (p?.completed ?? 0) + (p?.replied ?? 0) + (p?.stopped ?? 0),
+      sent: d?.sent ?? 0,
+      delivered: d?.delivered ?? 0,
+      repliedMessages: d?.replies ?? 0,
+    };
+  }
+  return out;
+}
 
 const sequenceStatusBadge = (status: SequenceStatus) => {
   switch (status) {
@@ -53,9 +85,11 @@ export const SequencesTab: React.FC<SequencesTabProps> = ({ orgId, workspaceId }
    * correctly, and no other screen connects the two facts.
    */
   const [waiting, setWaiting] = useState(0);
-  const [stepCounts, setStepCounts] = useState<Record<string, number>>({});
-  const [counts, setCounts] = useState<Record<string, SequenceCounts>>({});
-  const [delivery, setDelivery] = useState<Record<string, SequenceDeliveryCounts>>({});
+  const [stats, setStats] = useState<Record<string, SequenceStats>>({});
+  /** The sequence whose switch is being thrown. */
+  const [switching, setSwitching] = useState<string | null>(null);
+  /** Open the editor with its check before going live already showing. */
+  const [reviewOnOpen, setReviewOnOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -72,15 +106,11 @@ export const SequencesTab: React.FC<SequencesTabProps> = ({ orgId, workspaceId }
       const list = await listSequences(orgId, workspaceId);
       setSequences(list);
       const ids = list.map((s) => s.id);
-      const [steps, enrollments, deliveries, blocked] = await Promise.all([
-        listStepCounts(ids),
-        listEnrollmentCounts(ids),
-        listSequenceDeliveryCounts(ids),
+      const [numbers, blocked] = await Promise.all([
+        listSequenceStats(orgId, workspaceId),
         countStepsWaitingOnPausedMailbox(orgId, workspaceId),
       ]);
-      setStepCounts(steps);
-      setCounts(enrollments);
-      setDelivery(deliveries);
+      setStats(numbers ?? await olderStats(ids));
       setWaiting(blocked);
     } catch (err) {
       toast.error(publicMessage(err, 'Failed to load sequences'));
@@ -119,13 +149,38 @@ export const SequencesTab: React.FC<SequencesTabProps> = ({ orgId, workspaceId }
     }
   };
 
+  /**
+   * The switch on a row. Off pauses at once. On picks a paused sequence up
+   * again; a draft is opened with its check before going live, because that
+   * check is what stops a sequence going out with nobody able to send it.
+   */
+  const handleSwitch = async (sequence: EmailSequence, on: boolean) => {
+    if (on && sequence.status !== 'paused') {
+      setReviewOnOpen(true);
+      setOpenId(sequence.id);
+      return;
+    }
+    const status: SequenceStatus = on ? 'active' : 'paused';
+    setSwitching(sequence.id);
+    try {
+      await updateSequence(sequence.id, { status });
+      setSequences((prev) => prev.map((s) => (s.id === sequence.id ? { ...s, status } : s)));
+      toast.success(on ? 'Sequence is on' : 'Sequence paused');
+    } catch (err) {
+      toast.error(publicMessage(err, 'Could not change the sequence'));
+    } finally {
+      setSwitching(null);
+    }
+  };
+
   if (openId) {
     return (
       <SequenceEditor
         sequenceId={openId}
         orgId={orgId}
         workspaceId={workspaceId}
-        onBack={() => { setOpenId(null); void load(true); }}
+        startReview={reviewOnOpen}
+        onBack={() => { setOpenId(null); setReviewOnOpen(false); void load(true); }}
       />
     );
   }
@@ -178,45 +233,61 @@ export const SequencesTab: React.FC<SequencesTabProps> = ({ orgId, workspaceId }
               <p className="text-sm">Create one to send a first message and the follow-ups after it.</p>
             </div>
           ) : (
-            <div className="space-y-3">
-              {sequences.filter((sequence) => sequence.name.toLowerCase().includes(search.trim().toLowerCase())).map((sequence) => {
-                const c = counts[sequence.id] ?? EMPTY_COUNTS;
-                const d = delivery[sequence.id] ?? EMPTY_DELIVERY;
-                const steps = stepCounts[sequence.id] ?? 0;
-                return (
-                  <div key={sequence.id} className="border border-border rounded-lg overflow-hidden">
-                    <div
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => setOpenId(sequence.id)}
-                      onKeyDown={(e) => { if (e.key === 'Enter') setOpenId(sequence.id); }}
-                      className="flex items-center justify-between gap-4 p-4 bg-secondary/40 hover:bg-secondary/70 cursor-pointer"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <ChevronRight className="w-4 h-4 shrink-0 text-muted-foreground" />
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <p className="font-medium text-foreground truncate">{sequence.name}</p>
-                            <Badge variant="outline">{steps} step{steps === 1 ? '' : 's'}</Badge>
-                            {sequenceStatusBadge(sequence.status)}
-                          </div>
-                          <p className="text-xs text-muted-foreground mt-0.5">
-                            Created {format(sequence.createdAt, 'MMM d, yyyy')}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="hidden items-center gap-3 text-xs shrink-0 lg:flex">
-                        <span title="Scheduled">Scheduled <b>{d.scheduled}</b></span>
-                        <span title="Sent">Sent <b>{d.sent}</b></span>
-                        <span className="text-emerald-600" title="Delivered">Delivered <b>{d.delivered}</b></span>
-                        <span className="text-destructive" title="Bounced">Bounced <b>{d.bounced}</b></span>
-                        <span className="text-blue-600" title="Replies">Replies <b>{d.replies || c.replied}</b></span>
-                        <span title="Finished">Finished <b>{c.completed}</b></span>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
+            <div className="overflow-x-auto rounded-lg border border-border">
+              <table className="w-full text-sm">
+                <thead className="bg-secondary/40 text-xs text-muted-foreground">
+                  <tr>
+                    <th scope="col" className="px-3 py-2 text-left font-medium">Name</th>
+                    <th scope="col" className="px-3 py-2 text-left font-medium">Status</th>
+                    {['Steps', 'Active', 'Paused', 'Finished', 'Bounced', 'Replied', 'Open rate', 'Click rate', 'Reply rate'].map((h) => (
+                      <th key={h} scope="col" className="px-3 py-2 text-right font-medium whitespace-nowrap">{h}</th>
+                    ))}
+                    <th scope="col" className="px-3 py-2 text-right font-medium">On</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {sequences.filter((sequence) => sequence.name.toLowerCase().includes(search.trim().toLowerCase())).map((sequence) => {
+                    const n = stats[sequence.id] ?? EMPTY_STATS;
+                    const delivered = n.delivered || n.sent;
+                    return (
+                      <tr
+                        key={sequence.id}
+                        className="cursor-pointer hover:bg-secondary/40"
+                        onClick={() => setOpenId(sequence.id)}
+                      >
+                        <td className="px-3 py-2.5">
+                          <button
+                            type="button"
+                            className="text-left font-medium text-foreground hover:underline"
+                            onClick={(e) => { e.stopPropagation(); setOpenId(sequence.id); }}
+                          >
+                            {sequence.name}
+                          </button>
+                          <p className="text-xs text-muted-foreground">Made {format(sequence.createdAt, 'MMM d, yyyy')}</p>
+                        </td>
+                        <td className="px-3 py-2.5">{sequenceStatusBadge(sequence.status)}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">{n.steps}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">{n.active}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">{n.paused}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">{n.finished}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">{n.bounced}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">{n.replied}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums" title="Opened by a person, out of the emails that arrived">{percent(n.opened, delivered)}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">{percent(n.clicked, delivered)}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">{percent(n.repliedMessages, delivered)}</td>
+                        <td className="px-3 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
+                          <Switch
+                            aria-label={`${sequence.name} on`}
+                            checked={sequence.status === 'active'}
+                            disabled={switching === sequence.id || sequence.status === 'archived'}
+                            onCheckedChange={(on) => void handleSwitch(sequence, on)}
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           )}
         </CardContent>

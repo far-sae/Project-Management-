@@ -35,6 +35,7 @@ const TABLE_MIGRATIONS: Array<{ table: string; migration: string; what: string }
 /** Columns a later migration adds to a table an earlier one created. */
 const COLUMN_MIGRATIONS: Array<{ column: string; migration: string }> = [
   { column: 'track_opens', migration: '161' },
+  { column: 'track_clicks', migration: '255' },
   { column: 'opened_count', migration: '161' },
   { column: 'opened_prefetch_count', migration: '161' },
   { column: 'open_was_prefetch', migration: '161' },

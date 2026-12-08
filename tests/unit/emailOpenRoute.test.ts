@@ -312,3 +312,51 @@ describe('api/email/open — what it says about the fetch', () => {
     expect(rpcCalls[0].args.p_prefetch).toBe(false);
   });
 });
+
+describe('api/email/open — a tracked link (255)', () => {
+  const LINK = 'https://northwind.example/plans?a=1&b=2';
+
+  it('counts the click and leads on to the link', async () => {
+    const { clickTokenSubject } = await import('@/lib/email/openTracking');
+    const token = await signUnsubscribeToken(clickTokenSubject(MESSAGE, LINK), SECRET);
+    const res = makeRes();
+    await run(makeReq({ query: { click: '1', m: MESSAGE, u: LINK, t: token }, headers: { 'user-agent': 'Mozilla/5.0' } }), res);
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.Location).toBe(LINK);
+    expect(rpcCalls).toEqual([{ name: 'record_email_click', args: { p_message: MESSAGE } }]);
+  });
+
+  it('leads on but counts nothing for a mail scanner', async () => {
+    const { clickTokenSubject } = await import('@/lib/email/openTracking');
+    const token = await signUnsubscribeToken(clickTokenSubject(MESSAGE, LINK), SECRET);
+    const res = makeRes();
+    await run(makeReq({ query: { m: MESSAGE, u: LINK, t: token }, headers: { 'user-agent': 'Mimecast Link Checker' } }), res);
+    expect(res.statusCode).toBe(302);
+    expect(rpcCalls).toHaveLength(0);
+  });
+
+  it('never leads anywhere the signature does not cover', async () => {
+    const { clickTokenSubject } = await import('@/lib/email/openTracking');
+    const token = await signUnsubscribeToken(clickTokenSubject(MESSAGE, LINK), SECRET);
+    const res = makeRes();
+    await run(makeReq({ query: { m: MESSAGE, u: 'https://evil.example/', t: token } }), res);
+    expect(res.statusCode).toBe(400);
+    expect(res.headers.Location).toBeUndefined();
+    expect(rpcCalls).toHaveLength(0);
+
+    const bad = makeRes();
+    const jsToken = await signUnsubscribeToken(clickTokenSubject(MESSAGE, 'javascript:alert(1)'), SECRET);
+    await run(makeReq({ query: { m: MESSAGE, u: 'javascript:alert(1)', t: jsToken } }), bad);
+    expect(bad.statusCode).toBe(400);
+  });
+
+  it('still leads on when the count cannot be written', async () => {
+    const { clickTokenSubject } = await import('@/lib/email/openTracking');
+    const token = await signUnsubscribeToken(clickTokenSubject(MESSAGE, LINK), SECRET);
+    state.rpcThrows = true;
+    const res = makeRes();
+    await run(makeReq({ query: { m: MESSAGE, u: LINK, t: token } }), res);
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.Location).toBe(LINK);
+  });
+});

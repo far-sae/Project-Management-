@@ -283,6 +283,22 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ orgId, isAdmin, orgTim
           />
         </div>
 
+        <div className="flex items-start justify-between gap-4 rounded-lg border border-border px-3 py-2.5">
+          <div>
+            <Label htmlFor="track-clicks">Track clicks</Label>
+            <p className="text-xs text-muted-foreground">
+              Links in bulk and sequence mail go through a short stop that counts the click, then
+              open as normal. Never used on single sends. Some mail scanners open links by
+              themselves; known ones are not counted.
+            </p>
+          </div>
+          <Switch
+            id="track-clicks"
+            checked={settings.trackClicks === true}
+            onCheckedChange={(v) => update((s) => ({ ...s, trackClicks: v }))}
+          />
+        </div>
+
         <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2.5">
           <div>
             <Label htmlFor="window-enabled">Only send within a window</Label>
