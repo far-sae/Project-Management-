@@ -1,39 +1,33 @@
-import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
-import { ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
+import { FREE_PLAN_SUMMARY } from "@/types/subscription";
+import { Frame, PAD, PRESS } from "@/components/landing/Frame";
 
 const CTASection = () => {
   return (
-    <section id="cta" className="py-24">
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          className="relative rounded-3xl overflow-hidden p-12 sm:p-16 text-center bg-gradient-to-br from-orange-500 to-red-500"
-        >
-          <h2 className="text-3xl sm:text-4xl font-extrabold text-white mb-4">
-            Ready to transform how your team works?
+    <section id="cta">
+      <Frame marks>
+        <div className={`flex flex-wrap items-end justify-between gap-x-12 gap-y-8 py-20 lg:py-28 ${PAD}`}>
+          <h2 className="text-3xl font-semibold leading-[1.08] tracking-tight text-foreground sm:text-5xl">
+            Start on the free plan.
+            <br />
+            <span className="text-muted-foreground">Move up when the team grows.</span>
           </h2>
-          <p className="text-lg text-white/90 max-w-xl mx-auto mb-8">
-            Join thousands of teams already using TaskCalendar to ship faster, stay organized, and collaborate better.
-          </p>
-          <Button
-            size="lg"
-            variant="secondary"
-            className="h-12 px-8 text-base font-semibold"
-            asChild
-          >
-            <Link to="/signup">
-              Get Started Free <ArrowRight size={18} />
-            </Link>
-          </Button>
-          <p className="text-sm text-white/70 mt-4">
-            No credit card required · Free forever for small teams
-          </p>
-        </motion.div>
-      </div>
+          <div className="w-full sm:w-auto">
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <Button size="lg" className={PRESS} asChild>
+                <Link to="/signup">Start free</Link>
+              </Button>
+              <Button size="lg" variant="outline" className={PRESS} asChild>
+                <Link to="/login">Log in</Link>
+              </Button>
+            </div>
+            <p className="mt-4 max-w-xs text-xs leading-relaxed text-muted-foreground">
+              {FREE_PLAN_SUMMARY}. No card needed.
+            </p>
+          </div>
+        </div>
+      </Frame>
     </section>
   );
 };

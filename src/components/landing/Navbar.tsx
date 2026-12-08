@@ -4,73 +4,77 @@ import { TaskCalendarLogo } from "@/components/brand/TaskCalendarLogo";
 import { Menu, X } from "lucide-react";
 import { Link } from "react-router-dom";
 
+// The parts of the homepage. "/#part" so the links also work from the other
+// public pages (About, Privacy…) that carry this menu.
+const navLinks = [
+  { label: "Product", href: "/#product" },
+  { label: "How it works", href: "/#how" },
+  { label: "Pricing", href: "/#pricing" },
+  { label: "Questions", href: "/#faq" },
+];
+
 const Navbar = () => {
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const navLinks = [
-    { label: "Features", href: "#features" },
-    { label: "Pricing", href: "#cta" },
-  ];
-
   return (
-    <nav className="fixed top-0 left-0 right-0 z-50 bg-background/80 backdrop-blur-lg border-b border-border">
-      <div className="w-full px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16">
-          <Link to="/" className="flex items-center gap-2 shrink-0">
-            <TaskCalendarLogo sizeClass="h-8 w-8" />
-            <span className="font-bold text-xl text-foreground">TaskCalendar</span>
-          </Link>
+    <nav aria-label="Main" className="fixed inset-x-0 top-0 z-50 border-b border-border bg-background">
+      <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between gap-6 px-4 sm:px-8 lg:px-10">
+        <Link to="/" className="flex shrink-0 items-center gap-2">
+          <TaskCalendarLogo sizeClass="h-7 w-7" />
+          <span className="text-base font-semibold tracking-tight text-foreground">TaskCalendar</span>
+        </Link>
 
-          <div className="hidden md:flex items-center gap-8">
-            {navLinks.map((link) => (
-              <a
-                key={link.label}
-                href={link.href}
-                className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
-              >
-                {link.label}
-              </a>
-            ))}
-          </div>
-
-          <div className="hidden md:flex items-center gap-3">
-            <Button variant="ghost" asChild>
-              <Link to="/login">Log in</Link>
-            </Button>
-            <Button asChild>
-              <Link to="/signup">Get Started Free</Link>
-            </Button>
-          </div>
-
-          <button
-            className="md:hidden text-foreground"
-            onClick={() => setMobileOpen(!mobileOpen)}
-            aria-label="Toggle menu"
-          >
-            {mobileOpen ? <X size={24} /> : <Menu size={24} />}
-          </button>
+        <div className="hidden items-center gap-7 md:flex">
+          {navLinks.map((link) => (
+            <a
+              key={link.label}
+              href={link.href}
+              className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+            >
+              {link.label}
+            </a>
+          ))}
         </div>
+
+        <div className="hidden items-center gap-2 md:flex">
+          <Button variant="ghost" asChild>
+            <Link to="/login">Log in</Link>
+          </Button>
+          <Button asChild>
+            <Link to="/signup">Start free</Link>
+          </Button>
+        </div>
+
+        <button
+          type="button"
+          className="grid h-10 w-10 place-items-center rounded-md text-foreground hover:bg-secondary md:hidden"
+          onClick={() => setMobileOpen(!mobileOpen)}
+          aria-label={mobileOpen ? "Close menu" : "Open menu"}
+          aria-expanded={mobileOpen}
+        >
+          {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+        </button>
       </div>
 
       {mobileOpen && (
-        <div className="md:hidden bg-background border-b border-border px-4 pb-4">
-          <div className="flex flex-col gap-3">
+        <div className="border-t border-border bg-background px-4 pb-4 sm:px-8 md:hidden">
+          <div className="flex flex-col">
             {navLinks.map((link) => (
               <a
                 key={link.label}
                 href={link.href}
-                className="text-sm font-medium text-muted-foreground hover:text-foreground py-2"
+                className="border-b border-border/60 py-3 text-sm text-muted-foreground hover:text-foreground"
                 onClick={() => setMobileOpen(false)}
               >
                 {link.label}
               </a>
             ))}
-            <div className="flex flex-col gap-2 pt-2">
+            <div className="flex flex-col gap-2 pt-4">
               <Button variant="outline" asChild>
                 <Link to="/login" onClick={() => setMobileOpen(false)}>Log in</Link>
               </Button>
               <Button asChild>
-                <Link to="/signup" onClick={() => setMobileOpen(false)}>Get Started Free</Link>
+                <Link to="/signup" onClick={() => setMobileOpen(false)}>Start free</Link>
               </Button>
             </div>
           </div>

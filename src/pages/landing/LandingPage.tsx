@@ -3,11 +3,11 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
 import Navbar from "@/components/landing/Navbar";
 import HeroSection from "@/components/landing/HeroSection";
-import ScrollingShowcase from "@/components/landing/ScrollingShowcase";
+import FlowSection from "@/components/landing/FlowSection";
 import FeaturesSection from "@/components/landing/FeaturesSection";
-import StatsSection from "@/components/landing/StatsSection";
 import PricingSection from "@/components/landing/PricingSection";
-import TestimonialsSection from "@/components/landing/TestimonialsSection";
+import ControlSection from "@/components/landing/ControlSection";
+import FaqSection from "@/components/landing/FaqSection";
 import CTASection from "@/components/landing/CTASection";
 import Footer from "@/components/landing/Footer";
 
@@ -33,13 +33,15 @@ const LandingPage = () => {
   return (
     <div className="min-h-screen bg-background">
       <Navbar />
-      <HeroSection />
-      <ScrollingShowcase />
-      <FeaturesSection />
-      <StatsSection />
-      <PricingSection />
-      <TestimonialsSection />
-      <CTASection />
+      <main className="pt-14">
+        <HeroSection />
+        <FlowSection />
+        <FeaturesSection />
+        <ControlSection />
+        <PricingSection />
+        <FaqSection />
+        <CTASection />
+      </main>
       <Footer />
     </div>
   );

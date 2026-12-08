@@ -704,3 +704,16 @@ html.app-shell body {
     min-height: 64px;
   }
 }
+
+/* ────────────────────────────────────────────────────────────
+   Homepage: the line under the product tour's tab fills while
+   the tour waits, then the tour moves on (ProductTour.tsx).
+   ──────────────────────────────────────────────────────────── */
+@keyframes landing-tour-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}

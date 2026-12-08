@@ -1,0 +1,229 @@
+// The homepage a visitor sees before they log in. It says what the product
+// does today (every area of it), sends the visitor to sign up or log in, and
+// promises only what is true: the free plan in its real numbers, no trial.
+import React from 'react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+
+const auth = vi.hoisted(() => ({ user: null as null | { userId: string }, loading: false }));
+const navigate = vi.hoisted(() => vi.fn());
+
+vi.mock('@/context/AuthContext', () => ({ useAuth: () => auth }));
+vi.mock('react-router-dom', async (original) => ({
+  ...(await original<typeof import('react-router-dom')>()),
+  useNavigate: () => navigate,
+}));
+
+import LandingPage from '@/pages/landing/LandingPage';
+import { DEFAULT_PRICING, FREE_PLAN_SUMMARY } from '@/types/subscription';
+
+const show = () => render(<MemoryRouter><LandingPage /></MemoryRouter>);
+const page = () => document.body.textContent ?? '';
+
+beforeEach(() => {
+  auth.user = null;
+  auth.loading = false;
+  navigate.mockClear();
+});
+afterEach(cleanup);
+
+describe('the homepage', () => {
+  it('has one main heading and sends a visitor to sign up or to log in', () => {
+    show();
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    const signUp = screen.getAllByRole('link', { name: /start free/i });
+    expect(signUp.length).toBeGreaterThan(1);
+    for (const link of signUp) expect(link.getAttribute('href')).toBe('/signup');
+    const logIn = screen.getAllByRole('link', { name: 'Log in' });
+    expect(logIn.length).toBeGreaterThan(0);
+    for (const link of logIn) expect(link.getAttribute('href')).toBe('/login');
+  });
+
+  it('every link of the top menu goes to a part of the page that is there', () => {
+    show();
+    const menu = screen.getByRole('navigation', { name: 'Main' });
+    const parts = within(menu).getAllByRole('link')
+      .map((link) => link.getAttribute('href') ?? '')
+      .filter((href) => href.startsWith('/#'));
+    expect(parts).toEqual(expect.arrayContaining(['/#product', '/#how', '/#pricing', '/#faq']));
+    for (const href of parts) {
+      expect(document.getElementById(href.slice(2)), href).not.toBeNull();
+    }
+  });
+
+  it('names every area of the product', () => {
+    show();
+    const product = document.getElementById('product') as HTMLElement;
+    for (const area of [
+      'Project management', 'CRM and sales', 'Agreements and invoices', 'Email marketing',
+      'Calls and meetings', 'Social media', 'HR and payroll', 'AI assistant',
+    ]) {
+      expect(within(product).getByRole('heading', { level: 3, name: area })).toBeTruthy();
+    }
+  });
+
+  it('tells the week of one client, from the lead on Monday to the paid invoice on Friday', () => {
+    show();
+    const how = document.getElementById('how') as HTMLElement;
+    const steps = within(how).getAllByRole('listitem');
+    expect(steps).toHaveLength(5);
+    expect(steps[0].textContent).toMatch(/^Mon/);
+    expect(steps[0].textContent).toMatch(/lead/i);
+    expect(steps[4].textContent).toMatch(/^Fri/);
+    expect(steps[4].textContent).toMatch(/paid/i);
+    // It is an example, and the page says so.
+    expect(how.textContent).toMatch(/names are made up/i);
+  });
+
+  it('says what each area is used in place of', () => {
+    show();
+    const product = document.getElementById('product') as HTMLElement;
+    const rows = within(product).getAllByRole('listitem');
+    expect(rows).toHaveLength(8);
+    for (const row of rows) expect(row.textContent).toMatch(/In place of/);
+  });
+
+  it('says the free plan in its real numbers, with the prices of the one price list', () => {
+    show();
+    expect(page()).toContain(FREE_PLAN_SUMMARY);
+    const { tiers, currencySymbol } = DEFAULT_PRICING;
+    const pricing = document.getElementById('pricing') as HTMLElement;
+    for (const tier of ['basic', 'advanced', 'premium'] as const) {
+      expect(pricing.textContent).toContain(`${currencySymbol}${tiers[tier].monthly}`);
+    }
+  });
+
+  it('says once what every plan includes, and on each plan only what differs', () => {
+    show();
+    const pricing = document.getElementById('pricing') as HTMLElement;
+    expect(within(pricing).getAllByText(/Email marketing/)).toHaveLength(1);
+    expect(within(pricing).getAllByText(/Unlimited projects/)).toHaveLength(2);
+  });
+
+  it('shows the yearly prices when yearly is switched on', () => {
+    show();
+    const pricing = document.getElementById('pricing') as HTMLElement;
+    const yearly = within(pricing).getByRole('switch', { name: 'Pay yearly' });
+    expect(yearly.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(yearly);
+    expect(yearly.getAttribute('aria-checked')).toBe('true');
+    const { tiers, currencySymbol } = DEFAULT_PRICING;
+    expect(pricing.textContent).toContain(`${currencySymbol}${tiers.basic.yearly}`);
+    expect(pricing.textContent).toContain('a year');
+  });
+
+  it('promises nothing that is not true', () => {
+    show();
+    expect(page()).not.toMatch(/trial/i);
+    expect(page()).not.toMatch(/thousands of teams|trusted by|testimonial/i);
+  });
+
+  it('sends somebody who is logged in to their dashboard', () => {
+    auth.user = { userId: 'u-sam' };
+    show();
+    expect(navigate).toHaveBeenCalledWith('/dashboard', { replace: true });
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+  });
+});
+
+describe('the product tour on the homepage', () => {
+  it('opens on projects and shows the screen of the tab that was pressed', () => {
+    show();
+    const tabs = screen.getByRole('tablist', { name: 'Product tour' });
+    const projects = within(tabs).getByRole('tab', { name: 'Projects' });
+    expect(projects.getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tabpanel').textContent).toContain('In progress');
+
+    const crm = within(tabs).getByRole('tab', { name: 'CRM' });
+    fireEvent.click(crm);
+    expect(crm.getAttribute('aria-selected')).toBe('true');
+    expect(projects.getAttribute('aria-selected')).toBe('false');
+    const panel = screen.getByRole('tabpanel');
+    expect(panel.textContent).toContain('Won');
+    expect(panel.textContent).not.toContain('In progress');
+    expect(panel.getAttribute('aria-labelledby')).toBe(crm.id);
+  });
+
+  it('has a screen for each tab', () => {
+    show();
+    const tabs = within(screen.getByRole('tablist', { name: 'Product tour' })).getAllByRole('tab');
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Projects', 'CRM', 'Agreements', 'Email', 'Calls', 'HR']);
+    for (const tab of tabs) {
+      fireEvent.click(tab);
+      expect(screen.getByRole('tabpanel').textContent?.trim().length).toBeGreaterThan(20);
+    }
+  });
+
+  it('moves with the arrow keys', () => {
+    show();
+    const tabs = within(screen.getByRole('tablist', { name: 'Product tour' })).getAllByRole('tab');
+    fireEvent.keyDown(tabs[0], { key: 'ArrowRight' });
+    expect(tabs[1].getAttribute('aria-selected')).toBe('true');
+    fireEvent.keyDown(tabs[1], { key: 'ArrowLeft' });
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+    fireEvent.keyDown(tabs[0], { key: 'ArrowLeft' });
+    expect(tabs[tabs.length - 1].getAttribute('aria-selected')).toBe('true');
+  });
+});
+
+describe('the example of the pages of one person on the homepage', () => {
+  it('can be tried: switching a page on or off changes the count', () => {
+    show();
+    const example = screen.getByRole('group', { name: 'Example: the pages of one person' });
+    expect(example.textContent).toContain('3 of 6 on');
+    const calls = within(example).getByRole('switch', { name: 'Calls' });
+    expect(calls.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(calls);
+    expect(calls.getAttribute('aria-checked')).toBe('true');
+    expect(example.textContent).toContain('4 of 6 on');
+    fireEvent.click(within(example).getByRole('switch', { name: 'CRM' }));
+    expect(example.textContent).toContain('3 of 6 on');
+  });
+});
+
+describe('the questions on the homepage', () => {
+  it('opens the answer of a question that was pressed, and closes it again', () => {
+    show();
+    const faq = document.getElementById('faq') as HTMLElement;
+    const question = within(faq).getByRole('button', { name: 'Is there a free plan?' });
+    expect(question.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(question);
+    expect(question.getAttribute('aria-expanded')).toBe('true');
+    const answer = document.getElementById(question.getAttribute('aria-controls') ?? '') as HTMLElement;
+    expect(answer.hidden).toBe(false);
+    expect(answer.textContent).toContain(FREE_PLAN_SUMMARY);
+    fireEvent.click(question);
+    expect(question.getAttribute('aria-expanded')).toBe('false');
+    expect(answer.hidden).toBe(true);
+  });
+});
+
+describe('the look of the homepage', () => {
+  // The redesign's rule: theme colours only, so the light (blue) and dark
+  // (orange) themes both work; borders separate things, no glow or glass.
+  const files = [
+    'Frame', 'Navbar', 'HeroSection', 'ProductTour', 'FlowSection', 'FeaturesSection',
+    'ControlSection', 'PricingSection', 'FaqSection', 'CTASection', 'Footer',
+  ];
+  const read = (name: string) => readFileSync(resolve(process.cwd(), `src/components/landing/${name}.tsx`), 'utf8');
+
+  it('uses the theme colours, never a colour of its own', () => {
+    const own = /\b(?:bg|text|border|from|via|to|ring|shadow|fill|stroke)-(?:orange|emerald|rose|amber|violet|sky|purple|pink|teal|indigo|fuchsia|yellow|blue|red|green|gray|slate|zinc)-\d{2,3}\b/;
+    for (const name of files) expect(read(name), name).not.toMatch(own);
+  });
+
+  // What a template looks like: a row of the same card, each with an icon in a
+  // tinted square and a list of ticks. The areas are a plain numbered list.
+  it('has no icon cards with ticks', () => {
+    for (const name of ['FlowSection', 'FeaturesSection', 'ControlSection', 'PricingSection', 'CTASection', 'HeroSection']) {
+      expect(read(name), name).not.toMatch(/lucide-react/);
+    }
+  });
+
+  it('has no gradient, glass or glow', () => {
+    for (const name of files) expect(read(name), name).not.toMatch(/bg-gradient|backdrop-blur|blur-3xl|text-gradient/);
+  });
+});

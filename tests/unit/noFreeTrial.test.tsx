@@ -122,7 +122,8 @@ describe('the free plan, as the pages tell it', () => {
     for (const file of [
       'src/components/auth/SignupForm.tsx',
       'src/components/landing/HeroSection.tsx',
-      'src/components/landing/StatsSection.tsx',
+      'src/components/landing/PricingSection.tsx',
+      'src/components/landing/FaqSection.tsx',
       'src/components/landing/CTASection.tsx',
       'src/components/subscription/PricingTiers.tsx',
       'src/pages/subscription/Pricing.tsx',

@@ -4,29 +4,31 @@ import { LEGAL_CONTACT_EMAIL } from "@/lib/legalBrand";
 
 const Footer = () => {
   return (
-    <footer className="border-t border-border py-12 bg-secondary/20">
-      <div className="w-full px-4 sm:px-6 lg:px-8">
+    <footer className="border-t border-border py-12">
+      <div className="mx-auto w-full max-w-6xl px-4 sm:px-8 lg:px-10">
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-8 mb-12">
           <div>
             <div className="flex items-center gap-2 mb-4">
-              <TaskCalendarLogo sizeClass="h-8 w-8" />
-              <span className="font-bold text-lg text-foreground">TaskCalendar</span>
+              <TaskCalendarLogo sizeClass="h-7 w-7" />
+              <span className="text-base font-semibold tracking-tight text-foreground">TaskCalendar</span>
             </div>
             <p className="text-sm text-muted-foreground leading-relaxed">
-              The modern project management platform for teams that move fast.
+              One place for projects, sales, agreements, invoices, email, calls, social media and HR.
             </p>
           </div>
 
           <div>
-            <h4 className="font-semibold text-foreground mb-4">Product</h4>
+            <h4 className="mb-4 text-sm font-semibold text-foreground">Product</h4>
             <ul className="space-y-2 text-sm text-muted-foreground">
-              <li><a href="#features" className="hover:text-foreground transition-colors">Features</a></li>
-              <li><a href="#cta" className="hover:text-foreground transition-colors">Pricing</a></li>
+              <li><a href="/#product" className="hover:text-foreground transition-colors">Product</a></li>
+              <li><a href="/#how" className="hover:text-foreground transition-colors">How it works</a></li>
+              <li><a href="/#pricing" className="hover:text-foreground transition-colors">Pricing</a></li>
+              <li><a href="/#faq" className="hover:text-foreground transition-colors">Questions</a></li>
             </ul>
           </div>
 
           <div>
-            <h4 className="font-semibold text-foreground mb-4">Company</h4>
+            <h4 className="mb-4 text-sm font-semibold text-foreground">Company</h4>
             <ul className="space-y-2 text-sm text-muted-foreground">
               <li>
                 <Link to="/about" className="hover:text-foreground transition-colors">
@@ -50,7 +52,7 @@ const Footer = () => {
           </div>
 
           <div>
-            <h4 className="font-semibold text-foreground mb-4">Legal</h4>
+            <h4 className="mb-4 text-sm font-semibold text-foreground">Legal</h4>
             <ul className="space-y-2 text-sm text-muted-foreground">
               <li>
                 <Link to="/privacy" className="hover:text-foreground transition-colors">
