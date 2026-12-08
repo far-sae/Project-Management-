@@ -8,6 +8,7 @@
 //   3. the app's server emails the link to the lead (emailMeetingInvite).
 import { supabase } from '@/services/supabase/config';
 import { automationClient } from '@/services/automation/client';
+import { parseSavedMeetingNotes, type SavedMeetingNotes } from '@/lib/meetingNotes/savedNotes';
 
 export interface CrmMeeting {
   id: string;
@@ -27,12 +28,14 @@ export interface CrmMeeting {
   invitedEmail: string | null;
   invitedAt: Date | null;
   cancelledAt: Date | null;
+  /** The notes of the recorded call (migration 259), or null. */
+  callNotes: SavedMeetingNotes | null;
 }
 
 type Row = {
   id: string; organization_id: string; workspace_id: string; contact_id: string | null; title: string; starts_at: string;
   duration_minutes: number; room_name: string; join_url: string; notes: string | null; invited_email: string | null;
-  invited_at: string | null; cancelled_at: string | null; short_code?: string | null;
+  invited_at: string | null; cancelled_at: string | null; short_code?: string | null; call_notes?: unknown;
 };
 
 const map = (row: Row): CrmMeeting => ({
@@ -41,6 +44,7 @@ const map = (row: Row): CrmMeeting => ({
   shareUrl: row.short_code && /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(row.short_code) ? `https://taskcalendar.co.uk/m/${row.short_code}` : row.join_url,
   notes: row.notes, invitedEmail: row.invited_email, invitedAt: row.invited_at ? new Date(row.invited_at) : null,
   cancelledAt: row.cancelled_at ? new Date(row.cancelled_at) : null,
+  callNotes: parseSavedMeetingNotes(row.call_notes ?? null),
 });
 
 /** The table is not in the database yet: the SQL has not been run. */
@@ -87,6 +91,22 @@ export async function createMeeting(input: NewMeeting): Promise<CrmMeeting> {
     throw error;
   }
   return map(data as Row);
+}
+
+/**
+ * Keeps the notes of a recorded meeting on the meeting, so they can be
+ * downloaded again from the lead's page. Throws a plain sentence when the
+ * database does not have the place for them yet.
+ */
+export async function saveMeetingCallNotes(meetingId: string, notes: SavedMeetingNotes): Promise<void> {
+  const { error } = await supabase.from('crm_meetings')
+    .update({ call_notes: notes, updated_at: new Date().toISOString() }).eq('id', meetingId);
+  if (error) {
+    if (error.code === '42703' || error.code === 'PGRST204' || /call_notes/.test(error.message ?? '')) {
+      throw new Error(MEETINGS_NOT_SET_UP_MESSAGE);
+    }
+    throw error;
+  }
 }
 
 /** Takes a meeting off the list. Its link stops being offered; the row is kept. */

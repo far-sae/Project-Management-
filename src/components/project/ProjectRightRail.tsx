@@ -67,6 +67,8 @@ import {
   type ProjectMemberProfile,
 } from '@/services/supabase/projectMemberProfiles';
 import { usePartOpen } from '@/hooks/usePartOpen';
+import { MeetingNotesCard, MeetingNotesPdfButton } from '@/components/calling/MeetingNotesCard';
+import { parseMeetingNotesCard } from '@/lib/meetingNotes/savedNotes';
 
 interface ProjectRightRailProps {
   project: Project;
@@ -177,7 +179,7 @@ function formatCallDuration(sec: number | undefined): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-const CallRecordingCard: React.FC<{ payload: CallRecordingChatPayload }> = ({ payload }) => {
+const CallRecordingCard: React.FC<{ payload: CallRecordingChatPayload; title: string }> = ({ payload, title }) => {
   const [showTranscript, setShowTranscript] = React.useState(false);
   const duration = formatCallDuration(payload.durationSec);
   return (
@@ -219,6 +221,21 @@ const CallRecordingCard: React.FC<{ payload: CallRecordingChatPayload }> = ({ pa
             <FileText className="h-3 w-3" />
             {showTranscript ? 'Hide transcript' : 'Show transcript'}
           </button>
+        )}
+        {payload.transcript && payload.transcript.trim() && (
+          <MeetingNotesPdfButton
+            variant="ghost"
+            label="PDF"
+            className="h-auto p-0 text-xs text-muted-foreground hover:bg-transparent hover:text-foreground"
+            input={{
+              title,
+              startedAt: payload.startedAt ?? null,
+              durationSec: payload.durationSec ?? 0,
+              participants: [],
+              notes: null,
+              transcript: payload.transcript,
+            }}
+          />
         )}
       </div>
       {showTranscript && payload.transcript && (
@@ -1110,6 +1127,7 @@ export const ProjectRightRail: React.FC<ProjectRightRailProps> = ({
                     : displayNameForChatUser(msg.userId, msg.displayName);
                   const reactionsForMsg = reactionsByMessageId[msg.messageId];
                   const callPayload = parseCallRecordingBody(msg.body);
+                  const notesPayload = callPayload ? null : parseMeetingNotesCard(msg.body);
                   const canReact = !reactionsUnavailable && !isViewerOrg;
                   return (
                     <div key={msg.messageId}>
@@ -1149,7 +1167,9 @@ export const ProjectRightRail: React.FC<ProjectRightRailProps> = ({
                         }
                         content={
                           callPayload ? (
-                            <CallRecordingCard payload={callPayload} />
+                            <CallRecordingCard payload={callPayload} title={project.name || 'Recorded call'} />
+                          ) : notesPayload ? (
+                            <MeetingNotesCard notes={notesPayload} />
                           ) : msg.body ? (
                             <ChatBubble text={msg.body} mine={mine} grouped={grouped} />
                           ) : null

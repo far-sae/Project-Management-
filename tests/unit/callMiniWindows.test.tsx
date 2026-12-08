@@ -26,7 +26,7 @@ vi.mock('@/hooks/usePipWindow', () => ({
 }));
 vi.mock('@/services/supabase/storage', () => ({ uploadFileWithProgress: vi.fn() }));
 vi.mock('@/services/supabase/database', () => ({ insertProjectChatMessage: vi.fn() }));
-vi.mock('@/services/ai/transcribeRecording', () => ({ transcribeRecording: vi.fn() }));
+vi.mock('@/services/ai/transcribeRecording', () => ({ MAX_TRANSCRIBE_BYTES: 25 * 1024 * 1024, transcribeRecording: vi.fn(), transcribeMeetingPieces: vi.fn() }));
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), message: vi.fn(), warning: vi.fn() }) }));
 
 import { CallOverlay } from '@/components/calling/CallOverlay';

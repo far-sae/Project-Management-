@@ -22,7 +22,9 @@ import { toast } from 'sonner';
 import { uploadFileWithProgress } from '@/services/supabase/storage';
 import { insertProjectChatMessage } from '@/services/supabase/database';
 import type { CallPeerSnapshot } from '@/services/livekit/LiveKitCallService';
-import { transcribeRecording } from '@/services/ai/transcribeRecording';
+import { MAX_TRANSCRIBE_BYTES, transcribeMeetingPieces, transcribeRecording } from '@/services/ai/transcribeRecording';
+import { saveMeetingCallNotes } from '@/services/supabase/crmHub/meetings';
+import { meetingNotesCardBody, type SavedMeetingNotes } from '@/lib/meetingNotes/savedNotes';
 import { ParticipantTile, RemoteAudioSink, ScreenShareStage } from './CallTiles';
 import { MiniCallView } from './MiniCallView';
 import { bestGridLayout } from './gridLayout';
@@ -349,6 +351,23 @@ export const CallOverlay: React.FC = () => {
 
   const recorder = useMeetingRecorder(localStream, remoteAudioStream);
   const [reviewOpen, setReviewOpen] = useState(false);
+
+  // The call a recording belongs to. Kept after hang-up, when the call's own context is gone.
+  const lastContextRef = useRef(state.context);
+  if (state.context) lastContextRef.current = state.context;
+  const [reviewContext, setReviewContext] = useState<typeof state.context>(null);
+
+  // Everybody seen in the call while it was recorded: "who took part" in the notes.
+  const seenWhileRecordingRef = useRef<string[]>([]);
+  const [participantsOfRecording, setParticipantsOfRecording] = useState<string[]>([]);
+  useEffect(() => {
+    if (!recorder.isRecording) return;
+    const seen = seenWhileRecordingRef.current;
+    for (const p of shownPeers) {
+      const name = (p.isLocal ? user?.displayName || p.displayName : p.displayName)?.trim();
+      if (name && !seen.includes(name)) seen.push(name);
+    }
+  }, [recorder.isRecording, shownPeers, user?.displayName]);
   // Guard so a single recording is never persisted twice — both the manual
   // stop and the auto-stop-on-call-end paths can settle in close succession.
   const persistedIdsRef = useRef<Set<string>>(new Set());
@@ -356,7 +375,7 @@ export const CallOverlay: React.FC = () => {
   const persistRecordingToChat = useCallback(
     async (rec: MeetingRecording) => {
       if (!rec.audioBlob || !user?.userId) return;
-      const ctx = state.context;
+      const ctx = state.context ?? lastContextRef.current;
       if (!ctx || ctx.type !== 'project') return;
       const orgId = user.organizationId;
       if (!orgId) return;
@@ -396,6 +415,7 @@ export const CallOverlay: React.FC = () => {
           displayName: user.displayName || user.email || 'User',
           photoURL: user.photoURL,
           body: JSON.stringify(card),
+          taskId: ctx.taskId ?? null,
         });
         toast.success('Recording saved to project chat');
       } catch {
@@ -412,10 +432,41 @@ export const CallOverlay: React.FC = () => {
   // participants) once the audio has been transcribed.
   const [reviewRecording, setReviewRecording] = useState<MeetingRecording | null>(null);
   const [transcribing, setTranscribing] = useState(false);
+  const [transcribeProgress, setTranscribeProgress] = useState<{ done: number; total: number } | null>(null);
+  const [missingParts, setMissingParts] = useState(0);
+
+  /**
+   * The whole transcript of a recording. A recording made in parts (about ten
+   * minutes each) is written down part by part, so a meeting of any length
+   * gets its full transcript; a part that fails is marked missing.
+   */
+  const writeTranscript = useCallback(async (rec: MeetingRecording): Promise<{ text: string; missing: number; failed: unknown }> => {
+    const pieces = rec.pieces ?? [];
+    if (pieces.length > 0 && rec.piecesComplete !== false) {
+      const out = await transcribeMeetingPieces(pieces, {
+        onProgress: (done, total) => setTranscribeProgress({ done, total }),
+      });
+      return { text: out.missing === out.total ? '' : out.transcript, missing: out.missing === out.total ? 0 : out.missing, failed: out.missing === out.total ? out.firstError ?? new Error('failed') : null };
+    }
+    if (!rec.audioBlob || rec.audioBlob.size === 0) return { text: '', missing: 0, failed: null };
+    if (rec.audioBlob.size > MAX_TRANSCRIBE_BYTES) {
+      return { text: '', missing: 0, failed: new Error('This recording is too long to write down.') };
+    }
+    try {
+      return { text: await transcribeRecording(rec.audioBlob), missing: 0, failed: null };
+    } catch (err) {
+      return { text: '', missing: 0, failed: err };
+    }
+  }, []);
 
   const finishRecording = useCallback(
     async (rec: MeetingRecording | null) => {
       if (!rec) return;
+      setParticipantsOfRecording([...seenWhileRecordingRef.current]);
+      setReviewContext(lastContextRef.current);
+      seenWhileRecordingRef.current = [];
+      setMissingParts(0);
+      setTranscribeProgress(null);
       if (rec.audioBlob || rec.transcript) {
         setReviewRecording(rec);
         setReviewOpen(true);
@@ -424,27 +475,63 @@ export const CallOverlay: React.FC = () => {
       if (rec.audioBlob && rec.audioBlob.size > 0) {
         setTranscribing(true);
         try {
-          const text = await transcribeRecording(rec.audioBlob);
-          if (text) {
-            finalRec = { ...rec, transcript: text };
+          const out = await writeTranscript(rec);
+          if (out.text) {
+            finalRec = { ...rec, transcript: out.text };
             setReviewRecording(finalRec);
+            setMissingParts(out.missing);
+          } else if (out.failed) {
+            toast.warning(
+              `${publicMessage(out.failed, 'The transcript could not be written.')}${
+                rec.transcript ? ' Showing the live captions instead.' : ''
+              }`,
+            );
           } else if (!rec.transcript) {
-            toast.message('No speech was detected in the recording.');
+            toast.message('No speech was heard in the recording.');
           }
-        } catch (err) {
-          toast.warning(
-            `${publicMessage(err, 'Transcription failed')}${
-              rec.transcript ? ' — showing live captions instead.' : ''
-            }`,
-          );
         } finally {
           setTranscribing(false);
+          setTranscribeProgress(null);
         }
       }
       void persistRecordingToChat(finalRec);
     },
-    [persistRecordingToChat],
+    [persistRecordingToChat, writeTranscript],
   );
+
+  /**
+   * Where the notes of this call are kept, so they can be downloaded again:
+   * a project or task call in the project chat, a meeting with a lead on the
+   * meeting. A one-to-one call has no such place: the PDF is the copy.
+   */
+  const callContext = reviewContext;
+  const saveNotes = useMemo(() => {
+    if (!callContext || !user?.userId) return undefined;
+    if (callContext.type === 'project' && user.organizationId) {
+      const orgId = user.organizationId;
+      return {
+        label: 'Save to project chat',
+        save: async (notes: SavedMeetingNotes) => {
+          await insertProjectChatMessage({
+            projectId: callContext.targetId,
+            organizationId: orgId,
+            userId: user.userId,
+            displayName: user.displayName || user.email || 'User',
+            photoURL: user.photoURL,
+            body: meetingNotesCardBody(notes),
+            taskId: callContext.taskId ?? null,
+          });
+        },
+      };
+    }
+    if (callContext.type === 'meeting') {
+      return {
+        label: 'Save to the meeting',
+        save: (notes: SavedMeetingNotes) => saveMeetingCallNotes(callContext.targetId, notes),
+      };
+    }
+    return undefined;
+  }, [callContext, user]);
 
   // Mirror the local recorder into the room's `recording` attribute so every
   // participant (guests included) sees the "Recording" badge. Idempotent so
@@ -655,8 +742,13 @@ export const CallOverlay: React.FC = () => {
       }}
       recording={reviewRecording}
       transcribing={transcribing}
+      progress={transcribeProgress}
+      missingParts={missingParts}
+      participants={participantsOfRecording}
+      onSave={saveNotes?.save}
+      saveLabel={saveNotes?.label}
       userId={user?.userId}
-      meetingLabel={state.context?.label || 'meeting'}
+      meetingLabel={reviewContext?.label || state.context?.label || 'Meeting'}
     />
   );
 
