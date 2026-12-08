@@ -119,11 +119,11 @@ export const sendNotificationEmail = async (params: {
 
 const teamLine = (teamRole?: string): string =>
   teamRole === 'admin'
-    ? '\nIn the whole team you are an org admin: you see and manage every project.'
+    ? '\nIn the whole team you are an admin: you see and manage every project.'
     : teamRole === 'viewer'
-      ? '\nIn the whole team you are an org viewer: you can look, but not change anything.'
+      ? '\nIn the whole team you are a viewer: you can look, but not change anything.'
       : teamRole === 'member'
-        ? '\nIn the whole team you are an org member: you see only the projects you are invited to.'
+        ? '\nIn the whole team you are a member: you see only the projects you are invited to.'
         : '';
 
 export const openInvitationMailto = (params: InvitationEmailParams): void => {

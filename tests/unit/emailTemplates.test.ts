@@ -145,13 +145,13 @@ describe('email design', () => {
       teamRole: 'admin',
     });
     expect(email.text).toContain('Sam has invited you to join "Website".');
-    expect(email.text).toContain('In the whole team you are an org admin: you see and manage every project.');
+    expect(email.text).toContain('In the whole team you are an admin: you see and manage every project.');
     expect(email.text).toContain('In the project "Website" you are an admin.');
     expect(email.html).toContain('Role in the team');
     expect(email.html).toContain('Role in the project');
   });
 
-  it('tells an org member they see only the projects they are invited to', () => {
+  it('tells a viewer they can only look', () => {
     const email = renderInvitationEmail({
       toEmail: 'tom@client.com',
       inviterName: 'Dana',
@@ -160,7 +160,7 @@ describe('email design', () => {
       role: 'viewer',
       teamRole: 'viewer',
     });
-    expect(email.text).toContain('In the whole team you are an org viewer: you can look, but not change anything.');
+    expect(email.text).toContain('In the whole team you are a viewer: you can look, but not change anything.');
     expect(email.text).toContain('In the project "App" you are a viewer.');
   });
 });

@@ -46,7 +46,7 @@ import { StatusPill } from '@/components/common/StatusPill';
 import { MemberContactActions } from '@/components/team/MemberContactActions';
 import { MoveMemberDialog } from '@/components/team/MoveMemberDialog';
 import { InviteRolePicker } from '@/components/team/InviteRolePicker';
-import { projectRoleFor, type InviteProjectRole, type InviteTeamRole } from '@/lib/inviteRoles';
+import { DEFAULT_INVITE_CHOICE, rolesFor, type InviteChoice } from '@/lib/inviteRoles';
 import { getInvitationEmailFailureHint, sendInvitationEmail } from '@/services/email/emailService';
 import { checkTeamMemberLimit, supabase } from '@/services/supabase';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -183,10 +183,9 @@ export const Team: React.FC = () => {
   const [addBusy, setAddBusy] = useState(false);
   const [roleBusyUserId, setRoleBusyUserId] = useState<string | null>(null);
   const [inviteEmail, setInviteEmail] = useState('');
-  // The two roles of an invitation: in the whole team (only the owner may pick
-  // org admin) and in this project (set for an org admin or an org viewer).
-  const [inviteTeamRole, setInviteTeamRole] = useState<InviteTeamRole>('member');
-  const [inviteProjectRole, setInviteProjectRole] = useState<InviteProjectRole>('member');
+  // The one "Role" choice: it stands for a role in the whole team and a role in
+  // this project. Only the owner may invite an admin of the whole team.
+  const [inviteChoice, setInviteChoice] = useState<InviteChoice>(DEFAULT_INVITE_CHOICE);
   const [selectedProject, setSelectedProject] = useState<string>('');
   const [invitations, setInvitations] = useState<ProjectInvitation[]>([]);
   const [projectMembers, setProjectMembers] = useState<ProjectMember[]>([]);
@@ -674,9 +673,8 @@ export const Team: React.FC = () => {
     const failed: { email: string; reason: string }[] = [];
     const manualLinks: { email: string; link: string; reason: string }[] = [];
 
-    // An admin who is not the owner can never send an org admin invitation (the database refuses it too).
-    const teamRole: InviteTeamRole = inviteTeamRole === 'admin' && !isOwner ? 'member' : inviteTeamRole;
-    const projectRole = projectRoleFor(teamRole, inviteProjectRole).role;
+    // Somebody who is not the owner never sends an admin of the whole team (the database refuses it too).
+    const { teamRole, projectRole } = rolesFor(inviteChoice, isOwner);
 
     try {
       // Sequential — gives each createInvitation a clean turn for RLS / DB writes.
@@ -1186,7 +1184,7 @@ export const Team: React.FC = () => {
                 onChange={(e) => setInviteEmail(e.target.value)}
               />
               <p className="text-xs text-muted-foreground">
-                Separate multiple invitees with commas, spaces, or new lines. Everyone gets the roles you pick below.
+                Separate multiple invitees with commas, spaces, or new lines. Everyone gets the role you pick below.
               </p>
               {inviteEmail.trim() && inviteEmail.toLowerCase().trim() === user?.email?.toLowerCase().trim() && (
                 <p className="mt-1 flex items-center gap-1 text-xs text-destructive">
@@ -1194,13 +1192,7 @@ export const Team: React.FC = () => {
                 </p>
               )}
             </div>
-            <InviteRolePicker
-              isOwner={isOwner}
-              teamRole={inviteTeamRole}
-              projectRole={inviteProjectRole}
-              onTeamRoleChange={setInviteTeamRole}
-              onProjectRoleChange={setInviteProjectRole}
-            />
+            <InviteRolePicker isOwner={isOwner} value={inviteChoice} onChange={setInviteChoice} />
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowInviteModal(false)}>Cancel</Button>

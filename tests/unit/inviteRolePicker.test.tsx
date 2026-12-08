@@ -1,81 +1,60 @@
-// The invite window asks two things: the role in the whole team and the role
-// in this project. Only the owner can ask somebody in as an org admin.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+// The invite window asks one thing, "Role", with four options. Each stands for
+// a role in the whole team and a role in this project. Only the owner can
+// invite an admin of the whole team.
+import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { InviteRolePicker } from '@/components/team/InviteRolePicker';
-import { projectRoleFor, teamRoleChoices, type InviteProjectRole, type InviteTeamRole } from '@/lib/inviteRoles';
+import { DEFAULT_INVITE_CHOICE, inviteChoices, rolesFor, type InviteChoice } from '@/lib/inviteRoles';
 
 afterEach(cleanup);
 
 describe('the roles an invitation can carry', () => {
-  it('offers org admin to the owner only', () => {
-    expect(teamRoleChoices(true).map((c) => c.value)).toEqual(['admin', 'member', 'viewer']);
-    expect(teamRoleChoices(false).map((c) => c.value)).toEqual(['member', 'viewer']);
+  it('offers admin of the whole team to the owner only', () => {
+    expect(inviteChoices(true).map((c) => c.value)).toEqual(['team_admin', 'project_admin', 'member', 'viewer']);
+    expect(inviteChoices(false).map((c) => c.value)).toEqual(['project_admin', 'member', 'viewer']);
+    expect(DEFAULT_INVITE_CHOICE).toBe('member');
   });
 
-  it('sets the project role from the team role', () => {
-    expect(projectRoleFor('admin', 'viewer')).toEqual({ role: 'admin', locked: true });
-    expect(projectRoleFor('viewer', 'admin')).toEqual({ role: 'viewer', locked: true });
-    expect(projectRoleFor('member', 'admin')).toEqual({ role: 'admin', locked: false });
+  it('turns each choice into a team role and a project role', () => {
+    expect(rolesFor('team_admin', true)).toEqual({ teamRole: 'admin', projectRole: 'admin' });
+    expect(rolesFor('project_admin', true)).toEqual({ teamRole: 'member', projectRole: 'admin' });
+    expect(rolesFor('member', true)).toEqual({ teamRole: 'member', projectRole: 'member' });
+    expect(rolesFor('viewer', false)).toEqual({ teamRole: 'viewer', projectRole: 'viewer' });
+  });
+
+  it('never gives somebody who is not the owner an admin of the whole team', () => {
+    expect(rolesFor('team_admin', false)).toEqual({ teamRole: 'member', projectRole: 'member' });
   });
 });
 
-function Harness({ isOwner, onChange }: { isOwner: boolean; onChange?: (t: InviteTeamRole, p: InviteProjectRole) => void }) {
-  const [teamRole, setTeamRole] = useState<InviteTeamRole>('member');
-  const [projectRole, setProjectRole] = useState<InviteProjectRole>('member');
-  return (
-    <InviteRolePicker
-      isOwner={isOwner}
-      teamRole={teamRole}
-      projectRole={projectRole}
-      onTeamRoleChange={(t) => { setTeamRole(t); onChange?.(t, projectRole); }}
-      onProjectRoleChange={(p) => { setProjectRole(p); onChange?.(teamRole, p); }}
-    />
-  );
+function Harness({ isOwner }: { isOwner: boolean }) {
+  const [value, setValue] = useState<InviteChoice>(DEFAULT_INVITE_CHOICE);
+  return <InviteRolePicker isOwner={isOwner} value={value} onChange={setValue} />;
 }
 
 describe('InviteRolePicker', () => {
-  it('asks both roles, with a hint under each, Org member chosen to start with', () => {
+  it('shows one "Role" choice with a hint under each option, Member chosen to start with', () => {
     render(<Harness isOwner />);
-    expect(screen.getByRole('radiogroup', { name: 'Role in the whole team' })).toBeTruthy();
-    expect(screen.getByRole('radiogroup', { name: 'Role in this project' })).toBeTruthy();
-    expect((screen.getByRole('radio', { name: /Org member/ }) as HTMLInputElement).checked).toBe(true);
-    expect(screen.getByText(/Sees and manages every project/)).toBeTruthy();
-    expect(screen.getByText(/Only the projects they are invited to/)).toBeTruthy();
-    expect(screen.getByText(/Only looks, changes nothing/)).toBeTruthy();
+    expect(screen.getByRole('radiogroup', { name: 'Role' })).toBeTruthy();
+    expect(screen.getAllByRole('radio')).toHaveLength(4);
+    expect((screen.getByRole('radio', { name: /^Member/ }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText('Sees and manages every project')).toBeTruthy();
+    expect(screen.getByText('Manages only this project')).toBeTruthy();
+    expect(screen.getByText('Works on tasks in this project')).toBeTruthy();
+    expect(screen.getByText("Only looks; can't change anything")).toBeTruthy();
   });
 
-  it('hides Org admin from an admin who invites', () => {
+  it('hides Admin of the whole team from an admin who invites', () => {
     render(<Harness isOwner={false} />);
-    expect(screen.queryByRole('radio', { name: /Org admin/ })).toBeNull();
-    expect(screen.getByRole('radio', { name: /Org viewer/ })).toBeTruthy();
+    expect(screen.queryByRole('radio', { name: /Admin of the whole team/ })).toBeNull();
+    expect(screen.getAllByRole('radio')).toHaveLength(3);
   });
 
-  it('makes an org admin a project Admin and locks the project role, with a note', () => {
+  it('picks another option', () => {
     render(<Harness isOwner />);
-    fireEvent.click(screen.getByRole('radio', { name: /Org admin/ }));
-    const admin = screen.getByRole('radio', { name: /^Admin/ }) as HTMLInputElement;
-    expect(admin.checked).toBe(true);
-    expect(admin.disabled).toBe(true);
-    expect((screen.getByRole('radio', { name: /^Member/ }) as HTMLInputElement).disabled).toBe(true);
-    expect(screen.getByText('An org admin manages every project.')).toBeTruthy();
-  });
-
-  it('makes an org viewer a project Viewer', () => {
-    render(<Harness isOwner />);
-    fireEvent.click(screen.getByRole('radio', { name: /^Admin/ }));
-    fireEvent.click(screen.getByRole('radio', { name: /Org viewer/ }));
-    const viewer = screen.getByRole('radio', { name: /^Viewer/ }) as HTMLInputElement;
-    expect(viewer.checked).toBe(true);
-    expect(viewer.disabled).toBe(true);
-  });
-
-  it('lets an org member be Admin, Member or Viewer in the project', () => {
-    const onChange = vi.fn();
-    render(<Harness isOwner onChange={onChange} />);
-    fireEvent.click(screen.getByRole('radio', { name: /^Admin/ }));
-    expect((screen.getByRole('radio', { name: /^Admin/ }) as HTMLInputElement).checked).toBe(true);
-    expect(screen.queryByText('An org admin manages every project.')).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: /Project admin/ }));
+    expect((screen.getByRole('radio', { name: /Project admin/ }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole('radio', { name: /^Member/ }) as HTMLInputElement).checked).toBe(false);
   });
 });

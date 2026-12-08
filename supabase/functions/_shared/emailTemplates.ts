@@ -133,11 +133,11 @@ const article = (role: string) => (/^[aeiou]/i.test(role) ? 'an' : 'a');
 
 /** The role in the whole team, in plain words (database file 260). */
 const TEAM_ROLE_WORDS: Record<string, string> = {
-  admin: 'an org admin: you see and manage every project',
-  member: 'an org member: you see only the projects you are invited to',
-  viewer: 'an org viewer: you can look, but not change anything',
+  admin: 'an admin: you see and manage every project',
+  member: 'a member: you see only the projects you are invited to',
+  viewer: 'a viewer: you can look, but not change anything',
 };
-const TEAM_ROLE_NAMES: Record<string, string> = { admin: 'Org admin', member: 'Org member', viewer: 'Org viewer' };
+const TEAM_ROLE_NAMES: Record<string, string> = { admin: 'Admin of the whole team', member: 'Member', viewer: 'Viewer / client' };
 
 export function renderInvitationEmail(p: {
   toEmail: string;
