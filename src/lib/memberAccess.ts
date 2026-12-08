@@ -155,7 +155,7 @@ export const ACCESS_NOT_SET_UP_MESSAGE = 'Choosing the pages of one person is no
  * tabs of Settings (and inviting people), and the risky actions, which are
  * found on many pages. Each is a group of its own in the Pages window.
  */
-export type PartSection = 'project' | 'settings' | 'actions';
+export type PartSection = 'project' | 'messages' | 'ai' | 'settings' | 'actions';
 /** Where a part is shown in the Pages window: under its page, or in a group of its own. */
 export type PartHome = AccessArea | PartSection;
 
@@ -171,10 +171,14 @@ export type AccessPart = {
   paths?: string[];
   /** The tab of the page it is (?tab= or the tab's value). */
   tab?: string;
+  /** A choice of two instead of on and off: the words for open and for closed. */
+  choice?: { on: string; off: string };
 };
 
 export const PART_SECTIONS: Array<{ id: PartSection; label: string; group: 'Work' | 'Settings' | 'Actions'; hint: string }> = [
   { id: 'project', label: 'Project page', group: 'Work', hint: 'The views and windows of every project this person is on.' },
+  { id: 'messages', label: 'Messages', group: 'Work', hint: 'The round Messages button on the pages: one-to-one messages.' },
+  { id: 'ai', label: 'AI', group: 'Work', hint: 'The AI page, and the Ask AI button inside projects.' },
   { id: 'settings', label: 'Settings and team', group: 'Settings', hint: 'The tabs of Settings, and inviting people.' },
   { id: 'actions', label: 'Actions', group: 'Actions', hint: 'Risky things. Switch one off and its button is gone everywhere.' },
 ];
@@ -220,8 +224,16 @@ export const ACCESS_PARTS: AccessPart[] = [
   project('board', 'Board'), project('list', 'List'), project('timeline', 'Timeline'), project('mindmap', 'Mind map'),
   project('done', 'Done'), project('chat', 'Chat window'), project('team', 'Team (in the chat window)'),
   project('feed', 'Feed (in the chat window)'), project('calls', 'Calls and meetings'), project('clock', 'Clock in and out'),
-  // "Ask AI": plans task changes from plain words, on the project page and on the Project Management home page.
-  project('ai', 'AI assistant'),
+  // One-to-one messages (the round Messages button). The database says the same: 258_messages_access.sql.
+  { key: 'messages', area: 'messages', label: 'Messages', hint: 'Off: no Messages button, no direct messages and no message alerts.' },
+  {
+    key: 'messages_anyone', area: 'messages', label: 'Who they can message', hint: 'Only people in their projects: people who are on a project with them.',
+    choice: { on: 'Everyone in the team', off: 'Only people in their projects' },
+  },
+  // The AI: the AI page, and "Ask AI", which plans task changes from plain words (on the project page and on the
+  // Project Management home page). Ask AI needs the AI page too: it opens the AI page.
+  { key: 'action_ai', area: 'ai', label: 'AI page (chat with agents)', hint: 'The AI page in the menu, where agents answer and plan changes.' },
+  { key: 'project_ai', area: 'ai', label: 'Ask AI inside projects', hint: 'The Ask AI button on project pages. Needs the AI page on too.' },
   // Settings, and inviting people.
   tabOf('settings', 'profile', 'Profile'), tabOf('settings', 'appearance', 'Appearance'), tabOf('settings', 'notifications', 'Notifications'),
   tabOf('settings', 'security', 'Security'), tabOf('settings', 'subscription', 'Plan and credits'), tabOf('settings', 'capacity', 'Capacity'),
@@ -235,7 +247,6 @@ export const ACCESS_PARTS: AccessPart[] = [
   action('send_invoice', 'Send invoice or receipt', 'Emailing an invoice or a receipt to a client.'),
   action('send_agreement', 'Send agreement', 'Sending an agreement to be signed.'),
   action('buy_number', 'Buy phone number', 'Buying a number for calls.'),
-  action('ai', 'AI agents', 'The AI page and Ask AI: agents that answer and plan changes.'),
 ];
 
 const PART_KEYS = new Set(ACCESS_PARTS.map((p) => p.key));
@@ -262,9 +273,32 @@ export const partForTab = (area: TabArea, tab: string): string => `${area}_${tab
 /** Open unless a row closes it. */
 export const partOpen = (access: MemberAccess | undefined, key: string): boolean => access?.[key as AccessArea] !== 'off';
 
+/** The roles of the team a row can say something for (the owner is never limited). */
+export type AccessRole = 'member' | 'admin' | 'viewer';
+
+/**
+ * The parts a viewer does not have until the owner gives them (a row 'use'):
+ * writing to people outside their projects, the AI page and Ask AI. For a
+ * member and an admin they are open until the owner closes them, like every
+ * part. The database says the same (258_messages_access.sql, access_part_open).
+ */
+export const VIEWER_OPT_IN_PARTS: readonly string[] = ['messages_anyone', 'action_ai', 'project_ai'];
+
+/** The switches the Pages window shows for a viewer. Ask AI is not one: a viewer only looks at projects. */
+export const VIEWER_PARTS: readonly string[] = ['messages', 'messages_anyone', 'action_ai'];
+
+/** Whether a part is open for a person of this role, by their rows. */
+export const partOpenFor = (access: MemberAccess | undefined, key: string, role: AccessRole): boolean => {
+  if (role === 'viewer' && VIEWER_OPT_IN_PARTS.includes(key)) {
+    const level = access?.[key as AccessArea];
+    return level === 'use' || level === 'manage';
+  }
+  return partOpen(access, key);
+};
+
 /** The parts closed for a person, as rows to keep: only the closed ones say anything. */
-export const closedParts = (access: MemberAccess | undefined): Record<string, AccessLevel> => {
+export const closedParts = (access: MemberAccess | undefined, role: AccessRole = 'member'): Record<string, AccessLevel> => {
   const out: Record<string, AccessLevel> = {};
-  for (const part of ACCESS_PARTS) if (!partOpen(access, part.key)) out[part.key] = 'off';
+  for (const part of ACCESS_PARTS) if (!partOpenFor(access, part.key, role)) out[part.key] = 'off';
   return out;
 };
