@@ -578,6 +578,23 @@ export const verifyTaskLockPin = async (
   return false;
 };
 
+/** True when the person owns the team or is an Org admin in it. */
+const isOrgAdminOrOwnerOf = async (organizationId: string | null | undefined, userId: string): Promise<boolean> => {
+  if (!organizationId) return false;
+  const { data: orgRow } = await supabase
+    .from("organizations")
+    .select("owner_id, members")
+    .eq("organization_id", organizationId)
+    .maybeSingle();
+  if (!orgRow) return false;
+  if (orgRow.owner_id === userId) return true;
+  const m = Array.isArray(orgRow.members)
+    ? orgRow.members.find((x: { userId?: string; user_id?: string }) => (x?.userId || x?.user_id) === userId)
+    : undefined;
+  const role = (m as { role?: string } | undefined)?.role;
+  return role === "owner" || role === "admin";
+};
+
 export const getProject = async (
   projectId: string,
   organizationId: string,
@@ -619,7 +636,8 @@ export const getProject = async (
       data.members.some((m: { userId?: string; user_id?: string }) =>
         (m?.userId || m?.user_id) === userId
       );
-    if (!isOwner && !isMember) return null;
+    // The owner and the Org admins of the project's team run every project, like the list in the menu.
+    if (!isOwner && !isMember && !(await isOrgAdminOrOwnerOf(data.organization_id, userId))) return null;
   }
 
   return convertToProject(data);
