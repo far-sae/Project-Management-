@@ -5,6 +5,7 @@ import {
   AGREEMENT_SAMPLE,
   authoredPdf,
   brandUploadedPdf,
+  prepareUploadedPdf,
   completionPdf,
   finalPdf,
   validateDrawing,
@@ -142,6 +143,34 @@ describe("authoredPdf", () => {
   it("draws the branded sample", async () => {
     const out = await authoredPdf(AGREEMENT_SAMPLE.title, AGREEMENT_SAMPLE.content, brand);
     expect(await textOf(out.bytes)).toContain("A clear, consistent company document");
+  }, 30000);
+});
+
+describe("prepareUploadedPdf", () => {
+  const count = (text: string, word: string) => text.split(word).length - 1;
+
+  it("adds the letterhead to a plain PDF", async () => {
+    const src = await PDFDocument.create();
+    src.addPage([595.28, 841.89]).drawText("Plain body");
+    const out = await prepareUploadedPdf(new Uint8Array(await src.save()), brand, undefined, { letterhead: true });
+    expect(count(await textOf(out.bytes), "Acme Studio Ltd")).toBe(1);
+  }, 30000);
+
+  it("keeps the PDF as it is, full size, when the letterhead is switched off", async () => {
+    const src = await PDFDocument.create();
+    src.addPage([595.28, 841.89]).drawText("Plain body");
+    const out = await prepareUploadedPdf(new Uint8Array(await src.save()), brand, undefined, { letterhead: false });
+    const text = await textOf(out.bytes);
+    expect(text).toContain("Plain body");
+    expect(count(text, "Acme Studio Ltd")).toBe(0);
+    expect(out.pages).toEqual([{ width: 595.28, height: 841.89 }]);
+  }, 30000);
+
+  it("never adds a second letterhead to a PDF this app made, even when asked", async () => {
+    const made = await authoredPdf("Synthetic", "# Terms\nThe body.", brand);
+    const out = await prepareUploadedPdf(made.bytes, brand, undefined, { letterhead: true });
+    expect(count(await textOf(out.bytes), "Acme Studio Ltd")).toBe(1);
+    expect(out.pages.map((p) => [p.width, p.height])).toEqual([[595.28, 841.89]]);
   }, 30000);
 });
 

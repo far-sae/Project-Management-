@@ -110,7 +110,7 @@ export async function exportEvidence(client: SignroomClient, id: string): Promis
  * the file (size, virus scan, structure) and attaches it to the draft.
  */
 export async function uploadAgreementPdf(
-  client: SignroomClient, id: string, file: File, revision: number, clearFields: boolean,
+  client: SignroomClient, id: string, file: File, revision: number, clearFields: boolean, letterhead = true,
 ): Promise<Agreement> {
   const ticket = await client.call<{ uploadId: string; path: string; token: string }>(
     `agreements/${id}/upload-url`,
@@ -127,5 +127,5 @@ export async function uploadAgreementPdf(
     failed = true;
   }
   if (failed) throw new SignroomError(UPLOAD_FAILED_MESSAGE, 0);
-  return client.call<Agreement>(`agreements/${id}/upload`, { uploadId: ticket.uploadId, revision, clearFields });
+  return client.call<Agreement>(`agreements/${id}/upload`, { uploadId: ticket.uploadId, revision, clearFields, letterhead });
 }

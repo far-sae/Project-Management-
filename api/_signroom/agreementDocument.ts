@@ -1,6 +1,6 @@
 import { AppError } from "./errors.js";
 import type { SignedInUser } from "./context.js";
-import { authoredPdf, brandUploadedPdf } from "./agreementPdf.js";
+import { authoredPdf, prepareUploadedPdf } from "./agreementPdf.js";
 import { openAgreement, publicAgreement, withEvent, writeAgreement } from "./agreements.js";
 import { brandingOf } from "./branding.js";
 import type { MailDeps } from "./mail.js";
@@ -145,7 +145,8 @@ export async function finishUpload(d: MailDeps, user: SignedInUser, id: string, 
     refuseStaleDraft(fresh, b);
 
     const brand = brandingOf(ctx.workspace);
-    const result = await brandUploadedPdf(checked.bytes, brand, (w, h) => d.store.getBlob(w, h));
+    // The letterhead is added unless the person switched it off; a PDF that already has ours never gets a second one.
+    const result = await prepareUploadedPdf(checked.bytes, brand, (w, h) => d.store.getBlob(w, h), { letterhead: b.letterhead !== false });
     const hash = await d.store.putBlob(ws, result.bytes);
     const out = await writeAgreement(
       d.store,

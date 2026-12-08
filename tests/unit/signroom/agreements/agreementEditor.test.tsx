@@ -219,7 +219,7 @@ describe('the document step', () => {
     expect(posted('agreements/a1/upload-url')).toEqual([{ revision: 3, clearFields: false, name: 'terms.pdf', size: file.size }]);
     expect(storage.from).toHaveBeenCalledWith('signroom');
     expect(storage.uploadToSignedUrl).toHaveBeenCalledWith('w/quarantine/up1.pdf', 'tok', file, { contentType: 'application/pdf' });
-    expect(posted('agreements/a1/upload')).toEqual([{ uploadId: 'up1', revision: 3, clearFields: false }]);
+    expect(posted('agreements/a1/upload')).toEqual([{ uploadId: 'up1', revision: 3, clearFields: false, letterhead: true }]);
     expect(screen.getByText('Uploaded PDF is ready')).toBeTruthy();
     expect(screen.getByText(/2 pages/)).toBeTruthy();
     expect(screen.queryByLabelText('Agreement content')).toBeNull();

@@ -316,7 +316,10 @@ export async function authoredPdf(
         color: rgb(0.5, 0.55, 0.5),
       }),
     );
-  if (branding) await drawBranding(pdf, branding, load);
+  if (branding) {
+    await drawBranding(pdf, branding, load);
+    pdf.setKeywords([LETTERHEAD_MARK]);
+  }
   const bytes = await pdf.save();
   return {
     bytes,
@@ -325,6 +328,38 @@ export async function authoredPdf(
       height: p.getHeight(),
       slots: !clientSlots ? [] : i === all.length - 1 ? [...lastSlots, initialsSlot] : [initialsSlot],
     })),
+  };
+}
+
+/** Written into every PDF that carries the company letterhead, so it is never given a second one. */
+export const LETTERHEAD_MARK = "taskcalendar-letterhead";
+
+/** True when the PDF already carries this app's letterhead (it was made here and downloaded). */
+export async function hasOurLetterhead(bytes: Uint8Array): Promise<boolean> {
+  try {
+    const doc = await PDFDocument.load(new Uint8Array(bytes), { updateMetadata: false });
+    return (doc.getKeywords() ?? "").includes(LETTERHEAD_MARK) || doc.getProducer() === "TaskCalendar";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * An uploaded PDF made ready for signing. With `letterhead` each page is shrunk
+ * into the letterhead's body; without it, or when the PDF already has this
+ * app's letterhead, the pages stay exactly as they are, at full size.
+ */
+export async function prepareUploadedPdf(
+  bytes: Uint8Array,
+  brand: Branding,
+  load: BlobLoader | undefined,
+  opts: { letterhead: boolean },
+): Promise<Built> {
+  if (opts.letterhead && !(await hasOurLetterhead(bytes))) return brandUploadedPdf(bytes, brand, load);
+  const doc = await PDFDocument.load(new Uint8Array(bytes), { updateMetadata: false });
+  return {
+    bytes: new Uint8Array(bytes),
+    pages: doc.getPages().map((p) => ({ width: p.getWidth(), height: p.getHeight() })),
   };
 }
 
@@ -353,6 +388,8 @@ export async function brandUploadedPdf(bytes: Uint8Array, brand: Branding, load?
     });
   }
   await drawBranding(pdf, brand, load);
+  pdf.setProducer("TaskCalendar");
+  pdf.setKeywords([LETTERHEAD_MARK]);
   return {
     bytes: await pdf.save(),
     pages: pdf.getPages().map((p) => ({ width: p.getWidth(), height: p.getHeight() })),
@@ -366,7 +403,8 @@ export async function brandUploadedPdf(bytes: Uint8Array, brand: Branding, load?
  */
 export async function finalPdf(a: Agreement, source: Uint8Array, partial = false): Promise<Uint8Array> {
   if (!a.frozen) throw Error("Missing frozen revision");
-  const pdf = await PDFDocument.load(new Uint8Array(source));
+  // updateMetadata false: the letterhead mark stays, so a signed copy uploaded again gets no second letterhead.
+  const pdf = await PDFDocument.load(new Uint8Array(source), { updateMetadata: false });
   const f = await font(pdf);
   const tick = f.getCharacterSet().includes(0x2713) ? "✓" : "X";
   for (const field of a.frozen.fields) {

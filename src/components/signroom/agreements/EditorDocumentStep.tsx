@@ -1,4 +1,4 @@
-import React, { useId, useRef } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import {
   ArrowRight, Download, FileUp, Loader2, PenLine, ShieldCheck, TriangleAlert,
 } from 'lucide-react';
@@ -6,6 +6,7 @@ import { AI_REVIEW_SENTENCE } from '@/lib/signroom/aiDraft';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import PdfViewer from '@/components/signroom/PdfViewer';
 import type { Agreement } from '../../../../api/_signroom/shared/types';
 import { AgreementLivePreview } from './AgreementLivePreview';
@@ -25,7 +26,8 @@ interface EditorDocumentStepProps {
   onTitle: (title: string) => void;
   /** The whole new text of the agreement. */
   onText: (content: string) => void;
-  onUpload: (file: File) => void;
+  /** `letterhead` false: the PDF already has its own letterhead and is kept as it is. */
+  onUpload: (file: File, letterhead: boolean) => void;
   onWriteInstead: () => void;
   onPrepare: () => void;
   onDownloadSource: () => void;
@@ -43,6 +45,7 @@ export const EditorDocumentStep: React.FC<EditorDocumentStepProps> = ({
   const id = useId();
   const file = useRef<HTMLInputElement>(null);
   const blanksLeft = blanksOf(draft.content).length;
+  const [letterhead, setLetterhead] = useState(true);
 
   return (
     <Card
@@ -65,13 +68,17 @@ export const EditorDocumentStep: React.FC<EditorDocumentStepProps> = ({
             disabled={busy}
             onChange={(e) => {
               const chosen = e.target.files?.[0];
-              if (chosen) onUpload(chosen);
+              if (chosen) onUpload(chosen, letterhead);
               e.target.value = '';
             }}
           />
           <Button type="button" variant="outline" disabled={busy} onClick={() => file.current?.click()}>
             <FileUp aria-hidden /> Upload PDF
           </Button>
+          <div className="flex items-center gap-2" title="Switch off when the PDF already has your letterhead">
+            <Switch id={`${id}-letterhead`} checked={letterhead} onCheckedChange={setLetterhead} disabled={busy} />
+            <Label htmlFor={`${id}-letterhead`} className="text-xs font-normal text-muted-foreground">Add my letterhead</Label>
+          </div>
         </div>
       )}
     >

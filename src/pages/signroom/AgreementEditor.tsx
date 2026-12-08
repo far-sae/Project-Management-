@@ -193,7 +193,7 @@ const DraftEditor: React.FC<{
     }
   };
 
-  const upload = async (file: File) => {
+  const upload = async (file: File, letterhead = true) => {
     let clear = false;
     if (latest().fields.length) {
       clear = await ask({
@@ -209,7 +209,7 @@ const DraftEditor: React.FC<{
     if (!saved) return;
     setBusy(true);
     try {
-      adopt(await uploadAgreementPdf(client, saved.id, file, saved.revision, clear));
+      adopt(await uploadAgreementPdf(client, saved.id, file, saved.revision, clear, letterhead));
       setWriteInstead(false);
       toast.success('PDF validated and prepared. Review every page before placing fields.');
     } catch (e) {
