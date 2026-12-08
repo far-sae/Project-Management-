@@ -33,6 +33,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { teamRoleChoices } from '@/lib/inviteRoles';
 
 export const AcceptInvite: React.FC = () => {
   const { token } = useParams<{ token: string; }>();
@@ -523,8 +524,16 @@ export const AcceptInvite: React.FC = () => {
                     {invitation.inviteeEmail}
                   </span>
                 </div>
+                {invitation.orgRole && (
+                  <div className="flex justify-between gap-3 text-sm">
+                    <span className="text-muted-foreground">Role in the team:</span>
+                    <span className="text-right font-medium text-foreground">
+                      {teamRoleChoices(true).find((c) => c.value === invitation.orgRole)?.label}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">Your role:</span>
+                  <span className="text-muted-foreground">{invitation.orgRole ? 'Role in the project:' : 'Your role:'}</span>
                   <span className="font-medium capitalize text-foreground">
                     {invitation.role}
                   </span>

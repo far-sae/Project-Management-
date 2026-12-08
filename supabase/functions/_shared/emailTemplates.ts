@@ -131,15 +131,34 @@ function textVersion(lines: Array<string | null | undefined>): string {
 
 const article = (role: string) => (/^[aeiou]/i.test(role) ? 'an' : 'a');
 
+/** The role in the whole team, in plain words (database file 260). */
+const TEAM_ROLE_WORDS: Record<string, string> = {
+  admin: 'an org admin: you see and manage every project',
+  member: 'an org member: you see only the projects you are invited to',
+  viewer: 'an org viewer: you can look, but not change anything',
+};
+const TEAM_ROLE_NAMES: Record<string, string> = { admin: 'Org admin', member: 'Org member', viewer: 'Org viewer' };
+
 export function renderInvitationEmail(p: {
   toEmail: string;
   inviterName: string;
   projectName: string;
   inviteLink: string;
   role: string;
+  /** The role in the whole team: admin, member or viewer. Left out by older callers. */
+  teamRole?: string;
 }): RenderedEmail {
   const subject = `Invitation to join ${p.projectName}`;
-  const intro = `${p.inviterName} has invited you to join "${p.projectName}" as ${article(p.role)} ${p.role}.`;
+  const teamWords = p.teamRole ? TEAM_ROLE_WORDS[p.teamRole] : undefined;
+  const intro = teamWords
+    ? `${p.inviterName} has invited you to join "${p.projectName}".`
+    : `${p.inviterName} has invited you to join "${p.projectName}" as ${article(p.role)} ${p.role}.`;
+  const roleLines = teamWords
+    ? [
+        `In the whole team you are ${teamWords}.`,
+        `In the project "${p.projectName}" you are ${article(p.role)} ${p.role}.`,
+      ]
+    : [];
   const expiry = 'This invitation expires in 7 days.';
   const html = layout({
     heading: subject,
@@ -148,12 +167,20 @@ export function renderInvitationEmail(p: {
     tone: 'brand',
     bodyHtml:
       para(escapeHtml(intro)) +
+      roleLines.map((line) => para(escapeHtml(line))).join('') +
       para(escapeHtml('TaskCalendar is where your team plans work, tracks tasks and meets.')),
-    details: [
-      ['Project', p.projectName],
-      ['Role', p.role],
-      ['Invited by', p.inviterName],
-    ],
+    details: teamWords
+      ? [
+          ['Project', p.projectName],
+          ['Role in the team', TEAM_ROLE_NAMES[p.teamRole as string]],
+          ['Role in the project', p.role],
+          ['Invited by', p.inviterName],
+        ]
+      : [
+          ['Project', p.projectName],
+          ['Role', p.role],
+          ['Invited by', p.inviterName],
+        ],
     button: { label: 'Accept invitation', url: p.inviteLink },
     footer: `${expiry} If you weren't expecting this, you can ignore it.`,
   });
@@ -161,6 +188,7 @@ export function renderInvitationEmail(p: {
     'Hi,',
     '',
     intro,
+    ...roleLines,
     '',
     `Accept the invitation here: ${p.inviteLink}`,
     '',

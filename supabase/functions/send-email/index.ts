@@ -74,6 +74,7 @@ Deno.serve(async (req) => {
       projectName: str(body.projectName, 200) || "TaskCalendar",
       inviteLink,
       role: str(body.role, 50) || "member",
+      teamRole: ["admin", "member", "viewer"].includes(str(body.teamRole, 20)) ? str(body.teamRole, 20) : undefined,
     });
   } else if (body.kind === "notification") {
     const title = str(body.title, 200);

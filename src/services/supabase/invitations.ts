@@ -5,6 +5,12 @@ import { ProjectInvitation, CreateInvitationInput } from "@/types/invitation";
 import { logger } from "@/lib/logger";
 import { sendInvitationEmail as sendInvitationEmailViaResend } from "@/services/email/emailService";
 
+export const ORG_ADMIN_INVITE_UNAVAILABLE =
+  "You can't invite an org admin right now. Invite them as an org member, then change their role on the Team page.";
+
+const isMissingOrgRoleColumn = (error: { code?: string; message?: string }): boolean =>
+  /org_role/i.test(error.message ?? "") && (error.code === "PGRST204" || error.code === "42703" || /column/i.test(error.message ?? ""));
+
 export const createInvitation = async (
   projectId: string,
   projectName: string,
@@ -21,25 +27,32 @@ export const createInvitation = async (
     Date.now() + 7 * 24 * 60 * 60 * 1000,
   ).toISOString();
 
-  const { data, error } = await supabase
-    .from("invitations")
-    .insert({
-      invitation_id: invitationId,
-      project_id: projectId,
-      organization_id: organizationId,
-      email: input.inviteeEmail.toLowerCase().trim(),
-      role: input.role,
-      status: "pending",
-      invited_by: inviterUserId,
-      inviter_name: inviterName,
-      inviter_email: inviterEmail,
-      project_name: projectName,
-      token,
-      created_at: now,
-      expires_at: expiresAt,
-    })
-    .select()
-    .single();
+  const row = {
+    invitation_id: invitationId,
+    project_id: projectId,
+    organization_id: organizationId,
+    email: input.inviteeEmail.toLowerCase().trim(),
+    role: input.role,
+    status: "pending",
+    invited_by: inviterUserId,
+    inviter_name: inviterName,
+    inviter_email: inviterEmail,
+    project_name: projectName,
+    token,
+    created_at: now,
+    expires_at: expiresAt,
+  };
+  const insert = (values: Record<string, unknown>) =>
+    supabase.from("invitations").insert(values).select().single();
+
+  let { data, error } = await insert(input.orgRole ? { ...row, org_role: input.orgRole } : row);
+  // A database without file 260 has no team role on invitations yet. A member or a
+  // viewer is asked in as before (the database gives a project invite no more than
+  // member); an org admin cannot be, so that is said in plain words.
+  if (error && input.orgRole && isMissingOrgRoleColumn(error)) {
+    if (input.orgRole === "admin") throw new Error(ORG_ADMIN_INVITE_UNAVAILABLE);
+    ({ data, error } = await insert(row));
+  }
 
   if (error) {
     logger.error("Failed to create invitation:", error);
@@ -56,6 +69,7 @@ export const createInvitation = async (
     inviterEmail: data.inviter_email || "",
     inviteeEmail: data.email,
     role: data.role,
+    orgRole: data.org_role ?? undefined,
     status: data.status,
     token: data.token,
     createdAt: new Date(data.created_at),
@@ -81,6 +95,7 @@ function mapInvitationRow(data: Record<string, unknown>): ProjectInvitation {
     inviterEmail: String(get("inviterEmail", "inviter_email") ?? ""),
     inviteeEmail: String(get("inviteeEmail", "email") ?? ""),
     role: (get("role") ?? "member") as "admin" | "member" | "viewer",
+    orgRole: (get("orgRole", "org_role") ?? undefined) as "admin" | "member" | "viewer" | undefined,
     status: (String(get("status") ?? "pending") as "pending" | "accepted" | "declined" | "expired" | "cancelled"),
     token: data.token != null ? String(data.token) : "",
     createdAt: getDate("createdAt", "created_at") ?? new Date(),
@@ -216,6 +231,7 @@ export const getProjectInvitations = async (
     inviterEmail: inv.inviter_email || "",
     inviteeEmail: inv.email,
     role: inv.role,
+    orgRole: inv.org_role ?? undefined,
     status: inv.status,
     token: inv.token,
     createdAt: new Date(inv.created_at),

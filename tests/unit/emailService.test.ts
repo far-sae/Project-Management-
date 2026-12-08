@@ -43,6 +43,21 @@ describe('emailService (Resend via send-email)', () => {
     });
   });
 
+  it('sends the role in the whole team when it is given', async () => {
+    invoke.mockResolvedValue({ data: { ok: true, id: 'e2' }, error: null });
+    await sendInvitationEmail({
+      toEmail: 'priya@client.com',
+      inviterName: 'Sam',
+      projectName: 'Website',
+      inviteLink: 'https://taskcalendar.co.uk/accept-invite/t2',
+      role: 'admin',
+      teamRole: 'admin',
+    });
+    expect(invoke).toHaveBeenCalledWith('send-email', {
+      body: expect.objectContaining({ kind: 'invitation', role: 'admin', teamRole: 'admin' }),
+    });
+  });
+
   it('reports a clear hint when Resend is not configured', async () => {
     invoke.mockResolvedValue({
       data: null,

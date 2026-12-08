@@ -562,3 +562,54 @@ describe('Team page', () => {
     expect(screen.getByRole('button', { name: 'Cancel invitation for new@x.io' })).toBeTruthy();
   });
 });
+
+describe('the invite window asks the role in the whole team and in this project', () => {
+  const openInvite = async () => {
+    renderTeam();
+    await screen.findByText('Alice');
+    fireEvent.click(screen.getByRole('button', { name: 'Invite Member' }));
+    return screen.findByRole('dialog');
+  };
+  const mocks = async () => ({
+    createInvitation: vi.mocked((await import('@/services/supabase/invitations')).createInvitation),
+    sendInvitationEmail: vi.mocked((await import('@/services/email/emailService')).sendInvitationEmail),
+    checkTeamMemberLimit: vi.mocked((await import('@/services/supabase')).checkTeamMemberLimit),
+  });
+
+  it('lets the owner invite an org admin, who is then Admin of the project, and says both roles in the email', async () => {
+    const m = await mocks();
+    m.checkTeamMemberLimit.mockReset().mockResolvedValue({ allowed: true } as never);
+    m.createInvitation.mockReset().mockResolvedValue({ invitationId: 'i9', inviteeEmail: 'priya@x.io', role: 'admin', status: 'pending', token: 'tok9', expiresAt: new Date() } as never);
+    m.sendInvitationEmail.mockReset().mockResolvedValue({ ok: true });
+    const dialog = await openInvite();
+    expect((within(dialog).getByRole('radio', { name: /Org member/ }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.change(within(dialog).getByLabelText('Email address(es)'), { target: { value: 'priya@x.io' } });
+    fireEvent.click(within(dialog).getByRole('radio', { name: /Org admin/ }));
+    expect(within(dialog).getByText('An org admin manages every project.')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Send Invite' }));
+    await waitFor(() => expect(m.createInvitation).toHaveBeenCalled());
+    expect(m.createInvitation.mock.calls[0][6]).toMatchObject({ inviteeEmail: 'priya@x.io', role: 'admin', orgRole: 'admin' });
+    await waitFor(() => expect(m.sendInvitationEmail).toHaveBeenCalled());
+    expect(m.sendInvitationEmail.mock.calls[0][0]).toMatchObject({ role: 'admin', teamRole: 'admin' });
+  });
+
+  it('sends an org member with the project role chosen', async () => {
+    const m = await mocks();
+    m.checkTeamMemberLimit.mockReset().mockResolvedValue({ allowed: true } as never);
+    m.createInvitation.mockReset().mockResolvedValue({ invitationId: 'i8', inviteeEmail: 'tom@x.io', role: 'admin', status: 'pending', token: 'tok8', expiresAt: new Date() } as never);
+    m.sendInvitationEmail.mockReset().mockResolvedValue({ ok: true });
+    const dialog = await openInvite();
+    fireEvent.change(within(dialog).getByLabelText('Email address(es)'), { target: { value: 'tom.okafor@x.io' } });
+    fireEvent.click(within(dialog).getByRole('radio', { name: /^Admin/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Send Invite' }));
+    await waitFor(() => expect(m.createInvitation).toHaveBeenCalled());
+    expect(m.createInvitation.mock.calls[0][6]).toMatchObject({ role: 'admin', orgRole: 'member' });
+  });
+
+  it('does not offer Org admin to an admin who invites', async () => {
+    h.isOwner = false;
+    const dialog = await openInvite();
+    expect(within(dialog).queryByRole('radio', { name: /Org admin/ })).toBeNull();
+    expect(within(dialog).getByRole('radio', { name: /Org viewer/ })).toBeTruthy();
+  });
+});

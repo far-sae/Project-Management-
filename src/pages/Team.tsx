@@ -45,6 +45,8 @@ import { StatStrip } from '@/components/common/StatStrip';
 import { StatusPill } from '@/components/common/StatusPill';
 import { MemberContactActions } from '@/components/team/MemberContactActions';
 import { MoveMemberDialog } from '@/components/team/MoveMemberDialog';
+import { InviteRolePicker } from '@/components/team/InviteRolePicker';
+import { projectRoleFor, type InviteProjectRole, type InviteTeamRole } from '@/lib/inviteRoles';
 import { getInvitationEmailFailureHint, sendInvitationEmail } from '@/services/email/emailService';
 import { checkTeamMemberLimit, supabase } from '@/services/supabase';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -181,10 +183,10 @@ export const Team: React.FC = () => {
   const [addBusy, setAddBusy] = useState(false);
   const [roleBusyUserId, setRoleBusyUserId] = useState<string | null>(null);
   const [inviteEmail, setInviteEmail] = useState('');
-  // Combined role value: 'builtin:admin|member|viewer' or 'custom:<roleId>'.
-  // A custom pick grants the role on accept; the built-in `role` stays as a
-  // safe baseline ('member') so deleting the role later degrades gracefully.
-  const [inviteRoleValue, setInviteRoleValue] = useState<string>('builtin:member');
+  // The two roles of an invitation: in the whole team (only the owner may pick
+  // org admin) and in this project (set for an org admin or an org viewer).
+  const [inviteTeamRole, setInviteTeamRole] = useState<InviteTeamRole>('member');
+  const [inviteProjectRole, setInviteProjectRole] = useState<InviteProjectRole>('member');
   const [selectedProject, setSelectedProject] = useState<string>('');
   const [invitations, setInvitations] = useState<ProjectInvitation[]>([]);
   const [projectMembers, setProjectMembers] = useState<ProjectMember[]>([]);
@@ -672,8 +674,9 @@ export const Team: React.FC = () => {
     const failed: { email: string; reason: string }[] = [];
     const manualLinks: { email: string; link: string; reason: string }[] = [];
 
-    const inviteBuiltinRole = inviteRoleValue.slice('builtin:'.length) as 'admin' | 'member' | 'viewer';
-    const inviteRoleLabel = inviteBuiltinRole;
+    // An admin who is not the owner can never send an org admin invitation (the database refuses it too).
+    const teamRole: InviteTeamRole = inviteTeamRole === 'admin' && !isOwner ? 'member' : inviteTeamRole;
+    const projectRole = projectRoleFor(teamRole, inviteProjectRole).role;
 
     try {
       // Sequential — gives each createInvitation a clean turn for RLS / DB writes.
@@ -684,14 +687,14 @@ export const Team: React.FC = () => {
             user.displayName, user.email, projectOrgId,
             {
               projectId: selectedProject, inviteeEmail: email,
-              role: inviteBuiltinRole,
+              role: projectRole, orgRole: teamRole,
             },
           );
           setInvitations((prev) => [invitation, ...prev]);
           const inviteLink = `${window.location.origin}/accept-invite/${invitation.token}`;
           const emailResult = await sendInvitationEmail({
             toEmail: email, inviterName: user.displayName,
-            projectName: currentProject.name, inviteLink, role: inviteRoleLabel,
+            projectName: currentProject.name, inviteLink, role: projectRole, teamRole,
           });
           if (emailResult.ok) {
             sentTo.push(email);
@@ -1183,7 +1186,7 @@ export const Team: React.FC = () => {
                 onChange={(e) => setInviteEmail(e.target.value)}
               />
               <p className="text-xs text-muted-foreground">
-                Separate multiple invitees with commas, spaces, or new lines. Everyone gets the role you pick below.
+                Separate multiple invitees with commas, spaces, or new lines. Everyone gets the roles you pick below.
               </p>
               {inviteEmail.trim() && inviteEmail.toLowerCase().trim() === user?.email?.toLowerCase().trim() && (
                 <p className="mt-1 flex items-center gap-1 text-xs text-destructive">
@@ -1191,23 +1194,13 @@ export const Team: React.FC = () => {
                 </p>
               )}
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="role">Role</Label>
-              <Select value={inviteRoleValue} onValueChange={setInviteRoleValue}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="builtin:admin">
-                    <div className="flex items-center gap-2"><Shield className="h-4 w-4 text-muted-foreground" aria-hidden />Admin - Can manage members and settings</div>
-                  </SelectItem>
-                  <SelectItem value="builtin:member">
-                    <div className="flex items-center gap-2"><User className="h-4 w-4 text-muted-foreground" aria-hidden />Member - Can create and edit tasks</div>
-                  </SelectItem>
-                  <SelectItem value="builtin:viewer">
-                    <div className="flex items-center gap-2"><User className="h-4 w-4 text-muted-foreground" aria-hidden />Viewer - Read-only access</div>
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+            <InviteRolePicker
+              isOwner={isOwner}
+              teamRole={inviteTeamRole}
+              projectRole={inviteProjectRole}
+              onTeamRoleChange={setInviteTeamRole}
+              onProjectRoleChange={setInviteProjectRole}
+            />
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowInviteModal(false)}>Cancel</Button>
