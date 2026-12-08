@@ -12,9 +12,14 @@ import { MemberPagesDialog } from '@/components/team/MemberPagesDialog';
 import { hasOwnPages, pagesFor, pagesOn } from '@/lib/memberAccess';
 import { usePartOpen } from '@/hooks/usePartOpen';
 import { loadOrgAccess, type OrgAccess } from '@/services/supabase/memberAccess';
-import { removeOrganizationMember, updateOrganization } from '@/services/supabase/organizations';
-import { upsertProjectMember, type ProjectRole } from '@/services/supabase/projectMembers';
-import type { Organization, OrganizationMember } from '@/types/organization';
+import { removeOrganizationMember, setOrgMemberRole } from '@/services/supabase/organizations';
+import { removeProjectMember, upsertProjectMember, type ProjectRole } from '@/services/supabase/projectMembers';
+import {
+  canMovePersonBetweenProjects, canPlacePeopleInWorkspaces, canRemoveFromOrganization, orgRoleChoices, type OrgRole,
+} from '@/lib/adminPowers';
+import { useHrWorkspacePeople } from '@/hooks/useHrWorkspacePeople';
+import { PersonWorkspaceSelect } from '@/components/team/PersonWorkspaceSelect';
+import type { Organization } from '@/types/organization';
 import { recordAuditEvent } from '@/services/supabase/auditLog';
 import { useProjects } from '@/hooks/useProjects';
 import { managedProjects } from '@/lib/projectManagers';
@@ -92,30 +97,38 @@ const getRoleBadge = (role: string) => {
   );
 };
 
+const ORG_ROLE_LABELS: Record<Exclude<OrgRole, 'owner'>, string> = {
+  admin: 'Org admin · all projects',
+  member: 'Org member',
+  viewer: 'Org viewer',
+};
+
 /**
- * Inline role picker for a member row — assigns a built-in role.
+ * Inline role picker for a member row — assigns a built-in organisation role.
+ * Only the roles this person may give are offered: the owner all three, an Org
+ * admin member or viewer (lib/adminPowers.ts).
  */
 const MemberRoleSelect: React.FC<{
   userId: string;
   organization: Organization;
+  choices: OrgRole[];
   onChanged: () => Promise<void> | void;
-}> = ({ userId, organization, onChanged }) => {
+}> = ({ userId, organization, choices, onChanged }) => {
   const [busy, setBusy] = useState(false);
   const orgMember = (organization.members ?? []).find((m) => m.userId === userId);
   const role = orgMember?.role ?? 'member';
   const value = `builtin:${role}`;
+  const offered = choices.filter((c): c is Exclude<OrgRole, 'owner'> => c !== 'owner');
 
   const assign = async (v: string) => {
-    const next = (organization.members ?? []).map((m) => {
-      if (m.userId !== userId) return m;
-      return { ...m, role: v.slice('builtin:'.length) as OrganizationMember['role'] };
-    });
+    const next = v.slice('builtin:'.length) as Exclude<OrgRole, 'owner'>;
+    if (next === role) return;
     setBusy(true);
     try {
-      await updateOrganization(organization.organizationId, { members: next });
+      await setOrgMemberRole(organization.organizationId, userId, next, organization.members ?? []);
       await onChanged();
     } catch (err) {
-      toast.error(publicMessage(err, 'Could not update access'));
+      toast.error(publicMessage(err, 'Could not change the role'));
     } finally {
       setBusy(false);
     }
@@ -133,9 +146,9 @@ const MemberRoleSelect: React.FC<{
           <RoleSelectValue />
         </RoleSelectTrigger>
         <RoleSelectContent>
-          <RoleSelectItem value="builtin:admin">Org admin · all projects</RoleSelectItem>
-          <RoleSelectItem value="builtin:member">Org member</RoleSelectItem>
-          <RoleSelectItem value="builtin:viewer">Org viewer</RoleSelectItem>
+          {offered.map((r) => (
+            <RoleSelectItem key={r} value={`builtin:${r}`}>{ORG_ROLE_LABELS[r]}</RoleSelectItem>
+          ))}
         </RoleSelectContent>
       </RoleSelect>
     </div>
@@ -148,6 +161,10 @@ export const Team: React.FC = () => {
   // The owner can close "Invite people" for one person (Team page, "Pages").
   const partOpen = usePartOpen();
   const mayInvite = partOpen('team_invite');
+  const runner = { userId: user?.userId, isOwner, isAdmin };
+  // Which workspace each person is in (hr_person_workspaces): the owner and Org admins move people here.
+  const placeScope = useHrWorkspacePeople();
+  const showWorkspaceColumn = canPlacePeopleInWorkspaces(runner) && placeScope.available;
   const { projects, refreshProjects } = useProjects();
   // The pages chosen for each person (the "Pages" button on the row of a member, an admin or a viewer). The owner only.
   const [orgAccess, setOrgAccess] = useState<OrgAccess | null>(null);
@@ -281,7 +298,7 @@ export const Team: React.FC = () => {
 
   // Organization admins see every project; project owners / project admins
   // only the projects whose people they manage.
-  const { filterProjects } = useSelectedWorkspace();
+  const { filterProjects, workspaces: allWorkspaces } = useSelectedWorkspace();
   const selectableProjects = useMemo(
     () => filterProjects(isAdmin ? projects : managedProjects(projects, user?.userId)),
     [isAdmin, projects, user?.userId, filterProjects],
@@ -495,6 +512,10 @@ export const Team: React.FC = () => {
     (m) => m.userId === user.userId && m.role === 'admin',
   );
   const canManageMembers = isProjectOwner || isAdmin || isProjectAdmin;
+  // Taking somebody out of the whole organisation: an Org admin only by the owner.
+  const mayRemoveFromOrg = !!removeMemberId && canRemoveFromOrganization(
+    runner, { userId: removeMemberId, role: orgRoleOf(removeMemberId) ?? undefined }, organization?.ownerId,
+  );
 
   const handleAddMember = async () => {
     if (!selectedProject || !organization || !addUserId) {
@@ -532,27 +553,18 @@ export const Team: React.FC = () => {
   const handleRemoveMember = async (member: ProjectMember, unassignTasks: boolean) => {
     if (!selectedProject) return;
     if (!canManageMembers) {
-      toast.error('Only the project owner or a project admin can remove members.');
+      toast.error('Only the project owner, a project admin or an Org admin can remove people.');
       return;
     }
 
     try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      const { error } = await supabase.functions.invoke("remove-member", {
-        body: {
-          projectId: selectedProject,
-          memberUserId: member.userId,
-          memberEmail: member.email,
-          unassignTasks,
-        },
-        headers: {
-          Authorization: `Bearer ${session?.access_token}`,
-        },
+      // The owner, Org admins, the project's owner and project admins (261_admin_powers.sql).
+      await removeProjectMember({
+        projectId: selectedProject,
+        userId: member.userId,
+        email: member.email,
+        unassignTasks,
       });
-      if (error) throw error;
 
       // Optimistically update local state so the removed member disappears immediately.
       setProjectMembers((prev) =>
@@ -575,15 +587,25 @@ export const Team: React.FC = () => {
       await refreshOrganization();
       await loadTeamData();
     } catch (error) {
-      console.error('Error removing member:', error);
       setInfoDialog({
         open: true,
         title: "Failed to Remove Member",
-        message: "Something went wrong while removing the member.",
+        message: publicMessage(error, "Something went wrong while removing the member."),
       });
     }
   };
 
+
+  /** Put one person in a workspace, or take them out of every workspace (null). The owner and Org admins. */
+  const placeInWorkspace = async (member: ProjectMember, workspaceId: string | null) => {
+    try {
+      await placeScope.assign(member.userId, workspaceId);
+      const name = (allWorkspaces ?? []).find((w) => w.workspaceId === workspaceId)?.name;
+      toast.success(name ? `${member.displayName} moved to ${name}` : `${member.displayName} is no longer in a workspace`);
+    } catch (err) {
+      toast.error(publicMessage(err, 'Could not change the workspace. Try again.'));
+    }
+  };
 
   /** Remove from the whole organization: every project, task, invitation. */
   const handleRemoveFromOrganization = async (member: ProjectMember) => {
@@ -913,6 +935,7 @@ export const Team: React.FC = () => {
                         <th scope="col" className="px-4 font-medium">Member</th>
                         <th scope="col" className="px-4 font-medium">Email</th>
                         <th scope="col" className="px-4 font-medium">Role</th>
+                        {showWorkspaceColumn && <th scope="col" className="px-4 font-medium">Workspace</th>}
                         <th scope="col" className="px-4 text-right font-medium">Actions</th>
                       </tr>
                     </thead>
@@ -920,10 +943,11 @@ export const Team: React.FC = () => {
                       {allMembers.map((member) => {
                         const isSelf = member.userId === user?.userId;
                         const isOwnerRow = member.role === 'owner';
-                        const canSetOrgRole = isAdmin && !!organization
-                          && organization.ownerId !== member.userId
-                          && !isSelf
-                          && (organization.members ?? []).some((m) => m.userId === member.userId);
+                        const inOrg = !!organization && (organization.members ?? []).some((m) => m.userId === member.userId);
+                        const roleChoices = inOrg
+                          ? orgRoleChoices(runner, { userId: member.userId, role: orgRoleOf(member.userId) ?? undefined }, organization?.ownerId)
+                          : null;
+                        const canSetOrgRole = roleChoices !== null;
                         return (
                           <tr
                             key={member.userId}
@@ -953,10 +977,11 @@ export const Team: React.FC = () => {
                             </td>
                             <td className="px-4 py-2.5">
                               <div className="flex flex-wrap items-center gap-2">
-                                {canSetOrgRole && organization ? (
+                                {roleChoices && organization ? (
                                   <MemberRoleSelect
                                     userId={member.userId}
                                     organization={organization}
+                                    choices={roleChoices}
                                     onChanged={refreshOrganization}
                                   />
                                 ) : (
@@ -1006,6 +1031,18 @@ export const Team: React.FC = () => {
                                 )}
                               </div>
                             </td>
+                            {showWorkspaceColumn && (
+                              <td className="px-4 py-2.5">
+                                {inOrg ? (
+                                  <PersonWorkspaceSelect
+                                    name={member.displayName || member.email || 'this person'}
+                                    value={placeScope.workspaceOf(member.userId)}
+                                    workspaces={allWorkspaces ?? []}
+                                    onChange={(workspaceId) => void placeInWorkspace(member, workspaceId)}
+                                  />
+                                ) : null}
+                              </td>
+                            )}
                             <td className="px-4 py-2.5">
                               <div className="flex items-center justify-end gap-1">
                                 {/* Message / call this person only (never on your own row). */}
@@ -1023,7 +1060,7 @@ export const Team: React.FC = () => {
                                 />
 
                                 {/* Move to the right project - for people added to the wrong one */}
-                                {isProjectOwner && member.role !== "owner" && (
+                                {canMovePersonBetweenProjects(runner, isProjectOwner) && member.role !== "owner" && !isSelf && (
                                   <Button
                                     variant="ghost"
                                     size="sm"
@@ -1367,7 +1404,7 @@ export const Team: React.FC = () => {
               {canManageMembers
                 ? 'Remove them from this project only (choose whether their tasks stay assigned), or from the whole organization.'
                 : 'Remove them from the whole organization.'}
-              {isAdmin && ' Removing from the organization takes away access to every project, unassigns their tasks and cancels their invitations. Projects they own move to the organization owner.'}
+              {mayRemoveFromOrg && ' Removing from the organization takes away access to every project, unassigns their tasks and cancels their invitations. Projects they own move to the organization owner.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
 
@@ -1376,7 +1413,7 @@ export const Team: React.FC = () => {
               Cancel
             </AlertDialogCancel>
 
-            {isAdmin && (
+            {mayRemoveFromOrg && (
               <Button
                 variant="outline"
                 className="border-destructive/30 text-destructive hover:bg-destructive-soft hover:text-destructive"

@@ -14,6 +14,11 @@ const h = vi.hoisted(() => ({
   saveAdminPages: vi.fn(),
   clearMemberPages: vi.fn(),
   isOwner: true,
+  userId: 'me',
+  setOrgMemberRole: vi.fn(),
+  removeProjectMember: vi.fn(),
+  removeOrganizationMember: vi.fn(),
+  hr: { available: false, assign: vi.fn(), where: new Map<string, string>() },
   closed: new Set<string>(),
   features: new Set<string>(['crm', 'email_campaigns', 'team_collaboration']),
   internals: { visible: true },
@@ -42,6 +47,7 @@ vi.mock('@/hooks/useSelectedWorkspace', () => {
   const same = <T,>(list: T[]) => list;
   const scope = {
     selectedId: 'w', selected: { workspaceId: 'w', name: 'Studio' }, select: () => {},
+    workspaces: [{ workspaceId: 'w', name: 'Studio' }, { workspaceId: 'w2', name: 'Shop' }],
     filterProjects: same, filterTasks: same, projectIds: null,
   };
   return { useSelectedWorkspace: () => scope };
@@ -51,7 +57,9 @@ vi.mock('@/hooks/useInternalsVisible', () => ({ useInternalsVisible: () => h.int
 vi.mock('@/services/supabase/memberAccess', () => ({ loadOrgAccess: h.loadOrgAccess, saveMemberPages: h.saveMemberPages, saveAdminPages: h.saveAdminPages, clearMemberPages: h.clearMemberPages }));
 vi.mock('@/context/AuthContext', () => ({
   useAuth: () => ({
-    user: { userId: 'me', displayName: 'Mia Owner', email: 'mia@x.io', organizationId: 'org1' },
+    user: h.userId === 'me'
+      ? { userId: 'me', displayName: 'Mia Owner', email: 'mia@x.io', organizationId: 'org1' }
+      : { userId: h.userId, displayName: 'Priya Nair', email: 'priya@x.io', organizationId: 'org1' },
   }),
 }));
 vi.mock('@/context/OrganizationContext', () => ({
@@ -105,12 +113,21 @@ vi.mock('@/services/supabase/projectMemberProfiles', () => ({
   getProjectMemberProfiles: async () => [],
 }));
 vi.mock('@/services/supabase/organizations', () => ({
-  removeOrganizationMember: vi.fn(),
+  removeOrganizationMember: h.removeOrganizationMember,
+  setOrgMemberRole: h.setOrgMemberRole,
   updateOrganization: vi.fn(),
 }));
 vi.mock('@/services/supabase/projectMembers', () => ({
   upsertProjectMember: vi.fn(),
   moveProjectMember: vi.fn(),
+  removeProjectMember: h.removeProjectMember,
+}));
+vi.mock('@/hooks/useHrWorkspacePeople', () => ({
+  useHrWorkspacePeople: () => ({
+    available: h.hr.available,
+    assign: h.hr.assign,
+    workspaceOf: (userId: string) => h.hr.where.get(userId) ?? null,
+  }),
 }));
 vi.mock('@/services/supabase/auditLog', () => ({ recordAuditEvent: vi.fn() }));
 vi.mock('@/services/email/emailService', () => ({
@@ -145,6 +162,11 @@ beforeEach(() => {
   h.saveMemberPages.mockReset().mockResolvedValue(undefined);
   h.saveAdminPages.mockReset().mockResolvedValue(undefined);
   h.isOwner = true;
+  h.userId = 'me';
+  h.setOrgMemberRole.mockReset().mockResolvedValue(undefined);
+  h.removeProjectMember.mockReset().mockResolvedValue(undefined);
+  h.removeOrganizationMember.mockReset().mockResolvedValue({ projects: 1, ownedProjectsTransferred: 0, tasksUnassigned: 0, invitationsCancelled: 0 });
+  h.hr = { available: false, assign: vi.fn().mockResolvedValue(undefined), where: new Map() };
   h.closed = new Set();
   h.clearMemberPages.mockReset().mockResolvedValue(undefined);
   h.features = new Set(['crm', 'email_campaigns', 'team_collaboration']);
@@ -560,5 +582,84 @@ describe('Team page', () => {
     expect(screen.getByText('Pending').getAttribute('data-tone')).toBe('warning');
     expect(screen.getByRole('button', { name: 'Copy invitation link for new@x.io' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Cancel invitation for new@x.io' })).toBeTruthy();
+  });
+});
+
+// An Org admin (Priya Nair, on no project) runs the team like the owner: moves
+// people, takes them out, changes member <-> viewer, and puts people in a
+// workspace. Making or changing an Org admin stays the owner's.
+describe('Team page for an Org admin', () => {
+  beforeEach(() => { h.isOwner = false; h.userId = 'priya'; });
+
+  const optionsOf = async (row: HTMLElement) => {
+    fireEvent.keyDown(within(row).getByRole('combobox', { name: 'Organization role' }), { key: 'Enter' });
+    const box = await screen.findByRole('listbox');
+    return within(box).getAllByRole('option').map((o) => o.textContent);
+  };
+
+  it('can move a person to another project and take them out of this one', async () => {
+    renderTeam();
+    await screen.findByText('Alice');
+    const alice = rowOf('Alice');
+    expect(within(alice).getByRole('button', { name: 'Move Alice to another project' })).toBeTruthy();
+    fireEvent.click(within(alice).getByRole('button', { name: 'Remove Alice from this project' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove from project (keep tasks)' }));
+    await waitFor(() => expect(h.removeProjectMember).toHaveBeenCalledWith({
+      projectId: 'p1', userId: 'alice', email: 'alice@x.io', unassignTasks: false,
+    }));
+  });
+
+  it('changes a member to viewer, and is not offered Org admin', async () => {
+    renderTeam();
+    await screen.findByText('Alice');
+    expect(await optionsOf(rowOf('Alice'))).toEqual(['Org member', 'Org viewer']);
+    fireEvent.click(screen.getByRole('option', { name: 'Org viewer' }));
+    await waitFor(() => expect(h.setOrgMemberRole).toHaveBeenCalledWith('org1', 'alice', 'viewer', expect.any(Array)));
+  });
+
+  it('cannot change the role of another Org admin or the owner', async () => {
+    renderTeam();
+    await screen.findByText('Tom');
+    expect(within(rowOf('Tom')).queryByRole('combobox', { name: 'Organization role' })).toBeNull();
+    expect(within(rowOf('Mia Owner')).queryByRole('combobox', { name: 'Organization role' })).toBeNull();
+  });
+
+  it('can take a member out of the whole organisation, not another Org admin', async () => {
+    renderTeam();
+    await screen.findByText('Alice');
+    fireEvent.click(within(rowOf('Alice')).getByRole('button', { name: 'Remove Alice from this project' }));
+    expect(await screen.findByRole('button', { name: 'Remove from organization' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    fireEvent.click(within(rowOf('Tom')).getByRole('button', { name: 'Remove Tom from this project' }));
+    await screen.findByRole('button', { name: 'Remove from project (keep tasks)' });
+    expect(screen.queryByRole('button', { name: 'Remove from organization' })).toBeNull();
+  });
+
+  it('puts a person in another workspace', async () => {
+    h.hr.available = true;
+    h.hr.where = new Map([['alice', 'w']]);
+    renderTeam();
+    await screen.findByText('Alice');
+    expect(screen.getByRole('columnheader', { name: 'Workspace' })).toBeTruthy();
+    fireEvent.keyDown(within(rowOf('Alice')).getByRole('combobox', { name: 'Workspace for Alice' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('option', { name: 'Shop' }));
+    await waitFor(() => expect(h.hr.assign).toHaveBeenCalledWith('alice', 'w2'));
+  });
+
+  it('has no workspace column before the database has the table', async () => {
+    renderTeam();
+    await screen.findByText('Alice');
+    expect(screen.queryByRole('columnheader', { name: 'Workspace' })).toBeNull();
+  });
+});
+
+describe('Team page for the owner', () => {
+  it('offers Org admin too', async () => {
+    renderTeam();
+    await screen.findByText('Alice');
+    fireEvent.keyDown(within(rowOf('Alice')).getByRole('combobox', { name: 'Organization role' }), { key: 'Enter' });
+    const box = await screen.findByRole('listbox');
+    expect(within(box).getAllByRole('option').map((o) => o.textContent)).toEqual(['Org admin · all projects', 'Org member', 'Org viewer']);
   });
 });

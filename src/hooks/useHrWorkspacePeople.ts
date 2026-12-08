@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { hrRights } from '@/lib/memberAccess';
+import { canPlacePeopleInWorkspaces } from '@/lib/adminPowers';
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
 import { useSelectedWorkspace } from '@/hooks/useSelectedWorkspace';
@@ -72,7 +73,9 @@ function useLoadedHrWorkspacePeople(enabled: boolean): HrWorkspacePeople {
   const orgId = organization?.organizationId ?? '';
   const actorId = user?.userId ?? null;
   const members = organization?.members ?? NO_MEMBERS;
-  const canAssign = hrRights({ isOwner, isAdmin, hrAccess }).assignWorkspaces;
+  // Which workspace a person is in is the running of the team, not their HR: the owner, every
+  // Org admin (Team page) and whoever the owner gave HR to (185_hr_person_workspace.sql).
+  const canAssign = canPlacePeopleInWorkspaces({ isAdmin }) || hrRights({ isOwner, isAdmin, hrAccess }).assignWorkspaces;
   const selectedWorkspaceId = selected?.workspaceId ?? null;
   const selectedName = selected?.name ?? null;
 
