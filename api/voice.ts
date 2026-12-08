@@ -8,7 +8,9 @@ import { refuseSignedOut } from "./_signroom/host/auth.js";
 import { refuseOversize } from "./_signroom/host/bodySize.js";
 import { refuseForeign } from "./_signroom/host/origin.js";
 import { accountChecker } from "./_voice/check.js";
-import { callingWallet, readConfig, type VoiceConfig } from "./_voice/config.js";
+import { appOwnersOf, callingWallet, orgMayCall, readConfig, type VoiceConfig } from "./_voice/config.js";
+import { sendPlatformMail } from "./_connectors/store.js";
+import { supportTo } from "./_connectors/support.js";
 import { claudeClient } from "./_automation/ai.js";
 import { AppError } from "./_signroom/errors.js";
 import { refuseVerdict, spend, userLimitKey } from "./_signroom/host/rateLimit.js";
@@ -333,6 +335,34 @@ function numbersDeps(): NumbersDeps | null {
     // Each of these asks the phone company something on the site's account: so many an hour for one person.
     limit: async (userId, what) => {
       refuseVerdict(await spend(sb, `numbers_${what}`, userLimitKey(userId), NUMBER_TRIES_AN_HOUR[what], 60), numbersLimitMessage);
+    },
+    approval: numbersApproval(sb, config, store),
+  };
+}
+
+/**
+ * The people who run the site check every number before a team gets it (by their user ids,
+ * APP_OWNER_USER_IDS / VITE_APP_OWNER_USER_IDS). Their own teams buy at once: the teams on
+ * TWILIO_ALLOWED_ORGS, and the organisations one of them owns.
+ */
+function numbersApproval(sb: NonNullable<ReturnType<typeof adminClient>>, config: VoiceConfig | null, store: ReturnType<typeof supabaseNumbersStore>): NonNullable<NumbersDeps["approval"]> {
+  const appOwners = appOwnersOf();
+  const emailOf = async (userId: string): Promise<string | null> => {
+    const { data, error } = await sb.auth.admin.getUserById(userId);
+    return error ? null : data?.user?.email ?? null;
+  };
+  return {
+    appOwners,
+    house: async (organizationId) => {
+      if (config && orgMayCall(config, organizationId)) return true;
+      for (const owner of appOwners) if ((await store.orgRole(organizationId, owner)) === "owner") return true;
+      return false;
+    },
+    // From the platform's own address, as the support form's mail: to the people who run the site, else the support address.
+    mail: async (subject, text) => {
+      let to = await supportTo({ supportEmail: undefined, ownerIds: appOwners, emailOf });
+      if (to.length === 0) to = await supportTo({ supportEmail: process.env.SUPPORT_EMAIL, ownerIds: [], emailOf });
+      if (!(await sendPlatformMail({ to, subject, text }))) throw new Error("not sent");
     },
   };
 }

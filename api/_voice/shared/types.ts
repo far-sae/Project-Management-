@@ -206,6 +206,51 @@ export type TeamNumber = {
 /** The business name and address a United Kingdom number needs. */
 export type NumberAddress = { businessName: string; street: string; city: string; region: string; postalCode: string };
 
+export const BUSINESS_TYPES = ["sole_trader", "company", "charity", "other"] as const;
+export type BusinessType = (typeof BUSINESS_TYPES)[number];
+
+/**
+ * The business details a number of either country needs, given once per country.
+ * `country` is where the business is (two letters, "GB", "US"); for a United Kingdom number it is "GB".
+ */
+export type NumberDetails = NumberAddress & {
+  contactName: string;
+  email: string;
+  phone: string;
+  /** Optional: "" when not given. */
+  website: string;
+  /** "" when not chosen yet (details given before these were asked for). */
+  businessType: BusinessType | "";
+  country: string;
+  /** What the team will use the number for, in a few words. */
+  useCase: string;
+};
+
+/** A team's request for a number, as the team sees it. "waiting" also while it is being bought. */
+export type NumberRequestView = {
+  id: string;
+  number: string;
+  display: string;
+  country: CallCountry;
+  /** Where the number is, as the phone company says ("San Francisco, CA"). */
+  place: string;
+  status: "waiting" | "approved" | "refused";
+  /** Why it was refused, in the words of the people who run the site. */
+  reason: string | null;
+  /** When a similar number was bought in its place: that number. */
+  boughtDisplay: string | null;
+  askedAt: string;
+  decidedAt: string | null;
+};
+
+/** One request, as the people who run the site see it (GET /api/voice/numbers/review). */
+export type NumberReviewItem = Omit<NumberRequestView, "status"> & {
+  status: "waiting" | "buying" | "approved" | "refused";
+  organizationName: string;
+  details: NumberDetails;
+};
+export type NumberReviewList = { requests: NumberReviewItem[] };
+
 export type NumbersOverview = {
   numbers: TeamNumber[];
   /** How many numbers the plan includes. */
@@ -220,8 +265,18 @@ export type NumbersOverview = {
   cost: Record<CallCountry, number>;
   /** The most numbers one owner can hold. */
   max: number;
-  address: NumberAddress | null;
+  /** The business details given for each country, or null. */
+  details: Record<CallCountry, NumberDetails | null>;
+  /** Whether a number of this country can be asked for now: every detail is there. */
+  detailsDone: Record<CallCountry, boolean>;
+  /** A number is asked for and checked first, not bought at once. */
+  needsApproval: boolean;
+  /** The team's requests, newest first. */
+  requests: NumberRequestView[];
 };
+
+/** POST /api/voice/numbers: the number was bought, or a request for it was sent. */
+export type NumberBuyAnswer = NumbersOverview & { outcome: "bought" | "requested" };
 
 /** GET /api/voice/numbers/search */
 export type NumberSearch = { numbers: Array<{ number: string; display: string; place: string }> };

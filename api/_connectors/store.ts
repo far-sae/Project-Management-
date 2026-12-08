@@ -151,25 +151,31 @@ export function platformFrom(configured: string | undefined, site: string | null
   }
 }
 
-async function sendThroughResend(m: SupportMail): Promise<boolean> {
+/**
+ * Sends a plain email from the platform's own address (the one the support form uses), through Resend.
+ * True when it was handed over; false when it could not be (not set up, refused, unreachable).
+ */
+export async function sendPlatformMail(m: { to: string[]; subject: string; text: string; replyTo?: string }, sender = "TaskCalendar"): Promise<boolean> {
   const key = (process.env.RESEND_API_KEY ?? "").trim();
   const from = platformFrom(process.env.SIGNROOM_MAIL_FROM, siteOrigin());
-  if (!key || !from) return false;
+  if (!key || !from || m.to.length === 0) return false;
   try {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: `"TaskCalendar support form" <${from}>`, to: m.to, reply_to: m.replyTo, subject: m.subject, text: m.text }),
+      body: JSON.stringify({ from: `"${sender}" <${from}>`, to: m.to, ...(m.replyTo ? { reply_to: m.replyTo } : {}), subject: m.subject, text: m.text }),
       signal: AbortSignal.timeout(MAIL_TIMEOUT_MS),
     });
     await res.text();
-    if (!res.ok) console.error("[support] Resend refused", res.status);
+    if (!res.ok) console.error("[mail] Resend refused", res.status);
     return res.ok;
   } catch (e) {
-    console.error("[support] Resend unreachable", e instanceof Error ? e.name : "error");
+    console.error("[mail] Resend unreachable", e instanceof Error ? e.name : "error");
     return false;
   }
 }
+
+const sendThroughResend = (m: SupportMail): Promise<boolean> => sendPlatformMail(m, "TaskCalendar support form");
 
 export function supportDeps(sb: SupabaseClient): SupportDeps {
   return {
