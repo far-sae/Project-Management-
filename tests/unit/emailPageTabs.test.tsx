@@ -21,7 +21,7 @@ vi.mock('@/components/email', () => {
   const tab = (name: string) => () => <div>{name} tab</div>;
   return {
     ProspectsTab: tab('Prospects'), GroupsTab: tab('Groups'), TemplatesTab: tab('Templates'), AccountsTab: tab('Accounts'),
-    ComposeTab: tab('Compose'), CampaignsTab: tab('Campaigns'), SequencesTab: tab('Sequences'), RepliesTab: tab('Replies'), SuppressionTab: tab('Suppression'),
+    ComposeTab: tab('Compose'), CampaignsTab: tab('Campaigns'), SequencesTab: tab('Sequences'), TasksTab: tab('Tasks'), RepliesTab: tab('Replies'), SuppressionTab: tab('Suppression'),
     SettingsTab: tab('Settings'),
   };
 });
@@ -36,7 +36,7 @@ describe('the Email page’s tabs', () => {
   it('are one row along the top, the audience first and the set-up last', () => {
     show();
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual([
-      'Prospects', 'Groups', 'Templates', 'Campaigns', 'Sequences', 'Inbox', 'Accounts', 'Suppression', 'Settings',
+      'Prospects', 'Groups', 'Templates', 'Campaigns', 'Sequences', 'Tasks', 'Inbox', 'Accounts', 'Suppression', 'Settings',
     ]);
     // No menu at the side of the page.
     expect(screen.queryByRole('navigation', { name: 'Email' })).toBeNull();

@@ -9,6 +9,7 @@ import type {
   EmailSequenceStep,
   EnrollmentStatus,
   SequenceStatus,
+  SequenceStepKind,
   StopReason,
 } from "@/lib/email/types";
 
@@ -22,6 +23,7 @@ interface EmailSequenceRow {
   status: SequenceStatus;
   created_at: string;
   updated_at: string;
+  task_owner?: string | null;
 }
 
 /** Raw shape of an `email_sequence_steps` row (migration 158b). */
@@ -34,6 +36,9 @@ interface EmailSequenceStepRow {
   body_html: string;
   campaign_id: string | null;
   created_at: string;
+  /** 255; absent on a database that has not had it, which reads as an automatic email. */
+  kind?: SequenceStepKind | null;
+  note?: string | null;
 }
 
 /** Raw shape of an `email_sequence_enrollments` row (migration 158c). */
@@ -78,6 +83,10 @@ export interface SaveStepInput {
   delayHours: number;
   subject: string;
   bodyHtml: string;
+  /** What the step is. An automatic email when left out, as every step was before 255. */
+  kind?: SequenceStepKind;
+  /** What the person doing a task step should do. */
+  note?: string;
 }
 
 /**
@@ -121,6 +130,7 @@ export const mapSequenceRow = (row: EmailSequenceRow): EmailSequence => ({
   status: row.status,
   createdAt: new Date(row.created_at),
   updatedAt: new Date(row.updated_at),
+  taskOwner: row.task_owner ?? null,
 });
 
 export const mapStepRow = (row: EmailSequenceStepRow): EmailSequenceStep => ({
@@ -135,6 +145,8 @@ export const mapStepRow = (row: EmailSequenceStepRow): EmailSequenceStep => ({
   // reads this has to be able to see.
   campaignId: row.campaign_id,
   createdAt: new Date(row.created_at),
+  kind: row.kind ?? "auto_email",
+  note: row.note ?? "",
 });
 
 export const mapEnrollmentRow = (row: EmailEnrollmentRow): EmailEnrollment => ({
@@ -549,6 +561,8 @@ const stepCampaignName = (sequenceName: string, stepIndex: number): string =>
  * received.
  */
 export const saveStep = async (input: SaveStepInput): Promise<EmailSequenceStep> => {
+  const kind: SequenceStepKind = input.kind ?? "auto_email";
+  const sendsEmail = kind === "auto_email" || kind === "manual_email";
   const { sequence, steps } = await getSequence(input.sequenceId);
   const stepZeroSubject =
     input.stepIndex === 0
@@ -572,7 +586,7 @@ export const saveStep = async (input: SaveStepInput): Promise<EmailSequenceStep>
   //
   // Enforced for an active or paused sequence only. A draft is a thing being
   // written, and refusing to save half-written wording would make it unusable.
-  if (sequence.status === "active" || sequence.status === "paused") {
+  if ((sequence.status === "active" || sequence.status === "paused") && sendsEmail) {
     if (input.bodyHtml.trim() === "") {
       throw new Error(
         "This step has no message, and the sequence is live. Write the message before saving, " +
@@ -587,20 +601,29 @@ export const saveStep = async (input: SaveStepInput): Promise<EmailSequenceStep>
     }
   }
 
-  const { data, error } = await supabase
+  const base = {
+    sequence_id: input.sequenceId,
+    step_index: input.stepIndex,
+    delay_hours: input.delayHours,
+    subject: sendsEmail ? input.subject : "",
+    body_html: sendsEmail ? input.bodyHtml : "",
+  };
+  const withKind = { ...base, kind, note: (input.note ?? "").slice(0, 2000) };
+  let { data, error } = await supabase
     .from("email_sequence_steps")
-    .upsert(
-      {
-        sequence_id: input.sequenceId,
-        step_index: input.stepIndex,
-        delay_hours: input.delayHours,
-        subject: input.subject,
-        body_html: input.bodyHtml,
-      },
-      { onConflict: "sequence_id,step_index" },
-    )
+    .upsert(withKind, { onConflict: "sequence_id,step_index" })
     .select()
     .single();
+
+  // A database that has not had 255 has no kind or note on a step. An
+  // automatic email needs neither, so it is saved as it always was.
+  if (error && error.code === "PGRST204" && kind === "auto_email") {
+    ({ data, error } = await supabase
+      .from("email_sequence_steps")
+      .upsert(base, { onConflict: "sequence_id,step_index" })
+      .select()
+      .single());
+  }
 
   if (error) {
     logger.error("Failed to save sequence step:", error);
@@ -608,6 +631,10 @@ export const saveStep = async (input: SaveStepInput): Promise<EmailSequenceStep>
   }
 
   let step = mapStepRow(data as EmailSequenceStepRow);
+
+  // A call, a to-do or a LinkedIn reminder sends nothing, so it has no
+  // hidden campaign to write: its words are the note.
+  if (!sendsEmail) return step;
 
   if (step.campaignId) {
     await updateStepCampaign(step.campaignId, {

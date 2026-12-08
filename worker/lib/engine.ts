@@ -803,6 +803,9 @@ async function sendBatch(
   const byCampaign = new Map(
     ((campaignRes.data ?? []) as unknown as CampaignRow[]).map((c) => [c.id, c]),
   );
+  // The words a sequence email carries of its own (migration 255): a manual
+  // email a person wrote, or a follow-up replying to version B's subject.
+  const ownWords = await readOwnWords(deps, note, rows, who);
 
   for (let i = 0; i < rows.length; i++) {
     if (stopped(deps)) {
@@ -917,9 +920,10 @@ async function sendBatch(
           pixel = openPixelUrl(deps.env.siteUrl, row.message_id, openToken);
         }
       }
+      const own = ownWords.get(row.message_id);
       built = buildMessage({
         kind: campaign.kind,
-        subject: campaign.subject,
+        subject: own?.subject?.trim() ? own.subject : campaign.subject,
         // The signature of the mailbox that is ACTUALLY sending this, applied
         // here and not while composing — because which mailbox takes a given
         // message is decided by claim_email_batch() at send time, from
@@ -933,7 +937,10 @@ async function sendBatch(
         // Before substitution, so a signature may itself use merge fields and
         // so a body naming {{signature}} never arrives with the braces
         // showing when the mailbox has none.
-        bodyHtml: applySignature(campaign.body_html, String(account.signature_html ?? '')),
+        bodyHtml: applySignature(
+          own?.body_html?.trim() ? own.body_html : campaign.body_html,
+          String(account.signature_html ?? ''),
+        ),
         mergeData: row.merge_data ?? {},
         unsubscribeUrl: unsubscribe,
       });
@@ -1176,6 +1183,44 @@ async function sendBatch(
  *     buffers are whole message sources, so the notes below are counts, and
  *     `short` caps whatever the IMAP error itself says.
  */
+/**
+ * The subject and body of the sequence emails in this batch that have words of
+ * their own (email_message_content, migration 255), keyed by message id.
+ *
+ * Only asked when the batch holds a sequence email: a campaign email never has
+ * any. A failed read, or a database that has not had 255, sends every email
+ * with its step's words, which is what it did before; it is noted once.
+ */
+async function readOwnWords(
+  deps: CycleDeps,
+  note: Note,
+  rows: ClaimedRow[],
+  who: string,
+): Promise<Map<string, { subject: string | null; body_html: string | null }>> {
+  const out = new Map<string, { subject: string | null; body_html: string | null }>();
+  const ids = rows.filter((r) => r.enrollment_id).map((r) => r.message_id);
+  if (ids.length === 0) return out;
+  try {
+    const { data, error } = await deps.db
+      .from('email_message_content')
+      .select('message_id, subject, body_html')
+      .in('message_id', ids);
+    if (error) {
+      // 42P01 / PGRST205: the table is not there yet, which is not news.
+      if (!/42P01|PGRST205/.test(String((error as { code?: string }).code ?? ''))) {
+        note(who, `the words of a sequence email could not be read: ${error.message}`);
+      }
+      return out;
+    }
+    for (const r of (data ?? []) as Array<{ message_id: string; subject: string | null; body_html: string | null }>) {
+      out.set(String(r.message_id), { subject: r.subject ?? null, body_html: r.body_html ?? null });
+    }
+  } catch (err) {
+    note(who, `the words of a sequence email could not be read: ${short(err)}`);
+  }
+  return out;
+}
+
 /**
  * The ids of the messages already SENT in this enrollment, oldest step first.
  *

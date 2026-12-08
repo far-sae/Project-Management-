@@ -69,6 +69,8 @@ export interface EmailSequence {
   status: SequenceStatus;
   createdAt: Date;
   updatedAt: Date;
+  /** Who gets this sequence's tasks (255). Null: the person who made it. */
+  taskOwner?: string | null;
 }
 
 export interface EmailSequenceStep {
@@ -88,6 +90,10 @@ export interface EmailSequenceStep {
    */
   campaignId: string | null;
   createdAt: Date;
+  /** What the step is (255). 'auto_email' on every step that was there before. */
+  kind: SequenceStepKind;
+  /** What the person doing a task step should do. Empty on an email step. */
+  note: string;
 }
 
 export interface EmailEnrollment {

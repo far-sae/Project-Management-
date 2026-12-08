@@ -4,6 +4,9 @@
 --
 --   Part one: the page. Numbers for the list of sequences and for every step,
 --   and people who can be paused and picked up again.
+--   Part two: more kinds of step. A manual email (written or checked by a
+--   person before it goes), a phone call, a to-do and a LinkedIn reminder.
+--   The last four are TASKS for a person; doing one moves the person on.
 --
 -- Every sequence that exists keeps sending exactly as before: its steps are
 -- automatic emails, its delays are what they were, and nothing new switches
@@ -506,5 +509,595 @@ $$;
 
 revoke all on function public.email_sequence_list_stats(uuid, uuid) from public, anon;
 grant execute on function public.email_sequence_list_stats(uuid, uuid) to authenticated, service_role;
+
+-- ══ Part two: kinds of step, and tasks ═════════════════════════════════
+
+do $do$
+begin
+  if to_regclass('public.email_sequence_steps') is null or to_regclass('public.email_messages') is null then
+    raise notice 'The sequence tables are not there yet: run the email files (152 to 168) first, then this file again.';
+    return;
+  end if;
+
+  -- Every step that was there is an automatic email, which is the default.
+  execute $q$alter table public.email_sequence_steps add column if not exists kind text not null default 'auto_email'$q$;
+  execute 'alter table public.email_sequence_steps drop constraint if exists email_sequence_steps_kind_check';
+  execute $q$alter table public.email_sequence_steps add constraint email_sequence_steps_kind_check
+    check (kind in ('auto_email','manual_email','call','todo','linkedin')) not valid$q$;
+  -- What the person doing a task should do: "Ask about the launch date."
+  execute $q$alter table public.email_sequence_steps add column if not exists note text not null default ''$q$;
+  execute 'alter table public.email_sequence_steps drop constraint if exists email_sequence_steps_note_check';
+  execute $q$alter table public.email_sequence_steps add constraint email_sequence_steps_note_check
+    check (char_length(note) <= 2000) not valid$q$;
+
+  -- Who gets the tasks of this sequence. Empty: the person who made it.
+  execute 'alter table public.email_sequences add column if not exists task_owner uuid';
+
+  -- ── the tasks ──
+  execute $q$create table if not exists public.email_sequence_tasks (
+    id uuid primary key default gen_random_uuid(),
+    organization_id uuid not null,
+    sequence_id uuid not null references public.email_sequences(id) on delete cascade,
+    step_id uuid references public.email_sequence_steps(id) on delete set null,
+    enrollment_id uuid not null references public.email_sequence_enrollments(id) on delete cascade,
+    step_index integer not null,
+    kind text not null,
+    status text not null default 'open',
+    assigned_to uuid,
+    due_at timestamptz not null default now(),
+    -- The manual email once it was written and sent off.
+    message_id uuid references public.email_messages(id) on delete set null,
+    -- What the person wrote down: "Left a message", "Wants a call next week".
+    outcome_note text,
+    completed_at timestamptz,
+    completed_by uuid,
+    created_at timestamptz not null default now(),
+    unique (enrollment_id, step_index)
+  )$q$;
+  execute 'alter table public.email_sequence_tasks drop constraint if exists email_sequence_tasks_kind_check';
+  execute $q$alter table public.email_sequence_tasks add constraint email_sequence_tasks_kind_check
+    check (kind in ('manual_email','call','todo','linkedin')) not valid$q$;
+  execute 'alter table public.email_sequence_tasks drop constraint if exists email_sequence_tasks_status_check';
+  execute $q$alter table public.email_sequence_tasks add constraint email_sequence_tasks_status_check
+    check (status in ('open','done','skipped','sent','cancelled')) not valid$q$;
+  execute 'alter table public.email_sequence_tasks drop constraint if exists email_sequence_tasks_outcome_note_check';
+  execute $q$alter table public.email_sequence_tasks add constraint email_sequence_tasks_outcome_note_check
+    check (outcome_note is null or char_length(outcome_note) <= 2000) not valid$q$;
+  execute $q$create index if not exists email_sequence_tasks_open
+    on public.email_sequence_tasks (organization_id, due_at) where status = 'open'$q$;
+  execute $q$create index if not exists email_sequence_tasks_assigned
+    on public.email_sequence_tasks (assigned_to) where status = 'open'$q$;
+
+  execute 'alter table public.email_sequence_tasks enable row level security';
+  -- Read only from the browser. Doing a task goes through
+  -- complete_sequence_task(), which checks who is asking.
+  execute 'revoke all on public.email_sequence_tasks from public, anon, authenticated';
+  execute 'grant select on public.email_sequence_tasks to authenticated';
+  execute 'grant all on public.email_sequence_tasks to service_role';
+  execute 'drop policy if exists email_sequence_tasks_read on public.email_sequence_tasks';
+  execute $q$create policy email_sequence_tasks_read on public.email_sequence_tasks for select to authenticated using (
+    exists (select 1 from public.email_sequences s
+             where s.id = sequence_id and public.can_access_email_scope(s.organization_id, s.workspace_id))
+  )$q$;
+
+  -- ── the words of one email, when they are not the step's own ──
+  --
+  -- A manual email is written by a person for one person, and a follow-up to
+  -- somebody who got version B of the first email replies to B's subject. The
+  -- outbox (152) has no subject and no body: they live on the step's hidden
+  -- campaign. So the few emails whose words differ carry them here, and the
+  -- mail worker uses them in place of the campaign's.
+  execute $q$create table if not exists public.email_message_content (
+    message_id uuid primary key references public.email_messages(id) on delete cascade,
+    organization_id uuid not null,
+    subject text,
+    body_html text,
+    created_at timestamptz not null default now()
+  )$q$;
+  execute 'alter table public.email_message_content enable row level security';
+  execute 'revoke all on public.email_message_content from public, anon, authenticated';
+  execute 'grant select on public.email_message_content to authenticated';
+  execute 'grant all on public.email_message_content to service_role';
+  execute 'drop policy if exists email_message_content_read on public.email_message_content';
+  -- Whoever may read the email may read its words.
+  execute $q$create policy email_message_content_read on public.email_message_content for select to authenticated using (
+    exists (select 1 from public.email_messages m where m.id = message_id)
+  )$q$;
+end
+$do$;
+
+-- ── stopping closes open tasks too ─────────────────────────────────────
+--
+-- Re-declared once more (part one has the reasons): a person who replies,
+-- bounces or unsubscribes must not be phoned about this sequence either.
+
+create or replace function public.stop_enrollments_for_address(
+  p_org uuid,
+  p_address text,
+  p_reason text
+)
+returns integer
+language plpgsql
+security definer
+set search_path = public, pg_catalog
+as $$
+declare
+  v_stopped integer;
+begin
+  with stopped as (
+    update public.email_sequence_enrollments e
+       set status = 'stopped',
+           stop_reason = p_reason,
+           stopped_at = now(),
+           next_due_at = null,
+           paused_at = null
+     where e.organization_id = p_org
+       and lower(e.to_email) = lower(trim(p_address))
+       and e.status in ('active', 'paused')
+    returning e.id
+  ), cancelled as (
+    update public.email_messages m
+       set status = 'failed',
+           last_error = 'Cancelled: the sequence stopped (' || p_reason || ') before this step was sent.'
+      from stopped
+     where m.enrollment_id = stopped.id
+       and m.status = 'queued'
+    returning m.id
+  ), closed as (
+    update public.email_sequence_tasks t
+       set status = 'cancelled',
+           completed_at = now()
+      from stopped
+     where t.enrollment_id = stopped.id
+       and t.status = 'open'
+    returning t.id
+  )
+  select count(*) into v_stopped from stopped;
+
+  return v_stopped;
+end;
+$$;
+
+revoke all on function public.stop_enrollments_for_address(uuid, text, text) from public, anon, authenticated;
+grant execute on function public.stop_enrollments_for_address(uuid, text, text) to service_role;
+
+create or replace function public.stop_enrollment(
+  p_enrollment uuid,
+  p_reason text
+)
+returns integer
+language plpgsql
+security definer
+set search_path = public, pg_catalog
+as $$
+declare
+  v_stopped integer;
+begin
+  with stopped as (
+    update public.email_sequence_enrollments e
+       set status = 'stopped',
+           stop_reason = p_reason,
+           stopped_at = now(),
+           next_due_at = null,
+           paused_at = null
+     where e.id = p_enrollment
+       and e.status in ('active', 'paused')
+    returning e.id
+  ), cancelled as (
+    update public.email_messages m
+       set status = 'failed',
+           last_error = 'Cancelled: the sequence stopped (' || p_reason || ') before this step was sent.'
+      from stopped
+     where m.enrollment_id = stopped.id
+       and m.status = 'queued'
+    returning m.id
+  ), closed as (
+    update public.email_sequence_tasks t
+       set status = 'cancelled',
+           completed_at = now()
+      from stopped
+     where t.enrollment_id = stopped.id
+       and t.status = 'open'
+    returning t.id
+  )
+  select count(*) into v_stopped from stopped;
+
+  return v_stopped;
+end;
+$$;
+
+revoke all on function public.stop_enrollment(uuid, text) from public, anon, authenticated;
+grant execute on function public.stop_enrollment(uuid, text) to service_role;
+
+-- ── the claim knows the kinds ──────────────────────────────────────────
+--
+-- Re-declared from 159 (same name, same columns back). What is the same: due
+-- people of active sequences, oldest first, FOR UPDATE SKIP LOCKED; an
+-- address on the do-not-email list ends; a pinned mailbox that has gone ends
+-- the person; an email step with no saved words waits; the advance and the
+-- write are one statement; a person past the last step is finished.
+--
+-- What is new: a TASK step (manual email, call, to-do, LinkedIn) writes a
+-- task for a person instead of an email. The person then waits on it, with
+-- nothing scheduled, exactly as they wait on a queued email; doing the task
+-- (complete_sequence_task) moves them on.
+
+create or replace function public.claim_sequence_enrollments(p_limit integer default 50)
+returns table (
+  enrollment_id uuid,
+  message_id uuid,
+  step_index integer
+)
+language plpgsql
+security definer
+set search_path = public, pg_catalog
+as $$
+declare
+  v_ids uuid[];
+begin
+  select array_agg(d.id)
+    into v_ids
+    from (
+      select e.id
+        from public.email_sequence_enrollments e
+        join public.email_sequences s on s.id = e.sequence_id
+       where e.status = 'active'
+         and e.next_due_at is not null
+         and e.next_due_at <= now()
+         and s.status = 'active'
+       order by e.next_due_at
+       limit greatest(p_limit, 0)
+         for update of e skip locked
+    ) d;
+
+  if v_ids is null then
+    return;
+  end if;
+
+  update public.email_sequence_enrollments e
+     set status = 'stopped',
+         stop_reason = 'unsubscribed',
+         stopped_at = now(),
+         next_due_at = null
+   where e.id = any(v_ids)
+     and exists (
+       select 1
+         from public.email_suppressions sup
+        where sup.organization_id = e.organization_id
+          and lower(sup.email) = lower(e.to_email)
+     );
+
+  -- A pinned mailbox that has gone or is out of rotation ends the person
+  -- (159). Not for a call, a to-do or a LinkedIn reminder: those send nothing.
+  update public.email_sequence_enrollments e
+     set status = 'stopped',
+         stop_reason = 'failed',
+         stopped_at = now(),
+         next_due_at = null
+   where e.id = any(v_ids)
+     and e.status = 'active'
+     and not exists (
+       select 1 from public.email_sequence_steps st
+        where st.sequence_id = e.sequence_id
+          and st.step_index = e.current_step
+          and st.kind in ('call','todo','linkedin')
+     )
+     and (
+       (
+         e.account_id is not null
+         and not exists (
+           select 1
+             from public.email_accounts a
+            where a.id = e.account_id
+              and a.is_active
+              and a.status <> 'error'
+         )
+       )
+       or (e.account_id is null and e.pinned_at is not null)
+     );
+
+  -- An email step with no saved words is not sendable yet: the person stays
+  -- due and is taken the moment the step is saved (159).
+  select array_agg(t.id)
+    into v_ids
+    from unnest(v_ids) as t(id)
+   where not exists (
+     select 1
+       from public.email_sequence_enrollments e
+       join public.email_sequence_steps st
+         on st.sequence_id = e.sequence_id
+        and st.step_index = e.current_step
+      where e.id = t.id
+        and st.kind in ('auto_email','manual_email')
+        and st.campaign_id is null
+   );
+
+  if v_ids is null then
+    return;
+  end if;
+
+  return query
+  with claimed as (
+    update public.email_sequence_enrollments e
+       set current_step = e.current_step + 1,
+           next_due_at = null
+     where e.id = any(v_ids)
+       and e.status = 'active'
+    returning e.id, e.sequence_id, e.organization_id, e.contact_id,
+              e.current_step - 1 as taking_step,
+              e.account_id, e.to_email, e.to_name, e.merge_data
+  ),
+  ready as (
+    select c.id as enrollment,
+           c.sequence_id as seq,
+           c.organization_id as org,
+           c.contact_id as contact,
+           c.to_email as address,
+           c.to_name as display_name,
+           c.merge_data as merge,
+           c.account_id as pin,
+           st.id as step,
+           st.kind as step_kind,
+           st.campaign_id as campaign,
+           st.step_index as idx,
+           coalesce(s.task_owner, s.created_by) as owner
+      from claimed c
+      join public.email_sequence_steps st
+        on st.sequence_id = c.sequence_id
+       and st.step_index = c.taking_step
+      join public.email_sequences s on s.id = c.sequence_id
+     where st.kind <> 'auto_email' or st.campaign_id is not null
+  ),
+  queued as (
+    insert into public.email_messages (
+      campaign_id, organization_id, contact_id, enrollment_id, step_index,
+      to_email, to_name, merge_data, pinned_account_id, status, send_after
+    )
+    select r.campaign, r.org, r.contact, r.enrollment, r.idx,
+           r.address, r.display_name, r.merge,
+           r.pin,
+           'queued',
+           now()
+      from ready r
+     where r.step_kind = 'auto_email'
+    returning public.email_messages.id,
+              public.email_messages.enrollment_id,
+              public.email_messages.step_index
+  ),
+  tasked as (
+    insert into public.email_sequence_tasks as tk (
+      organization_id, sequence_id, step_id, enrollment_id, step_index, kind, status, assigned_to, due_at
+    )
+    select r.org, r.seq, r.step, r.enrollment, r.idx, r.step_kind, 'open', r.owner, now()
+      from ready r
+     where r.step_kind <> 'auto_email'
+    on conflict on constraint email_sequence_tasks_enrollment_id_step_index_key do update
+       set status = 'open', due_at = excluded.due_at, completed_at = null, completed_by = null,
+           kind = excluded.kind, step_id = excluded.step_id
+    returning tk.id
+  )
+  select q.enrollment_id, q.id, q.step_index from queued q;
+
+  update public.email_sequence_enrollments e
+     set status = 'completed',
+         next_due_at = null
+   where e.id = any(v_ids)
+     and e.status = 'active'
+     and not exists (
+       select 1
+         from public.email_sequence_steps st
+        where st.sequence_id = e.sequence_id
+          and st.step_index = e.current_step - 1
+     );
+end;
+$$;
+
+revoke all on function public.claim_sequence_enrollments(integer) from public, anon, authenticated;
+grant execute on function public.claim_sequence_enrollments(integer) to service_role;
+
+-- ── the net under the engine knows about tasks ─────────────────────────
+--
+-- Re-declared from 159 with one change: a person waiting on an OPEN task is
+-- waiting, not stalled, and must not be stopped as 'failed'.
+
+create or replace function public.reconcile_stalled_enrollments()
+returns integer
+language plpgsql
+security definer
+set search_path = public, pg_catalog
+as $$
+declare
+  v_fixed integer;
+  v_second integer;
+begin
+  with latest as (
+    select distinct on (m.enrollment_id)
+           m.enrollment_id,
+           m.status,
+           m.to_email,
+           m.organization_id
+      from public.email_messages m
+     where m.enrollment_id is not null
+     order by m.enrollment_id, m.step_index desc, m.created_at desc
+  )
+  update public.email_sequence_enrollments e
+     set status = 'stopped',
+         stop_reason = case
+                         when l.status = 'suppressed' then 'unsubscribed'
+                         else 'failed'
+                       end,
+         stopped_at = now(),
+         next_due_at = null
+    from latest l
+   where l.enrollment_id = e.id
+     and e.status = 'active'
+     and e.next_due_at is null
+     and l.status in ('failed', 'suppressed')
+     and not exists (
+       select 1 from public.email_sequence_tasks t
+        where t.enrollment_id = e.id
+          and t.step_index = e.current_step - 1
+          and t.status = 'open'
+     );
+
+  get diagnostics v_fixed = row_count;
+
+  update public.email_sequence_enrollments e
+     set status = 'stopped',
+         stop_reason = 'failed',
+         stopped_at = now(),
+         next_due_at = null
+   where e.status = 'active'
+     and e.next_due_at is null
+     and e.current_step > 0
+     and not exists (
+       select 1
+         from public.email_messages m
+        where m.enrollment_id = e.id
+          and m.step_index = e.current_step - 1
+     )
+     and not exists (
+       select 1 from public.email_sequence_tasks t
+        where t.enrollment_id = e.id
+          and t.step_index = e.current_step - 1
+          and t.status = 'open'
+     );
+
+  get diagnostics v_second = row_count;
+  return v_fixed + v_second;
+end;
+$$;
+
+revoke all on function public.reconcile_stalled_enrollments() from public, anon, authenticated;
+grant execute on function public.reconcile_stalled_enrollments() to service_role;
+
+-- ── doing a task ───────────────────────────────────────────────────────
+--
+--   'done'     the call was made, the to-do done, the LinkedIn reminder seen
+--   'skipped'  not done, on purpose
+--   'sent'     a manual email, written and checked, handed to the outbox
+--
+-- 'done' and 'skipped' move the person on at once: the next step is due
+-- after its own wait, or the person is finished. 'sent' puts the email in
+-- the outbox as an ordinary step of the sequence (pinned to the person's
+-- mailbox, in the same thread), and the next step becomes due once it has
+-- actually gone out, exactly as for an automatic email (159c).
+
+create or replace function public.complete_sequence_task(
+  p_task uuid,
+  p_outcome text,
+  p_subject text default null,
+  p_body text default null,
+  p_note text default null
+)
+returns text
+language plpgsql
+security definer
+set search_path = public, pg_catalog
+as $$
+declare
+  v_task public.email_sequence_tasks%rowtype;
+  v_e public.email_sequence_enrollments%rowtype;
+  v_org uuid;
+  v_workspace uuid;
+  v_campaign uuid;
+  v_delay integer;
+  v_message uuid;
+begin
+  if p_outcome is null or p_outcome not in ('done', 'skipped', 'sent') then
+    raise exception 'Unknown way to finish a task.';
+  end if;
+
+  select * into v_task from public.email_sequence_tasks t where t.id = p_task for update;
+  if not found then
+    raise exception 'This task is not there any more.';
+  end if;
+
+  select s.organization_id, s.workspace_id into v_org, v_workspace
+    from public.email_sequences s where s.id = v_task.sequence_id;
+  if v_org is null or not public.can_access_email_scope(v_org, v_workspace) or public.is_org_viewer(v_org) then
+    raise exception 'You cannot change this task.';
+  end if;
+
+  if v_task.status <> 'open' then
+    raise exception 'This task is already done.';
+  end if;
+
+  select * into v_e from public.email_sequence_enrollments e where e.id = v_task.enrollment_id for update;
+  if v_e.status = 'paused' then
+    raise exception 'This person is paused in the sequence. Pick them up first.';
+  end if;
+  if v_e.status <> 'active' then
+    update public.email_sequence_tasks t set status = 'cancelled', completed_at = now() where t.id = p_task;
+    return 'cancelled';
+  end if;
+
+  if p_outcome = 'sent' then
+    if v_task.kind <> 'manual_email' then
+      raise exception 'Only an email task can be sent.';
+    end if;
+    if coalesce(btrim(p_body), '') = '' then
+      raise exception 'Write the email before sending it.';
+    end if;
+    if coalesce(btrim(p_subject), '') = '' then
+      raise exception 'Give the email a subject before sending it.';
+    end if;
+    if exists (
+      select 1 from public.email_suppressions sup
+       where sup.organization_id = v_e.organization_id and lower(sup.email) = lower(v_e.to_email)
+    ) then
+      raise exception 'This address is on the do-not-email list, so nothing was sent.';
+    end if;
+    select st.campaign_id into v_campaign
+      from public.email_sequence_steps st
+     where st.sequence_id = v_e.sequence_id and st.step_index = v_task.step_index;
+    if v_campaign is null then
+      raise exception 'This step has no saved email yet. Open the sequence and save the step.';
+    end if;
+
+    insert into public.email_messages (
+      campaign_id, organization_id, contact_id, enrollment_id, step_index,
+      to_email, to_name, merge_data, pinned_account_id, status, send_after
+    ) values (
+      v_campaign, v_e.organization_id, v_e.contact_id, v_e.id, v_task.step_index,
+      v_e.to_email, v_e.to_name, v_e.merge_data, v_e.account_id, 'queued', now()
+    ) returning id into v_message;
+
+    insert into public.email_message_content (message_id, organization_id, subject, body_html)
+    values (v_message, v_e.organization_id, btrim(p_subject), p_body);
+
+    update public.email_sequence_tasks t
+       set status = 'sent', message_id = v_message, completed_at = now(), completed_by = auth.uid(),
+           outcome_note = nullif(btrim(coalesce(p_note, '')), '')
+     where t.id = p_task;
+    return 'sent';
+  end if;
+
+  update public.email_sequence_tasks t
+     set status = p_outcome, completed_at = now(), completed_by = auth.uid(),
+         outcome_note = nullif(btrim(coalesce(p_note, '')), '')
+   where t.id = p_task;
+
+  -- Moved on only if they are still waiting on THIS step.
+  if v_e.next_due_at is null and v_e.current_step = v_task.step_index + 1 then
+    select st.delay_hours into v_delay
+      from public.email_sequence_steps st
+     where st.sequence_id = v_e.sequence_id and st.step_index = v_task.step_index + 1;
+    if v_delay is null then
+      update public.email_sequence_enrollments e
+         set status = 'completed', next_due_at = null
+       where e.id = v_e.id;
+    else
+      update public.email_sequence_enrollments e
+         set next_due_at = now() + make_interval(hours => v_delay)
+       where e.id = v_e.id;
+    end if;
+  end if;
+  return p_outcome;
+end;
+$$;
+
+revoke all on function public.complete_sequence_task(uuid, text, text, text, text) from public, anon;
+grant execute on function public.complete_sequence_task(uuid, text, text, text, text) to authenticated, service_role;
 
 notify pgrst, 'reload schema';

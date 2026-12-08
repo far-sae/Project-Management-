@@ -10,7 +10,7 @@ import { useOrganization } from '@/context/OrganizationContext';
 import { useSelectedWorkspace } from '@/hooks/useSelectedWorkspace';
 import {
   ProspectsTab, GroupsTab, TemplatesTab, AccountsTab, ComposeTab, CampaignsTab,
-  SequencesTab, RepliesTab, SuppressionTab, SettingsTab,
+  SequencesTab, TasksTab, RepliesTab, SuppressionTab, SettingsTab,
 } from '@/components/email';
 import type { EmailTemplate } from '@/lib/email/types';
 import { readiness, type Readiness } from '@/lib/email/readiness';
@@ -30,7 +30,8 @@ import { WarmupServiceCard } from '@/components/email/WarmupServiceCard';
  */
 const EMAIL_TABS = [
   { value: 'prospects', label: 'Prospects' }, { value: 'groups', label: 'Groups' }, { value: 'templates', label: 'Templates' },
-  { value: 'campaigns', label: 'Campaigns' }, { value: 'sequences', label: 'Sequences' }, { value: 'replies', label: 'Inbox' },
+  { value: 'campaigns', label: 'Campaigns' }, { value: 'sequences', label: 'Sequences' }, { value: 'tasks', label: 'Tasks' },
+  { value: 'replies', label: 'Inbox' },
   { value: 'accounts', label: 'Accounts' }, { value: 'suppression', label: 'Suppression' }, { value: 'settings', label: 'Settings' },
 ] as const;
 type EmailTabValue = (typeof EMAIL_TABS)[number]['value'];
@@ -207,6 +208,10 @@ export const Email: React.FC = () => {
 
         <TabsContent value="sequences">
           <SequencesTab orgId={orgId} workspaceId={workspaceId} />
+        </TabsContent>
+
+        <TabsContent value="tasks">
+          <TasksTab orgId={orgId} workspaceId={workspaceId} />
         </TabsContent>
 
         <TabsContent value="replies">

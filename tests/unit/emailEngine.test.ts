@@ -140,6 +140,8 @@ interface Fixtures {
   campaigns?: Row[];
   /** email_messages rows, which only the sequence thread read consults. */
   messages?: Row[];
+  /** email_message_content rows (255): a message's own words, in place of its campaign's. */
+  contents?: Row[];
   /** account id -> the rows claim_email_batch hands back for that mailbox. */
   claims?: Record<string, Row[]>;
   /** How many leading record_send_result calls answer with an error. */
@@ -172,6 +174,7 @@ function makeDb(fx: Fixtures) {
     // Only the sequence thread read touches this one: sentChain() asks for the
     // already-sent steps of an enrollment so a follow-up can name them.
     email_messages: fx.messages ?? [],
+    email_message_content: fx.contents ?? [],
   };
 
   const rpcCalls: RpcCall[] = [];
@@ -1999,5 +2002,44 @@ describe('worker/lib/engine — a team that is out of credits', () => {
     } finally {
       logged.mockRestore();
     }
+  });
+});
+
+describe('worker/lib/engine — an email with words of its own (255)', () => {
+  it('sends the subject and body a person wrote for a manual email step', async () => {
+    const composer = makeComposer();
+    const stub = oneMailbox([claimedRow(2, { enrollment_id: 'enr-1', step_index: 1 })], {
+      campaigns: [campaignRow({ kind: 'sequence', subject: 'Re: Hello', body_html: '<p>The step words</p>' })],
+      contents: [{ message_id: 'msg-2', subject: 'Re: Hello from Northwind', body_html: '<p>Sam, a quick thought.</p>' }],
+    });
+    const mailer = makeMailer(okSend);
+    await runCycle(makeDeps(stub.db, mailer.createTransport, { buildRaw: composer.buildRaw }));
+    const mail = composer.built[0].mail;
+    expect(mail.subject).toBe('Re: Hello from Northwind');
+    expect(String(mail.html)).toContain('Sam, a quick thought.');
+    expect(String(mail.html)).not.toContain('The step words');
+  });
+
+  it('keeps the campaign words when the message has none of its own, or only a subject', async () => {
+    const composer = makeComposer();
+    const stub = oneMailbox([
+      claimedRow(1, { enrollment_id: 'enr-1', step_index: 1 }),
+      claimedRow(2, { enrollment_id: 'enr-2', step_index: 1 }),
+    ], {
+      campaigns: [campaignRow({ kind: 'sequence', subject: 'Re: Hello', body_html: '<p>The step words</p>' })],
+      contents: [{ message_id: 'msg-2', subject: 'Re: Version B', body_html: null }],
+    });
+    const mailer = makeMailer(okSend);
+    await runCycle(makeDeps(stub.db, mailer.createTransport, { buildRaw: composer.buildRaw }));
+    expect(composer.built[0].mail.subject).toBe('Re: Hello');
+    expect(composer.built[1].mail.subject).toBe('Re: Version B');
+    expect(String(composer.built[1].mail.html)).toContain('The step words');
+  });
+
+  it('never looks for words of its own on a campaign email', async () => {
+    const stub = oneMailbox([claimedRow(1, { enrollment_id: null, step_index: null })]);
+    const mailer = makeMailer(okSend);
+    await runCycle(makeDeps(stub.db, mailer.createTransport));
+    expect(stub.reads).not.toContain('email_message_content');
   });
 });

@@ -26,10 +26,14 @@ import {
   enroll, listEnrollments, listStepStats,
   pauseEnrollments, resumeEnrollments, removeEnrollments, type StepStats,
 } from '@/services/supabase/emailSequences';
-import { dayNumbers, stepTitle } from '@/lib/email/sequenceView';
+import { dayNumbers, isEmailKind, STEP_KINDS, stepKindLabel, stepTitle } from '@/lib/email/sequenceView';
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
 import type {
   EmailAccount, EmailEnrollment, EmailSequence, EmailSequenceStep, EmailSuppression,
-  SequenceStatus,
+  SequenceStatus, SequenceStepKind,
 } from '@/lib/email/types';
 import { AudiencePicker, type AudienceSelection } from './AudiencePicker';
 import { RichTextEditor } from './RichTextEditor';
@@ -58,6 +62,9 @@ interface StepForm {
   delayHours: string;
   subject: string;
   bodyHtml: string;
+  kind: SequenceStepKind;
+  /** What the person doing a task step should do. */
+  note: string;
 }
 
 /**
@@ -72,6 +79,15 @@ type EditorTab = 'steps' | 'people' | 'settings' | 'activity';
 
 const DEFAULT_DELAY_HOURS = '72';
 
+/** One line under the kind picker: what this kind of step does. */
+const KIND_HELP: Record<SequenceStepKind, string> = {
+  auto_email: 'Sent on its own when it is due.',
+  manual_email: 'A person checks the email and presses Send in the Tasks tab.',
+  call: 'A task to phone the person. It appears in the Tasks tab.',
+  todo: 'Any task, written below. It appears in the Tasks tab.',
+  linkedin: 'A reminder with a link to the person on LinkedIn. Nothing is done on LinkedIn for you.',
+};
+
 /** No audience until somebody picks one — see AudiencePicker on why. */
 const EMPTY_AUDIENCE: AudienceSelection = {
   mode: 'contacts', recipients: [], sendableCount: 0, csvColumns: [],
@@ -84,6 +100,8 @@ const toForm = (step: EmailSequenceStep): StepForm => ({
   delayHours: String(step.delayHours),
   subject: step.subject,
   bodyHtml: step.bodyHtml,
+  kind: step.kind ?? 'auto_email',
+  note: step.note ?? '',
 });
 
 const sequenceStatusBadge = (status: SequenceStatus) => {
@@ -111,7 +129,9 @@ const differsFromSaved = (saved: EmailSequenceStep | undefined, form: StepForm):
   if (!saved) return true;
   return saved.subject !== form.subject
     || saved.bodyHtml !== form.bodyHtml
-    || String(saved.delayHours) !== form.delayHours;
+    || String(saved.delayHours) !== form.delayHours
+    || (saved.kind ?? 'auto_email') !== form.kind
+    || (saved.note ?? '') !== form.note;
 };
 
 /** The delay in the words a person thinks in. Days where the hours divide
@@ -401,6 +421,8 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
   const [adding, setAdding] = useState(false);
   /** What each step did, by step index (migration 255). */
   const [stepStats, setStepStats] = useState<Record<number, StepStats>>({});
+  /** Whether each step's wait is typed in days or hours. Days unless the hours do not divide. */
+  const [delayUnits, setDelayUnits] = useState<Record<number, 'days' | 'hours'>>({});
   /** Steps opened for writing. A saved step shows as one line on the timeline until opened. */
   const [openSteps, setOpenSteps] = useState<Set<number>>(new Set());
 
@@ -537,6 +559,8 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
         delayHours: form.stepIndex === 0 ? 0 : Math.max(Number(form.delayHours) || 0, 0),
         subject: form.subject,
         bodyHtml: form.bodyHtml,
+        kind: form.kind,
+        note: form.note,
       });
       await loadSequence();
       toast.success(`Step ${form.stepIndex + 1} saved`);
@@ -546,6 +570,9 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
       setSavingStepIndex(null);
     }
   };
+
+  const unitOf = (form: StepForm): 'days' | 'hours' =>
+    delayUnits[form.stepIndex] ?? ((Number(form.delayHours) || 0) % 24 === 0 ? 'days' : 'hours');
 
   const toggleStep = (stepIndex: number) => setOpenSteps((prev) => {
     const next = new Set(prev);
@@ -562,6 +589,8 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
       delayHours: DEFAULT_DELAY_HOURS,
       subject: '',
       bodyHtml: '',
+      kind: 'auto_email',
+      note: '',
     }]);
   };
 
@@ -581,6 +610,8 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
       delayHours: DEFAULT_DELAY_HOURS,
       subject: form.subject,
       bodyHtml: form.bodyHtml,
+      kind: form.kind,
+      note: form.note,
     }]);
     toast.success(`Step ${form.stepIndex + 1} copied to the end — save it to keep it`);
   };
@@ -627,9 +658,11 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
   const activationProblem = useMemo<string | null>(() => {
     const stepZero = savedSteps.find((s) => s.stepIndex === 0);
     if (!stepZero) return 'Write the first step before activating this sequence.';
-    if (stepZero.subject.trim() === '') return 'Step 1 needs a subject before this sequence can go out.';
-    if (!savedSteps.some((s) => s.bodyHtml.trim() !== '')) {
-      return 'At least one step needs a body before this sequence can go out.';
+    const zeroEmails = isEmailKind(stepZero.kind ?? 'auto_email');
+    if (zeroEmails && stepZero.subject.trim() === '') return 'Step 1 needs a subject before this sequence can go out.';
+    const emailSteps = savedSteps.filter((s) => isEmailKind(s.kind ?? 'auto_email'));
+    if (emailSteps.length > 0 && !emailSteps.some((s) => s.bodyHtml.trim() !== '')) {
+      return 'At least one email step needs a message before this sequence can go out.';
     }
     const unsaved = forms.find(
       (f) => differsFromSaved(savedSteps.find((s) => s.stepIndex === f.stepIndex), f),
@@ -949,14 +982,14 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
                   <div className="border border-border rounded-lg overflow-hidden">
                     <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-secondary/40">
                       <div className="flex items-center gap-2 flex-wrap min-w-0">
-                        <p className="font-medium text-foreground">{stepTitle(days[form.stepIndex] ?? 1, 'auto_email')}</p>
+                        <p className="font-medium text-foreground">{stepTitle(days[form.stepIndex] ?? 1, form.kind)}</p>
                         {frozen && (
                           <Badge variant="secondary">
                             <Lock className="w-3 h-3 mr-1" />Sent to {sent}
                           </Badge>
                         )}
                         {!form.id && <Badge variant="secondary">Not saved yet</Badge>}
-                        {form.id && !form.campaignId && (
+                        {form.id && !form.campaignId && isEmailKind(form.kind) && (
                           <Badge variant="destructive">Will not send</Badge>
                         )}
                       </div>
@@ -972,14 +1005,16 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
                             {isOpen ? 'Close' : frozen ? 'Show' : 'Edit'}
                           </Button>
                         )}
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setPreviewStepIndex(form.stepIndex)}
-                        >
-                          <Eye className="w-4 h-4 mr-1.5" />Preview
-                        </Button>
+                        {isEmailKind(form.kind) && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setPreviewStepIndex(form.stepIndex)}
+                          >
+                            <Eye className="w-4 h-4 mr-1.5" />Preview
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           variant="ghost"
@@ -1019,7 +1054,9 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
                     )}
                     {!isOpen ? (
                       <p className="truncate px-4 py-3 text-sm text-muted-foreground">
-                        {(form.stepIndex === 0 ? form.subject : followUpSubject(form.subject, firstSubject)) || 'No subject yet'}
+                        {isEmailKind(form.kind)
+                          ? (form.stepIndex === 0 ? form.subject : followUpSubject(form.subject, firstSubject)) || 'No subject yet'
+                          : form.note || 'No note yet'}
                       </p>
                     ) : (
                     <div className="p-4 space-y-4">
@@ -1038,26 +1075,76 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
                         invisible is the one thing it must not be, because the
                         sequence otherwise looks like it is running.
                       */}
-                      {form.id && !form.campaignId && (
+                      {form.id && !form.campaignId && isEmailKind(form.kind) && (
                         <p className="text-sm text-red-600 dark:text-red-400">
                           This step did not finish saving, so it will not be sent and anybody who
                           reaches it will wait here. Save it again to fix it — nobody is lost in the
                           meantime.
                         </p>
                       )}
+                      <div className="space-y-2">
+                        <Label htmlFor={`step-${form.stepIndex}-kind`}>What this step is</Label>
+                        <Select
+                          value={form.kind}
+                          disabled={frozen}
+                          onValueChange={(v) => setForm(form.stepIndex, (f) => ({ ...f, kind: v as SequenceStepKind }))}
+                        >
+                          <SelectTrigger id={`step-${form.stepIndex}-kind`} className="sm:max-w-[240px]">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {STEP_KINDS.map((k) => <SelectItem key={k} value={k}>{stepKindLabel(k)}</SelectItem>)}
+                          </SelectContent>
+                        </Select>
+                        <p className="text-xs text-muted-foreground">{KIND_HELP[form.kind]}</p>
+                      </div>
                       {form.stepIndex > 0 && (
                         <div className="space-y-2">
-                          <Label htmlFor={`step-${form.stepIndex}-delay`}>Delay (hours)</Label>
-                          <Input
-                            id={`step-${form.stepIndex}-delay`}
-                            type="number"
-                            min={0}
-                            className="sm:max-w-[160px]"
-                            value={form.delayHours}
-                            disabled={frozen}
-                            onChange={(e) => setForm(form.stepIndex, (f) => ({ ...f, delayHours: e.target.value }))}
-                          />
+                          <Label htmlFor={`step-${form.stepIndex}-delay`}>
+                            Wait ({unitOf(form) === 'days' ? 'days' : 'hours'})
+                          </Label>
+                          <div className="flex items-center gap-2">
+                            <Input
+                              id={`step-${form.stepIndex}-delay`}
+                              type="number"
+                              min={0}
+                              className="sm:max-w-[120px]"
+                              value={unitOf(form) === 'days' ? String((Number(form.delayHours) || 0) / 24) : form.delayHours}
+                              disabled={frozen}
+                              onChange={(e) => {
+                                const n = Math.max(Number(e.target.value) || 0, 0);
+                                const hours = unitOf(form) === 'days' ? Math.round(n * 24) : Math.round(n);
+                                setForm(form.stepIndex, (f) => ({ ...f, delayHours: String(hours) }));
+                              }}
+                            />
+                            <Select
+                              value={unitOf(form)}
+                              disabled={frozen}
+                              onValueChange={(v) => setDelayUnits((prev) => ({ ...prev, [form.stepIndex]: v as 'days' | 'hours' }))}
+                            >
+                              <SelectTrigger aria-label="Days or hours" className="w-[110px]"><SelectValue /></SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="days">days</SelectItem>
+                                <SelectItem value="hours">hours</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
                           <p className="text-xs text-muted-foreground">{delayLabel(Number(form.delayHours))}</p>
+                        </div>
+                      )}
+                      {!isEmailKind(form.kind) && (
+                        <div className="space-y-2">
+                          <Label htmlFor={`step-${form.stepIndex}-note`}>What to do</Label>
+                          <Textarea
+                            id={`step-${form.stepIndex}-note`}
+                            value={form.note}
+                            maxLength={2000}
+                            placeholder={form.kind === 'call' ? 'Ask how the launch went.' : form.kind === 'linkedin' ? 'Send a connection request with a short note.' : 'Look at their website before the next email.'}
+                            onChange={(e) => setForm(form.stepIndex, (f) => ({ ...f, note: e.target.value }))}
+                          />
+                          <p className="text-xs text-muted-foreground">
+                            Shown on the task in the Tasks tab. The person moves on when the task is marked done or skipped.
+                          </p>
                         </div>
                       )}
                       {form.stepIndex === 0 && (
@@ -1068,6 +1155,13 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
                           the thing people rewrite from scratch every time -- and
                           until now the only route from a saved template to a
                           sequence step was copy and paste. */}
+                      {isEmailKind(form.kind) && (<>
+                      {form.kind === 'manual_email' && (
+                        <p className="rounded-md border border-border bg-secondary/40 p-2 text-xs text-muted-foreground">
+                          These are the starting words. A person checks and changes them in the Tasks tab, and
+                          nothing goes until they press Send.
+                        </p>
+                      )}
                       {!frozen && (
                         <div>
                           <Button
@@ -1115,6 +1209,7 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
                           Personalize with {mergeFields.map((f) => `{{${f}}}`).join(', ')} in the subject or body.
                         </p>
                       </div>
+                      </>)}
                       {!frozen && (
                         <div className="flex justify-end">
                           <Button
@@ -1152,7 +1247,7 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
               <CardContent>
                 <SequencePeople
                   enrollments={enrollments}
-                  steps={savedSteps.map((st) => ({ stepIndex: st.stepIndex, kind: 'auto_email' as const, delayHours: st.delayHours }))}
+                  steps={savedSteps.map((st) => ({ stepIndex: st.stepIndex, kind: st.kind ?? 'auto_email', delayHours: st.delayHours }))}
                   loading={enrollmentsLoading}
                   // Only an ACTIVE sequence is claimed from, so on a draft or a
                   // paused one these people are queued behind a switch nobody
