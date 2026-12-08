@@ -38,7 +38,14 @@ export function useMessageAccess(): MessageAccess {
   } catch {
     org = null;
   }
-  const { user } = useAuth();
+  let user: ReturnType<typeof useAuth>['user'] | null = null;
+  try {
+    // Called once on every render, always: the try only catches a screen with nobody signed in around it.
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    user = useAuth().user;
+  } catch {
+    user = null;
+  }
   const me = user?.userId ?? '';
   const isOwner = Boolean(org?.isOwner);
   const check = org?.partOpen;
