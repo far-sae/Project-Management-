@@ -248,6 +248,35 @@ export const removeOrganizationMember = async (
 };
 
 // ============================================
+// A PERSON'S ORGANISATION ROLE
+// ============================================
+/**
+ * Change one person's organisation role (261_admin_powers.sql). The owner may
+ * choose any of the three; an Org admin only member or viewer, and never for an
+ * Org admin. The database says why when it refuses. A database without that
+ * file gets the whole list written, as before.
+ */
+export const setOrgMemberRole = async (
+  organizationId: string,
+  userId: string,
+  role: "admin" | "member" | "viewer",
+  members: OrganizationMember[],
+): Promise<void> => {
+  const { error } = await supabase.rpc("set_org_member_role", {
+    p_org: organizationId,
+    p_user: userId,
+    p_role: role,
+  });
+  if (!error) return;
+  const missing = error.code === "PGRST202" || error.code === "42883"
+    || (/set_org_member_role/.test(error.message ?? "") && /not find|does not exist|schema cache/i.test(error.message ?? ""));
+  if (!missing) throw new Error(error.message || "Could not change the role.");
+  await updateOrganization(organizationId, {
+    members: members.map((m) => (m.userId === userId ? { ...m, role } : m)),
+  });
+};
+
+// ============================================
 // GET OR CREATE ORGANIZATION (Helper for auth flow)
 // ============================================
 export const getOrCreateOrganization = async (
