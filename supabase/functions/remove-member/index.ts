@@ -105,7 +105,7 @@ serve(async (req) => {
   // Fetch project with members to verify ownership/admin role and then remove member
   const { data: project, error: fetchError } = await supabase
     .from("projects")
-    .select("project_id, owner_id, members, stats")
+    .select("project_id, owner_id, organization_id, members, stats")
     .eq("project_id", projectId)
     .maybeSingle();
 
@@ -132,7 +132,22 @@ serve(async (req) => {
   const isAdmin =
     requesterMember && (requesterMember.role === "admin" || requesterMember.role === "owner");
 
-  if (!isOwner && !isAdmin) {
+  // The organisation's owner and every Org admin manage every project's people,
+  // also when they are not on the project's own list (261_admin_powers.sql).
+  let isOrgAdmin = false;
+  if (!isOwner && !isAdmin && project.organization_id) {
+    const { data: org } = await supabase
+      .from("organizations")
+      .select("owner_id, members")
+      .eq("organization_id", project.organization_id)
+      .maybeSingle();
+    const orgMembers = (org?.members || []) as any[];
+    isOrgAdmin = org?.owner_id === requesterId || orgMembers.some(
+      (m) => (m.userId || m.user_id) === requesterId && (m.role === "admin" || m.role === "owner"),
+    );
+  }
+
+  if (!isOwner && !isAdmin && !isOrgAdmin) {
     return new Response(
       JSON.stringify({ error: "Only the project owner or an admin can remove members" }),
       {
