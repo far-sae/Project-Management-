@@ -583,7 +583,9 @@ async function ask(d: NumbersDeps, p: Purchase, details: NumberDetails): Promise
   });
   if (!id) throw new AppError(ALREADY_ASKED_MESSAGE, 409);
 
-  const team = (await d.store.orgName(p.organizationId).catch(() => "")) || "A team";
+  // A team's name is its own words: one line, so it cannot add lines to the email's subject.
+  // eslint-disable-next-line no-control-regex
+  const team = (await d.store.orgName(p.organizationId).catch(() => "")).replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 100) || "A team";
   const what = `${formatNumber(p.number)} (${COUNTRY_NAME[p.country]})`;
   try {
     await d.store.notify(d.approval?.appOwners ?? [], "A phone number is waiting for approval", `${team} asks for ${what}.`, REVIEW_LINK);
