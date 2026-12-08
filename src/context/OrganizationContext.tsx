@@ -7,7 +7,7 @@ import { getOrganization } from '@/services/supabase/organizations';
 import { supabase } from '@/services/supabase/config';
 import { resolvePagePermissions, type BuiltinRole } from "@/lib/pagePermissions";
 import { type PageKey, type PageAccessLevel } from "@/lib/pageCatalog";
-import { givenIn, partOpen as partIsOpen, type AccessArea, type AreaAccess, type MemberAccess } from '@/lib/memberAccess';
+import { givenIn, partOpenFor, type AccessArea, type AreaAccess, type MemberAccess } from '@/lib/memberAccess';
 import { loadMyAccess } from '@/services/supabase/memberAccess';
 
 interface OrganizationContextType {
@@ -244,12 +244,13 @@ export const OrganizationProvider: React.FC<{ children: ReactNode; }> = ({ child
 
   // What the owner chose for this person (Team page, "Pages"). It applies to members and
   // admins: a member is given pages, an admin has everything until the owner closes a page
-  // or a part. The owner is never limited, and a viewer only reads.
+  // or a part. The owner is never limited, and a viewer only reads: for a viewer the rows say
+  // only whether they have Messages, whom they may message and the AI page (lib/memberAccess.ts).
   const [access, setAccess] = useState<MemberAccess>({});
   const [accessFor, setAccessFor] = useState<string | null>(null);
   const organizationId = organization?.organizationId ?? null;
   const limited = role === 'member' || role === 'admin';
-  const memberId = limited ? (user?.userId ?? null) : null;
+  const memberId = limited || role === 'viewer' ? (user?.userId ?? null) : null;
   const accessKey = organizationId && memberId ? `${organizationId}:${memberId}` : null;
   useEffect(() => {
     if (!organizationId || !memberId) { setAccess({}); setAccessFor(null); return; }
@@ -269,7 +270,11 @@ export const OrganizationProvider: React.FC<{ children: ReactNode; }> = ({ child
   }, [organizationId, memberId]);
   const accessLoading = accessKey !== null && accessFor !== accessKey;
   // A part of a page (a tab, a window or an action) the owner closed for this person.
-  const partOpen = (key: string): boolean => isOwner || !limited || partIsOpen(access, key);
+  const partOpen = (key: string): boolean => {
+    if (isOwner) return true;
+    if (role === 'member' || role === 'admin' || role === 'viewer') return partOpenFor(access, key, role);
+    return true;
+  };
   const canInviteMembers = isAdmin && partOpen('team_invite');
 
   // Set-up details (which database file to run, which server setting is missing) are for the

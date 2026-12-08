@@ -33,8 +33,6 @@ describe('the new parts', () => {
       ['action_send_invoice', 'Send invoice or receipt'],
       ['action_send_agreement', 'Send agreement'],
       ['action_buy_number', 'Buy phone number'],
-      // The whole AI page (and Ask AI), for one person.
-      ['action_ai', 'AI agents'],
     ]);
   });
 
@@ -53,9 +51,8 @@ describe('the new parts', () => {
   it('the views and windows of a project', () => {
     expect(partsOf('project').map((p) => p.key)).toEqual([
       'project_board', 'project_list', 'project_timeline', 'project_mindmap', 'project_done',
-      'project_chat', 'project_team', 'project_feed', 'project_calls', 'project_clock', 'project_ai',
+      'project_chat', 'project_team', 'project_feed', 'project_calls', 'project_clock',
     ]);
-    expect(partsOf('project').find((p) => p.key === 'project_ai')?.label).toBe('AI assistant');
   });
 
   it('have keys the database takes, each once, and every group has a heading', () => {
@@ -64,7 +61,7 @@ describe('the new parts', () => {
       expect(isAccessKey(part.key)).toBe(true);
     }
     expect(new Set(ACCESS_PARTS.map((p) => p.key)).size).toBe(ACCESS_PARTS.length);
-    expect(PART_SECTIONS.map((s) => s.id)).toEqual(['project', 'settings', 'actions']);
+    expect(PART_SECTIONS.map((s) => s.id)).toEqual(['project', 'messages', 'ai', 'settings', 'actions']);
     expect(sectionOf('actions')?.label).toBe('Actions');
   });
 

@@ -8,6 +8,7 @@ import { AiError, aiAppError, askStructured } from "./ai.js";
 import type { SignedInUser } from "./context.js";
 import { nowOf, type AutoDeps } from "./deps.js";
 import type { AiProject, AiTask } from "./projectAiStore.js";
+import { AI_PART } from "./shared/aiChat.js";
 import {
   PROJECT_AI_MAX_ACTIONS,
   PROJECT_AI_MAX_PROJECTS,
@@ -34,6 +35,8 @@ import {
 
 export const PROJECT_AI_ACTION: CreditAction = "ai_assistant";
 export const PROJECT_AI_FEATURE = "project_ai" as const;
+/** The Team page switch "Ask AI inside projects" (src/lib/memberAccess.ts). */
+export const PROJECT_AI_PART = "project_ai";
 export const PROJECT_AI_PER_HOUR = 60;
 /** The most tasks the AI is shown: the most recently changed first. */
 export const PROJECT_AI_TASK_LIMIT = 300;
@@ -44,6 +47,7 @@ export const REQUEST_MESSAGE = `Write what you want done, in up to ${PROJECT_AI_
 export const PROJECTS_MESSAGE = "Choose a project first.";
 export const NOT_ON_PROJECT_MESSAGE = "You are not on this project.";
 export const VIEW_ONLY_MESSAGE = "You can only look at projects, not change them.";
+export const PROJECT_AI_CLOSED_MESSAGE = "Ask AI is switched off for you. Ask the owner of your team.";
 export const PROJECT_AI_OFF_MESSAGE = "The AI assistant is not available just now.";
 export const PROJECT_AI_LIMIT_MESSAGE = `You have asked the AI assistant ${PROJECT_AI_PER_HOUR} times this hour. Try again in a little while.`;
 
@@ -360,6 +364,11 @@ export async function planProjectChanges(deps: AutoDeps, user: SignedInUser, bod
   const role = org ? orgRoleOf(org, user.id) : null;
   if (!role) throw new AppError(NOT_ON_PROJECT_MESSAGE, 403);
   if (role === "viewer") throw new AppError(VIEW_ONLY_MESSAGE, 403);
+  // The owner can switch off Ask AI, or the whole AI page, for one person (Team page, "Pages"); an admin too.
+  if (role !== "owner") {
+    const rows = await store.access(organizationId, user.id);
+    if (rows[PROJECT_AI_PART] === "off" || rows[AI_PART] === "off") throw new AppError(PROJECT_AI_CLOSED_MESSAGE, 403);
+  }
   if (projects.some((p) => !onProject(p, user.id, role))) throw new AppError(NOT_ON_PROJECT_MESSAGE, 403);
   // Kept in the order the page asked for them: P1 is the page's own project.
   projects.sort((a, b) => input.projectIds.indexOf(a.id) - input.projectIds.indexOf(b.id));

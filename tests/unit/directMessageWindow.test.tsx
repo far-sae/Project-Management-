@@ -2,7 +2,7 @@
 // and it shows when the other person is typing and has seen your message.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 const h = vi.hoisted(() => ({
   messages: [] as Array<Record<string, unknown>>,
@@ -11,7 +11,16 @@ const h = vi.hoisted(() => ({
   toggle: vi.fn(async () => undefined),
   typing: false,
   notifyTyping: vi.fn(),
+  may: 'yes' as 'yes' | 'no' | 'off' | 'checking',
+  closedPeople: [] as string[],
+  insert: vi.fn(),
+  toast: { error: vi.fn(), warning: vi.fn(), info: vi.fn(), success: vi.fn() },
 }));
+
+vi.mock('sonner', () => ({ toast: h.toast }));
+// Whom I may write to (Team page, "Who they can message") has its own tests.
+vi.mock('@/hooks/useMessageAccess', () => ({ useMessageAccess: () => ({ on: true, status: () => h.may }) }));
+vi.mock('@/services/supabase/messageAccess', () => ({ fetchMessageClosedPeople: async () => h.closedPeople }));
 
 vi.mock('@/context/AuthContext', () => ({
   useAuth: () => ({ user: { userId: 'me', displayName: 'Me', organizationId: 'org1' } }),
@@ -30,7 +39,7 @@ vi.mock('@/services/supabase/storage', () => ({
   uploadChatAttachment: vi.fn(),
 }));
 vi.mock('@/services/supabase/database', () => ({
-  insertDirectMessage: vi.fn(),
+  insertDirectMessage: h.insert,
   markDirectMessagesRead: vi.fn(async () => undefined),
   deleteOldDirectMessages: vi.fn(async () => undefined),
   directMessageThreadKey: (a: string, b: string) => [a, b].sort().join('__'),
@@ -75,6 +84,10 @@ beforeEach(() => {
   h.typing = false;
   h.toggle.mockClear();
   h.notifyTyping.mockClear();
+  h.may = 'yes';
+  h.closedPeople = [];
+  h.insert.mockReset();
+  h.toast.error.mockReset();
   HTMLElement.prototype.scrollTo = vi.fn();
 });
 afterEach(cleanup);
@@ -138,5 +151,54 @@ describe('One-to-one chat', () => {
     open();
     fireEvent.change(screen.getByPlaceholderText(/message alice/i), { target: { value: 'On' } });
     expect(h.notifyTyping).toHaveBeenCalled();
+  });
+});
+
+describe('a conversation with somebody the person may no longer write to', () => {
+  it('can be read, and says plainly that it cannot be written in', () => {
+    h.may = 'no';
+    open();
+    expect(screen.getByText('Can you send the quote?')).toBeTruthy();
+    expect(screen.getByText('You can read this conversation, but you cannot write to this person. Ask the owner of your team.')).toBeTruthy();
+    expect(screen.queryByPlaceholderText(/message alice/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send message' })).toBeNull();
+  });
+
+  it('has no reaction buttons: a reaction is writing too', () => {
+    h.may = 'no';
+    open();
+    expect(screen.queryAllByRole('button', { name: 'Add reaction' })).toHaveLength(0);
+  });
+
+  it('says so when the other person has Messages off', () => {
+    h.may = 'off';
+    open();
+    expect(screen.getByText('This person cannot get messages right now.')).toBeTruthy();
+    expect(screen.queryByPlaceholderText(/message alice/i)).toBeNull();
+    expect(screen.queryAllByRole('button', { name: 'Add reaction' })).toHaveLength(0);
+  });
+
+  it('when the database refuses because the other person has Messages off, says that', async () => {
+    h.insert.mockRejectedValue({ code: '42501', message: 'new row violates row-level security policy' });
+    h.closedPeople = ['alice'];
+    open();
+    fireEvent.change(screen.getByPlaceholderText(/message alice/i), { target: { value: 'Hi' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith('This person cannot get messages right now.'));
+  });
+
+  it('waits to send while it is not yet known', () => {
+    h.may = 'checking';
+    open();
+    fireEvent.change(screen.getByPlaceholderText(/message alice/i), { target: { value: 'Hi' } });
+    expect((screen.getByRole('button', { name: 'Send message' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('says it plainly when the database refuses the message', async () => {
+    h.insert.mockRejectedValue({ code: '42501', message: 'new row violates row-level security policy for table "direct_messages"' });
+    open();
+    fireEvent.change(screen.getByPlaceholderText(/message alice/i), { target: { value: 'Hi' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith('You cannot send messages to this person. Ask the owner of your team.'));
   });
 });

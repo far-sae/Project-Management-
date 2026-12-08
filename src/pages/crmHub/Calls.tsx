@@ -298,7 +298,7 @@ export const CrmCallsPage: React.FC = () => {
     return (
       <main className="min-w-0 flex-1 overflow-y-auto bg-background">
         <div className="flex w-full flex-col gap-6 px-4 py-6 lg:px-6">
-          <PageHeader title="Calls" />
+          <PageHeader title="Calls" clock />
           <div className="rounded-lg border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
             Only the owner, admins and people who were given calling can see calls and their recordings.
           </div>
@@ -311,7 +311,7 @@ export const CrmCallsPage: React.FC = () => {
     return (
       <main className="min-w-0 flex-1 overflow-y-auto bg-background">
         <div className="flex w-full flex-col gap-6 px-4 py-6 lg:px-6">
-          <PageHeader title="Calls" />
+          <PageHeader title="Calls" clock />
           <div className="rounded-lg border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
             Choose a workspace in the sidebar to see its calls.
           </div>
@@ -333,6 +333,7 @@ export const CrmCallsPage: React.FC = () => {
       <div className="flex w-full flex-col gap-6 px-4 py-6 lg:px-6">
         <PageHeader
           title="Calls"
+          clock
           description={calling.seesAll
             ? "Every call placed from the CRM in this workspace, with the caller's note and the recording."
             : 'Your own calls in this workspace, with your notes and the recordings.'}

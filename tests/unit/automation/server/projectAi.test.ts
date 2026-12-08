@@ -12,6 +12,7 @@ import {
   PROJECT_AI_TASK_LIMIT,
   REQUEST_MESSAGE,
   VIEW_ONLY_MESSAGE,
+  PROJECT_AI_CLOSED_MESSAGE,
 } from "../../../../api/_automation/projectAi";
 import type { AiOrg, AiProject, AiTask, ProjectAiStore } from "../../../../api/_automation/projectAiStore";
 import type { ProjectAiCreate, ProjectAiPlan, ProjectAiUpdate } from "../../../../api/_automation/shared/projectAi";
@@ -77,7 +78,13 @@ function projectWorld() {
     ],
   };
   const reads: Array<{ what: string; arg: unknown }> = [];
+  /** What the owner chose for people on Team -> Pages, by person. */
+  const accessRows: Record<string, Record<string, string>> = {};
   const store: ProjectAiStore = {
+    async access(organizationId, userId) {
+      reads.push({ what: "access", arg: { organizationId, userId } });
+      return { ...(accessRows[userId] ?? {}) };
+    },
     async projects(ids) {
       reads.push({ what: "projects", arg: ids });
       return projects.filter((p) => ids.includes(p.id)).map((p) => structuredClone(p));
@@ -91,7 +98,7 @@ function projectWorld() {
       return tasks.filter((t) => ids.includes(t.projectId)).slice(0, limit).map((t) => structuredClone(t));
     },
   };
-  return { store, reads, projects, tasks };
+  return { store, reads, projects, tasks, accessRows };
 }
 
 /** Monday 7 December 2026, 10:00 in London. */
@@ -211,6 +218,25 @@ describe("POST project-ai/plan", () => {
     const viewer = await plan(w, VIC, { request: "check", projectIds: [WEB], timeZone: "Europe/London" });
     expect(viewer.status).toBe(403);
     expect(errorOf(viewer)).toBe(VIEW_ONLY_MESSAGE);
+  });
+
+  it("refuses when the owner switched off Ask AI or the AI page for the person", async () => {
+    const { w, p } = setUp();
+    p.accessRows[DANA.id] = { project_ai: "off" };
+    let out = await plan(w, DANA, { request: "check", projectIds: [WEB], timeZone: "Europe/London" });
+    expect(out.status).toBe(403);
+    expect(errorOf(out)).toBe(PROJECT_AI_CLOSED_MESSAGE);
+    p.accessRows[DANA.id] = { action_ai: "off" };
+    out = await plan(w, DANA, { request: "check", projectIds: [WEB], timeZone: "Europe/London" });
+    expect(out.status).toBe(403);
+    expect(errorOf(out)).toBe(PROJECT_AI_CLOSED_MESSAGE);
+    // An admin too: only the owner is never limited.
+    p.accessRows[SAM.id] = { project_ai: "off" };
+    expect((await plan(w, SAM, { request: "check", projectIds: [WEB], timeZone: "Europe/London" })).status).toBe(403);
+    expect(w.ai.calls).toHaveLength(0);
+    // Nothing chosen: open.
+    w.ai.next({ question: null, summary: "ok", actions: [] });
+    expect((await plan(w, TOM, { request: "check", projectIds: [WEB], timeZone: "Europe/London" })).status).toBe(200);
   });
 
   it("refuses an empty or too long request and a missing project", async () => {

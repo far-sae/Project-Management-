@@ -22,7 +22,6 @@ import { TrialBanner } from '@/components/subscription/TrialBanner';
 import { AppHeader } from '@/components/layout/AppHeader';
 import { AIProjectHealth } from '@/components/ai/AIProjectHealth';
 import { ProjectRightRail } from '@/components/project/ProjectRightRail';
-import { ClockButton } from '@/components/time/ClockButton';
 import { useOrganization } from '@/context/OrganizationContext';
 import { PresenceAvatars } from '@/components/presence/PresenceAvatars';
 import { PresenceStatusAvatarMenu } from '@/components/presence/PresenceStatusMenu';
@@ -217,7 +216,8 @@ export const ProjectView: React.FC = () => {
   const VIEW_PART = { kanban: 'project_board', list: 'project_list', timeline: 'project_timeline', mindmap: 'project_mindmap', done: 'project_done' } as const;
   const openViews = (Object.keys(VIEW_PART) as Array<keyof typeof VIEW_PART>).filter((v) => partOpen(VIEW_PART[v]));
   const boardOpen = openViews.includes('kanban');
-  const may = { export: partOpen('action_export'), clock: partOpen('project_clock'), calls: partOpen('project_calls'), chat: partOpen('project_chat') };
+  // The clock is in the top bar (AppHeader → HeaderClock), which follows project_clock on this page.
+  const may = { export: partOpen('action_export'), calls: partOpen('project_calls'), chat: partOpen('project_chat') };
   const { selectedId: selectedWorkspaceId, isAll, isUnassigned } =
     useSelectedWorkspace();
   const { preference: presencePreference, setPreference: setPresencePreference } =
@@ -908,13 +908,6 @@ export const ProjectView: React.FC = () => {
             </div>
 
             <div className="flex min-w-0 items-center gap-2 overflow-x-auto py-2">
-              {!isViewer && may.clock && (
-                <ClockButton
-                  projectId={project.projectId}
-                  projectName={project.name}
-                />
-              )}
-
               <div className="relative">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input

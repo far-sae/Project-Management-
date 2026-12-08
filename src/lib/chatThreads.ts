@@ -64,16 +64,28 @@ export interface ChatPerson {
   photoURL?: string;
 }
 
-export type ChatLine = ChatPerson & { thread?: DmThread };
+export type ChatLine = ChatPerson & {
+  thread?: DmThread;
+  /** The person may read this conversation but not write in it any more (Team page, "Who they can message"). */
+  readOnly?: boolean;
+};
 
 /**
  * Who can be written to, in the order the list shows them: the people `me`
  * has written with (newest first), then everybody else by name. `search`
  * narrows it by name or email.
  */
-export function chatList(people: ChatPerson[], threads: DmThread[], me: string, search: string): ChatLine[] {
+export function chatList(
+  people: ChatPerson[], threads: DmThread[], me: string, search: string,
+  /** Whom `me` may write to. Somebody else is listed only when there is a conversation with them, to read. */
+  mayWrite?: (userId: string) => boolean,
+  /** People left out altogether (their Messages is off). */
+  hidden?: (userId: string) => boolean,
+): ChatLine[] {
   const known = new Map<string, ChatPerson>();
-  for (const person of people) if (person.userId && person.userId !== me && !known.has(person.userId)) known.set(person.userId, person);
+  for (const person of people) {
+    if (person.userId && person.userId !== me && !known.has(person.userId) && !hidden?.(person.userId)) known.set(person.userId, person);
+  }
 
   const lines: ChatLine[] = [];
   for (const thread of threads) {
@@ -81,10 +93,10 @@ export function chatList(people: ChatPerson[], threads: DmThread[], me: string, 
     // Somebody who is gone (removed from the team, or no longer found) is not listed as "Unknown": the conversation is left out.
     const person = known.get(thread.userId);
     if (!person) continue;
-    lines.push({ ...person, thread });
+    lines.push(mayWrite && !mayWrite(thread.userId) ? { ...person, thread, readOnly: true } : { ...person, thread });
     known.delete(thread.userId);
   }
-  const rest = [...known.values()].sort((a, b) => a.displayName.localeCompare(b.displayName, undefined, { sensitivity: 'base' }));
+  const rest = [...known.values()].filter((p) => !mayWrite || mayWrite(p.userId)).sort((a, b) => a.displayName.localeCompare(b.displayName, undefined, { sensitivity: 'base' }));
   lines.push(...rest);
 
   const wanted = search.trim().toLowerCase();

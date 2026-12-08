@@ -40,6 +40,8 @@ const h = vi.hoisted(() => ({
   profiles: [] as Array<Record<string, unknown>>,
   getPayrollRun: vi.fn(),
 }));
+// The clock in the top bar has its own tests (hrClockMenu.test.tsx).
+vi.mock('@/components/time/HeaderClock', () => ({ HeaderClock: () => null }));
 vi.mock('@/hooks/usePayRunExtras', () => ({
   usePayRunExtras: () => ({ previousRun: null, previousItems: h.previousItems, linesByItem: h.lines, loadYearToDate: h.loadYearToDate }),
 }));

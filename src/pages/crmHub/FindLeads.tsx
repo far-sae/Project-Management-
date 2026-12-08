@@ -49,6 +49,7 @@ export const CrmFindLeadsPage: React.FC<{
           title="Find leads"
           description="Search for the people you want to reach, check their emails are real, then add them to your Email prospects. Use the filters, or say who you want in plain words and let the AI fill them in. Each person shown is paid for with your credits."
           actions={<PageCredits />}
+          clock
         />
         {children}
       </div>

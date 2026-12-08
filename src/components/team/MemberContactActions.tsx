@@ -3,6 +3,7 @@ import { MessageSquare, Phone } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useChatDock } from '@/components/messaging/ChatDock';
 import { useCall } from '@/hooks/useCall';
+import { useMessageAccess } from '@/hooks/useMessageAccess';
 import { isMediaSupported } from '@/services/webrtc/mediaUtils';
 
 interface MemberContactActionsProps {
@@ -32,6 +33,8 @@ export const MemberContactActions: React.FC<MemberContactActionsProps> = ({
 }) => {
   const { openChat } = useChatDock();
   const { actions, state } = useCall();
+  // Only somebody this person may write to (Team page, "Pages": Messages, and who they can message).
+  const canWrite = useMessageAccess().status(member.userId) === 'yes';
 
   if (!member.userId || member.userId === currentUserId) return null;
 
@@ -39,6 +42,7 @@ export const MemberContactActions: React.FC<MemberContactActionsProps> = ({
 
   return (
     <>
+      {canWrite && (
       <Button
         type="button"
         variant="ghost"
@@ -58,6 +62,7 @@ export const MemberContactActions: React.FC<MemberContactActionsProps> = ({
       >
         <MessageSquare aria-hidden />
       </Button>
+      )}
       {canCall && (
         <Button
           type="button"

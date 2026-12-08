@@ -5,6 +5,10 @@
 // page (each tab or window), so one part can be closed while the rest of the
 // page is open. The project page, Settings and the risky actions are cards of
 // their own. Nothing is kept until Save is pressed.
+//
+// For a viewer (who only looks) the window shows only Messages and the AI
+// page: a viewer messages only people in their projects and has no AI until
+// the owner gives it (lib/memberAccess.ts, VIEWER_PARTS).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Search, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
@@ -15,14 +19,14 @@ import { Switch } from '@/components/ui/switch';
 import { publicMessage } from '@/lib/publicError';
 import { cn } from '@/lib/utils';
 import {
-  ACCESS_PAGES, ACCESS_PARTS, PART_SECTIONS, closedParts, hasOwnPages, pagesFor, partsOf,
-  type AccessArea, type AccessLevel, type AccessPage, type AccessPart, type MemberAccess, type PartHome,
+  ACCESS_PAGES, ACCESS_PARTS, PART_SECTIONS, VIEWER_OPT_IN_PARTS, VIEWER_PARTS, closedParts, hasOwnPages, pagesFor, partsOf,
+  type AccessArea, type AccessLevel, type AccessPage, type AccessPart, type AccessRole, type MemberAccess, type PartHome,
 } from '@/lib/memberAccess';
 import { clearMemberPages, saveAdminPages, saveMemberPages } from '@/services/supabase/memberAccess';
 
 interface Props {
   /** The person whose pages are chosen. Null: the screen is closed. An admin has every page until one is closed. */
-  member: { userId: string; name: string; admin?: boolean } | null;
+  member: { userId: string; name: string; admin?: boolean; viewer?: boolean } | null;
   organizationId: string;
   /** What was chosen for this person before, if anything. */
   access: MemberAccess | undefined;
@@ -54,9 +58,11 @@ const initials = (name: string): string =>
 
 export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, access, grantedBy, hasFeature, onOpenChange, onSaved }) => {
   const admin = Boolean(member?.admin);
+  const viewer = !admin && Boolean(member?.viewer);
+  const role: AccessRole = viewer ? 'viewer' : admin ? 'admin' : 'member';
   const [pages, setPages] = useState<Record<AccessArea, AccessLevel>>(() => pagesFor(access, { admin }));
   /** The parts that are closed: a part not named here is open. */
-  const [closed, setClosed] = useState<Record<string, AccessLevel>>(() => closedParts(access));
+  const [closed, setClosed] = useState<Record<string, AccessLevel>>(() => closedParts(access, role));
   const [find, setFind] = useState('');
   const [busy, setBusy] = useState<'save' | 'reset' | null>(null);
   const memberId = member?.userId ?? null;
@@ -67,18 +73,22 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
   useEffect(() => {
     if (!memberId) return;
     setPages(pagesFor(accessNow.current, { admin }));
-    setClosed(closedParts(accessNow.current));
+    setClosed(closedParts(accessNow.current, role));
     setFind('');
-  }, [memberId, admin]);
+  }, [memberId, admin, role]);
 
-  const offered = useMemo(() => ACCESS_PAGES.filter((p) => !p.feature || hasFeature(p.feature)), [hasFeature]);
+  // A viewer has no pages to choose: only Messages and the AI page.
+  const offered = useMemo(() => (viewer ? [] : ACCESS_PAGES.filter((p) => !p.feature || hasFeature(p.feature))), [hasFeature, viewer]);
+  /** The parts of a card this person can be given. */
+  const partsFor = (home: PartHome): AccessPart[] => (viewer ? partsOf(home).filter((p) => VIEWER_PARTS.includes(p.key)) : partsOf(home));
+  const sectionsOffered = viewer ? PART_SECTIONS.filter((sec) => sec.id === 'messages' || sec.id === 'ai') : PART_SECTIONS;
   const own = hasOwnPages(access);
-  const closedBefore = closedParts(access);
+  const closedBefore = closedParts(access, role);
   const partsChanged = JSON.stringify(Object.keys(closed).sort()) !== JSON.stringify(Object.keys(closedBefore).sort());
   const changed = JSON.stringify(pages) !== JSON.stringify(pagesFor(access, { admin })) || partsChanged;
   const name = member?.name ?? 'This person';
   const pagesOnCount = offered.filter((p) => pages[p.area] !== 'off').length;
-  const partsClosedCount = Object.keys(closed).length;
+  const partsClosedCount = viewer ? VIEWER_PARTS.filter((k) => closed[k]).length : Object.keys(closed).length;
 
   const set = (area: AccessArea, level: AccessLevel) => setPages((old) => ({ ...old, [area]: level }));
   const setPart = (key: string, open: boolean) => setClosed((old) => {
@@ -88,7 +98,7 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
   });
   const setAllParts = (area: PartHome, open: boolean) => setClosed((old) => {
     const next = { ...old };
-    for (const part of partsOf(area)) {
+    for (const part of partsFor(area)) {
       if (open) delete next[part.key]; else next[part.key] = 'off';
     }
     return next;
@@ -97,13 +107,25 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
   const words = find.trim().toLowerCase();
   const hit = (label: string) => label.toLowerCase().includes(words);
   const matches = (page: AccessPage): boolean => !words || hit(page.label) || partsOf(page.area).some((p) => hit(p.label));
-  const sectionMatches = (id: PartHome, label: string): boolean => !words || hit(label) || partsOf(id).some((p) => hit(p.label));
+  const sectionMatches = (id: PartHome, label: string): boolean => !words || hit(label) || partsFor(id).some((p) => hit(p.label));
 
   const save = async () => {
     if (!member) return;
     setBusy('save');
     try {
-      if (admin) {
+      if (viewer) {
+        // A viewer: Messages is open until closed ('off'); whom they message and the AI page are closed until given ('use').
+        // Only what differs from that is kept; the rest of the rows are taken away.
+        const optIn = (key: string) => VIEWER_OPT_IN_PARTS.includes(key);
+        const shut = VIEWER_PARTS.filter((k) => !optIn(k) && closed[k]);
+        const given: Record<string, AccessLevel> = {};
+        for (const k of VIEWER_PARTS) if (optIn(k) && !closed[k]) given[k] = 'use';
+        const open = VIEWER_PARTS.filter((k) => (optIn(k) ? Boolean(closed[k]) : !closed[k]));
+        await saveAdminPages(organizationId, member.userId, shut, open, grantedBy, given);
+        const next: MemberAccess = { ...given };
+        for (const key of shut) next[key] = 'off';
+        onSaved(Object.keys(next).length ? next : undefined);
+      } else if (admin) {
         // An admin keeps a row only for what is closed: a page or part without a row is open for them.
         // HR is the other way round: it is the owner's, so an admin has it only with a row that gives it.
         const hrLevel = pages.hr;
@@ -142,7 +164,7 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
     try {
       await clearMemberPages(organizationId, member.userId);
       onSaved(undefined);
-      toast.success(admin ? `${name} sees everything again, as an admin.` : `${name} has the standard pages of a member again.`);
+      toast.success(viewer ? `${name} has what a viewer has again.` : admin ? `${name} sees everything again, as an admin.` : `${name} has the standard pages of a member again.`);
       onOpenChange(false);
     } catch (error) {
       toast.error(publicMessage(error, 'The pages could not be changed. Please try again.'));
@@ -164,7 +186,7 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
 
   /** The switches of the parts of one card, with Open all and Close all. */
   const partsList = (home: PartHome, label: string) => {
-    const parts = partsOf(home);
+    const parts = partsFor(home);
     const openParts = parts.filter((p) => !closed[p.key]).length;
     return (
       <div className="border-t border-border px-4 py-3">
@@ -181,27 +203,44 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
             <ul className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
               {list.map((part) => {
                 const partId = `part-${part.key}`;
+                const name = part.sub ? `${label} (${part.sub.toLowerCase()}): ${part.label}` : `${label}: ${part.label}`;
+                // A part that means nothing while another is off (whom they message, without Messages) cannot be chosen then.
+                const blocked = Boolean(part.needs && closed[part.needs]);
                 return (
-                  <li key={part.key} className="flex items-center justify-between gap-2 rounded-md px-1 py-1 hover:bg-muted/50">
+                  <li key={part.key} className={cn('flex items-center justify-between gap-2 rounded-md px-1 py-1 hover:bg-muted/50', part.choice && 'sm:col-span-2')}>
                     <span className="min-w-0">
                       <label htmlFor={partId} className="block truncate text-sm text-foreground">{part.label}</label>
                       {part.hint && <span className="block text-xs text-muted-foreground">{part.hint}</span>}
                     </span>
-                    <Switch
-                      id={partId} aria-label={part.sub ? `${label} (${part.sub.toLowerCase()}): ${part.label}` : `${label}: ${part.label}`} className="scale-90"
-                      checked={!closed[part.key]} onCheckedChange={(next) => setPart(part.key, next)}
-                    />
+                    {part.choice ? (
+                      <select
+                        id={partId} aria-label={name} disabled={blocked}
+                        value={closed[part.key] ? 'off' : 'on'} onChange={(e) => setPart(part.key, e.target.value === 'on')}
+                        className="h-11 shrink-0 rounded-md border border-input bg-background px-2 text-sm disabled:opacity-50 md:h-9"
+                      >
+                        <option value="on">{part.choice.on}</option>
+                        <option value="off">{part.choice.off}</option>
+                      </select>
+                    ) : (
+                      <Switch
+                        id={partId} aria-label={name} className="scale-90" disabled={blocked}
+                        checked={!closed[part.key]} onCheckedChange={(next) => setPart(part.key, next)}
+                      />
+                    )}
                   </li>
                 );
               })}
             </ul>
           </div>
         ))}
+        {viewer && home === 'ai' && (
+          <p className="mt-2 px-1 text-xs text-muted-foreground">Ask AI inside projects is never shown to a viewer: a viewer only looks at projects.</p>
+        )}
       </div>
     );
   };
 
-  const nothingFound = offered.every((p) => !matches(p)) && PART_SECTIONS.every((sec) => !sectionMatches(sec.id, sec.label));
+  const nothingFound = offered.every((p) => !matches(p)) && sectionsOffered.every((sec) => !sectionMatches(sec.id, sec.label));
 
   /** One page's card: its switch, how much (for a member), and its parts once it is on. */
   const pageCard = (page: AccessPage) => {
@@ -243,10 +282,12 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
             <div className="min-w-0">
               <DialogTitle className="text-xl">What {name} can see</DialogTitle>
               <DialogDescription>
-                {admin
-                  ? <>{name} is an admin and sees everything but the HR of other people. Switch off any page, part or action {name} should not have. Switch HR on to give it.</>
-                  : <>Switch a page on and {name} sees it in the menu and can work in it. Inside a page, switch off any part they should not open.</>}
-                {' '}My Tasks, Calendar and their own projects are always on.
+                {viewer
+                  ? <>{name} is a viewer and only looks at things. Choose here whether {name} has Messages, whom they can message, and the AI page.</>
+                  : admin
+                    ? <>{name} is an admin and sees everything but the HR of other people. Switch off any page, part or action {name} should not have. Switch HR on to give it.</>
+                    : <>Switch a page on and {name} sees it in the menu and can work in it. Inside a page, switch off any part they should not open.</>}
+                {!viewer && ' My Tasks, Calendar and their own projects are always on.'}
               </DialogDescription>
             </div>
           </DialogHeader>
@@ -255,21 +296,27 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
               <Input aria-label="Find a page or a part" placeholder="Find a page or a part" value={find} onChange={(e) => setFind(e.target.value)} className="pl-8" />
             </div>
-            <Button type="button" variant="outline" size="sm" onClick={allOn}>All pages on</Button>
-            <Button type="button" variant="outline" size="sm" onClick={allOff}>All pages off</Button>
-            <span className="ml-auto text-sm text-muted-foreground" aria-live="polite">
-              <span className="font-medium text-foreground">{pagesOnCount}</span> of {offered.length} pages on
-              {partsClosedCount > 0 && <> · <span className="font-medium text-foreground">{partsClosedCount}</span> {partsClosedCount === 1 ? 'part' : 'parts'} closed</>}
-            </span>
+            {!viewer && (
+              <>
+                <Button type="button" variant="outline" size="sm" onClick={allOn}>All pages on</Button>
+                <Button type="button" variant="outline" size="sm" onClick={allOff}>All pages off</Button>
+                <span className="ml-auto text-sm text-muted-foreground" aria-live="polite">
+                  <span className="font-medium text-foreground">{pagesOnCount}</span> of {offered.length} pages on
+                  {partsClosedCount > 0 && <> · <span className="font-medium text-foreground">{partsClosedCount}</span> {partsClosedCount === 1 ? 'part' : 'parts'} closed</>}
+                </span>
+              </>
+            )}
           </div>
         </div>
 
         <div className="flex-1 overflow-y-auto bg-background px-4 py-5 sm:px-8">
           {!own && (
             <p role="status" className="mb-5 rounded-md border border-border bg-surface-2 px-3 py-2 text-sm text-muted-foreground">
-              {admin
-                ? `Nothing was closed for ${name} yet. Every switch is on, as for every admin, but HR.`
-                : `Nothing was chosen for ${name} yet. The switches show what a member has in the menu today. Press Save to keep exactly these pages.`}
+              {viewer
+                ? `Nothing was chosen for ${name} yet. A viewer has Messages, only to people in their projects, and no AI.`
+                : admin
+                  ? `Nothing was closed for ${name} yet. Every switch is on, as for every admin, but HR.`
+                  : `Nothing was chosen for ${name} yet. The switches show what a member has in the menu today. Press Save to keep exactly these pages.`}
             </p>
           )}
 
@@ -280,7 +327,7 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
               const rows = GROUPS.flatMap((group) => offered.filter((p) => p.group === group && matches(p)));
               const small = rows.filter((p) => partsOf(p.area).length === 0);
               const big = rows.filter((p) => partsOf(p.area).length > 0);
-              const sections = GROUPS.flatMap((group) => PART_SECTIONS.filter((sec) => sec.group === group && sectionMatches(sec.id, sec.label)));
+              const sections = GROUPS.flatMap((group) => sectionsOffered.filter((sec) => sec.group === group && sectionMatches(sec.id, sec.label)));
               return (
                 <>
                   {small.length > 0 && (

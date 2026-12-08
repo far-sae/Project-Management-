@@ -134,6 +134,7 @@ export const Email: React.FC = () => {
         title="Email"
         description={`Send one email to many leads, or a sequence of follow-ups that stops when they reply, for ${selected?.name ?? 'this workspace'}.`}
         actions={<PageCredits />}
+        clock
       />
 
       {/*

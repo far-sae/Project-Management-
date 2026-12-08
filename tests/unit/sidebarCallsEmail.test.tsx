@@ -30,7 +30,6 @@ vi.mock('@/hooks/useSelectedWorkspace', () => ({ useSelectedWorkspace: () => sta
 vi.mock('@/hooks/usePinnedProjects', () => ({ usePinnedProjects: () => state.pinned }));
 vi.mock('@/components/sidebar/WorkspaceSwitcher', () => ({ WorkspaceSwitcher: () => null }));
 vi.mock('@/components/sidebar/ThemeQuickToggle', () => ({ ThemeQuickToggle: () => null }));
-vi.mock('@/components/time/SidebarClock', () => ({ SidebarClock: () => null }));
 vi.mock('@/components/notifications/NotificationBell', () => ({ NotificationBell: () => null }));
 vi.mock('@/components/brand/TaskCalendarLogo', () => ({ TaskCalendarLogo: () => null }));
 

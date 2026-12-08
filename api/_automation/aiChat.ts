@@ -63,13 +63,16 @@ const given = (level: string | undefined) => level === "use" || level === "manag
  * Whether a person may use an agent, as the database's has_area_access and
  * part_open say it: the owner always; an admin unless the owner closed that
  * page; a member when the owner gave it (Project Management unless closed);
- * a viewer only where nothing is needed. The AI page itself ("action_ai") and,
+ * a viewer only where nothing is needed, and only once the owner gave them the
+ * AI page. The AI page itself ("action_ai") and,
  * for Money, CRM → Invoices can be closed on their own.
  */
 export function agentOpen(agent: AgentId, role: OrgRole | null, rows: Record<string, string>): boolean {
   if (!role) return false;
   if (role === "owner") return true;
   if (rows[AI_PART] === "off") return false;
+  // A viewer has no AI until the owner gives the AI page (Team page, "Pages").
+  if (role === "viewer" && !given(rows[AI_PART])) return false;
   if (agent === "money" && rows.crm_invoices === "off") return false;
   const area = agentOf(agent).area;
   if (area === null) return true;

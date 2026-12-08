@@ -149,10 +149,10 @@ export const Team: React.FC = () => {
   const partOpen = usePartOpen();
   const mayInvite = partOpen('team_invite');
   const { projects, refreshProjects } = useProjects();
-  // The pages chosen for each person (the "Pages" button on the row of a member or an admin). The owner only.
+  // The pages chosen for each person (the "Pages" button on the row of a member, an admin or a viewer). The owner only.
   const [orgAccess, setOrgAccess] = useState<OrgAccess | null>(null);
   /** The person whose pages are being chosen. */
-  const [pagesOf, setPagesOf] = useState<{ userId: string; name: string; admin: boolean } | null>(null);
+  const [pagesOf, setPagesOf] = useState<{ userId: string; name: string; admin: boolean; viewer: boolean } | null>(null);
   const orgIdForAccess = isOwner ? organization?.organizationId ?? null : null;
   useEffect(() => {
     if (!orgIdForAccess) { setOrgAccess(null); return; }
@@ -160,10 +160,10 @@ export const Team: React.FC = () => {
     loadOrgAccess(orgIdForAccess).then((found) => { if (alive) setOrgAccess(found); }).catch(() => { if (alive) setOrgAccess(null); });
     return () => { alive = false; };
   }, [orgIdForAccess]);
-  /** The organisation role of a person whose pages can be chosen: a member or an admin; null for anybody else. */
-  const orgRoleOf = (userId: string): 'member' | 'admin' | null => {
+  /** The organisation role of a person whose pages can be chosen: a member, an admin or a viewer (only Messages and the AI); null for anybody else. */
+  const orgRoleOf = (userId: string): 'member' | 'admin' | 'viewer' | null => {
     const role = (organization?.members ?? []).find((m) => m.userId === userId)?.role;
-    return role === 'member' || role === 'admin' ? role : null;
+    return role === 'member' || role === 'admin' || role === 'viewer' ? role : null;
   };
   const { hasFeature, currentTier, pricing } = useSubscription();
   const navigate = useNavigate();
@@ -967,16 +967,17 @@ export const Team: React.FC = () => {
                                 {/* Which pages this one person sees: only the owner chooses, for a member or an admin. */}
                                 {isOwner && canSetOrgRole && organization && orgAccess?.ready && orgRoleOf(member.userId) && (() => {
                                   const asAdmin = orgRoleOf(member.userId) === 'admin';
+                                  const asViewer = orgRoleOf(member.userId) === 'viewer';
                                   const rows = orgAccess.byUser[member.userId];
                                   return (
                                     <Button
                                       type="button" variant="outline" size="sm" className={ROW_SELECT}
                                       aria-label={`Pages of ${member.displayName || member.email || 'this person'}`}
-                                      title="Choose which pages this person sees and can use"
-                                      onClick={() => setPagesOf({ userId: member.userId, name: member.displayName || member.email || 'This person', admin: asAdmin })}
+                                      title={asViewer ? "Choose Messages and the AI for this viewer" : "Choose which pages this person sees and can use"}
+                                      onClick={() => setPagesOf({ userId: member.userId, name: member.displayName || member.email || 'This person', admin: asAdmin, viewer: asViewer })}
                                     >
                                       <LayoutGrid aria-hidden />
-                                      {hasOwnPages(rows) ? `Pages: ${pagesOn(pagesFor(rows, { admin: asAdmin }))} on` : asAdmin ? 'Pages: all' : 'Pages: standard'}
+                                      {asViewer ? 'Messages and AI' : hasOwnPages(rows) ? `Pages: ${pagesOn(pagesFor(rows, { admin: asAdmin }))} on` : asAdmin ? 'Pages: all' : 'Pages: standard'}
                                     </Button>
                                   );
                                 })()}
