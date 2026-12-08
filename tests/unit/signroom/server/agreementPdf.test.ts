@@ -108,6 +108,29 @@ describe("authoredPdf", () => {
     expect(text).not.toContain("---");
   }, 30000);
 
+  it("wraps long words in a table cell onto more lines instead of cutting them off", async () => {
+    const long = "Design and development of a 10 page website for the Client, including layout, copy and images";
+    const long2 = "Ongoing security maintenance of the Website, including updates, backups and monitoring";
+    const out = await authoredPdf(
+      "Services",
+      `| Service | Description |\n| --- | --- |\n| Website build | ${long} |\n| Security | ${long2} |\nAfter the table.`,
+    );
+    const text = await textOf(out.bytes);
+    for (const word of ["including layout, copy and images", "backups and monitoring", "After the table."]) {
+      expect(text).toContain(word);
+    }
+  }, 30000);
+
+  it("gives a short first column less room and the long column more", async () => {
+    const long = "Monthly updates to the Website, including content and features agreed with the Client each month";
+    const out = await authoredPdf("Services", `| # | Description | Fee |\n| --- | --- | --- |\n| 1 | ${long} | £300 |`);
+    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(out.bytes), useSystemFonts: false }).promise;
+    const items = (await (await doc.getPage(1)).getTextContent()).items.map((it) => ("str" in it ? it.str : ""));
+    // One line of the Description cell holds this much when that column gets the room.
+    expect(items.some((s) => s.startsWith("Monthly updates to the Website, including content"))).toBe(true);
+  }, 30000);
+
   it("keeps a long run of bold words on the page by wrapping it", async () => {
     const long = Array.from({ length: 80 }, (_, n) => `word${n}`).join(" ");
     const out = await authoredPdf("Wrap", `**${long}**`);

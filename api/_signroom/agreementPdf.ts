@@ -14,6 +14,74 @@ export const AGREEMENT_SAMPLE = {
     "# A clear, consistent company document\nThis sample shows your saved logo, letterhead, colours and typography.\n\nNew agreements, invoices and receipts use these settings. Existing issued documents retain their original branding.",
 };
 
+/** Table cells: text size, line height and the space kept inside each side of a cell. */
+const CELL_SIZE = 9;
+const CELL_LINE = 12;
+const CELL_PAD = 6;
+/** No column is squeezed below this, so a short label never breaks letter by letter. */
+const MIN_COLUMN = 48;
+
+/** Words wrapped into lines no wider than `room`; a word longer than a whole line is cut where it must be. */
+function wrapText(text: string, font: PDFFont, size: number, room: number): string[] {
+  const out: string[] = [];
+  let line = "";
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const tried = line ? `${line} ${word}` : word;
+    if (font.widthOfTextAtSize(tried, size) <= room) {
+      line = tried;
+      continue;
+    }
+    if (line) out.push(line);
+    line = "";
+    for (const char of word) {
+      if (line && font.widthOfTextAtSize(line + char, size) > room) {
+        out.push(line);
+        line = "";
+      }
+      line += char;
+    }
+  }
+  if (line || out.length === 0) out.push(line);
+  return out;
+}
+
+/**
+ * Widths for the table that starts at line `from`: a column with short words
+ * keeps just the room it needs and the columns with long words share the rest,
+ * so a "#" column does not take half the page from the description.
+ */
+function columnWidths(lines: string[], from: number, font: PDFFont, bold: PDFFont, total: number): number[] {
+  const rows: string[][] = [];
+  for (let j = from; j < lines.length; j += 1) {
+    const block = parseLine(lines[j]);
+    if (block.kind === "divider") continue;
+    if (block.kind !== "row") break;
+    rows.push(block.cells.map((c) => plainOf(c)));
+  }
+  const count = rows[0]?.length || 1;
+  // So many columns that even the smallest width does not fit: equal shares.
+  if (count * MIN_COLUMN >= total) return Array.from({ length: count }, () => total / count);
+  const want = Array.from({ length: count }, (_, n) =>
+    Math.max(MIN_COLUMN, ...rows.map((r, k) => (k === 0 ? bold : font).widthOfTextAtSize(r[n] ?? "", CELL_SIZE) + CELL_PAD * 2 + 2)),
+  );
+  const sum = want.reduce((a, b) => a + b, 0);
+  // Everything fits: share the spare room out by size, so the table still runs across the page.
+  if (sum <= total) return want.map((w) => (w / sum) * total);
+  // Too wide: narrow columns keep what they need, wide ones share what is left by size.
+  const fixed = new Set<number>();
+  for (;;) {
+    const left = total - [...fixed].reduce((a, n) => a + want[n], 0);
+    const open = want.map((_, n) => n).filter((n) => !fixed.has(n));
+    const share = left / Math.max(1, open.length);
+    const small = open.filter((n) => want[n] <= share);
+    if (small.length === 0 || small.length === open.length) {
+      const openSum = open.reduce((a, n) => a + want[n], 0) || 1;
+      return want.map((w, n) => (fixed.has(n) ? w : Math.max(MIN_COLUMN, (w / openSum) * left)));
+    }
+    small.forEach((n) => fixed.add(n));
+  }
+}
+
 /**
  * Draws an agreement from its text (the marks are in shared/agreementMarkup.ts):
  * headings in bold, lists with bullets or numbers, tables, page breaks, lines
@@ -141,8 +209,11 @@ export async function authoredPdf(
   y -= 18;
 
   const lines = content.split("\n");
+  let table: number[] | null = null;
   for (let i = 0; i < lines.length; i += 1) {
     const block = parseLine(lines[i]);
+    // A new table measures its own columns.
+    if (block.kind !== "row" && block.kind !== "divider") table = null;
     if (block.kind === "pagebreak") {
       add();
       continue;
@@ -162,16 +233,20 @@ export async function authoredPdf(
     if (block.kind === "row") {
       // The first row of a table is its header when a divider row follows it.
       const header = parseLine(lines[i + 1] ?? "").kind === "divider";
-      if (y < bottom + 20) add();
-      const w = WIDTH / Math.max(1, block.cells.length);
+      if (!table || table.length !== block.cells.length) table = columnWidths(lines, i, f, bold, WIDTH);
       const cellFont = header ? bold : f;
-      block.cells.forEach((cell, n) => {
-        page.drawRectangle({ x: LEFT + n * w, y: y - 10, width: w, height: 26, borderWidth: 0.6, borderColor: rgb(0.8, 0.83, 0.8) });
-        let label = plainOf(cell);
-        while (label && cellFont.widthOfTextAtSize(label, 9) > w - 12) label = label.slice(0, -1);
-        page.drawText(label, { x: LEFT + 6 + n * w, y: y - 1, size: 9, font: cellFont, color: ink });
+      // Long words wrap onto more lines in their cell; the row is as tall as its tallest cell.
+      const cellLines = block.cells.map((cell, n) => wrapText(plainOf(cell), cellFont, CELL_SIZE, table![n] - CELL_PAD * 2));
+      const rowHeight = Math.max(1, ...cellLines.map((l) => l.length)) * CELL_LINE + 14;
+      if (y + 16 - rowHeight < bottom) add();
+      let x = LEFT;
+      cellLines.forEach((cell, n) => {
+        const w = table![n];
+        page.drawRectangle({ x, y: y + 16 - rowHeight, width: w, height: rowHeight, borderWidth: 0.6, borderColor: rgb(0.8, 0.83, 0.8) });
+        cell.forEach((text, k) => page.drawText(text, { x: x + CELL_PAD, y: y - 1 - k * CELL_LINE, size: CELL_SIZE, font: cellFont, color: ink }));
+        x += w;
       });
-      y -= 29;
+      y -= rowHeight + 3;
       continue;
     }
     if (block.kind === "heading") {
