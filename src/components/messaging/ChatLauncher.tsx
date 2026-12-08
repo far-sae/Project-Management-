@@ -3,8 +3,9 @@
 // the organisation is one press away, wherever you are, and the button says
 // how much is unread.
 //
-// It lives in the chat dock (bottom right), as the first thing in it, so it
-// lines up with the chats that are open. It is put there through a portal
+// Closed, it is a small round button (FloatingBubble) that the person can drag
+// anywhere; open, the list lives in the chat dock (bottom right), as the first
+// thing in it, so it lines up with the chats that are open. It is put there through a portal
 // from the page layout, because the dock sits outside the router and the
 // list leads to project pages.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -18,6 +19,7 @@ import { useProjects } from '@/hooks/useProjects';
 import { chatList, threadsOf, unreadTotal, type ChatLine, type ChatPerson, type DmRow } from '@/lib/chatThreads';
 import { cn } from '@/lib/utils';
 import { useOrgPresence } from '@/context/OrgPresenceContext';
+import { FloatingBubble } from '@/components/common/FloatingBubble';
 import { presenceStatus } from '@/lib/presenceStatus';
 import { fetchChatPeople, fetchMyDmRows, subscribeToMyDms } from '@/services/supabase/dmThreads';
 import { useChatDock } from './ChatDock';
@@ -158,21 +160,18 @@ const Launcher: React.FC = () => {
 
   if (!open) {
     return (
-      <button
-        type="button" onClick={() => setOpen(true)} aria-label={unread > 0 ? `Messages, ${unread} unread` : 'Messages'}
-        className={cn(
-          'pointer-events-auto inline-flex h-12 shrink-0 items-center gap-2 rounded-t-xl border border-b-0 border-border bg-card px-3.5 text-sm font-medium text-foreground',
-          'transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring', SHADOW,
-        )}
-      >
-        <MessagesSquare className="h-4 w-4" aria-hidden />
-        <span>Messages</span>
-        {unread > 0 && (
-          <span aria-hidden className="min-w-[18px] rounded-full bg-destructive px-[5px] text-center text-xs font-semibold leading-[18px] text-destructive-foreground tabular-nums">
-            {count(unread)}
-          </span>
-        )}
-      </button>
+      <>
+        {/* Keeps the open chats clear of the round button in its first place, the corner. */}
+        <div aria-hidden className="h-12 w-12 shrink-0" />
+        <FloatingBubble
+          label={unread > 0 ? `Messages, ${unread} unread` : 'Messages'}
+          icon={MessagesSquare}
+          unread={unread}
+          storageKey={`taskcalendar:bubble:messages:${me}`}
+          onActivate={() => setOpen(true)}
+          zClassName="z-[45]"
+        />
+      </>
     );
   }
 
