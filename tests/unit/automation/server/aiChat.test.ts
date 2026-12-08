@@ -161,12 +161,19 @@ describe("POST ai/turn", () => {
     expect(out.actions).toEqual([]);
   });
 
-  it("a viewer is answered, never given a plan", async () => {
-    const { w } = setUp();
+  it("a viewer the owner gave the AI page is answered, never given a plan", async () => {
+    const { w } = setUp({ access: { [VIEWER.id]: { action_ai: "use" } } });
     w.ai.next({ reply: "Here is the plan.", question: null, actions: [project] });
     const out = await okTurn(w, VIEWER);
     expect(out.actions).toEqual([]);
     expect(String(w.ai.calls[0].params.system)).toMatch(/can only look/i);
+  });
+
+  it("a viewer has no AI until the owner gives the AI page", async () => {
+    const { w } = setUp();
+    const out = await w.call(VIEWER, "POST", "ai/turn", body());
+    expect(out.status).toBe(403);
+    expect(w.ai.calls).toHaveLength(0);
   });
 
   it("charges the team once per agent turn: 10 credits for an agent that plans, 5 for one that answers", async () => {
@@ -244,7 +251,10 @@ describe("POST ai/turn", () => {
     expect(agentOpen("projects", "member", {})).toBe(true);
     expect(agentOpen("projects", "member", { dashboard: "off" })).toBe(false);
     expect(agentOpen("hr", "member", {})).toBe(true);
-    expect(agentOpen("reports", "viewer", {})).toBe(true);
+    // A viewer has no AI until the owner gives the AI page (Team -> Pages).
+    expect(agentOpen("reports", "viewer", {})).toBe(false);
+    expect(agentOpen("reports", "viewer", { action_ai: "use" })).toBe(true);
+    expect(agentOpen("projects", "viewer", { action_ai: "use" })).toBe(true);
     expect(agentOpen("sales", "viewer", {})).toBe(false);
     expect(agentOpen("money", "member", { crm: "use", crm_invoices: "off" })).toBe(false);
     expect(agentOpen("money", "admin", { crm_invoices: "off" })).toBe(false);

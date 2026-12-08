@@ -37,6 +37,8 @@ export type AiOrg = { owner_id?: unknown; members?: unknown };
 export interface ProjectAiStore {
   projects(ids: string[]): Promise<AiProject[]>;
   org(organizationId: string): Promise<AiOrg | null>;
+  /** The person's rows of org_member_access (Team page, "Pages"): a page or part key, and 'off', 'use' or 'manage'. */
+  access(organizationId: string, userId: string): Promise<Record<string, string>>;
   /** The tasks of these projects a person may be shown by the AI: no locked task. Most recently changed first, at most `limit`. */
   tasks(projectIds: string[], limit: number): Promise<AiTask[]>;
 }
@@ -105,6 +107,20 @@ export function supabaseProjectAiStore(sb: SupabaseClient): ProjectAiStore {
 
     async org(organizationId) {
       return must(await sb.from("organizations").select("owner_id, members").eq("organization_id", organizationId).maybeSingle()) as AiOrg | null;
+    },
+
+    async access(organizationId, userId) {
+      const r = await sb.from("org_member_access").select("area, level").eq("organization_id", organizationId).eq("user_id", userId);
+      if (r.error) {
+        // The table of people's pages is not there yet (213 not run): nothing was chosen for anybody.
+        if (r.error.code === "42P01" || r.error.code === "PGRST205" || /does not exist|schema cache/i.test(r.error.message ?? "")) return {};
+        throw new StoreError(r.error.message);
+      }
+      const out: Record<string, string> = {};
+      for (const row of (r.data ?? []) as Row[]) {
+        if (typeof row.area === "string" && typeof row.level === "string") out[row.area] = row.level;
+      }
+      return out;
     },
 
     async tasks(projectIds, limit) {
