@@ -53,6 +53,10 @@ interface EmailEnrollmentRow {
   stop_reason: StopReason | null;
   stopped_at: string | null;
   created_at: string;
+  /** 158c; read for the "Not sent" tab. */
+  pinned_at?: string | null;
+  /** 255; absent on a database that has not had it. */
+  paused_at?: string | null;
 }
 
 export interface CreateSequenceInput {
@@ -149,6 +153,8 @@ export const mapEnrollmentRow = (row: EmailEnrollmentRow): EmailEnrollment => ({
   stopReason: row.stop_reason,
   stoppedAt: row.stopped_at ? new Date(row.stopped_at) : null,
   createdAt: new Date(row.created_at),
+  pinnedAt: row.pinned_at ? new Date(row.pinned_at) : null,
+  pausedAt: row.paused_at ? new Date(row.paused_at) : null,
 });
 
 // ── Sequences ─────────────────────────────────────────────────────────
@@ -758,7 +764,7 @@ export const enroll = async (
     .from("email_sequence_enrollments")
     .select("to_email")
     .eq("sequence_id", sequenceId)
-    .eq("status", "active");
+    .in("status", ["active", "paused"]);
 
   if (activeError) {
     logger.error("Failed to load existing enrollments:", activeError);
@@ -868,3 +874,133 @@ export const stopEnrollment = async (id: string): Promise<void> => {
     throw error;
   }
 };
+
+// ── The numbers (migration 255) ───────────────────────────────────────
+
+/** One sequence's row on the list: its people and what its emails did. */
+export interface SequenceStats {
+  steps: number;
+  people: number;
+  active: number;
+  paused: number;
+  finished: number;
+  replied: number;
+  bounced: number;
+  unsubscribed: number;
+  /** Ended early for any other reason: by hand, a meeting, a CRM step, a failure. */
+  stopped: number;
+  sent: number;
+  delivered: number;
+  opened: number;
+  clicked: number;
+  repliedMessages: number;
+}
+
+/** What one step (or one version of it) did. */
+export interface StepNumbers {
+  sent: number;
+  delivered: number;
+  opened: number;
+  /** Opened by a mail client or scanner on its own; never added to `opened`. */
+  openedAuto: number;
+  clicked: number;
+  replied: number;
+  bounced: number;
+  unsubscribed: number;
+}
+
+export interface StepStats {
+  total: StepNumbers;
+  a?: StepNumbers;
+  b?: StepNumbers;
+}
+
+const num = (v: unknown): number => {
+  const n = Number(v ?? 0);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const emptyNumbers = (): StepNumbers => ({
+  sent: 0, delivered: 0, opened: 0, openedAuto: 0, clicked: 0, replied: 0, bounced: 0, unsubscribed: 0,
+});
+
+/**
+ * The list's numbers for every sequence in one call, keyed by sequence id.
+ * Null when the database cannot answer (it has not had 255 yet): the list
+ * then falls back to the older counts rather than showing nothing.
+ */
+export const listSequenceStats = async (
+  orgId: string,
+  workspaceId: string | null,
+): Promise<Record<string, SequenceStats> | null> => {
+  const { data, error } = await supabase.rpc("email_sequence_list_stats", {
+    p_org: orgId,
+    p_workspace: workspaceId,
+  });
+  if (error) {
+    logger.error("Failed to read sequence numbers:", error);
+    return null;
+  }
+  const out: Record<string, SequenceStats> = {};
+  for (const r of (data ?? []) as Array<Record<string, unknown>>) {
+    out[String(r.sequence_id)] = {
+      steps: num(r.steps), people: num(r.people), active: num(r.active), paused: num(r.paused),
+      finished: num(r.finished), replied: num(r.replied), bounced: num(r.bounced),
+      unsubscribed: num(r.unsubscribed), stopped: num(r.stopped), sent: num(r.sent),
+      delivered: num(r.delivered), opened: num(r.opened), clicked: num(r.clicked),
+      repliedMessages: num(r.replied_messages),
+    };
+  }
+  return out;
+};
+
+/**
+ * Each step's numbers, keyed by step index, with a version A and B where the
+ * step is an A/B test. Empty rather than failing: the numbers annotate an
+ * editor that works without them.
+ */
+export const listStepStats = async (sequenceId: string): Promise<Record<number, StepStats>> => {
+  const out: Record<number, StepStats> = {};
+  try {
+    const { data, error } = await supabase.rpc("email_sequence_step_stats", { p_sequence: sequenceId });
+    if (error) {
+      logger.error("Failed to read step numbers:", error);
+      return out;
+    }
+    for (const r of (data ?? []) as Array<Record<string, unknown>>) {
+      const idx = num(r.step_index);
+      const n: StepNumbers = {
+        sent: num(r.sent), delivered: num(r.delivered), opened: num(r.opened), openedAuto: num(r.opened_auto),
+        clicked: num(r.clicked), replied: num(r.replied), bounced: num(r.bounced), unsubscribed: num(r.unsubscribed),
+      };
+      const step = out[idx] ?? { total: emptyNumbers() };
+      if (r.variant === "b") step.b = n; else step.a = n;
+      (Object.keys(n) as Array<keyof StepNumbers>).forEach((k) => { step.total[k] += n[k]; });
+      out[idx] = step;
+    }
+  } catch (err) {
+    logger.error("Failed to read step numbers:", err);
+  }
+  return out;
+};
+
+// ── Many people at once (migration 255) ───────────────────────────────
+
+const manyPeople = async (fn: string, ids: string[]): Promise<number> => {
+  if (ids.length === 0) return 0;
+  const { data, error } = await supabase.rpc(fn, { p_ids: ids });
+  if (error) {
+    logger.error(`Failed to run ${fn}:`, error);
+    throw error;
+  }
+  return num(data);
+};
+
+/** Holds these people where they are. A step already waiting to go is taken back and sent after the pick-up. */
+export const pauseEnrollments = (ids: string[]): Promise<number> => manyPeople("pause_sequence_enrollments", ids);
+
+/** Picks these people up again where they were. */
+export const resumeEnrollments = (ids: string[]): Promise<number> => manyPeople("resume_sequence_enrollments", ids);
+
+/** Takes these people out of the sequence for good ("Stopped by hand"). */
+export const removeEnrollments = (ids: string[]): Promise<number> => manyPeople("stop_sequence_enrollments", ids);

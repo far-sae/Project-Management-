@@ -56,6 +56,10 @@ export const stopReasonLabel = (reason: StopReason): string => {
       return 'Unsubscribed';
     case 'failed':
       return 'Could not be delivered';
+    case 'meeting_booked':
+      return 'Meeting booked';
+    case 'lead_stage':
+      return 'Moved on in the CRM';
     default:
       return 'Stopped by hand';
   }

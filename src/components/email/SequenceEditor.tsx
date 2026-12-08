@@ -23,15 +23,19 @@ import { placeholdersUsed } from '@/lib/email/richText';
 import { followUpSubject } from '@/lib/email/sequence';
 import {
   getSequence, saveStep, deleteStep, updateSequence, countStepMessages,
-  listStepOpenCounts, enroll, listEnrollments, stopEnrollment,
+  enroll, listEnrollments, listStepStats,
+  pauseEnrollments, resumeEnrollments, removeEnrollments, type StepStats,
 } from '@/services/supabase/emailSequences';
+import { dayNumbers, stepTitle } from '@/lib/email/sequenceView';
 import type {
   EmailAccount, EmailEnrollment, EmailSequence, EmailSequenceStep, EmailSuppression,
   SequenceStatus,
 } from '@/lib/email/types';
 import { AudiencePicker, type AudienceSelection } from './AudiencePicker';
 import { RichTextEditor } from './RichTextEditor';
-import { EnrollmentTable, stopReasonLabel } from './EnrollmentTable';
+import { stopReasonLabel } from './EnrollmentTable';
+import { SequencePeople } from './SequencePeople';
+import { SequenceStepNumbers } from './SequenceStepNumbers';
 import { TemplatePickerDialog } from './TemplatePickerDialog';
 
 interface SequenceEditorProps {
@@ -40,6 +44,8 @@ interface SequenceEditorProps {
   workspaceId: string | null;
   /** Back to the list. The list reloads its counts when this runs. */
   onBack: () => void;
+  /** Opens with the check before going live showing: the list's switch was thrown on a draft. */
+  startReview?: boolean;
 }
 
 /** One step as the form holds it — numbers as strings, the way every other
@@ -361,7 +367,7 @@ const ActivationReview: React.FC<ActivationReviewProps> = ({
 /* ------------------------------------------------------------- the editor */
 
 export const SequenceEditor: React.FC<SequenceEditorProps> = ({
-  sequenceId, orgId, workspaceId, onBack,
+  sequenceId, orgId, workspaceId, onBack, startReview = false,
 }) => {
   const [sequence, setSequence] = useState<EmailSequence | null>(null);
   const [tab, setTab] = useState<EditorTab>('steps');
@@ -380,25 +386,23 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
   /** How many messages each step's hidden campaign has already produced.
    *  Keyed by campaign id; a step with any is frozen. */
   const [sentCounts, setSentCounts] = useState<Record<string, number>>({});
-  /**
-   * Opens per step, keyed by the step's hidden campaign id. Two numbers: the
-   * ones that looked like a person, and the ones that looked automatic.
-   */
-  const [openCounts, setOpenCounts] = useState<
-    Record<string, { opened: number; prefetch: number }>
-  >({});
   const [loading, setLoading] = useState(true);
   const [name, setName] = useState('');
   const [savingName, setSavingName] = useState(false);
   const [savingStepIndex, setSavingStepIndex] = useState<number | null>(null);
   const [removing, setRemoving] = useState(false);
   const [changingStatus, setChangingStatus] = useState(false);
-  const [reviewing, setReviewing] = useState(false);
+  const [reviewing, setReviewing] = useState(startReview);
 
   const [enrollments, setEnrollments] = useState<EmailEnrollment[]>([]);
   const [enrollmentsLoading, setEnrollmentsLoading] = useState(true);
-  const [stoppingId, setStoppingId] = useState<string | null>(null);
   const [enrolling, setEnrolling] = useState(false);
+  /** The add-people picker, shown on request: the People tab opens on the people. */
+  const [adding, setAdding] = useState(false);
+  /** What each step did, by step index (migration 255). */
+  const [stepStats, setStepStats] = useState<Record<number, StepStats>>({});
+  /** Steps opened for writing. A saved step shows as one line on the timeline until opened. */
+  const [openSteps, setOpenSteps] = useState<Set<number>>(new Set());
 
   const [accounts, setAccounts] = useState<EmailAccount[]>([]);
   /**
@@ -431,12 +435,18 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
     const campaignIds = steps
       .map((s) => s.campaignId)
       .filter((id): id is string => id !== null);
-    const [counts, opens] = await Promise.all([
+    const [counts, numbers] = await Promise.all([
       countStepMessages(campaignIds),
-      listStepOpenCounts(campaignIds),
+      listStepStats(sequenceId),
     ]);
     setSentCounts(counts);
-    setOpenCounts(opens);
+    setStepStats(numbers);
+    // A step with nothing written yet opens for writing; a written one stays a line.
+    setOpenSteps((prev) => {
+      const next = new Set(prev);
+      for (const st of steps) if (st.bodyHtml.trim() === '' && st.subject.trim() === '') next.add(st.stepIndex);
+      return next;
+    });
   }, [sequenceId]);
 
   // Swallowed on failure: this decides which warnings the activation review
@@ -537,7 +547,14 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
     }
   };
 
+  const toggleStep = (stepIndex: number) => setOpenSteps((prev) => {
+    const next = new Set(prev);
+    if (next.has(stepIndex)) next.delete(stepIndex); else next.add(stepIndex);
+    return next;
+  });
+
   const handleAddStep = () => {
+    setOpenSteps((prev) => new Set(prev).add(forms.length));
     setForms((prev) => [...prev, {
       id: null,
       campaignId: null,
@@ -771,19 +788,24 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
     }
   };
 
-  const handleStop = async (enrollment: EmailEnrollment) => {
-    if (!window.confirm(`Stop the sequence for ${enrollment.toEmail}? They get no further steps.`)) return;
-    setStoppingId(enrollment.id);
+  /** Pause, pick up or remove many people at once, from the People tab. */
+  const changePeople = (
+    act: (ids: string[]) => Promise<number>,
+    done: (n: number) => string,
+    failed: string,
+  ) => async (ids: string[]) => {
     try {
-      await stopEnrollment(enrollment.id);
-      await loadEnrollments();
-      toast.success('Enrollment stopped');
+      const n = await act(ids);
+      toast.success(done(n));
     } catch (err) {
-      toast.error(publicMessage(err, 'Failed to stop enrollment'));
+      toast.error(publicMessage(err, failed));
     } finally {
-      setStoppingId(null);
+      await loadEnrollments();
     }
   };
+  const handlePause = changePeople(pauseEnrollments, (n) => `${n} paused`, 'Could not pause these people');
+  const handleResume = changePeople(resumeEnrollments, (n) => `${n} picked up again`, 'Could not pick these people up');
+  const handleRemove = changePeople(removeEnrollments, (n) => `${n} removed`, 'Could not remove these people');
 
   /**
    * Every enrollment that ENDED, newest first.
@@ -831,6 +853,7 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
     ? null
     : forms.find((f) => f.stepIndex === previewStepIndex) ?? null;
   const firstSubject = forms.find((f) => f.stepIndex === 0)?.subject ?? '';
+  const days = dayNumbers(forms.map((f) => (f.stepIndex === 0 ? 0 : Number(f.delayHours) || 0)));
 
   return (
     <div className="space-y-6">
@@ -905,47 +928,31 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
                 </Button>
               </div>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent>
+              {/* A timeline, as Apollo draws it: one line down the side, a
+                  numbered dot for each step, and "Day 3 · Phone call" on it. */}
+              <ol className="relative ml-3 space-y-5 border-l-2 border-border pl-6">
               {forms.map((form) => {
                 const frozen = isFrozen(form);
                 const sent = form.campaignId ? (sentCounts[form.campaignId] ?? 0) : 0;
-                const opens = form.campaignId ? openCounts[form.campaignId] : undefined;
                 const cannotRemove = removeBlockedBecause(form);
+                const numbers = stepStats[form.stepIndex];
+                const isOpen = openSteps.has(form.stepIndex) || !form.id;
                 return (
-                  <div key={form.stepIndex} className="border border-border rounded-lg overflow-hidden">
+                  <li key={form.stepIndex} className="relative">
+                  <span
+                    aria-hidden
+                    className="absolute -left-[38px] top-3.5 flex h-6 w-6 items-center justify-center rounded-full border-2 border-primary bg-background text-xs font-semibold"
+                  >
+                    {form.stepIndex + 1}
+                  </span>
+                  <div className="border border-border rounded-lg overflow-hidden">
                     <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-secondary/40">
                       <div className="flex items-center gap-2 flex-wrap min-w-0">
-                        <p className="font-medium text-foreground">Step {form.stepIndex + 1}</p>
-                        {form.stepIndex === 0
-                          ? <Badge variant="outline">First message</Badge>
-                          : <Badge variant="outline">Follow-up</Badge>}
+                        <p className="font-medium text-foreground">{stepTitle(days[form.stepIndex] ?? 1, 'auto_email')}</p>
                         {frozen && (
                           <Badge variant="secondary">
                             <Lock className="w-3 h-3 mr-1" />Sent to {sent}
-                          </Badge>
-                        )}
-                        {/* Per step, which is the only place this number earns its
-                            keep: "which follow-up is being read" is a question
-                            about step 2 against step 3. Shown only once the step
-                            has actually gone to somebody, so a draft is not
-                            decorated with a zero.
-
-                            The automatic count rides alongside rather than being
-                            folded in. Apple Mail loads every image in every
-                            message, so a single merged figure would say a step was
-                            read by people who never saw it. */}
-                        {frozen && opens && (opens.opened > 0 || opens.prefetch > 0) && (
-                          <Badge
-                            variant="outline"
-                            title={
-                              opens.prefetch > 0
-                                ? `A further ${opens.prefetch} were opened automatically by a mail ` +
-                                  'client or scanner and are not counted here.'
-                                : 'An estimate: clients that block images record nothing.'
-                            }
-                          >
-                            Opened {opens.opened}
-                            {opens.prefetch > 0 ? ` (+${opens.prefetch} auto)` : ''}
                           </Badge>
                         )}
                         {!form.id && <Badge variant="secondary">Not saved yet</Badge>}
@@ -954,6 +961,17 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
                         )}
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
+                        {form.id && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            aria-expanded={isOpen}
+                            onClick={() => toggleStep(form.stepIndex)}
+                          >
+                            {isOpen ? 'Close' : frozen ? 'Show' : 'Edit'}
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           variant="ghost"
@@ -993,6 +1011,17 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
                         </span>
                       </div>
                     </div>
+                    {/* What this step did, once it has gone to somebody. */}
+                    {numbers && numbers.total.sent > 0 && (
+                      <div className="border-b border-border px-4 py-3">
+                        <SequenceStepNumbers numbers={numbers.total} label={`Step ${form.stepIndex + 1} numbers`} />
+                      </div>
+                    )}
+                    {!isOpen ? (
+                      <p className="truncate px-4 py-3 text-sm text-muted-foreground">
+                        {(form.stepIndex === 0 ? form.subject : followUpSubject(form.subject, firstSubject)) || 'No subject yet'}
+                      </p>
+                    ) : (
                     <div className="p-4 space-y-4">
                       {frozen && (
                         <p className="text-sm text-muted-foreground">
@@ -1100,9 +1129,12 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
                         </div>
                       )}
                     </div>
+                    )}
                   </div>
+                  </li>
                 );
               })}
+              </ol>
             </CardContent>
           </Card>
         </TabsContent>
@@ -1110,52 +1142,59 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
         {/* ── who walks it ────────────────────────────────────────── */}
         <TabsContent value="people">
           <div className="space-y-6">
-            {/* The same picker Compose uses, rather than the older one this
-                screen had to itself. Enrolling somebody into a sequence and
-                choosing who a campaign goes to are the same act, and they were
-                two different screens with two different ideas of what a
-                selected audience is — one of which selected everybody by
-                default. */}
-            <AudiencePicker
-              key={audienceKey}
-              orgId={orgId}
-              workspaceId={workspaceId}
-              suppressions={suppressions}
-              onChange={setAudience}
-            />
-
             <Card>
-              <CardHeader><CardTitle>Enroll</CardTitle></CardHeader>
-              <CardContent className="space-y-4">
-                <p className="text-xs text-muted-foreground">
-                  Everyone starts at the first step, due straight away. Somebody already walking this
-                  sequence is skipped rather than started again, and a suppressed address is stopped by
-                  the sender with the reason recorded.
-                </p>
-                <div className="flex justify-end">
-                  <Button disabled={enrolling || audience.recipients.length === 0} onClick={handleEnroll}>
-                    {enrolling ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <UserPlus className="w-4 h-4 mr-2" />}
-                    Enroll {audience.recipients.length || ''}
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader><CardTitle>Enrollments</CardTitle></CardHeader>
+              <CardHeader className="flex flex-row items-center justify-between gap-3">
+                <CardTitle>People</CardTitle>
+                <Button size="sm" variant={adding ? 'outline' : 'default'} onClick={() => setAdding((v) => !v)}>
+                  <UserPlus className="w-4 h-4 mr-2" />{adding ? 'Close' : 'Add people'}
+                </Button>
+              </CardHeader>
               <CardContent>
-                <EnrollmentTable
+                <SequencePeople
                   enrollments={enrollments}
+                  steps={savedSteps.map((st) => ({ stepIndex: st.stepIndex, kind: 'auto_email' as const, delayHours: st.delayHours }))}
                   loading={enrollmentsLoading}
                   // Only an ACTIVE sequence is claimed from, so on a draft or a
                   // paused one these people are queued behind a switch nobody
                   // has thrown — and the table must not call that "Active".
                   sequenceIsSending={sequence.status === 'active'}
-                  stoppingId={stoppingId}
-                  onStop={handleStop}
+                  onPause={handlePause}
+                  onResume={handleResume}
+                  onRemove={handleRemove}
                 />
               </CardContent>
             </Card>
+
+            {adding && (
+              <>
+                {/* The same picker Compose uses: enrolling somebody into a
+                    sequence and choosing who a campaign goes to are the same act. */}
+                <AudiencePicker
+                  key={audienceKey}
+                  orgId={orgId}
+                  workspaceId={workspaceId}
+                  suppressions={suppressions}
+                  onChange={setAudience}
+                />
+
+                <Card>
+                  <CardHeader><CardTitle>Add to this sequence</CardTitle></CardHeader>
+                  <CardContent className="space-y-4">
+                    <p className="text-xs text-muted-foreground">
+                      Everyone starts at the first step, due straight away. Somebody already in this
+                      sequence is skipped, and an address on the do-not-email list is stopped with the
+                      reason written down.
+                    </p>
+                    <div className="flex justify-end">
+                      <Button disabled={enrolling || audience.recipients.length === 0} onClick={handleEnroll}>
+                        {enrolling ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <UserPlus className="w-4 h-4 mr-2" />}
+                        Add {audience.recipients.length || ''}
+                      </Button>
+                    </div>
+                  </CardContent>
+                </Card>
+              </>
+            )}
           </div>
         </TabsContent>
 

@@ -36,7 +36,7 @@ export type SequenceStatus = 'draft' | 'active' | 'paused' | 'archived';
  * `stopReason`. Both are one-way: the recorded reason is the FIRST thing that
  * ended the enrollment, which is the one a complaint is ever about.
  */
-export type EnrollmentStatus = 'active' | 'stopped' | 'completed';
+export type EnrollmentStatus = 'active' | 'paused' | 'stopped' | 'completed';
 
 /**
  * Why an enrollment ended. The scope of each differs and that is deliberate
@@ -45,7 +45,20 @@ export type EnrollmentStatus = 'active' | 'stopped' | 'completed';
  * our end did -- a send that would not go -- and stops only the enrollment it
  * happened to.
  */
-export type StopReason = 'replied' | 'bounced' | 'unsubscribed' | 'failed' | 'manual';
+export type StopReason =
+  | 'replied' | 'bounced' | 'unsubscribed' | 'failed' | 'manual'
+  /** A meeting was booked with the lead (migration 255). */
+  | 'meeting_booked'
+  /** The lead moved to a CRM step the sequence stops at (migration 255). */
+  | 'lead_stage';
+
+/**
+ * What a step of a sequence is (migration 255). Every step that existed
+ * before is an automatic email. A manual email is written or checked by a
+ * person before it goes; a call, a to-do and a LinkedIn reminder are tasks for
+ * a person and send nothing.
+ */
+export type SequenceStepKind = 'auto_email' | 'manual_email' | 'call' | 'todo' | 'linkedin';
 
 export interface EmailSequence {
   id: string;
@@ -100,6 +113,10 @@ export interface EmailEnrollment {
   stopReason: StopReason | null;
   stoppedAt: Date | null;
   createdAt: Date;
+  /** When the first email went out to this person. Null: none has yet. */
+  pinnedAt: Date | null;
+  /** When this person was paused, while they are. */
+  pausedAt: Date | null;
 }
 
 export interface EmailAccount {
