@@ -1,5 +1,6 @@
 // "Agent: Auto ▾": the person picks one agent, or leaves it on Auto and the
-// page picks the right one(s) for each message.
+// page picks the right one(s) for each message. Only the agents the person
+// has are listed; with one agent there is no Auto.
 import React, { useState } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 import { agentOf, type AgentId } from '../../../api/_automation/shared/aiChat';
@@ -33,6 +34,7 @@ export const AgentPicker: React.FC<{ value: Picked; agents: AgentId[]; onChange:
       </PopoverTrigger>
       <PopoverContent align="start" className="w-72 p-1">
         <ul role="listbox" aria-label="Agents">
+          {agents.length > 1 && (
           <li>
             <button type="button" role="option" aria-selected={value === 'auto'} onClick={() => choose('auto')} className={cn('flex w-full items-start gap-2 rounded-md p-2 text-left hover:bg-surface-2')}>
               <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-foreground text-background" aria-hidden>
@@ -45,6 +47,7 @@ export const AgentPicker: React.FC<{ value: Picked; agents: AgentId[]; onChange:
               {value === 'auto' && <Check className="h-4 w-4 shrink-0" aria-hidden />}
             </button>
           </li>
+          )}
           {agents.map((id) => {
             const def = agentOf(id);
             return (

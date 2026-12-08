@@ -221,6 +221,54 @@ describe('the AI page', () => {
     expect(screen.queryByLabelText('Message')).toBeNull();
   });
 
+  it('with only one agent (Email & marketing) shows only that agent: its tile, the picker and its examples, no Auto', async () => {
+    h.agents = ['email'];
+    open();
+    const tiles = within(screen.getByRole('list', { name: 'The agents' })).getAllByRole('listitem');
+    expect(tiles).toHaveLength(1);
+    expect(tiles[0].textContent).toMatch(/Email/);
+    expect(screen.queryByRole('button', { name: /Agent: Auto/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Agent: Email/ }));
+    const options = within(await screen.findByRole('listbox', { name: 'Agents' })).getAllByRole('option');
+    expect(options.map((o) => o.textContent)).toEqual([expect.stringMatching(/^Email/)]);
+    expect(screen.getByText('Draft an email to welcome new clients')).toBeTruthy();
+    expect(screen.queryByText('Which tasks are overdue, and who has them?')).toBeNull();
+    expect(screen.queryByText(/Projects|Sales|Money|Reports/)).toBeNull();
+    // A message goes to that one agent.
+    h.ask.mockResolvedValue({ reply: 'Here is a draft.', question: null, actions: [], dropped: 0 });
+    say('Which tasks are overdue?');
+    await screen.findByText('Here is a draft.');
+    expect(h.ask.mock.calls.map(([req]) => (req as AiTurnRequest).agent)).toEqual(['email']);
+  });
+
+  it('with two agents keeps Auto, and Auto only picks among them', async () => {
+    h.agents = ['email', 'reports'];
+    open();
+    expect(within(screen.getByRole('list', { name: 'The agents' })).getAllByRole('listitem')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: /Agent: Auto/ }));
+    const options = within(await screen.findByRole('listbox', { name: 'Agents' })).getAllByRole('option');
+    expect(options).toHaveLength(3);
+    fireEvent.click(options[0]);
+    h.ask.mockResolvedValue({ reply: 'Done.', question: null, actions: [], dropped: 0 });
+    say('Make two tasks for the website launch');
+    await screen.findByText('Done.');
+    for (const [req] of h.ask.mock.calls) expect(['email', 'reports']).toContain((req as AiTurnRequest).agent);
+  });
+
+  it('with the AI page on but no agent: a plain sentence instead of the chat box', () => {
+    h.agents = [];
+    open();
+    expect(screen.getByText('No AI agents are switched on for you. Ask the owner of your team.')).toBeTruthy();
+    expect(screen.queryByLabelText('Message')).toBeNull();
+    expect(screen.queryByRole('list', { name: 'The agents' })).toBeNull();
+  });
+
+  it('an admin with every agent sees all six and Auto', () => {
+    open();
+    expect(within(screen.getByRole('list', { name: 'The agents' })).getAllByRole('listitem')).toHaveLength(6);
+    expect(screen.getByRole('button', { name: /Agent: Auto/ })).toBeTruthy();
+  });
+
   it('never shows a raw error from the server', async () => {
     h.ask.mockRejectedValue(new Error('PGRST204 column "x" does not exist'));
     open();

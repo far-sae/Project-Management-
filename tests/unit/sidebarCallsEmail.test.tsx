@@ -34,6 +34,7 @@ vi.mock('@/components/notifications/NotificationBell', () => ({ NotificationBell
 vi.mock('@/components/brand/TaskCalendarLogo', () => ({ TaskCalendarLogo: () => null }));
 
 import { Sidebar } from '@/components/sidebar/Sidebar';
+import { partOpenFor, type MemberAccess } from '@/lib/memberAccess';
 
 const labels = () => {
   render(<MemoryRouter initialEntries={['/tasks']}><Sidebar /></MemoryRouter>);
@@ -215,11 +216,37 @@ describe('sidebar: AI', () => {
     expect(names.indexOf('AI')).toBeLessThan(names.indexOf('Project Management'));
   });
 
-  it('is there for a member too, and gone when the owner closed "AI agents" for the person', () => {
-    state.organization = member();
+  it('is not there for a member with no rows: the AI page is off until the owner gives it', () => {
+    state.organization = { ...member(), partOpen: (key: string) => partOpenFor({}, key, 'member') } as typeof state.organization;
+    expect(hrefOf('AI')).toBeNull();
+  });
+
+  it('is there for a member the owner gave the AI page and an agent; not with the AI page alone', () => {
+    const given = (rows: MemberAccess) => ({ ...member(), partOpen: (key: string) => partOpenFor(rows, key, 'member') }) as typeof state.organization;
+    state.organization = given({ action_ai: 'use', ai_email: 'use' });
     expect(hrefOf('AI')).toBe('/ai');
     cleanup();
-    state.organization = { ...member(), partOpen: (key: string) => key !== 'action_ai' } as typeof state.organization;
+    state.organization = given({ action_ai: 'use' });
     expect(hrefOf('AI')).toBeNull();
+    cleanup();
+    // An old "Ask AI inside projects" row gives nothing.
+    state.organization = given({ project_ai: 'use' });
+    expect(hrefOf('AI')).toBeNull();
+  });
+
+  it('is there for an admin until the owner closes the AI page, and for a viewer only when given', () => {
+    const admin = (rows: MemberAccess) => ({ ...OWNER, isOwner: false, partOpen: (key: string) => partOpenFor(rows, key, 'admin') }) as typeof state.organization;
+    state.organization = admin({});
+    expect(hrefOf('AI')).toBe('/ai');
+    cleanup();
+    state.organization = admin({ action_ai: 'off' });
+    expect(hrefOf('AI')).toBeNull();
+    cleanup();
+    const viewer = (rows: MemberAccess) => ({ ...member(), isViewer: true, partOpen: (key: string) => partOpenFor(rows, key, 'viewer') }) as typeof state.organization;
+    state.organization = viewer({});
+    expect(hrefOf('AI')).toBeNull();
+    cleanup();
+    state.organization = viewer({ action_ai: 'use', ai_reports: 'use' });
+    expect(hrefOf('AI')).toBe('/ai');
   });
 });

@@ -174,7 +174,7 @@ describe('Messages and the AI (Team page, "Pages")', () => {
     const { partOpen, permissionsLoading } = useOrganization();
     return (
       <p data-testid="msg">
-        {JSON.stringify({ wait: permissionsLoading, on: partOpen?.('messages'), anyone: partOpen?.('messages_anyone'), ai: partOpen?.('action_ai'), ask: partOpen?.('project_ai') })}
+        {JSON.stringify({ wait: permissionsLoading, on: partOpen?.('messages'), anyone: partOpen?.('messages_anyone'), ai: partOpen?.('action_ai'), email: partOpen?.('ai_email'), ask: partOpen?.('project_ai') })}
       </p>
     );
   };
@@ -185,25 +185,37 @@ describe('Messages and the AI (Team page, "Pages")', () => {
     return now();
   };
 
-  it('a member has Messages to everyone and the AI until the owner closes them', async () => {
-    expect(await msgSettled()).toEqual({ wait: false, on: true, anyone: true, ai: true, ask: true });
+  it('a member has Messages to everyone; the AI page and its agents only when the owner gives them', async () => {
+    expect(await msgSettled()).toEqual({ wait: false, on: true, anyone: true, ai: false, email: false, ask: true });
     cleanup();
-    h.loadMyAccess.mockResolvedValue({ messages_anyone: 'off', project_ai: 'off' });
-    expect(await msgSettled()).toEqual({ wait: false, on: true, anyone: false, ai: true, ask: false });
+    h.loadMyAccess.mockResolvedValue({ messages_anyone: 'off', action_ai: 'use', ai_email: 'use' });
+    expect(await msgSettled()).toMatchObject({ wait: false, on: true, anyone: false, ai: true, email: true });
+    cleanup();
+    // An old "Ask AI inside projects" row gives nothing.
+    h.loadMyAccess.mockResolvedValue({ project_ai: 'use' });
+    expect(await msgSettled()).toMatchObject({ ai: false, email: false });
+  });
+
+  it('an admin has the AI until the owner closes it', async () => {
+    h.user = { userId: 'u-admin', organizationId: 'org-1' };
+    expect(await msgSettled()).toMatchObject({ ai: true, email: true });
+    cleanup();
+    h.loadMyAccess.mockResolvedValue({ action_ai: 'off' });
+    expect(await msgSettled()).toMatchObject({ ai: false, email: true });
   });
 
   it('a viewer: their rows are read; Messages only to people of their projects and no AI until given', async () => {
     h.user = { userId: 'u-viewer', organizationId: 'org-1' };
-    expect(await msgSettled()).toEqual({ wait: false, on: true, anyone: false, ai: false, ask: false });
+    expect(await msgSettled()).toMatchObject({ wait: false, on: true, anyone: false, ai: false, email: false });
     expect(h.loadMyAccess).toHaveBeenCalledWith('org-1', 'u-viewer');
     cleanup();
     h.loadMyAccess.mockResolvedValue({ messages_anyone: 'use', action_ai: 'use', messages: 'off' });
-    expect(await msgSettled()).toEqual({ wait: false, on: false, anyone: true, ai: true, ask: false });
+    expect(await msgSettled()).toMatchObject({ wait: false, on: false, anyone: true, ai: true, email: false });
   });
 
   it('the owner is never limited', async () => {
     h.user = { userId: 'u-owner', organizationId: 'org-1' };
     h.loadMyAccess.mockResolvedValue({ messages: 'off', action_ai: 'off' });
-    expect(await msgSettled()).toEqual({ wait: false, on: true, anyone: true, ai: true, ask: true });
+    expect(await msgSettled()).toEqual({ wait: false, on: true, anyone: true, ai: true, email: true, ask: true });
   });
 });

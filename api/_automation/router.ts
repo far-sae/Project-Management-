@@ -13,7 +13,6 @@ import { crmSendPlan, sendDueCrmEmails } from "./crmQueue.js";
 import { sendMeetingInvite } from "./meetings.js";
 import { FAILED_MESSAGE, NOT_FOUND_MESSAGE, setupSentence, TABLES_MISSING_MESSAGE } from "./messages.js";
 import { getOverview, setUp } from "./overview.js";
-import { planProjectChanges } from "./projectAi.js";
 import { aiTurn } from "./aiChat.js";
 import { getRules, listPeople, listWorkspaces, saveRules } from "./rules.js";
 import { runDue } from "./runner.js";
@@ -40,6 +39,9 @@ export type RouteResult = { status: number; json?: unknown };
 
 export { FAILED_MESSAGE, NOT_FOUND_MESSAGE, TABLES_MISSING_MESSAGE };
 
+/** POST project-ai/plan: the old "Ask AI" inside projects, which is gone. */
+export const PROJECT_AI_GONE_MESSAGE = "Ask AI inside projects has been removed. Use the AI page in the menu.";
+
 const notFound = (): RouteResult => ({ status: 404, json: { error: NOT_FOUND_MESSAGE } });
 const ok = (json: unknown): RouteResult => ({ status: 200, json });
 
@@ -56,8 +58,8 @@ async function userRoute(deps: AutoDeps, r: RouteRequest, user: SignedInUser): P
   if (head === "workspaces" && n === 1 && get) return ok(await listWorkspaces(deps, user));
   if (head === "people" && n === 1 && get) return ok(await listPeople(deps, user));
   if (head === "assistant" && n === 1 && post) return ok(await ask(deps, user, body));
-  // The AI assistant of the project pages: a plan of task changes. It changes nothing; the page does, after "Yes, do it".
-  if (head === "project-ai" && second === "plan" && n === 2 && post) return ok(await planProjectChanges(deps, user, body));
+  // "Ask AI inside projects" is gone: the AI page in the menu does this now.
+  if (head === "project-ai" && second === "plan" && n === 2 && post) return { status: 410, json: { error: PROJECT_AI_GONE_MESSAGE } };
   // The AI page: one agent's turn (an answer and, maybe, a plan). It changes nothing; the page does, after "Yes, do it".
   if (head === "ai" && second === "turn" && n === 2 && post) return ok(await aiTurn(deps, user, body));
 

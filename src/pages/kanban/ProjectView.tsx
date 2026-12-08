@@ -67,7 +67,6 @@ import { ProjectMindMap } from '@/components/mindmap/ProjectMindMap';
 import { DoneTasksView } from '@/components/kanban/DoneTasksView';
 import { isCompletedTaskStatus } from '@/lib/kanbanTaskColumn';
 import { usePartOpen } from '@/hooks/usePartOpen';
-import { AskAiButton } from '@/components/projectAi/AskAiButton';
 
 // ── Timeline view constants ────────────────────────────────
 const DAYS_WIDTH = 40;
@@ -1010,8 +1009,6 @@ export const ProjectView: React.FC = () => {
               >
                 <Settings className="w-4 h-4" />
               </Button>
-
-              <AskAiButton projectIds={[project.projectId]} page="project_management" className="shrink-0" />
 
               {!isViewer && viewMode === 'kanban' && (
                 <Button

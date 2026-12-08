@@ -5,6 +5,7 @@
 // See supabase/migrations/213_member_access.sql, 214_member_page_access.sql
 // and 242_owner_controls_access.sql.
 import type { PageKey } from './pageCatalog';
+import { AGENTS, AGENT_PARTS, AI_KEYS, AI_PART } from '../../api/_automation/shared/aiChat';
 
 /** The pages the owner can open or close for one person. Each is also a page key. */
 export type AccessArea =
@@ -175,12 +176,14 @@ export type AccessPart = {
   choice?: { on: string; off: string };
   /** Another part that must be open for this one to mean anything (it cannot be chosen while that one is off). */
   needs?: string;
+  /** The line for an admin, when it is not the same as for a member (the AI is on for an admin until closed). */
+  adminHint?: string;
 };
 
 export const PART_SECTIONS: Array<{ id: PartSection; label: string; group: 'Work' | 'Settings' | 'Actions'; hint: string }> = [
   { id: 'project', label: 'Project page', group: 'Work', hint: 'The views and windows of every project this person is on.' },
   { id: 'messages', label: 'Messages', group: 'Work', hint: 'The round Messages button on the pages: one-to-one messages.' },
-  { id: 'ai', label: 'AI', group: 'Work', hint: 'The AI page, and the Ask AI button inside projects.' },
+  { id: 'ai', label: 'AI', group: 'Work', hint: 'The AI page and each of its agents. The agents can work across the app.' },
   { id: 'settings', label: 'Settings and team', group: 'Settings', hint: 'The tabs of Settings, and inviting people.' },
   { id: 'actions', label: 'Actions', group: 'Actions', hint: 'Risky things. Switch one off and its button is gone everywhere.' },
 ];
@@ -232,10 +235,20 @@ export const ACCESS_PARTS: AccessPart[] = [
     key: 'messages_anyone', area: 'messages', label: 'Who they can message', hint: 'Only people in their projects: people who are on a project with them.',
     choice: { on: 'Everyone in the team', off: 'Only people in their projects' }, needs: 'messages',
   },
-  // The AI: the AI page, and "Ask AI", which plans task changes from plain words (on the project page and on the
-  // Project Management home page). Ask AI needs the AI page too: it opens the AI page.
-  { key: 'action_ai', area: 'ai', label: 'AI page (chat with agents)', hint: 'The AI page in the menu, where agents answer and plan changes.' },
-  { key: 'project_ai', area: 'ai', label: 'Ask AI inside projects', hint: 'The Ask AI button on project pages. Needs the AI page on too.', needs: 'action_ai' },
+  // The AI: the AI page, and one switch for each of its agents. The agents can act across the app, so for a
+  // member and a viewer all of it is off until the owner gives it; an admin has it until the owner closes it.
+  // An agent also needs its own part of the app (the CRM page for Sales…). The server says the same
+  // (api/_automation/aiChat.ts, agentOpen); there is no "Ask AI inside projects" any more.
+  {
+    key: AI_PART, area: 'ai', label: 'AI page (chat with agents)', hint: 'Off unless you switch it on. The agents can work across the app.',
+    adminHint: 'On for an admin until you switch it off. The agents can work across the app.',
+  },
+  { key: AGENT_PARTS.projects, area: 'ai', label: 'AI · Projects', needs: AI_PART },
+  { key: AGENT_PARTS.sales, area: 'ai', label: 'AI · Sales (CRM)', hint: 'Needs the CRM page too.', needs: AI_PART },
+  { key: AGENT_PARTS.email, area: 'ai', label: 'AI · Email & marketing', hint: 'Needs the Email page too.', needs: AI_PART },
+  { key: AGENT_PARTS.hr, area: 'ai', label: 'AI · HR', needs: AI_PART },
+  { key: AGENT_PARTS.money, area: 'ai', label: 'AI · Money', hint: 'Needs CRM → Invoices too.', needs: AI_PART },
+  { key: AGENT_PARTS.reports, area: 'ai', label: 'AI · Reports', needs: AI_PART },
   // Settings, and inviting people.
   tabOf('settings', 'profile', 'Profile'), tabOf('settings', 'appearance', 'Appearance'), tabOf('settings', 'notifications', 'Notifications'),
   tabOf('settings', 'security', 'Security'), tabOf('settings', 'subscription', 'Plan and credits'), tabOf('settings', 'capacity', 'Capacity'),
@@ -279,24 +292,58 @@ export const partOpen = (access: MemberAccess | undefined, key: string): boolean
 export type AccessRole = 'member' | 'admin' | 'viewer';
 
 /**
- * The parts a viewer does not have until the owner gives them (a row 'use'):
- * writing to people outside their projects, the AI page and Ask AI. For a
- * member and an admin they are open until the owner closes them, like every
- * part. The database says the same (258_messages_access.sql, access_part_open).
+ * The parts a person does not have until the owner gives them (a row 'use'),
+ * by role. A member and a viewer: the AI page and each agent (the agents can
+ * act across the app); a viewer also writing to people outside their projects.
+ * Every other part, and everything for an admin, is open until closed ('off').
+ * The database says the same for messages (258_messages_access.sql,
+ * access_part_open); the AI is checked by the server (api/_automation/aiChat.ts).
  */
-export const VIEWER_OPT_IN_PARTS: readonly string[] = ['messages_anyone', 'action_ai', 'project_ai'];
+export const OPT_IN_PARTS: Readonly<Record<AccessRole, readonly string[]>> = {
+  member: AI_KEYS,
+  viewer: ['messages_anyone', ...AI_KEYS],
+  admin: [],
+};
+export const VIEWER_OPT_IN_PARTS: readonly string[] = OPT_IN_PARTS.viewer;
+/** True when a part is closed for this role until the owner gives it. */
+export const isOptIn = (key: string, role: AccessRole): boolean => OPT_IN_PARTS[role].includes(key);
 
-/** The switches the Pages window shows for a viewer. Ask AI is not one: a viewer only looks at projects. */
-export const VIEWER_PARTS: readonly string[] = ['messages', 'messages_anyone', 'action_ai'];
+/** The switches the Pages window shows for a viewer: Messages, and the AI they can have (they only look). */
+export const VIEWER_PARTS: readonly string[] = ['messages', 'messages_anyone', AI_PART, AGENT_PARTS.projects, AGENT_PARTS.reports];
 
 /** Whether a part is open for a person of this role, by their rows. */
 export const partOpenFor = (access: MemberAccess | undefined, key: string, role: AccessRole): boolean => {
-  if (role === 'viewer' && VIEWER_OPT_IN_PARTS.includes(key)) {
+  if (isOptIn(key, role)) {
     const level = access?.[key as AccessArea];
     return level === 'use' || level === 'manage';
   }
   return partOpen(access, key);
 };
+
+/** The AI item of the menu (and the AI buttons outside it): the AI page and at least one agent. */
+export const aiMenuOpen = (open: (key: string) => boolean): boolean =>
+  open(AI_PART) && AGENTS.some((a) => open(AGENT_PARTS[a.id]));
+
+/**
+ * The AI switches an admin may give a member or a viewer on Team -> Pages:
+ * only those the admin has themselves. The AI page, and each agent whose
+ * switch is open for the admin and whose part of the app they may use (the
+ * CRM page for Sales and Money, CRM -> Invoices for Money, Email for Email,
+ * Project Management for Projects). The database says the same:
+ * 262_ai_access_by_admins.sql.
+ */
+export function aiKeysAdminMayGive(me: { partOpen: (key: string) => boolean; canAccessPage: (page: AccessArea) => boolean }): string[] {
+  if (!me.partOpen(AI_PART)) return [];
+  const out = [AI_PART];
+  for (const agent of AGENTS) {
+    const key = AGENT_PARTS[agent.id];
+    if (!me.partOpen(key)) continue;
+    if (agent.area && !me.canAccessPage(agent.area)) continue;
+    if (agent.id === 'money' && !me.partOpen('crm_invoices')) continue;
+    out.push(key);
+  }
+  return out;
+}
 
 /** The parts closed for a person, as rows to keep: only the closed ones say anything. */
 export const closedParts = (access: MemberAccess | undefined, role: AccessRole = 'member'): Record<string, AccessLevel> => {

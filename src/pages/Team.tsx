@@ -9,7 +9,8 @@ import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
 import { SetupHint } from '@/components/common/SetupHint';
 import { MemberPagesDialog } from '@/components/team/MemberPagesDialog';
-import { hasOwnPages, pagesFor, pagesOn } from '@/lib/memberAccess';
+import { aiKeysAdminMayGive, hasOwnPages, pagesFor, pagesOn } from '@/lib/memberAccess';
+import { AI_KEYS } from '../../api/_automation/shared/aiChat';
 import { usePartOpen } from '@/hooks/usePartOpen';
 import { loadOrgAccess, type OrgAccess } from '@/services/supabase/memberAccess';
 import { removeOrganizationMember, setOrgMemberRole } from '@/services/supabase/organizations';
@@ -159,7 +160,7 @@ const MemberRoleSelect: React.FC<{
 
 export const Team: React.FC = () => {
   const { user } = useAuth();
-  const { organization, refreshOrganization, isAdmin, isOwner } = useOrganization();
+  const { organization, refreshOrganization, isAdmin, isOwner, canAccessPage } = useOrganization();
   // The owner can close "Invite people" for one person (Team page, "Pages").
   const partOpen = usePartOpen();
   const mayInvite = partOpen('team_invite');
@@ -168,11 +169,16 @@ export const Team: React.FC = () => {
   const placeScope = useHrWorkspacePeople();
   const showWorkspaceColumn = canPlacePeopleInWorkspaces(runner) && placeScope.available;
   const { projects, refreshProjects } = useProjects();
-  // The pages chosen for each person (the "Pages" button on the row of a member, an admin or a viewer). The owner only.
+  // The pages chosen for each person (the "Pages" button on the row of a member, an admin or a viewer). The owner
+  // chooses everything; an admin may set only the AI switches of a member or a viewer, and only those they have.
   const [orgAccess, setOrgAccess] = useState<OrgAccess | null>(null);
   /** The person whose pages are being chosen. */
   const [pagesOf, setPagesOf] = useState<{ userId: string; name: string; admin: boolean; viewer: boolean } | null>(null);
-  const orgIdForAccess = isOwner ? organization?.organizationId ?? null : null;
+  const orgIdForAccess = isOwner || isAdmin ? organization?.organizationId ?? null : null;
+  const aiMayGive = useMemo(
+    () => (isOwner ? [...AI_KEYS] : aiKeysAdminMayGive({ partOpen, canAccessPage: (page) => (canAccessPage ? canAccessPage(page) : true) })),
+    [isOwner, partOpen, canAccessPage],
+  );
   useEffect(() => {
     if (!orgIdForAccess) { setOrgAccess(null); return; }
     let alive = true;
@@ -990,8 +996,10 @@ export const Team: React.FC = () => {
                                   !isOwnerRow && getRoleBadge(member.role)
                                 )}
 
-                                {/* Which pages this one person sees: only the owner chooses, for a member or an admin. */}
-                                {isOwner && canSetOrgRole && organization && orgAccess?.ready && orgRoleOf(member.userId) && (() => {
+                                {/* Which pages this one person sees: the owner chooses, for a member, an admin or a viewer. An admin
+                                    may open it for a member or a viewer, to set only their AI switches. */}
+                                {canSetOrgRole && organization && orgAccess?.ready && orgRoleOf(member.userId)
+                                  && (isOwner || (orgRoleOf(member.userId) !== 'admin' && member.userId !== user?.userId && aiMayGive.length > 0)) && (() => {
                                   const asAdmin = orgRoleOf(member.userId) === 'admin';
                                   const asViewer = orgRoleOf(member.userId) === 'viewer';
                                   const rows = orgAccess.byUser[member.userId];
@@ -1247,6 +1255,7 @@ export const Team: React.FC = () => {
         <MemberPagesDialog
           member={pagesOf} organizationId={organization.organizationId} access={pagesOf ? orgAccess?.byUser[pagesOf.userId] : undefined}
           grantedBy={user?.userId} hasFeature={hasFeature}
+          editor={isOwner ? 'owner' : 'admin'} mayGive={aiMayGive}
           onOpenChange={(open) => { if (!open) setPagesOf(null); }}
           onSaved={(next) => {
             const id = pagesOf?.userId;

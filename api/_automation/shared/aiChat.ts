@@ -93,8 +93,29 @@ export const AGENT_IDS: readonly AgentId[] = AGENTS.map((a) => a.id);
 export const isAgentId = (v: unknown): v is AgentId => typeof v === "string" && (AGENT_IDS as readonly string[]).includes(v);
 export const agentOf = (id: AgentId): AgentDef => AGENTS.find((a) => a.id === id) as AgentDef;
 
-/** The Team page switch for the whole AI page ("AI agents"). */
+/** The Team page switch for the whole AI page ("AI page (chat with agents)"). */
 export const AI_PART = "action_ai";
+
+/**
+ * The Team page switch of each agent ("AI · Projects"…). An agent is there for
+ * a person only when the AI page is on, its own switch is on, and the person
+ * may use its part of the app anyway. For a member and a viewer every switch is
+ * off until it is given (a row 'use'); for an admin on until closed ('off').
+ * The database knows the same keys: 262_ai_access_by_admins.sql.
+ */
+export const AGENT_PARTS: Readonly<Record<AgentId, string>> = {
+  projects: "ai_projects",
+  sales: "ai_sales",
+  email: "ai_email",
+  hr: "ai_hr",
+  money: "ai_money",
+  reports: "ai_reports",
+};
+export const agentPart = (id: AgentId): string => AGENT_PARTS[id];
+/** Every AI switch: the AI page and one for each agent. */
+export const AI_KEYS: readonly string[] = [AI_PART, ...AGENT_IDS.map((id) => AGENT_PARTS[id])];
+/** The agents a viewer can ever have: they only look, so the ones that read projects and count. */
+export const VIEWER_AGENTS: readonly AgentId[] = ["projects", "reports"];
 
 // ── the request ─────────────────────────────────────────────────────────────
 

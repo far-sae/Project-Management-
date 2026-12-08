@@ -1,9 +1,11 @@
 // Reading and changing which pages people see (table org_member_access).
 // The database lets a person read their own rows, and the owner and admins
 // read all rows of their organisation. Only the owner changes them
-// (supabase/migrations/242_owner_controls_access.sql).
+// (supabase/migrations/242_owner_controls_access.sql), except the AI switches
+// of a member or a viewer, which an admin may set too (262_ai_access_by_admins.sql).
 import { supabase } from '@/services/supabase/config';
 import { ACCESS_AREAS, ACCESS_NOT_SET_UP_MESSAGE, isAccessKey, isAccessLevel, isPartKey, type AccessArea, type AccessLevel, type MemberAccess } from '@/lib/memberAccess';
+import { AI_KEYS } from '../../../api/_automation/shared/aiChat';
 
 type Row = Record<string, unknown>;
 type DbError = { code?: string; message?: string } | null;
@@ -101,6 +103,28 @@ export async function saveAdminPages(
   const opened = [...new Set(open.filter((key) => isAccessKey(key) && !shut.includes(key) && !giving.some(([g]) => g === key)))];
   if (opened.length) {
     const { error } = await supabase.from('org_member_access').delete().eq('organization_id', organizationId).eq('user_id', userId).in('area', opened);
+    if (error) throw failure(error);
+  }
+}
+
+/**
+ * The AI switches of one member or viewer, as an admin (or the owner) sets
+ * them on Team -> Pages. For a member and a viewer the AI page and each agent
+ * are off until given: a switch turned on gets a row 'use', one turned off
+ * loses its row. Only the AI keys are written: the database lets an admin
+ * write nothing else (262_ai_access_by_admins.sql).
+ */
+export async function saveAiParts(organizationId: string, userId: string, give: string[], take: string[], grantedBy?: string): Promise<void> {
+  const now = new Date().toISOString();
+  const giving = [...new Set(give.filter((k) => AI_KEYS.includes(k)))];
+  const taking = [...new Set(take.filter((k) => AI_KEYS.includes(k) && !giving.includes(k)))];
+  if (giving.length) {
+    const rows = giving.map((area) => ({ organization_id: organizationId, user_id: userId, area, level: 'use' as AccessLevel, granted_by: grantedBy ?? null, updated_at: now }));
+    const { error } = await supabase.from('org_member_access').upsert(rows, { onConflict: 'organization_id,user_id,area' });
+    if (error) throw failure(error);
+  }
+  if (taking.length) {
+    const { error } = await supabase.from('org_member_access').delete().eq('organization_id', organizationId).eq('user_id', userId).in('area', taking);
     if (error) throw failure(error);
   }
 }

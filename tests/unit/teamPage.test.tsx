@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   saveMemberPages: vi.fn(),
   saveAdminPages: vi.fn(),
   clearMemberPages: vi.fn(),
+  saveAiParts: vi.fn(),
   isOwner: true,
   userId: 'me',
   setOrgMemberRole: vi.fn(),
@@ -54,7 +55,7 @@ vi.mock('@/hooks/useSelectedWorkspace', () => {
 });
 vi.mock('sonner', () => ({ toast: h.toast }));
 vi.mock('@/hooks/useInternalsVisible', () => ({ useInternalsVisible: () => h.internals.visible }));
-vi.mock('@/services/supabase/memberAccess', () => ({ loadOrgAccess: h.loadOrgAccess, saveMemberPages: h.saveMemberPages, saveAdminPages: h.saveAdminPages, clearMemberPages: h.clearMemberPages }));
+vi.mock('@/services/supabase/memberAccess', () => ({ loadOrgAccess: h.loadOrgAccess, saveMemberPages: h.saveMemberPages, saveAdminPages: h.saveAdminPages, clearMemberPages: h.clearMemberPages, saveAiParts: h.saveAiParts }));
 vi.mock('@/context/AuthContext', () => ({
   useAuth: () => ({
     user: h.userId === 'me'
@@ -169,6 +170,7 @@ beforeEach(() => {
   h.hr = { available: false, assign: vi.fn().mockResolvedValue(undefined), where: new Map() };
   h.closed = new Set();
   h.clearMemberPages.mockReset().mockResolvedValue(undefined);
+  h.saveAiParts.mockReset().mockResolvedValue(undefined);
   h.features = new Set(['crm', 'email_campaigns', 'team_collaboration']);
   h.toast.success.mockReset();
   h.toast.error.mockReset();
@@ -202,47 +204,77 @@ describe('the pages of one person, chosen by the owner', () => {
     expect(pagesButton('Dana')?.textContent).toBe('Messages and AI');
   });
 
-  it('has Messages and AI as groups of their own, open for a member to start with', async () => {
+  const AI_SWITCHES = ['AI page (chat with agents)', 'AI · Projects', 'AI · Sales (CRM)', 'AI · Email & marketing', 'AI · HR', 'AI · Money', 'AI · Reports'];
+
+  it('has Messages and AI as groups of their own; for a member Messages is on and the AI off to start with', async () => {
     const dialog = await openPages();
     expect(isOn(dialog, 'Messages: Messages')).toBe(true);
     const who = within(dialog).getByLabelText('Messages: Who they can message') as HTMLSelectElement;
     expect(who.value).toBe('on');
     expect(Array.from(who.options).map((o) => o.textContent)).toEqual(['Everyone in the team', 'Only people in their projects']);
-    expect(isOn(dialog, 'AI: AI page (chat with agents)')).toBe(true);
-    expect(isOn(dialog, 'AI: Ask AI inside projects')).toBe(true);
-    // Not in the other cards any more.
+    for (const name of AI_SWITCHES) expect(isOn(dialog, `AI: ${name}`)).toBe(false);
+    expect(dialog.textContent).toContain('Off unless you switch it on. The agents can work across the app.');
+    // No "Ask AI inside projects" any more, and nothing AI in the other cards.
+    expect(within(dialog).queryByRole('switch', { name: 'AI: Ask AI inside projects' })).toBeNull();
+    expect(dialog.textContent).not.toContain('Ask AI');
     expect(within(dialog).queryByRole('switch', { name: 'Actions: AI agents' })).toBeNull();
     expect(within(dialog).queryByRole('switch', { name: 'Project page: AI assistant' })).toBeNull();
     fireEvent.change(who, { target: { value: 'off' } });
-    fireEvent.click(toggle(dialog, 'AI: Ask AI inside projects'));
+    fireEvent.click(toggle(dialog, 'AI: AI page (chat with agents)'));
+    fireEvent.click(toggle(dialog, 'AI: AI · Email & marketing'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(h.saveMemberPages).toHaveBeenCalledTimes(1));
-    expect(h.saveMemberPages.mock.calls[0]?.[4]).toEqual({ messages_anyone: 'off', project_ai: 'off' });
+    // Only what changed: whom they message closed, the AI page and one agent given.
+    expect(h.saveMemberPages.mock.calls[0]?.[4]).toEqual({ messages_anyone: 'off', action_ai: 'use', ai_email: 'use' });
   });
 
-  it('cannot choose whom they message while Messages is off, nor Ask AI while the AI page is off', async () => {
+  it('a member the owner gave the AI shows it on, and switching it off again takes it away', async () => {
+    h.loadOrgAccess.mockResolvedValue({ ready: true, byUser: { alice: { workload: 'use', action_ai: 'use', ai_reports: 'use' } } });
+    const dialog = await openPages();
+    expect(isOn(dialog, 'AI: AI page (chat with agents)')).toBe(true);
+    expect(isOn(dialog, 'AI: AI · Reports')).toBe(true);
+    expect(isOn(dialog, 'AI: AI · Projects')).toBe(false);
+    fireEvent.click(toggle(dialog, 'AI: AI · Reports'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.saveMemberPages).toHaveBeenCalledTimes(1));
+    expect(h.saveMemberPages.mock.calls[0]?.[4]).toEqual({ ai_reports: 'off' });
+  });
+
+  it('cannot choose whom they message while Messages is off, nor an agent while the AI page is off', async () => {
     const dialog = await openPages();
     fireEvent.click(toggle(dialog, 'Messages: Messages'));
     expect((within(dialog).getByLabelText('Messages: Who they can message') as HTMLSelectElement).disabled).toBe(true);
+    expect(toggle(dialog, 'AI: AI · Projects').hasAttribute('disabled')).toBe(true);
     fireEvent.click(toggle(dialog, 'AI: AI page (chat with agents)'));
-    expect(toggle(dialog, 'AI: Ask AI inside projects').hasAttribute('disabled')).toBe(true);
+    expect(toggle(dialog, 'AI: AI · Projects').hasAttribute('disabled')).toBe(false);
   });
 
-  it('for a viewer shows only Messages and the AI page: only people in their projects and no AI to start with', async () => {
+  it('for an admin the AI is on until the owner closes it', async () => {
+    const dialog = await openPages('Tom');
+    for (const name of AI_SWITCHES) expect(isOn(dialog, `AI: ${name}`)).toBe(true);
+    expect(dialog.textContent).toContain('On for an admin until you switch it off.');
+  });
+
+  it('for a viewer shows only Messages, the AI page and the agents a viewer can have: nothing of the AI to start with', async () => {
     const dialog = await openPages('Dana');
     expect(within(dialog).getByRole('heading', { name: 'What Dana can see' })).toBeTruthy();
     expect(dialog.textContent).toContain('Dana is a viewer');
     expect(within(dialog).queryByRole('switch', { name: 'CRM' })).toBeNull();
     expect(within(dialog).queryByRole('switch', { name: 'Actions: Delete' })).toBeNull();
     expect(within(dialog).queryByRole('switch', { name: 'AI: Ask AI inside projects' })).toBeNull();
+    expect(within(dialog).queryByRole('switch', { name: 'AI: AI · Sales (CRM)' })).toBeNull();
+    expect(dialog.textContent).not.toContain('Ask AI');
     expect(isOn(dialog, 'Messages: Messages')).toBe(true);
     expect((within(dialog).getByLabelText('Messages: Who they can message') as HTMLSelectElement).value).toBe('off');
     expect(isOn(dialog, 'AI: AI page (chat with agents)')).toBe(false);
+    expect(isOn(dialog, 'AI: AI · Projects')).toBe(false);
+    expect(isOn(dialog, 'AI: AI · Reports')).toBe(false);
     fireEvent.change(within(dialog).getByLabelText('Messages: Who they can message'), { target: { value: 'on' } });
     fireEvent.click(toggle(dialog, 'AI: AI page (chat with agents)'));
+    fireEvent.click(toggle(dialog, 'AI: AI · Reports'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(h.saveAdminPages).toHaveBeenCalledTimes(1));
-    expect(h.saveAdminPages.mock.calls[0]).toEqual(['org1', 'dana', [], ['messages'], 'me', { messages_anyone: 'use', action_ai: 'use' }]);
+    expect(h.saveAdminPages.mock.calls[0]).toEqual(['org1', 'dana', [], ['messages', 'ai_projects'], 'me', { messages_anyone: 'use', action_ai: 'use', ai_reports: 'use' }]);
     expect(h.saveMemberPages).not.toHaveBeenCalled();
   });
 
@@ -251,16 +283,49 @@ describe('the pages of one person, chosen by the owner', () => {
     fireEvent.click(toggle(dialog, 'Messages: Messages'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(h.saveAdminPages).toHaveBeenCalledTimes(1));
-    expect(h.saveAdminPages.mock.calls[0]).toEqual(['org1', 'dana', ['messages'], ['messages_anyone', 'action_ai'], 'me', {}]);
+    expect(h.saveAdminPages.mock.calls[0]).toEqual(['org1', 'dana', ['messages'], ['messages_anyone', 'action_ai', 'ai_projects', 'ai_reports'], 'me', {}]);
   });
 
-  it('is for the owner only: an admin sees no Pages button and reads nobody\'s pages', async () => {
+  it('an admin may open it for a member or a viewer (only the AI), not for another admin or the owner', async () => {
     h.isOwner = false;
     renderTeam();
     await screen.findByText('Alice');
-    expect(pagesButton('Alice')).toBeNull();
+    await waitFor(() => expect(pagesButton('Alice')).toBeTruthy());
+    expect(h.loadOrgAccess).toHaveBeenCalledWith('org1');
+    expect(pagesButton('Dana')).toBeTruthy();
     expect(pagesButton('Tom')).toBeNull();
-    expect(h.loadOrgAccess).not.toHaveBeenCalled();
+    expect(pagesButton('Mia Owner')).toBeNull();
+  });
+
+  it('an admin changes only the AI switches; every other switch is read-only and says so', async () => {
+    h.isOwner = false;
+    const dialog = await openPages();
+    for (const name of AI_SWITCHES) expect(toggle(dialog, `AI: ${name}`).hasAttribute('disabled')).toBe(name !== 'AI page (chat with agents)');
+    expect(toggle(dialog, 'Workload').hasAttribute('disabled')).toBe(true);
+    expect(toggle(dialog, 'Messages: Messages').hasAttribute('disabled')).toBe(true);
+    expect(toggle(dialog, 'Actions: Delete').hasAttribute('disabled')).toBe(true);
+    expect(within(dialog).getAllByText('Only the owner can change this.').length).toBeGreaterThan(0);
+    expect(within(dialog).queryByRole('button', { name: 'Back to standard' })).toBeNull();
+    fireEvent.click(toggle(dialog, 'AI: AI page (chat with agents)'));
+    fireEvent.click(toggle(dialog, 'AI: AI · Email & marketing'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.saveAiParts).toHaveBeenCalledTimes(1));
+    expect(h.saveAiParts.mock.calls[0]).toEqual(['org1', 'alice', ['action_ai', 'ai_email'], [], 'me']);
+    expect(h.saveMemberPages).not.toHaveBeenCalled();
+    expect(h.saveAdminPages).not.toHaveBeenCalled();
+  });
+
+  it('an admin cannot give an agent they do not have themselves', async () => {
+    h.isOwner = false;
+    h.closed = new Set(['ai_money']);
+    const dialog = await openPages('Dana');
+    fireEvent.click(toggle(dialog, 'AI: AI page (chat with agents)'));
+    expect(toggle(dialog, 'AI: AI · Reports').hasAttribute('disabled')).toBe(false);
+    cleanup();
+    const again = await openPages();
+    fireEvent.click(toggle(again, 'AI: AI page (chat with agents)'));
+    expect(toggle(again, 'AI: AI · Money').hasAttribute('disabled')).toBe(true);
+    expect(toggle(again, 'AI: AI · Sales (CRM)').hasAttribute('disabled')).toBe(false);
   });
 
   it('opens with everything on for an admin but HR, and keeps only what the owner closes', async () => {
