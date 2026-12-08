@@ -64,7 +64,9 @@ export const EditorDocumentStep: React.FC<EditorDocumentStepProps> = ({
   return (
     <Card
       title="Start with the document"
-      note="Write your terms, or upload a PDF. Every signer reviews the same frozen PDF."
+      note={needsSignature
+        ? 'Write your terms, or upload a PDF. Every signer reviews the same frozen PDF.'
+        : 'Write your terms, or upload a PDF. Everyone gets the same frozen PDF.'}
       action={(
         <div className="flex flex-wrap items-center gap-2">
           {!uploaded && onDraftWithAi && (
