@@ -283,6 +283,72 @@ describe('lead page', () => {
     expect((await screen.findByTestId('lead-email')).textContent).toMatch(/@/);
   });
 
+  it('writes an email from the Emails tab too, and still lets one sent elsewhere be written down', async () => {
+    await renderPage();
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Emails' }), { button: 0 });
+    // The tab is empty: the first thing offered is to write one.
+    const write = await screen.findAllByRole('button', { name: 'Write email' });
+    expect(write.length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('button', { name: 'Log email' }).length).toBeGreaterThan(0);
+    fireEvent.click(write[0]);
+    expect((await screen.findByTestId('lead-email')).textContent).toBe('priya@northwind.test');
+    expect(state.logActivity).not.toHaveBeenCalled();
+  });
+
+  it('rings from the Calls tab too, and still lets a call made elsewhere be written down', async () => {
+    await renderPage();
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Calls' }), { button: 0 });
+    expect((await screen.findAllByRole('button', { name: 'Call now' })).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Log call' })[0]);
+    expect((await screen.findByRole('dialog')).textContent).toContain('Log call');
+  });
+
+  it('asks for the email address of a lead that has none, keeps it, and then opens the email', async () => {
+    state.lead = { ...makeLead('lead', 'connected'), email: null };
+    await renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Email' }));
+    const ask = await screen.findByRole('dialog', { name: 'Add an email address' });
+    expect(screen.queryByTestId('lead-email')).toBeNull();
+    const save = within(ask).getByRole('button', { name: 'Save and write email' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.change(within(ask).getByLabelText('Email address'), { target: { value: 'not an address' } });
+    expect(save.disabled).toBe(true);
+    fireEvent.change(within(ask).getByLabelText('Email address'), { target: { value: ' priya@northwind.test ' } });
+    fireEvent.click(save);
+    await waitFor(() => expect(state.updateContact).toHaveBeenCalledWith('lead-1', { email: 'priya@northwind.test' }));
+    expect((await screen.findByTestId('lead-email')).textContent).toBe('priya@northwind.test');
+    expect(screen.queryByRole('dialog', { name: 'Add an email address' })).toBeNull();
+  });
+
+  it('asks for the phone number of a lead that has none, and keeps it', async () => {
+    state.lead = { ...makeLead('lead', 'connected'), phone: null };
+    await renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Call' }));
+    const ask = await screen.findByRole('dialog', { name: 'Add a phone number' });
+    fireEvent.change(within(ask).getByLabelText('Phone number'), { target: { value: ' +44 20 7946 0000 ' } });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Save and call' }));
+    await waitFor(() => expect(state.updateContact).toHaveBeenCalledWith('lead-1', { phone: '+44 20 7946 0000' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add a phone number' })).toBeNull());
+  });
+
+  it('still lets an email sent elsewhere be written down for a lead without an address', async () => {
+    state.lead = { ...makeLead('lead', 'connected'), email: null };
+    await renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Email' }));
+    const ask = await screen.findByRole('dialog', { name: 'Add an email address' });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Log an email instead' }));
+    expect((await screen.findByRole('dialog')).textContent).toContain('Log email');
+    expect(state.updateContact).not.toHaveBeenCalled();
+  });
+
+  it('shows a link in a custom field as something to press', async () => {
+    state.lead = { ...makeLead('lead', 'connected'), customFields: { linkedin: 'https://www.linkedin.com/in/priya-shah', industry: 'Retail' } };
+    await renderPage();
+    const link = screen.getByRole('link', { name: 'LinkedIn: in/priya-shah' }) as HTMLAnchorElement;
+    expect(link.href).toBe('https://www.linkedin.com/in/priya-shah');
+    expect(screen.getByText('Retail')).toBeTruthy();
+  });
+
   it('offers to plan a meeting with a link from the Log window, for a meeting that has not happened yet', async () => {
     await renderPage();
     const card = () => JSON.parse(screen.getByTestId('lead-meetings').textContent ?? '{}') as { planning: boolean };

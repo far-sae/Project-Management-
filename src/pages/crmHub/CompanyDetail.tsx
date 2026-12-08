@@ -14,6 +14,7 @@ import { useDealMoney } from '@/hooks/useDealMoney';
 import { supabase } from '@/services/supabase/config';
 import { getCompany, deleteCompany, updateCompany } from '@/services/supabase/crmHub/companies';
 import { EditableFact } from '@/components/crmHub/EditableFact';
+import { SmartFieldValue } from '@/components/crmHub/SmartFieldValue';
 import type { UpdateCompanyInput } from '@/types/crmHub';
 import { listContacts } from '@/services/supabase/crmHub/contacts';
 import { listDeals } from '@/services/supabase/crmHub/deals';
@@ -443,7 +444,9 @@ export const CrmCompanyDetailPage: React.FC = () => {
             {customFields.length > 0 && (
               <dl className="flex flex-col gap-3 border-t border-border px-4 py-3">
                 {customFields.map(([key, value]) => (
-                  <Fact key={key} label={key.replace(/_/g, ' ').replace(/^./, (ch) => ch.toUpperCase())}>{value}</Fact>
+                  <Fact key={key} label={key.replace(/_/g, ' ').replace(/^./, (ch) => ch.toUpperCase())}>
+                    <SmartFieldValue name={key.replace(/_/g, ' ')} value={String(value ?? '')} />
+                  </Fact>
                 ))}
               </dl>
             )}

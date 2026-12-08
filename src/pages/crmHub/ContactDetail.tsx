@@ -60,6 +60,8 @@ import {
 import { ContactTagPicker } from '@/components/crmHub/ContactTagPicker';
 import { ClientAccountsTab } from '@/components/crmHub/ClientAccountsTab';
 import { LeadEmailDialog } from '@/components/crmHub/LeadEmailDialog';
+import { LeadReachDialog, type ReachKind } from '@/components/crmHub/LeadReachDialog';
+import { SmartFieldValue } from '@/components/crmHub/SmartFieldValue';
 import { LeadMeetings } from '@/components/crmHub/LeadMeetings';
 import { ConvertLeadDialog } from '@/components/crmHub/ConvertLeadDialog';
 import { CustomFieldsEditor } from '@/components/crmHub/CustomFieldsEditor';
@@ -327,6 +329,8 @@ export const CrmContactDetailPage: React.FC = () => {
   const [planningMeeting, setPlanningMeeting] = useState(false);
   /** The window that writes an email to this lead, sent from the app. */
   const [writingEmail, setWritingEmail] = useState(false);
+  /** Email or Call was pressed on a lead that has no address or number: asked for here, then it goes on. */
+  const [asking, setAsking] = useState<ReachKind | null>(null);
   const [logBody, setLogBody] = useState('');
   /** When it happened (it is often logged afterwards), how a call went, and the deal it was about. */
   const [logWhen, setLogWhen] = useState('');
@@ -445,6 +449,39 @@ export const CrmContactDetailPage: React.FC = () => {
     setLogOutcome('connected');
     setLogDealId('');
     setShowLog(true);
+  };
+
+  // Email and Call do the real thing wherever they are pressed (the Details box, the Calls and Emails tabs).
+  // With an address the email is written and sent here. Without one it is asked for first and kept on the lead.
+  const startEmail = () => {
+    if (!contact) return;
+    if (!contact.email) setAsking('email');
+    else if (contact.workspaceId) setWritingEmail(true);
+    else openLog('email');
+  };
+  /** Rings from the browser when calling is on for this person; otherwise hands the number to the device's own phone app. */
+  const ring = (phone: string) => {
+    if (calling.inApp) setShowCall(true);
+    else window.location.href = `tel:${phone}`;
+  };
+  const startCall = () => {
+    if (!contact) return;
+    if (!contact.phone) setAsking('phone');
+    else ring(contact.phone);
+  };
+  const saveReach = async (kind: ReachKind, value: string) => {
+    if (!contact) return;
+    try {
+      await updateContact(contact.id, kind === 'email' ? { email: value } : { phone: value });
+    } catch (err) {
+      toast.error(publicMessage(err, kind === 'email' ? 'The email address could not be saved. Please try again.' : 'The phone number could not be saved. Please try again.'));
+      return;
+    }
+    setContact((c) => (c ? { ...c, [kind]: value } : c));
+    setAsking(null);
+    if (kind === 'phone') ring(value);
+    else if (contact.workspaceId) setWritingEmail(true);
+    else toast.success('Email address saved');
   };
 
   const handleLog = async () => {
@@ -682,13 +719,21 @@ export const CrmContactDetailPage: React.FC = () => {
                   </TabsList>
                 </div>
                 {tab !== 'accounts' && tab !== 'note' && (
-                  <Button
-                    variant="outline"
-                    className="mb-1.5"
-                    onClick={() => openLog(tab === 'all' ? 'call' : tab)}
-                  >
-                    <Plus aria-hidden />Log {logLabel}
-                  </Button>
+                  <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                    {/* The real thing first: ring them, write to them, plan the meeting. Logging is for what happened elsewhere. */}
+                    {tab === 'call' && can.call && (
+                      <Button onClick={startCall}><Phone aria-hidden />Call now</Button>
+                    )}
+                    {tab === 'email' && can.email && (
+                      <Button onClick={startEmail}><Mail aria-hidden />Write email</Button>
+                    )}
+                    {tab === 'meeting' && can.meetings && (
+                      <Button onClick={() => setPlanningMeeting(true)}><Video aria-hidden />Plan meeting</Button>
+                    )}
+                    <Button variant="outline" onClick={() => openLog(tab === 'all' ? 'call' : tab)}>
+                      <Plus aria-hidden />Log {logLabel}
+                    </Button>
+                  </div>
                 )}
               </div>
 
@@ -722,13 +767,20 @@ export const CrmContactDetailPage: React.FC = () => {
                       <div className="flex flex-col items-center gap-1 px-4 py-10 text-center">
                         <History className="mb-1 h-5 w-5 text-muted-foreground" aria-hidden />
                         <p className="text-sm font-medium">No {tab === 'all' ? 'activity' : `${tab}s`} yet.</p>
-                        <Button
-                          variant="outline"
-                          className="mt-3"
-                          onClick={() => openLog(tab === 'all' ? 'call' : (tab as ActivityType))}
-                        >
-                          <Plus aria-hidden />{tab === 'all' ? 'Log activity' : `Log first ${tab}`}
-                        </Button>
+                        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                          {tab === 'call' && can.call && (
+                            <Button onClick={startCall}><Phone aria-hidden />Call now</Button>
+                          )}
+                          {tab === 'email' && can.email && (
+                            <Button onClick={startEmail}><Mail aria-hidden />Write email</Button>
+                          )}
+                          {tab === 'meeting' && can.meetings && (
+                            <Button onClick={() => setPlanningMeeting(true)}><Video aria-hidden />Plan meeting</Button>
+                          )}
+                          <Button variant="outline" onClick={() => openLog(tab === 'all' ? 'call' : (tab as ActivityType))}>
+                            <Plus aria-hidden />{tab === 'all' ? 'Log activity' : `Log ${tab}`}
+                          </Button>
+                        </div>
                       </div>
                     ) : filteredActivities.map((a) => {
                       const Icon = activityIcon(a.type);
@@ -949,28 +1001,12 @@ export const CrmContactDetailPage: React.FC = () => {
                   </Button>
                 )}
                 {can.email && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    // With an address: write and send it here. Without one there is nobody to write to, so an email sent elsewhere can be written down.
-                    onClick={() => {
-                      if (contact.email && contact.workspaceId) setWritingEmail(true);
-                      else openLog('email');
-                    }}
-                  >
+                  <Button variant="outline" size="sm" onClick={startEmail}>
                     <Mail aria-hidden />Email
                   </Button>
                 )}
                 {can.call && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      if (contact.phone && calling.inApp) setShowCall(true);
-                      else if (contact.phone) window.location.href = `tel:${contact.phone}`;
-                      else openLog('call');
-                    }}
-                  >
+                  <Button variant="outline" size="sm" onClick={startCall}>
                     <Phone aria-hidden />Call
                   </Button>
                 )}
@@ -1024,7 +1060,7 @@ export const CrmContactDetailPage: React.FC = () => {
                   {customFields.map(([k, v]) => (
                     <div key={k} className="flex items-start justify-between gap-3 text-sm">
                       <span className="text-muted-foreground">{customFieldLabel(k)}</span>
-                      <span className="min-w-0 break-words text-right font-medium">{v}</span>
+                      <SmartFieldValue name={customFieldLabel(k)} value={String(v ?? '')} className="text-right font-medium" />
                     </div>
                   ))}
                 </div>
@@ -1091,6 +1127,14 @@ export const CrmContactDetailPage: React.FC = () => {
           lead={{ id: contact.id, name: fullName, email: contact.email }} onSent={() => void refresh()}
         />
       )}
+
+      <LeadReachDialog
+        kind={asking}
+        name={fullName}
+        onClose={() => setAsking(null)}
+        onSave={saveReach}
+        onLogInstead={(kind) => { setAsking(null); openLog(kind === 'email' ? 'email' : 'call'); }}
+      />
 
       <Dialog open={showLog} onOpenChange={setShowLog}>
         <DialogContent className="sm:max-w-md">

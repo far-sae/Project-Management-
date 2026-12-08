@@ -7,6 +7,8 @@ import {
   customFieldLabel, newCustomFieldRow, type CustomFieldRow,
 } from '@/lib/customFields';
 import { defFor, fieldKey, type FieldDef } from '@/lib/crmFieldTypes';
+import { readSmartValue, smartFieldName } from '@/lib/smartField';
+import { SMART_ICON } from '@/components/crmHub/SmartFieldValue';
 
 /** How many already-used names are offered as one-click buttons. */
 const SUGGESTION_LIMIT = 6;
@@ -27,12 +29,19 @@ interface CustomFieldsEditorProps {
  * The "Custom fields" part of a lead form: any number of name and value
  * pairs. Names already used on other leads are one click away, so the same
  * field is spelled the same on every lead.
+ *
+ * What is put in a value is recognised: a link, a social media page, an email
+ * address or a phone number gets its sign under the box, and a field nobody
+ * named yet is named after it ("LinkedIn", "Website"). A link pasted into the
+ * name box by mistake is moved to the value.
  */
 export const CustomFieldsEditor: React.FC<CustomFieldsEditorProps> = ({
   rows, onChange, suggestions = [], defs = [], error, disabled,
 }) => {
   const inputs = useRef(new Map<string, HTMLInputElement>());
   const [focus, setFocus] = useState<string | null>(null);
+  /** Rows this form named by itself. Such a name follows the value until somebody writes a name of their own. */
+  const named = useRef(new Set<string>());
 
   // A new row takes the cursor: its name, or its value when the name is filled in.
   useEffect(() => {
@@ -55,6 +64,31 @@ export const CustomFieldsEditor: React.FC<CustomFieldsEditorProps> = ({
   };
   const patch = (id: string, change: Partial<CustomFieldRow>) =>
     onChange(rows.map((r) => (r.id === id ? { ...r, ...change } : r)));
+  const namesBut = (id: string) => rows.filter((r) => r.id !== id).map((r) => r.name);
+
+  const setName = (row: CustomFieldRow, name: string) => {
+    named.current.delete(row.id);
+    patch(row.id, { name });
+  };
+  const setValue = (row: CustomFieldRow, value: string) => {
+    const ours = named.current.has(row.id);
+    if (row.name.trim() !== '' && !ours) return patch(row.id, { value });
+    const name = smartFieldName(value, namesBut(row.id));
+    if (name) named.current.add(row.id);
+    else named.current.delete(row.id);
+    patch(row.id, { value, name: name ?? (ours ? '' : row.name) });
+  };
+  /** A link (or an address, or a number) pasted into the name box of an empty row belongs in the value. */
+  const pasteIntoName = (row: CustomFieldRow, event: React.ClipboardEvent<HTMLInputElement>) => {
+    if (row.value.trim() !== '' || row.name.trim() !== '') return;
+    const pasted = event.clipboardData.getData('text').trim();
+    const name = smartFieldName(pasted, namesBut(row.id));
+    if (!name) return;
+    event.preventDefault();
+    named.current.add(row.id);
+    patch(row.id, { name, value: pasted.slice(0, CUSTOM_FIELD_VALUE_MAX) });
+    setFocus(`${row.id}:value`);
+  };
   const hold = (key: string) => (el: HTMLInputElement | null) => {
     if (el) inputs.current.set(key, el);
     else inputs.current.delete(key);
@@ -66,6 +100,7 @@ export const CustomFieldsEditor: React.FC<CustomFieldsEditorProps> = ({
         <p className="text-sm font-medium text-foreground">Custom fields</p>
         <p className="text-xs text-muted-foreground">
           Anything else worth keeping about this lead, like a budget or an industry.
+          A link, an email address or a phone number is recognised by itself.
         </p>
       </div>
 
@@ -74,7 +109,8 @@ export const CustomFieldsEditor: React.FC<CustomFieldsEditorProps> = ({
           <Input
             ref={hold(`${row.id}:name`)}
             value={row.name}
-            onChange={(e) => patch(row.id, { name: e.target.value })}
+            onChange={(e) => setName(row, e.target.value)}
+            onPaste={(e) => pasteIntoName(row, e)}
             placeholder="Name"
             aria-label={`Custom field ${i + 1} name`}
             maxLength={CUSTOM_FIELD_NAME_MAX}
@@ -106,8 +142,8 @@ export const CustomFieldsEditor: React.FC<CustomFieldsEditorProps> = ({
                 type={def?.kind === 'date' ? 'date' : 'text'}
                 inputMode={def?.kind === 'number' ? 'decimal' : undefined}
                 value={row.value}
-                onChange={(e) => patch(row.id, { value: e.target.value })}
-                placeholder={def?.kind === 'number' ? 'A number' : 'Value'}
+                onChange={(e) => (def ? patch(row.id, { value: e.target.value }) : setValue(row, e.target.value))}
+                placeholder={def?.kind === 'number' ? 'A number' : 'Value, or paste a link'}
                 aria-label={`Custom field ${i + 1} value`}
                 maxLength={CUSTOM_FIELD_VALUE_MAX}
                 autoComplete="off"
@@ -126,6 +162,18 @@ export const CustomFieldsEditor: React.FC<CustomFieldsEditorProps> = ({
           >
             <X aria-hidden />
           </Button>
+          {(() => {
+            // Under the value: what it was recognised as. Typed fields (number, date, list) say what they are already.
+            const read = defFor(defs, row.name) ? null : readSmartValue(row.value, row.name);
+            if (!read) return null;
+            const Icon = SMART_ICON[read.kind];
+            return (
+              <p className="col-start-2 -mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+                <Icon className="h-3 w-3 shrink-0" aria-hidden />
+                <span>{read.hint}</span>
+              </p>
+            );
+          })()}
         </div>
       ))}
 
