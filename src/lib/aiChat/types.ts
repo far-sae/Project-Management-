@@ -75,7 +75,7 @@ export type AiCtx = {
   today: string;
   timeZone: string;
   rights: CtxRights;
-  /** The project the person came from (Ask AI on a project page). */
+  /** The project the person came from (a link with ?project=). */
   focusProjectId: string | null;
   workspaces: CtxWorkspace[];
   projects: CtxProject[];

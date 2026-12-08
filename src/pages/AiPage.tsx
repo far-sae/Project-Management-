@@ -87,7 +87,7 @@ export const AiPage: React.FC = () => {
   const focusProject = focusProjectId ? projects.find((p) => p.projectId === focusProjectId) : undefined;
   const orgId = setup.organizationId;
 
-  // The agent asked for in the address (Ask AI on a project page opens the Projects agent).
+  // The agent asked for in the address (Ask AI on the Project Management home page opens the Projects agent).
   const askedAgent = params.get('agent');
   useEffect(() => {
     if (!setup.ready) return;
