@@ -46,6 +46,15 @@ export const ALLOWED_ORGS_SETTING = "TWILIO_ALLOWED_ORGS";
 /** The settings that name the people who run the site. */
 export const APP_OWNER_SETTINGS = ["APP_OWNER_USER_IDS", "VITE_APP_OWNER_USER_IDS"] as const;
 
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** The people who run the site, from both settings, as lower-case user ids. Anything that is not an id is left out. */
+export function appOwnersOf(env: Record<string, string | undefined> = process.env): string[] {
+  return [...new Set(APP_OWNER_SETTINGS.flatMap((name) => (env[name] ?? "").trim().split(","))
+    .map((id) => id.trim().toLowerCase())
+    .filter((id) => UUID_SHAPE.test(id)))];
+}
+
 /** True when this organisation is on the site's list. */
 export const orgMayCall = (config: Pick<VoiceConfig, "allowedOrgs">, organizationId: string): boolean =>
   config.allowedOrgs.includes(organizationId.toLowerCase());
@@ -172,8 +181,6 @@ export function readConfig(env: Record<string, string | undefined> = process.env
   // Optional, and never a reason for calling to stop: a value of the wrong shape is simply left out.
   const bundle = value("TWILIO_UK_BUNDLE_SID");
   const ukBundleSid = /^BU[0-9a-fA-F]{32}$/.test(bundle) ? bundle : null;
-  const appOwners = [...new Set(APP_OWNER_SETTINGS.flatMap((name) => value(name).split(","))
-    .map((id) => id.trim().toLowerCase())
-    .filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)))];
+  const appOwners = appOwnersOf(env);
   return { configured: true, config: { ...(out as Omit<VoiceConfig, "numbers" | "allowedOrgs" | "appOwners" | "ukBundleSid">), numbers, allowedOrgs, appOwners, ukBundleSid }, problem: null };
 }

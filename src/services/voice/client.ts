@@ -9,7 +9,8 @@ import { publicMessage } from '@/lib/publicError';
 import { creditsChanged } from '@/services/creditsSignal';
 import { supabase } from '@/services/supabase/config';
 import type {
-  CallBackPerson, CallBackSettings, CallList, CallResult, EndCallInput, LinePass, NumberAddress, NumberSearch, NumbersOverview, PersonCalls, StartCallInput, StartedCall, VoiceSetup,
+  CallBackPerson, CallBackSettings, CallList, CallResult, EndCallInput, LinePass, NumberBuyAnswer, NumberDetails, NumberReviewList, NumberSearch, NumbersOverview, PersonCalls,
+  StartCallInput, StartedCall, VoiceSetup,
 } from '../../../api/_voice/shared/types';
 
 const BASE = '/api/voice/';
@@ -19,6 +20,8 @@ export const SIGNED_OUT_MESSAGE = 'Please sign in again.';
 
 /** A failed call to the server. `message` is the server's own sentence when it sent one. */
 export class VoiceError extends Error {
+  /** The server said the exact phone number asked for is gone (a number request being approved). */
+  gone = false;
   constructor(message: string, readonly status: number) {
     super(message);
     this.name = 'VoiceError';
@@ -48,15 +51,19 @@ async function send(path: string, body?: unknown, method?: 'DELETE'): Promise<Re
   }
   if (!response.ok) {
     let sentence: string | null = null;
+    let gone = false;
     try {
       if (response.headers.get('content-type')?.includes('json')) {
         const reply = await response.json();
         if (typeof reply?.error === 'string' && reply.error.trim()) sentence = reply.error;
+        gone = reply?.gone === true;
       }
     } catch {
       sentence = null;
     }
-    throw new VoiceError(sentence || REQUEST_FAILED_MESSAGE, response.status);
+    const error = new VoiceError(sentence || REQUEST_FAILED_MESSAGE, response.status);
+    error.gone = gone;
+    throw error;
   }
   // A call, a number bought or a lead looked up may have used credits: the balance on screen is read again.
   if (body !== undefined || method) creditsChanged();
@@ -151,12 +158,25 @@ export const teamNumbers = (workspaceId: string): Promise<NumbersOverview> => js
 export const searchTeamNumbers = (workspaceId: string, country: 'US' | 'GB', digits: string): Promise<NumberSearch> =>
   json<NumberSearch>(`numbers/search?${ws(workspaceId)}&country=${country}${digits ? `&digits=${encodeURIComponent(digits)}` : ''}`);
 
-export const buyTeamNumber = (workspaceId: string, number: string, country: 'US' | 'GB'): Promise<NumbersOverview> =>
-  json<NumbersOverview>('numbers', { workspaceId, number, country }).then(numbersChanged);
+/** Buys the number, or (most teams) sends a request for it: `outcome` says which. */
+export const buyTeamNumber = (workspaceId: string, number: string, country: 'US' | 'GB'): Promise<NumberBuyAnswer> =>
+  json<NumberBuyAnswer>('numbers', { workspaceId, number, country }).then(numbersChanged);
 
-/** The business name and address a United Kingdom number needs, given once. */
-export const saveNumberAddress = (workspaceId: string, address: NumberAddress): Promise<NumbersOverview> =>
-  json<NumbersOverview>('numbers/address', { workspaceId, ...address });
+/** The business details a number of this country needs, given once. */
+export const saveNumberDetails = (workspaceId: string, numberCountry: 'US' | 'GB', details: NumberDetails): Promise<NumbersOverview> =>
+  json<NumbersOverview>('numbers/address', { workspaceId, numberCountry, ...details });
+
+// ── Number requests (the people who run the site only; the server checks) ──
+
+export const numberRequests = (): Promise<NumberReviewList> => json<NumberReviewList>('numbers/review');
+
+/** Approve: the number is bought for the team. `similar`: buy another free number in the same area instead. */
+export const approveNumberRequest = (id: string, similar = false): Promise<NumberReviewList> =>
+  json<NumberReviewList>(`numbers/review/${encodeURIComponent(id)}/approve`, similar ? { similar: true } : {});
+
+/** Refuse, with a short reason the team sees. */
+export const refuseNumberRequest = (id: string, reason: string): Promise<NumberReviewList> =>
+  json<NumberReviewList>(`numbers/review/${encodeURIComponent(id)}/refuse`, { reason });
 
 /** Gives a number back for good (the owner only). */
 export const releaseTeamNumber = async (workspaceId: string, id: string): Promise<NumbersOverview> => {

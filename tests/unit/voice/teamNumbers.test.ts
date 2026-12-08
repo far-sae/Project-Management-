@@ -8,156 +8,13 @@
 // the database, one owner at a time (232): tests/sql/phoneNumbers.test.ts.
 import { describe, expect, it } from 'vitest';
 import {
-  ADDRESS_NEEDED_MESSAGE, ADDRESS_REFUSED_MESSAGE, CANNOT_BUY_MESSAGE, MANAGE_ONLY_MESSAGE, NUMBERS_MAX, NUMBER_GONE_MESSAGE, ORG_NOT_ALLOWED_MESSAGE, OWNER_RELEASE_MESSAGE,
-  PLAN_NEEDED_MESSAGE, TOO_MANY_NUMBERS_MESSAGE, UNCONFIRMED_MESSAGE, UNPAID_DAYS, numbersRoute, settleNumbers,
-  type NumberRow, type NumbersDeps, type NumbersStore, type Reserved, type SettledState,
+  ADDRESS_REFUSED_MESSAGE, CANNOT_BUY_MESSAGE, DETAILS_NEEDED_MESSAGE, MANAGE_ONLY_MESSAGE, NUMBERS_MAX, NUMBER_GONE_MESSAGE, ORG_NOT_ALLOWED_MESSAGE, OWNER_RELEASE_MESSAGE,
+  PLAN_NEEDED_MESSAGE, TOO_MANY_NUMBERS_MESSAGE, UNCONFIRMED_MESSAGE, UNPAID_DAYS, settleNumbers,
 } from '../../../api/_voice/numbers';
 import { ProviderRefusal, type Offered } from '../../../api/_voice/numbersProvider';
 import { OUT_OF_CREDITS_MESSAGE } from '../../../api/_credits/shared/actions';
-import { AppError } from '../../../api/_signroom/errors';
+import { ADMIN, MEMBER, NOW, ORG, OUTSIDER, OWNER, SID, UK, UK_DETAILS, US, US_DETAILS, WS, world } from './numbersWorld';
 import type { NumbersOverview } from '../../../api/_voice/shared/types';
-
-const ORG = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-const WS = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
-const OWNER = '11111111-1111-4111-8111-111111111111';
-const ADMIN = '22222222-2222-4222-8222-222222222222';
-const MEMBER = '33333333-3333-4333-8333-333333333333';
-const OUTSIDER = '77777777-7777-4777-8777-777777777777';
-const NOW = new Date('2026-12-04T10:00:00.000Z');
-const US = '+14155550132';
-const UK = '+442079460958';
-const SID = 'PN' + 'b'.repeat(32);
-
-function world(opts: { tier?: string; included?: number } = {}) {
-  const rows: NumberRow[] = [];
-  const notices: Array<{ to: string[]; title: string; message: string }> = [];
-  const log: string[] = [];
-  const provider = {
-    offered: [US, UK] as string[], sid: SID as string | null,
-    fail: { search: null as ProviderRefusal | null, buy: null as ProviderRefusal | null, find: null as ProviderRefusal | null, release: false, address: null as ProviderRefusal | null },
-    /** What the site really has at the phone company, by number. */
-    has: new Map<string, string>(),
-    bought: [] as Array<Record<string, unknown>>, released: [] as string[], addresses: [] as Array<Record<string, unknown>>, searched: [] as unknown[],
-  };
-  const state = {
-    tier: opts.tier ?? 'advanced', included: opts.included ?? 1, planReadable: true, ready: true,
-    reserve: null as Reserved | Error | null, confirmFails: false, settle: {} as Record<string, SettledState | Error>,
-    address: null as null | { businessName: string; street: string; city: string; region: string; postalCode: string; providerSid: string | null },
-    limited: null as string | null,
-  };
-  let seq = 0;
-  const id = () => `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`;
-  const shown = () => rows.filter((r) => r.status === 'active' || r.status === 'unpaid');
-  const store: NumbersStore = {
-    ready: async () => state.ready,
-    workspaceOrg: async (w) => (w === WS ? ORG : null),
-    orgRole: async (_org, user) => (user === OWNER ? 'owner' : user === ADMIN ? 'admin' : user === MEMBER ? 'member' : null),
-    orgName: async () => 'Northwind Studio',
-    plan: async () => {
-      if (!state.planReadable) return null;
-      return { owner: OWNER, tier: state.tier, included: state.included, held: rows.filter((r) => ['pending', 'active', 'unpaid'].includes(r.status)).length, mayBuy: ['advanced', 'premium'].includes(state.tier) };
-    },
-    included: async (rowId) => shown().findIndex((r) => r.id === rowId) < state.included && ['advanced', 'premium'].includes(state.tier),
-    cost: async () => ({ US: 300, GB: 500 }),
-    numbersOf: async (org) => shown().filter((r) => r.organizationId === org),
-    numberById: async (rowId) => rows.find((r) => r.id === rowId) ?? null,
-    reserve: async (org, user, number, country, max) => {
-      log.push(`reserve ${number} max ${max}`);
-      if (state.reserve instanceof Error) throw state.reserve;
-      if (state.reserve) return state.reserve;
-      const row: NumberRow = { id: id(), organizationId: org, number, country, providerSid: null, status: 'pending', boughtBy: user, boughtAt: NOW.toISOString(), paidUntil: '2027-01-04T10:00:00.000Z', unpaidSince: null };
-      rows.push(row);
-      return { ok: true, id: row.id, paid: rows.length > state.included };
-    },
-    confirm: async (rowId, sid) => {
-      log.push(`confirm ${sid}`);
-      if (state.confirmFails) throw new Error('down');
-      const row = rows.find((r) => r.id === rowId && r.status === 'pending');
-      if (!row) return false;
-      Object.assign(row, { status: 'active', providerSid: sid });
-      return true;
-    },
-    cancel: async (rowId) => {
-      log.push('cancel');
-      const at = rows.findIndex((r) => r.id === rowId && r.status === 'pending');
-      if (at >= 0) rows.splice(at, 1);
-    },
-    settle: async (rowId, days) => {
-      log.push(`settle ${days}`);
-      const answer = state.settle[rowId] ?? { state: 'none' };
-      if (answer instanceof Error) throw answer;
-      const row = rows.find((r) => r.id === rowId)!;
-      if (answer.state === 'unpaid') row.status = 'unpaid';
-      if (answer.state === 'releasing') row.status = 'releasing';
-      if (answer.state === 'charged' || answer.state === 'included') Object.assign(row, { status: 'active', paidUntil: '2027-01-04T10:00:00.000Z' });
-      return answer;
-    },
-    setStatus: async (rowId, from, to, at) => {
-      const row = rows.find((r) => r.id === rowId && r.status === from);
-      if (!row) return false;
-      Object.assign(row, { status: to, ...(to === 'released' ? { releasedAt: at ?? null } : {}) });
-      return true;
-    },
-    due: async (nowIso) => shown().filter((r) => r.paidUntil <= nowIso),
-    releasing: async () => rows.filter((r) => r.status === 'releasing'),
-    stalePending: async (before) => rows.filter((r) => r.status === 'pending' && r.boughtAt < before),
-    address: async () => state.address,
-    saveAddress: async (_org, a, sid) => { state.address = { ...a, providerSid: sid }; },
-    orgAdmins: async () => [OWNER, ADMIN],
-    notify: async (to, title, message) => { notices.push({ to, title, message }); },
-  };
-  const d: NumbersDeps = {
-    store,
-    provider: {
-      search: async (q) => {
-        provider.searched.push(q);
-        if (provider.fail.search) throw provider.fail.search;
-        return provider.offered.filter((n) => !q.exact || n === q.exact).map((n) => ({ number: n, display: n, place: 'San Francisco, CA' })) as Offered[];
-      },
-      buy: async (n) => {
-        log.push(`buy ${n.number}`);
-        if (provider.fail.buy) throw provider.fail.buy;
-        provider.bought.push(n);
-        provider.has.set(n.number, SID);
-        return { sid: SID, number: n.number };
-      },
-      find: async (number) => {
-        log.push(`find ${number}`);
-        if (provider.fail.find) throw provider.fail.find;
-        return provider.has.get(number) ?? null;
-      },
-      release: async (sid) => {
-        if (provider.fail.release) throw new ProviderRefusal(null, 500);
-        provider.released.push(sid);
-      },
-      saveAddress: async (x) => {
-        if (provider.fail.address) throw provider.fail.address;
-        provider.addresses.push(x);
-        return 'AD' + 'd'.repeat(32);
-      },
-    },
-    now: () => NOW,
-    site: () => 'https://taskcalendar.example',
-    ukBundleSid: null,
-    allowedOrgs: [],
-    limit: async (_user, what) => {
-      log.push(`limit ${what}`);
-      if (state.limited === what) throw new AppError('Too many tries. Wait a little, then try again.', 429);
-    },
-  };
-  const call = (method: string, path: string[], user: string, body: Record<string, unknown> = {}, query: Record<string, string> = {}) =>
-    numbersRoute(d, { method, path: ['numbers', ...path], body, query: { workspaceId: WS, ...query }, user: { id: user } });
-  const buy = (user = OWNER, number = US, country = 'US') => call('POST', [], user, { workspaceId: WS, number, country });
-  const have = (over: Partial<NumberRow> = {}): NumberRow => {
-    const row: NumberRow = {
-      id: id(), organizationId: ORG, number: `+1415555${1000 + seq}`, country: 'US', providerSid: 'PN' + String(seq % 10).repeat(32),
-      status: 'active', boughtBy: OWNER, boughtAt: `2026-11-0${seq}T10:00:00.000Z`, paidUntil: '2026-12-20T10:00:00.000Z', unpaidSince: null, ...over,
-    };
-    rows.push(row);
-    return row;
-  };
-  return { d, rows, state, provider, notices, log, call, buy, have };
-}
 
 describe('buying a number', () => {
   it('checks it is one that is sold here, holds it in the database, buys it, then writes it down as the team\'s', async () => {
@@ -286,7 +143,7 @@ describe('buying a number', () => {
     w.state.limited = 'search';
     expect((await w.call('GET', ['search'], OWNER, {}, { country: 'US' })).status).toBe(429);
     w.state.limited = 'address';
-    expect((await w.call('POST', ['address'], OWNER, { workspaceId: WS, businessName: 'x', street: 'y', city: 'z', region: 'r', postalCode: 'E1 6AN' })).status).toBe(429);
+    expect((await w.call('POST', ['address'], OWNER, { workspaceId: WS, numberCountry: 'GB', ...UK_DETAILS })).status).toBe(429);
     expect(w.provider.addresses).toEqual([]);
   });
 
@@ -298,31 +155,80 @@ describe('buying a number', () => {
     expect(w.log).toEqual([]);
   });
 
-  it('a United Kingdom number needs the business address first, and is bought with it', async () => {
+  it('a United Kingdom number needs the business details first, and is bought with the address', async () => {
     const w = world();
-    expect(await w.buy(OWNER, UK, 'GB')).toMatchObject({ status: 409, json: { error: ADDRESS_NEEDED_MESSAGE } });
-    const saved = await w.call('POST', ['address'], OWNER, { workspaceId: WS, businessName: ' Northwind Studio Ltd ', street: '1 Harbour Road', city: 'London', region: 'Greater London', postalCode: 'e1 6an' });
+    expect(await w.buy(OWNER, UK, 'GB')).toMatchObject({ status: 409, json: { error: DETAILS_NEEDED_MESSAGE } });
+    const saved = await w.call('POST', ['address'], OWNER, { workspaceId: WS, numberCountry: 'GB', ...UK_DETAILS, businessName: ' Northwind Studio Ltd ', postalCode: 'e1 6an' });
     expect(saved.status).toBe(200);
     expect(w.provider.addresses).toEqual([{ name: 'Northwind Studio Ltd', street: '1 Harbour Road', city: 'London', region: 'Greater London', postalCode: 'E1 6AN' }]);
-    expect((saved.json as NumbersOverview).address).toEqual({ businessName: 'Northwind Studio Ltd', street: '1 Harbour Road', city: 'London', region: 'Greater London', postalCode: 'E1 6AN' });
+    expect((saved.json as NumbersOverview).details.GB).toEqual(UK_DETAILS);
+    expect((saved.json as NumbersOverview).detailsDone).toEqual({ US: true, GB: true });
     w.d.ukBundleSid = 'BU' + 'e'.repeat(32);
     expect((await w.buy(OWNER, UK, 'GB')).status).toBe(200);
     expect(w.provider.bought[0]).toMatchObject({ number: UK, addressSid: 'AD' + 'd'.repeat(32), bundleSid: 'BU' + 'e'.repeat(32) });
   });
 
-  it('takes an address only from a team whose plan sells numbers, and says in plain words when it is not accepted', async () => {
-    const body = { workspaceId: WS, businessName: 'Northwind Studio Ltd', street: '1 Harbour Road', city: 'London', region: 'Greater London', postalCode: 'E1 6AN' };
-    const free = world({ tier: 'starter', included: 0 });
+  it('a United States number needs the business details too, and they are not sent to the phone company', async () => {
+    const w = world({ noDetails: true });
+    expect(await w.buy()).toMatchObject({ status: 409, json: { error: DETAILS_NEEDED_MESSAGE } });
+    expect(w.log).toEqual([]);
+    const saved = await w.call('POST', ['address'], OWNER, { workspaceId: WS, numberCountry: 'US', ...US_DETAILS, postalCode: '94105-1234' });
+    expect(saved.status).toBe(200);
+    expect(w.provider.addresses).toEqual([]);
+    expect((saved.json as NumbersOverview).details.US).toMatchObject({ businessName: 'Northwind Studio LLC', postalCode: '94105-1234', country: 'US' });
+    expect((await w.buy()).status).toBe(200);
+    // A United States number is bought without an address at the phone company.
+    expect(w.provider.bought[0]).not.toHaveProperty('addressSid');
+  });
+
+  it('details given before the new questions are asked again before a number can be bought', async () => {
+    const w = world({ noDetails: true });
+    w.given('GB', { ...UK_DETAILS, contactName: '', email: '', phone: '', businessType: '', useCase: '' });
+    const out = await w.call('GET', [], OWNER);
+    expect((out.json as NumbersOverview).detailsDone).toEqual({ US: false, GB: false });
+    expect((out.json as NumbersOverview).details.GB).toMatchObject({ businessName: 'Northwind Studio Ltd', contactName: '' });
+    expect(await w.buy(OWNER, UK, 'GB')).toMatchObject({ status: 409, json: { error: DETAILS_NEEDED_MESSAGE } });
+  });
+
+  it('checks each detail and says in plain words which one is wrong', async () => {
+    const w = world({ noDetails: true });
+    const save = (over: Record<string, unknown>, numberCountry = 'US') => w.call('POST', ['address'], OWNER, { workspaceId: WS, numberCountry, ...US_DETAILS, ...over });
+    for (const [over, error] of [
+      [{ businessName: ' ' }, 'Write the legal name of the business.'],
+      [{ contactName: '' }, 'Write the name of the person we can contact.'],
+      [{ email: 'dana@' }, 'Write a valid email address.'],
+      [{ phone: '12' }, 'Write a valid phone number.'],
+      [{ website: 'not a site' }, 'Write a valid website, or leave it empty.'],
+      [{ businessType: 'shop' }, 'Choose the type of business.'],
+      [{ street: '' }, 'Write the street.'],
+      [{ city: '' }, 'Write the town or city.'],
+      [{ region: '' }, 'Write the state, county or region.'],
+      [{ postalCode: '9410' }, 'Write a valid ZIP code.'],
+      [{ country: 'Narnia' }, 'Choose the country of the business.'],
+      [{ useCase: 'x' }, 'Say in a few words what the number is for.'],
+    ] as const) {
+      expect(await save(over), JSON.stringify(over)).toMatchObject({ status: 400, json: { error } });
+    }
+    // A United Kingdom number: a business in the United Kingdom, with a postcode there.
+    expect(await save({ ...UK_DETAILS, postalCode: '90210' }, 'GB')).toMatchObject({ status: 400, json: { error: 'Write a valid United Kingdom postcode.' } });
+    expect(await save({ ...UK_DETAILS, country: 'US' }, 'GB')).toMatchObject({ status: 400, json: { error: 'A United Kingdom number needs a business address in the United Kingdom.' } });
+    expect(w.state.details.size).toBe(0);
+    expect(w.provider.addresses).toEqual([]);
+  });
+
+  it('takes details only from a team whose plan sells numbers, and says in plain words when the address is not accepted', async () => {
+    const body = { workspaceId: WS, numberCountry: 'GB', ...UK_DETAILS };
+    const free = world({ tier: 'starter', included: 0, noDetails: true });
     expect(await free.call('POST', ['address'], OWNER, body)).toMatchObject({ status: 403, json: { error: PLAN_NEEDED_MESSAGE } });
     expect(free.provider.addresses).toEqual([]);
-    const w = world();
+    const w = world({ noDetails: true });
     w.provider.fail.address = new ProviderRefusal(21628, 400);
     expect(await w.call('POST', ['address'], OWNER, body)).toMatchObject({ status: 400, json: { error: ADDRESS_REFUSED_MESSAGE } });
     w.provider.fail.address = null;
     expect((await w.call('POST', ['address'], OWNER, { ...body, street: ' ' })).status).toBe(400);
     expect((await w.call('POST', ['address'], OWNER, { ...body, postalCode: '90210' })).status).toBe(400);
     expect((await w.call('POST', ['address'], MEMBER, body)).status).toBe(403);
-    expect(w.state.address).toBeNull();
+    expect(w.state.details.size).toBe(0);
   });
 });
 
@@ -331,7 +237,7 @@ describe('looking for a number', () => {
     const w = world();
     const out = await w.call('GET', ['search'], ADMIN, {}, { country: 'US', digits: '415' });
     expect(out.status).toBe(200);
-    expect((out.json as { numbers: Offered[] }).numbers.map((n) => n.number)).toEqual([US, UK]);
+    expect((out.json as { numbers: Offered[] }).numbers.map((n) => n.number)).toEqual([US]);
     expect(w.provider.searched).toEqual([{ country: 'US', digits: '415' }]);
     expect((await w.call('GET', ['search'], OWNER, {}, { country: 'FR' })).status).toBe(400);
     const free = world({ tier: 'starter', included: 0 });

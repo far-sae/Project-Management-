@@ -3,7 +3,8 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '@/services/supabase/config';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Users, DollarSign, Clock, TrendingUp, Activity, CreditCard, Loader2, BarChart3, Wrench } from 'lucide-react';
+import { Users, DollarSign, Clock, TrendingUp, Activity, CreditCard, Loader2, BarChart3, Wrench, Phone } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { UserAnalytics } from './UserAnalytics';
 import { RevenueMetrics } from './RevenueMetrics';
 import { TrialTracking } from './TrialTracking';
@@ -12,6 +13,9 @@ import { toast } from 'sonner';
 import { NobodyRunsTheSite, SetupCheck } from '@/components/crmHub/SetupCheck';
 import { useInternalsVisible } from '@/hooks/useInternalsVisible';
 import { APP_OWNERS } from '@/lib/platform';
+import { useAuth } from '@/context/AuthContext';
+import { isAppOwner } from '@/lib/app-owner';
+import { NumberRequests } from './NumberRequests';
 
 interface AdminStats {
   totalUsers: number;
@@ -29,6 +33,12 @@ export const AdminDashboard: React.FC = () => {
   const [loading, setLoading] = useState(true);
   // How the site is set up: for the people who run it, here and nowhere a customer goes.
   const showSetup = useInternalsVisible();
+  // Number requests are answered by the people who run the site only (the server checks this too).
+  const { user } = useAuth();
+  const showNumbers = isAppOwner(user?.userId);
+  const [params] = useSearchParams();
+  const askedTab = params.get('tab');
+  const firstTab = askedTab === 'numbers' && showNumbers ? 'numbers' : 'users';
 
   useEffect(() => {
     const fetchStats = async () => {
@@ -173,7 +183,7 @@ export const AdminDashboard: React.FC = () => {
 
         <NobodyRunsTheSite owners={APP_OWNERS} />
 
-        <Tabs defaultValue="users" className="space-y-4">
+        <Tabs defaultValue={firstTab} className="space-y-4">
           <TabsList className="bg-card border">
             <TabsTrigger value="users" className="data-[state=active]:bg-orange-50">
               <Users className="w-4 h-4 mr-2" />User Analytics
@@ -187,6 +197,7 @@ export const AdminDashboard: React.FC = () => {
             <TabsTrigger value="stats" className="data-[state=active]:bg-orange-50">
               <BarChart3 className="w-4 h-4 mr-2" />Service Stats
             </TabsTrigger>
+            {showNumbers && <TabsTrigger value="numbers" className="data-[state=active]:bg-orange-50"><Phone className="w-4 h-4 mr-2" />Number requests</TabsTrigger>}
             {showSetup && <TabsTrigger value="setup" className="data-[state=active]:bg-orange-50"><Wrench className="w-4 h-4 mr-2" />Set-up check</TabsTrigger>}
           </TabsList>
 
@@ -194,6 +205,7 @@ export const AdminDashboard: React.FC = () => {
           <TabsContent value="revenue"><RevenueMetrics /></TabsContent>
           <TabsContent value="trials"><TrialTracking /></TabsContent>
           <TabsContent value="stats"><PublicAdminStats /></TabsContent>
+          {showNumbers && <TabsContent value="numbers"><NumberRequests /></TabsContent>}
           {showSetup && <TabsContent value="setup"><SetupCheck /></TabsContent>}
         </Tabs>
       </div>
