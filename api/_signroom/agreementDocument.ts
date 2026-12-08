@@ -5,7 +5,7 @@ import { openAgreement, publicAgreement, withEvent, writeAgreement } from "./agr
 import { brandingOf } from "./branding.js";
 import type { MailDeps } from "./mail.js";
 import type { Store, StoredAgreement } from "./store.js";
-import type { Agreement } from "./shared/types.js";
+import { asksForSignature, type Agreement } from "./shared/types.js";
 import { checkPdf, looksLikePdf } from "./upload.js";
 import { scanPdf } from "./virusScan.js";
 import { minutes, refuseVerdict, spend as realSpend, userLimitKey } from "./host/rateLimit.js";
@@ -22,11 +22,13 @@ export async function prepareAgreement(store: Store, user: SignedInUser, id: str
   if (Number(b.revision) !== a.revision) throw new AppError("The draft changed. Reload it.", 409);
   if (a.fields.length && !b.clearFields) throw new AppError("Replacing the PDF clears field placements. Confirm this first.", 409);
   const brand = brandingOf(ctx.workspace);
-  const result = await authoredPdf(a.title, a.content, brand, (w, h) => store.getBlob(w, h));
+  // "No signature needed": no initials boxes and no signature box, so no fields either.
+  const signs = asksForSignature(a);
+  const result = await authoredPdf(a.title, a.content, brand, (w, h) => store.getBlob(w, h), { clientSlots: signs });
   const hash = await store.putBlob(a.workspaceId, result.bytes);
   // Only the client signs: their initials and signature go in the places the PDF kept, for the first signer.
-  const record = await store.getClient(a.workspaceId, a.clientId);
-  const client = clientSigner(a.participants, { clientEmail: record?.email, senderEmail: user.email });
+  const record = signs ? await store.getClient(a.workspaceId, a.clientId) : null;
+  const client = signs ? clientSigner(a.participants, { clientEmail: record?.email, senderEmail: user.email }) : undefined;
   const fields = client ? clientFields(result.pages, client.id, randomUUID) : [];
   const out = await writeAgreement(
     store,
@@ -73,7 +75,9 @@ export async function previewAgreement(d: MailDeps, user: SignedInUser, id: stri
   // A blank still to fill in is drawn as its name in brackets, so the document can be seen while it is written.
   // Only the preview does this: the PDF signers get is not made while a blank is left.
   const shown = showBlanks(content);
-  return (await authoredPdf(title, shown, brandingOf(ctx.workspace), (w, h) => d.store.getBlob(w, h))).bytes;
+  // The choice on screen, saved or not; else the draft's.
+  const clientSlots = typeof b.needsSignature === "boolean" ? b.needsSignature : asksForSignature(a);
+  return (await authoredPdf(title, shown, brandingOf(ctx.workspace), (w, h) => d.store.getBlob(w, h), { clientSlots })).bytes;
 }
 
 export const DOCUMENT_TOOL = "signroom-document";

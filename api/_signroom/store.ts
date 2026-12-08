@@ -614,7 +614,7 @@ function deliveryFrom(r: Row): Delivery {
 /** The sr_agreements columns a summary needs (no content, fields, events, branding, frozen, final_snapshot or link_origin). */
 const AGREEMENT_SUMMARY_COLUMNS = [
   "id", "workspace_id", "sender_id", "client_id", "type", "title", "status", "revision", "row_version", "source_kind",
-  "document_hash", "pages", "participants", "sequential", "sender_first", "sender_release_pending", "sender_signed_hash",
+  "document_hash", "pages", "participants", "sequential", "needs_signature", "sender_first", "sender_release_pending", "sender_signed_hash",
   "deadline", "reminder_days", "subject", "message", "send_key", "template_version_id", "legal_hold", "archived_at",
   "trashed_at", "sent_at", "completed_at", "last_reminder_at", "created_at", "updated_at", "artifacts", "exported_at", "deletion_at", "crm_deal_id",
 ].join(", ");
@@ -636,6 +636,7 @@ function agreementSummaryFrom(r: Row): AgreementSummary & { rowVersion: number }
     pages: r.pages ?? [],
     participants: r.participants ?? [],
     sequential: !!r.sequential,
+    ...(r.needs_signature === false ? { needsSignature: false } : {}),
     ...(r.sender_first ? { senderFirst: true } : {}),
     ...(r.sender_release_pending ? { senderReleasePending: true } : {}),
     ...(r.sender_signed_hash ? { senderSignedHash: r.sender_signed_hash } : {}),
@@ -694,6 +695,7 @@ function agreementRow(a: AgreementPatch & { workspaceId?: string }): Row {
   set("fields", a.fields);
   set("events", a.events);
   set("sequential", a.sequential);
+  set("needs_signature", a.needsSignature);
   set("sender_first", a.senderFirst);
   set("sender_release_pending", a.senderReleasePending);
   set("sender_signed_hash", blank(a.senderSignedHash));
@@ -1371,11 +1373,17 @@ export function supabaseStore(sb: SupabaseClient): Store {
     },
 
     async listAgreements(workspaceId, senderId, filter = {}) {
-      let q = sb.from("sr_agreements").select(AGREEMENT_SUMMARY_COLUMNS).eq("workspace_id", workspaceId);
-      if (senderId !== null) q = q.eq("sender_id", senderId);
-      if (filter.clientId !== undefined) q = q.eq("client_id", filter.clientId);
-      if (filter.dealId !== undefined) q = q.eq("crm_deal_id", filter.dealId);
-      const data = must(await q.order("updated_at", { ascending: false })) as Row[] | null;
+      const read = (columns: string) => {
+        let q = sb.from("sr_agreements").select(columns).eq("workspace_id", workspaceId);
+        if (senderId !== null) q = q.eq("sender_id", senderId);
+        if (filter.clientId !== undefined) q = q.eq("client_id", filter.clientId);
+        if (filter.dealId !== undefined) q = q.eq("crm_deal_id", filter.dealId);
+        return q.order("updated_at", { ascending: false });
+      };
+      let r = await read(AGREEMENT_SUMMARY_COLUMNS);
+      // Until database file 263 is run there is no needs_signature column: the list still opens, and every agreement needs a signature.
+      if (r.error && /needs_signature/.test(r.error.message ?? "")) r = await read(AGREEMENT_SUMMARY_COLUMNS.replace(", needs_signature", ""));
+      const data = must(r as { data: unknown; error: { message: string } | null }) as Row[] | null;
       return (data ?? []).map((r) => {
         const { rowVersion: _rv, ...summary } = agreementSummaryFrom(r);
         return summary;

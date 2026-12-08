@@ -4,6 +4,7 @@ import { currentWorkspace, type SignedInUser } from "./context.js";
 import { dealOf, listFilter } from "./crmLinks.js";
 import type { AgreementPatch, Store, StoredAgreement } from "./store.js";
 import {
+  asksForSignature,
   FIELD_TYPES,
   TYPES,
   type Agreement,
@@ -313,14 +314,22 @@ export async function agreementAction(
     if (deadline && !/^\d{4}-\d{2}-\d{2}$/.test(deadline)) throw new AppError("Choose a valid deadline.");
     if (content !== a.content && a.fields.length && !b.clearFields)
       throw new AppError("Changing document text clears field placements. Confirm this before saving.", 409);
-    const documentChanged = content !== a.content;
+    // "No signature needed" (false) or not. A save that does not say keeps what the draft has.
+    const needsSignature = b.needsSignature === undefined ? asksForSignature(a) : b.needsSignature !== false;
+    const switched = needsSignature !== asksForSignature(a);
+    if (switched && a.fields.length && !b.clearFields)
+      throw new AppError("Changing whether a signature is needed clears field placements. Confirm this before saving.", 409);
+    // A PDF written here has the client's boxes or not, so it is made again; an uploaded PDF stays as it is.
+    const documentChanged = content !== a.content || (switched && a.sourceKind === "authored");
     const patch: AgreementPatch = {
       title,
       content,
       participants,
-      fields: documentChanged ? [] : fields,
-      senderFirst: !!b.senderFirst,
-      sequential: !!b.senderFirst || !!b.sequential,
+      fields: documentChanged || switched ? [] : fields,
+      // Written only when it changes, so a draft nobody switched never needs the column.
+      ...(switched ? { needsSignature } : {}),
+      senderFirst: needsSignature && !!b.senderFirst,
+      sequential: needsSignature && (!!b.senderFirst || !!b.sequential),
       deadline,
       reminderDays: Math.min(30, Math.max(0, Number(b.reminderDays) || 0)),
       subject: text(b.subject, 150),

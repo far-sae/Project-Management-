@@ -4,10 +4,11 @@ import { withEvent } from "./agreements.js";
 import { completionPdf, finalPdf } from "./agreementPdf.js";
 import { invite, linkOriginOf, stableJson } from "./agreementSend.js";
 import { EVIDENCE_README, evidenceZip, MANIFEST_STATEMENT, signManifest, type ManifestPayload } from "./evidence.js";
-import { queueMail } from "./jobs.js";
-import type { MailDeps } from "./mail.js";
+import { isMailboxRef } from "./crmEmailStore.js";
+import { queueMail, type JobAttachment } from "./jobs.js";
+import { pdfFilename, type MailDeps } from "./mail.js";
 import type { StoredAgreement } from "./store.js";
-import type { Job, Participant, Workspace } from "./shared/types.js";
+import { asksForSignature, type Job, type Participant, type Workspace } from "./shared/types.js";
 
 const errorTag = (e: unknown) => (e instanceof AppError ? e.status : e instanceof Error ? e.name : "error");
 const utf8 = (s: string) => new TextEncoder().encode(s);
@@ -40,7 +41,7 @@ export async function finalise(d: MailDeps, job: Job): Promise<string[]> {
     const live = new Set(
       (await d.store.listSignTokens(a.id)).filter((x) => x.purpose === "complete" && !x.revoked && x.expires > t).map((x) => x.participantId),
     );
-    return done(await completionMail(d, ws, a, (p) => !live.has(p.id)));
+    return done(await completionMail(d, ws, a, (p) => !live.has(p.id), mailboxOf(job)));
   }
   const frozen = a.frozen;
   const snapshot = a.finalSnapshot;
@@ -57,8 +58,10 @@ export async function finalise(d: MailDeps, job: Job): Promise<string[]> {
   const put = (bytes: Uint8Array) => d.store.putBlob(a.workspaceId, bytes);
   const load = (w: string, h: string) => d.store.getBlob(w, h);
   const source = await d.store.getBlob(a.workspaceId, frozen.sourceHash);
-  const final = await finalPdf(a, source, false);
-  const finalHash = await put(final);
+  // Sent to read ("No signature needed"): nothing was signed, so the document as sent is the final one.
+  const signs = asksForSignature(a);
+  const final = signs ? await finalPdf(a, source, false) : source;
+  const finalHash = signs ? await put(final) : frozen.sourceHash;
   const completion = await completionPdf(a, frozen.sourceHash, finalHash, load);
   const completionHash = await put(completion);
   // Ruling B9: jsonb does not keep key order, so the snapshot is written with sorted keys.
@@ -105,7 +108,17 @@ export async function finalise(d: MailDeps, job: Job): Promise<string[]> {
   };
   const completed = await commit(d, a, artifacts, { sourceHash: frozen.sourceHash, finalHash, completionHash, manifestHash });
   if (!completed) return done([]);
-  return done(await completionMail(d, ws, completed, () => true));
+  return done(await completionMail(d, ws, completed, () => true, mailboxOf(job)));
+}
+
+/** The CRM mailbox chosen in From when an agreement was sent to read, kept on its finalise job. */
+function mailboxOf(job: Job): string | undefined {
+  try {
+    const v = job.payload ? (JSON.parse(job.payload) as { fromMailbox?: unknown }).fromMailbox : undefined;
+    return isMailboxRef(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -115,17 +128,26 @@ export async function finalise(d: MailDeps, job: Job): Promise<string[]> {
  * queued it throws, after trying them all, so the runner retries the finalise
  * job and the rerun re-issues what is missing.
  */
-async function completionMail(d: MailDeps, ws: Workspace, a: StoredAgreement, chosen: (p: Participant) => boolean): Promise<string[]> {
+async function completionMail(
+  d: MailDeps,
+  ws: Workspace,
+  a: StoredAgreement,
+  chosen: (p: Participant) => boolean,
+  fromMailbox?: string,
+): Promise<string[]> {
   const more: string[] = [];
   let missed = false;
   const origin = linkOriginOf(a);
+  // Sent to read: the PDF goes with the email, from the mailbox chosen when sending.
+  const toRead = !asksForSignature(a) && a.frozen;
+  const attachments: JobAttachment[] | undefined = toRead ? [{ filename: pdfFilename(a.title), hash: a.frozen!.sourceHash }] : undefined;
   for (const p of a.participants.filter(chosen)) {
-    const r = await invite(d, ws, a, p, origin, "complete");
+    const r = await invite(d, ws, a, p, origin, "complete", toRead ? { attachments, ...(fromMailbox ? { fromMailbox } : {}) } : {});
     if (r.jobId) more.push(r.jobId);
     else missed = true;
   }
-  // Ruling B20: the notice goes to the sender address frozen at send.
-  const to = a.frozen?.sender?.email;
+  // Ruling B20: the notice goes to the sender address frozen at send. Nobody signs a document sent to read, so there is no notice.
+  const to = toRead ? undefined : a.frozen?.sender?.email;
   if (to)
     try {
       const notice = await queueMail(d, {

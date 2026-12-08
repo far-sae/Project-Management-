@@ -3,7 +3,7 @@ import { AppError } from "./errors.js";
 import { font, drawBranding, type BlobLoader } from "./pdf.js";
 import { PAPER } from "./shared/letterhead.js";
 import { parseInline, parseLine, plainOf, type Align, type Run } from "./shared/agreementMarkup.js";
-import type { Agreement, Branding, PageInfo, SignSlot } from "./shared/types.js";
+import { asksForSignature, type Agreement, type Branding, type PageInfo, type SignSlot } from "./shared/types.js";
 
 type Built = { bytes: Uint8Array; pages: PageInfo[] };
 
@@ -472,7 +472,9 @@ export function readableUtc(at: string | undefined | null): string {
   return `${day}, ${time} UTC`;
 }
 
-export async function completionPdf(a: Agreement, source: string, final: string, load?: BlobLoader): Promise<Uint8Array> {
+/** The words of the completion record. An agreement sent to read gets its own, shorter record. */
+export function completionRecordText(a: Agreement, source: string, final: string): string {
+  if (!asksForSignature(a)) return readRecordText(a, source);
   const sender = a.frozen?.sender;
   const signers = a.participants
     .map((p) => `${p.name} <${p.email}> — ${p.role} — ${p.progress}${p.signedAt ? ` on ${readableUtc(p.signedAt)}` : ""}`)
@@ -501,6 +503,43 @@ export async function completionPdf(a: Agreement, source: string, final: string,
     "",
     "Application-level evidence export. No certificate or universal enforceability claim is made.",
   ].join("\n");
+  return content;
+}
+
+/**
+ * The record of an agreement sent to read ("No signature needed"): who got it,
+ * what happened and the fingerprint of the document as sent. Nobody signed, so
+ * it names no consent and no signed document.
+ */
+function readRecordText(a: Agreement, source: string): string {
+  const sender = a.frozen?.sender;
+  const people = a.participants.map((p) => `${p.name} <${p.email}>`).join("\n");
+  const timeline = (a.finalSnapshot || a.events).map((e) => `${e.seq}. ${readableUtc(e.at)} — ${e.type} — ${e.actor}`).join("\n");
+  return [
+    "# Completion record",
+    `This record shows that “${a.title}” was sent to read. No signature was asked for.`,
+    "",
+    `Reference: ${a.id}`,
+    `Sent by: ${sender?.name || "the sender"}${sender?.email ? ` (${sender.email})` : ""}${sender?.workspaceName ? `, ${sender.workspaceName}` : ""}`,
+    "All timestamps are server UTC.",
+    "",
+    "# Sent to",
+    people,
+    "",
+    "# What happened",
+    timeline,
+    "",
+    "# Proof the document was not changed",
+    "Each file has a fingerprint (SHA-256). If anybody changes the file, its fingerprint no longer matches the one written here.",
+    `Document as sent: ${source}`,
+    "",
+    "Application-level evidence export. No certificate or universal enforceability claim is made.",
+  ].join("\n");
+}
+
+/** The completion record as a PDF. */
+export async function completionPdf(a: Agreement, source: string, final: string, load?: BlobLoader): Promise<Uint8Array> {
+  const content = completionRecordText(a, source, final);
   return (await authoredPdf(a.title + " — completion record", content, a.frozen?.branding || a.branding, load, { clientSlots: false })).bytes;
 }
 

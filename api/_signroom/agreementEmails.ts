@@ -58,6 +58,16 @@ export function completedEmail(p: { name: string; company: string; title: string
   });
 }
 
+/** A document sent to read ("No signature needed"): the PDF is attached, and the link opens it online too. */
+export function readEmail(p: { name: string; company: string; title: string; message: string; link: string }) {
+  return both({
+    greeting: greet(p.name),
+    lines: [`${p.company} has sent you “${p.title}” to read.`, "No signature is asked for.", ...(p.message.trim() ? [p.message.trim()] : [])],
+    button: { label: "Open the document", url: p.link },
+    small: "The PDF is attached to this email. To open it online, you confirm your email with a short code first.",
+  });
+}
+
 /** To the sender: everybody signed. */
 export function senderNoticeEmail(p: { title: string; link: string }) {
   return both({

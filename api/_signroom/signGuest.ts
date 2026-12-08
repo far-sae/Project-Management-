@@ -10,7 +10,7 @@ import { enqueue, queueMail } from "./jobs.js";
 import { sendMail, type MailDeps } from "./mail.js";
 import { acceptSignature } from "./signing.js";
 import type { AgreementPatch, Store, StoredAgreement } from "./store.js";
-import type { Participant, SignSession, SignToken } from "./shared/types.js";
+import { asksForSignature, type Participant, type SignSession, type SignToken } from "./shared/types.js";
 import { isUuid } from "./validate.js";
 import { runJobs } from "./worker.js";
 import { refuseVerdict, spend as realSpend } from "./host/rateLimit.js";
@@ -45,6 +45,7 @@ const REVOKED = "This access session was revoked. Verify the latest invitation."
 const LIMIT = "Code expired or attempt limit reached. Request a new code.";
 const CHANGED = "Signing state changed.";
 const DOWNLOAD_ONLY = "This invitation provides download access only.";
+const NO_SIGNATURE = "This document does not need a signature.";
 const TOO_MANY = "Too many requests. Please try again later.";
 const RECOVER_MESSAGE = "If this address is authorised, a new completion invitation will be emailed to it.";
 
@@ -70,6 +71,8 @@ export async function findInvitation(store: Store, access: string | undefined): 
     throw new AppError("This invitation has been replaced.", 410);
   const a = await expireIfDue(store, found);
   const p = a.participants.find((x) => x.id === t.participantId)!;
+  // Sent to read: there is nothing to sign, whatever link is shown.
+  if (t.purpose === "sign" && !asksForSignature(a)) throw new AppError(NO_SIGNATURE, 403);
   if (t.purpose === "sign") {
     if (a.status !== AWAITING)
       throw new AppError(
@@ -93,6 +96,7 @@ export async function signSession(store: Store, raw: string | undefined): Promis
     throw new AppError("This session has been replaced.", 403);
   const a = await expireIfDue(store, found);
   const p = a.participants.find((x) => x.id === s.participantId)!;
+  if (s.purpose === "sign" && !asksForSignature(a)) throw new AppError(NO_SIGNATURE, 403);
   if (s.purpose === "sign") {
     if (a.status !== AWAITING) throw new AppError("Signing access is no longer available.", 403);
     if (notYourTurn(a, p)) throw new AppError("It is not your turn to sign.", 403);
@@ -264,6 +268,8 @@ async function documentView(d: MailDeps, s: SignSession, first: StoredAgreement,
       name: me.name,
       email: me.email,
       purpose: s.purpose,
+      // Sent to read: the page offers the document and no signing.
+      ...(asksForSignature(a) ? {} : { needsSignature: false }),
       fields: s.purpose === "sign" ? ownFields(a, me.id) : [],
       pages: a.pages,
       consent: a.frozen?.consent,
@@ -280,6 +286,7 @@ async function signer(d: MailDeps, raw: string | undefined, body: Body): Promise
   const o = await signSession(d.store, raw);
   if (body.access && o.t.digest !== sha(String(body.access))) throw new AppError("Verify this invitation to continue.", 403);
   if (o.s.purpose !== "sign" || o.p.role !== "signer") throw new AppError(DOWNLOAD_ONLY, 403);
+  if (!asksForSignature(o.a)) throw new AppError(NO_SIGNATURE, 403);
   return o;
 }
 
@@ -402,8 +409,9 @@ export async function agreementGuestAction(
 ): Promise<{ json: Record<string, unknown>; session?: { raw: string; expires: number } }> {
   if (action === "recover") return recover(d, body);
   if (action === "intro") {
-    const { t } = await findInvitation(d.store, body.access as string | undefined);
-    return { json: { ok: true, purpose: t.purpose } };
+    const { t, a } = await findInvitation(d.store, body.access as string | undefined);
+    // Only said when no signature is asked for, so the page can say "to read".
+    return { json: { ok: true, purpose: t.purpose, ...(asksForSignature(a) ? {} : { needsSignature: false }) } };
   }
   if (action === "code") return sendCode(d, body);
   if (action === "verify") return verifyCode(d, body);

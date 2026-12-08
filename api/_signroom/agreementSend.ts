@@ -1,17 +1,18 @@
 import { isMailboxRef } from "./crmEmailStore.js";
 import { randomUUID } from "node:crypto";
-import { completedEmail, inviteEmail } from "./agreementEmails.js";
+import { completedEmail, inviteEmail, readEmail } from "./agreementEmails.js";
 import type { SignedInUser } from "./context.js";
 import { AppError } from "./errors.js";
 import { openAgreement, parseFields, publicAgreement, withEvent, writeAgreement } from "./agreements.js";
 import { finalPdf, validateDrawing } from "./agreementPdf.js";
 import { choiceOf, newSecret, sha } from "./billing.js";
 import { brandingOf } from "./branding.js";
-import { queueMail, workspaceMailReady, type JobAttachment } from "./jobs.js";
+import { enqueue, queueMail, workspaceMailReady, type JobAttachment } from "./jobs.js";
 import { pdfFilename, type MailDeps } from "./mail.js";
 import { acceptSignature } from "./signing.js";
 import type { StoredAgreement } from "./store.js";
-import { CONSENT, type Agreement, type Participant, type Workspace } from "./shared/types.js";
+import { hasClientSlots } from "./shared/clientSigning.js";
+import { asksForSignature, CONSENT, type Agreement, type EvidenceEvent, type Participant, type Workspace } from "./shared/types.js";
 import { email, text } from "./validate.js";
 import { runJobs } from "./worker.js";
 import { minutes, refuseVerdict, spend as realSpend, UNAVAILABLE_MESSAGE } from "./host/rateLimit.js";
@@ -86,6 +87,8 @@ export async function invite(
   opts: { rotate?: boolean; attachments?: JobAttachment[]; fromMailbox?: string } = {},
 ): Promise<{ participant: Participant; jobId: string | null }> {
   const complete = purpose === "complete";
+  // "No signature needed": the one email each person gets is the document to read, with the PDF attached.
+  const toRead = complete && !asksForSignature(a);
   const tokenPurpose = complete ? "complete" : "sign";
   const rotate = opts.rotate !== false;
   const version = rotate ? p.version + 1 : Math.max(1, p.version);
@@ -121,13 +124,15 @@ export async function invite(
       participantId: p.id,
       tokenId: token.id,
       to: p.email,
-      subject: complete ? `Completed: ${a.title}` : a.subject || "Please sign: " + a.title,
-      ...(complete
-        ? completedEmail({ name: p.name, company: senderCompany(ws, a), title: a.title, link })
-        : inviteEmail({ name: p.name, company: senderCompany(ws, a), title: a.title, message: a.message || "", link })),
+      subject: toRead ? a.subject || "For you to read: " + a.title : complete ? `Completed: ${a.title}` : a.subject || "Please sign: " + a.title,
+      ...(toRead
+        ? readEmail({ name: p.name, company: senderCompany(ws, a), title: a.title, message: a.message || "", link })
+        : complete
+          ? completedEmail({ name: p.name, company: senderCompany(ws, a), title: a.title, link })
+          : inviteEmail({ name: p.name, company: senderCompany(ws, a), title: a.title, message: a.message || "", link })),
       purpose: complete ? "completion" : purpose,
       dedupe: `${tokenPurpose}:${a.id}:${p.id}:${token.id}`,
-      ...(!complete && opts.attachments?.length ? { attachments: opts.attachments } : {}),
+      ...((!complete || toRead) && opts.attachments?.length ? { attachments: opts.attachments } : {}),
       ...(opts.fromMailbox ? { fromMailbox: opts.fromMailbox } : {}),
     });
     return { participant, jobId: job.id };
@@ -225,36 +230,48 @@ export async function sendAgreement(d: MailDeps, user: SignedInUser, id: string,
 
   if (a.sendKey && a.sendKey === b.idempotencyKey) return publicAgreement(a);
   if (a.status !== "Draft") throw new AppError("This agreement has already been sent.", 409);
+  // "No signature needed": sent to read. Decided by the stored draft, never by the request.
+  const signs = asksForSignature(a);
   // The PDF being signed goes with each invitation unless the sender says not; the signing link always goes.
   const attachPdf = choiceOf(b.attachPdf, true);
   if (ctx.workspace.suspended) throw new AppError("Sending is suspended for this workspace.", 403);
   if (Number(b.revision) !== a.revision) throw new AppError("The draft changed. Review it again.", 409);
-  if (!b.eligible || b.specialRequirements)
+  if (signs && (!b.eligible || b.specialRequirements))
     throw new AppError(
       "This release supports ordinary commercial agreements only. Documents requiring deeds, witnessing or special formalities cannot be sent.",
     );
-  if (!a.documentHash || !a.pages.length) throw new AppError("Prepare and review the PDF first.");
+  // A document sent to read must not carry the client's initials or signature boxes.
+  if (!a.documentHash || !a.pages.length || (!signs && hasClientSlots(a.pages))) throw new AppError("Prepare and review the PDF first.");
   const logo = brandingOf(ctx.workspace).logo;
   if (logo && a.branding?.logo !== logo)
     throw new AppError("Rebuild or re-upload the draft PDF to apply the current company logo before sending.");
   const signers = a.participants.filter((p) => p.role === "signer");
-  if (!signers.length || a.participants.length > 12) throw new AppError("Add at least one signer.");
+  if (signs) {
+    if (!signers.length || a.participants.length > 12) throw new AppError("Add at least one signer.");
+  } else {
+    if (!a.participants.length) throw new AppError("Add at least one person with an email address.");
+    if (a.participants.length > 12) throw new AppError("Use at most 12 recipients.");
+  }
   for (const p of a.participants) {
     if (!p.name) throw new AppError("Every recipient needs a name.");
     email(p.email);
   }
   if (new Set(a.participants.map((p) => p.email)).size !== a.participants.length)
     throw new AppError("Use unique email addresses for recipients.");
-  parseFields(a.fields, signers, a.pages);
-  for (const p of signers)
-    if (!a.fields.some((f) => f.participantId === p.id && f.kind === "signature" && f.required))
-      throw new AppError(`Add a required signature field for ${p.name}.`);
-  if (a.deadline && new Date(a.deadline + "T23:59:59Z").getTime() < Date.now()) throw new AppError("Choose a future deadline.");
+  if (signs) {
+    parseFields(a.fields, signers, a.pages);
+    for (const p of signers)
+      if (!a.fields.some((f) => f.participantId === p.id && f.kind === "signature" && f.required))
+        throw new AppError(`Add a required signature field for ${p.name}.`);
+    if (a.deadline && new Date(a.deadline + "T23:59:59Z").getTime() < Date.now()) throw new AppError("Choose a future deadline.");
+  }
   if (/\{\{[^}]+\}\}/.test(a.content)) throw new AppError("Resolve all template placeholders.");
-  // Sign-first is open only to the draft's sender (signFirst checks senderId), so anyone else sending it would leave nobody able to sign first.
-  if (a.senderFirst && user.id !== a.senderId) throw new AppError("Only the person who created this draft can sign it first.", 409);
-  if (a.senderFirst && (signers.length < 2 || signers[0].email !== user.email))
-    throw new AppError("Sign-first requires you as the first signer and at least one other signer.");
+  if (signs) {
+    // Sign-first is open only to the draft's sender (signFirst checks senderId), so anyone else sending it would leave nobody able to sign first.
+    if (a.senderFirst && user.id !== a.senderId) throw new AppError("Only the person who created this draft can sign it first.", 409);
+    if (a.senderFirst && (signers.length < 2 || signers[0].email !== user.email))
+      throw new AppError("Sign-first requires you as the first signer and at least one other signer.");
+  }
 
   refuseVerdict(
     await (d.spend ?? realSpend)(d.sb, AGREEMENT_SEND_TOOL, "workspace:" + ctx.workspace.id, 100, 1440),
@@ -262,6 +279,9 @@ export async function sendAgreement(d: MailDeps, user: SignedInUser, id: string,
   );
 
   const sentAt = nowOf(d).toISOString();
+  // The CRM mailbox chosen in From goes with the first emails; later emails go from the default one.
+  const fromMailbox = isMailboxRef(b.fromMailbox) ? b.fromMailbox : undefined;
+  if (!signs) return sendToRead(d, user, ctx.workspace, a, b, origin, sentAt, fromMailbox);
   const frozen = {
     sourceHash: a.documentHash,
     branding: a.branding,
@@ -307,10 +327,97 @@ export async function sendAgreement(d: MailDeps, user: SignedInUser, id: string,
     throw new AppError("The draft changed. Review it again.", 409);
   }
   const attachments = attachPdf && a.documentHash ? [{ filename: pdfFilename(a.title), hash: a.documentHash }] : undefined;
-  // The CRM mailbox chosen in From goes with the first invitations; later emails go from the default one.
-  const fromMailbox = isMailboxRef(b.fromMailbox) ? b.fromMailbox : undefined;
   const act = await activate(d, ctx.workspace, out, origin, { attachments, ...(fromMailbox ? { fromMailbox } : {}) });
   return publicAgreement(await afterJobs(d, act.a, act.jobIds));
+}
+
+/**
+ * "No signature needed": the send is the end. One write freezes the document
+ * as it is sent, with everyone as a copy recipient (nobody signs, no fields, no
+ * deadline, no reminders), and moves it straight to Finalising with its final
+ * snapshot. Finishing then runs inline, as after a last signature: the record
+ * and the evidence are made, the agreement is Completed, and each person is
+ * emailed the PDF with a link to open it. If finishing cannot run now, the
+ * every-minute run picks it up.
+ */
+async function sendToRead(
+  d: MailDeps,
+  user: SignedInUser,
+  ws: Workspace,
+  a: StoredAgreement,
+  b: Body,
+  origin: string,
+  sentAt: string,
+  fromMailbox: string | undefined,
+): Promise<Agreement> {
+  const { store } = d;
+  const participants: Participant[] = a.participants.map((p) => ({ ...p, role: "copy", progress: "waiting" }));
+  const frozen = {
+    sourceHash: a.documentHash!,
+    branding: a.branding,
+    sender: {
+      name: ws.senderName || user.email.split("@")[0],
+      email: user.email,
+      workspaceName: ws.name,
+    },
+    consent: CONSENT,
+    revision: a.revision,
+    participants: structuredClone(participants),
+    fields: [],
+    settings: {
+      sequential: false,
+      needsSignature: false as const,
+      deadline: "",
+      reminderDays: 0,
+      subject: a.subject,
+      message: a.message,
+    },
+  };
+  const snapshotHash = sha(stableJson(frozen));
+  let next = withEvent(a, "Agreement frozen and sent", user.email, {
+    sourceHash: a.documentHash,
+    brandingHash: sha(stableJson(a.branding ?? {})),
+    snapshotHash,
+    consentVersion: CONSENT.version,
+  });
+  next = withEvent(next, "Sent to read; no signature asked for", user.email, { recipients: participants.length });
+  const events: EvidenceEvent[] = next.events;
+  const out = await store.updateAgreement(a.workspaceId, a.id, a.rowVersion, {
+    status: "Finalising",
+    sentAt,
+    sendKey: text(b.idempotencyKey, 100) || randomUUID(),
+    senderFirst: false,
+    senderReleasePending: false,
+    sequential: false,
+    participants,
+    fields: [],
+    deadline: "",
+    reminderDays: 0,
+    linkOrigin: origin,
+    frozen: { ...frozen, snapshotHash },
+    events,
+    finalSnapshot: structuredClone(events),
+  });
+  if (!out) {
+    const fresh = await store.getAgreement(a.workspaceId, a.id);
+    if (fresh?.sendKey && fresh.sendKey === b.idempotencyKey) return publicAgreement(fresh);
+    throw new AppError("The draft changed. Review it again.", 409);
+  }
+  // The send has committed: finishing that fails here is retried by the every-minute run.
+  try {
+    const job = await enqueue(d, {
+      workspaceId: a.workspaceId,
+      agreementId: a.id,
+      kind: "finalise",
+      purpose: "finalise",
+      dedupe: "finalise:" + a.id,
+      payload: fromMailbox ? JSON.stringify({ fromMailbox }) : "",
+    });
+    await runJobs(d, { ids: [job.id] });
+  } catch (e) {
+    console.error("[signroom] finishing after send failed", errorTag(e));
+  }
+  return publicAgreement((await store.getAgreement(a.workspaceId, a.id)) ?? out);
 }
 
 /** Port of SR service.ts agreementAction "cancel" (927–955): the write and the revocation first, then the notices. */

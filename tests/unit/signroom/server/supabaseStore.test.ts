@@ -266,6 +266,16 @@ describe("supabaseStore", () => {
       expect(out).toMatchObject({ id: "a1", rowVersion: 3, documentHash: "dh", senderFirst: true, senderReleasePending: true, deadline: "", reminderDays: 3, created: "2026-11-17T10:00:00Z" });
     });
 
+    it("maps needs_signature: false both ways, and leaves it out for an agreement that needs a signature", async () => {
+      const { sb, calls } = fakeSb({ sr_agreements: { ...agRow, needs_signature: false } });
+      const out = await supabaseStore(sb).updateAgreement("w1", "a1", 3, { needsSignature: false });
+      const upd = calls[0].ops.find((o) => o[0] === "update")![1] as Record<string, unknown>;
+      expect(upd).toMatchObject({ needs_signature: false });
+      expect(out).toMatchObject({ needsSignature: false });
+      const plain = await supabaseStore(fakeSb({ sr_agreements: { ...agRow, needs_signature: true } }).sb).updateAgreement("w1", "a1", 3, { title: "T" });
+      expect(plain).not.toHaveProperty("needsSignature");
+    });
+
     it("updateAgreement returns null when the row moved", async () => {
       const { sb } = fakeSb({ sr_agreements: null });
       expect(await supabaseStore(sb).updateAgreement("w1", "a1", 1, { title: "x" })).toBeNull();

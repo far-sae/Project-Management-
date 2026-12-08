@@ -327,6 +327,12 @@ export type Agreement = {
   archivedAt?: string;
   trashedAt?: string;
   branding?: Branding;
+  /**
+   * false: "No signature needed". The document is sent to read: everybody gets
+   * the PDF by email, the PDF keeps no places for initials or a signature, and
+   * the agreement is done as soon as it is sent. Missing means true.
+   */
+  needsSignature?: boolean;
   senderFirst?: boolean;
   senderReleasePending?: boolean;
   senderSignedHash?: string;
@@ -366,6 +372,8 @@ export type Agreement = {
     fields: Field[];
     settings: {
       sequential: boolean;
+      /** Only written (false) when no signature was asked for. */
+      needsSignature?: false;
       deadline: string;
       reminderDays?: number;
       subject?: string;
@@ -388,6 +396,9 @@ export type Agreement = {
   /** The checked origin the invitations were sent from; background links use it. */
   linkOrigin?: string;
 };
+
+/** Whether the agreement asks for a signature: true unless it was set to "No signature needed". */
+export const asksForSignature = (a: { needsSignature?: boolean }): boolean => a.needsSignature !== false;
 
 export type AgreementSummary = Omit<Agreement, "content" | "events" | "branding" | "frozen" | "fields">;
 
