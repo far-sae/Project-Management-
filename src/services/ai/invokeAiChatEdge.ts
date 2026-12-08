@@ -1,6 +1,7 @@
 import { supabase } from '@/services/supabase/config';
 import { AI_CONFIG } from './openai';
 import type { AIError } from './types';
+import { MEETING_NOTES_PURPOSE } from '../../../supabase/functions/_shared/meetingNotes';
 
 /**
  * Proxies prompts through Supabase Edge Function `ai-chat`.
@@ -22,6 +23,23 @@ export async function invokeAiChatEdge(opts: {
     max_tokens: opts.max_tokens ?? AI_CONFIG.maxTokens,
   };
 
+  return callAiChat(body);
+}
+
+/**
+ * Meeting notes: a separate, free path of `ai-chat`. It charges no credits;
+ * the server writes the AI's instructions itself and has a daily limit per
+ * person. Only the transcript (and the day of the meeting) is sent.
+ */
+export async function invokeMeetingNotesEdge(opts: { transcript: string; meetingDay?: string | null }): Promise<string> {
+  return callAiChat({
+    purpose: MEETING_NOTES_PURPOSE,
+    transcript: opts.transcript,
+    meetingDay: opts.meetingDay ?? null,
+  });
+}
+
+async function callAiChat(body: Record<string, unknown>): Promise<string> {
   const { data, error } = await supabase.functions.invoke('ai-chat', {
     body,
   });

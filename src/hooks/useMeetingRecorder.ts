@@ -1,5 +1,7 @@
 import { publicMessage } from '@/lib/publicError';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { PieceRecorder, type RecorderLike } from '@/lib/meetingNotes/pieceRecorder';
+import type { RecordedPiece } from '@/lib/meetingNotes/transcriptPieces';
 
 // Browser SpeechRecognition is webkit-prefixed on Chrome/Edge; types live on
 // `window` but are not in lib.dom.d.ts. We narrow just enough to compile.
@@ -56,6 +58,13 @@ export interface MeetingRecording {
   durationSec: number;
   /** Plain-text transcript built up from SpeechRecognition results. */
   transcript: string;
+  /**
+   * The same sound in parts of about ten minutes, each a complete file, for
+   * the transcript: a meeting of any length can be written down this way.
+   */
+  pieces?: RecordedPiece[];
+  /** False when a part could not be started, so the parts do not cover the whole meeting. */
+  piecesComplete?: boolean;
 }
 
 /** Outcome of `start()` so callers do not race `error` React state after await. */
@@ -147,6 +156,7 @@ export function useMeetingRecorder(
   const [lastRecording, setLastRecording] = useState<MeetingRecording | null>(null);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const piecesRef = useRef<PieceRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const cleanupAudioRef = useRef<() => void>(() => {});
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
@@ -219,6 +229,21 @@ export function useMeetingRecorder(
     };
     recorder.start(1000); // emit a chunk every 1s so we don't lose anything if the tab crashes
     recorderRef.current = recorder;
+
+    // The same sound again, in parts of about ten minutes, for the transcript.
+    // If the parts cannot be made, the one whole file is still there.
+    piecesRef.current = null;
+    try {
+      // The same settings as the whole recording, on its sound only.
+      const pieceOpts: MediaRecorderOptions = { audioBitsPerSecond: RECORDING_AUDIO_BITS_PER_SECOND };
+      if (MediaRecorder.isTypeSupported?.('audio/webm;codecs=opus')) pieceOpts.mimeType = 'audio/webm;codecs=opus';
+      const audioOnly = new MediaStream(mixed.getAudioTracks());
+      const pieces = new PieceRecorder({ create: (): RecorderLike => new MediaRecorder(audioOnly, pieceOpts) as unknown as RecorderLike });
+      pieces.start();
+      piecesRef.current = pieces;
+    } catch {
+      piecesRef.current = null;
+    }
     startedAtRef.current = new Date().toISOString();
     startedAtMsRef.current = Date.now();
     setIsRecording(true);
@@ -291,6 +316,13 @@ export function useMeetingRecorder(
       try { recorder.stop(); } catch { /* already stopped */ }
     });
 
+    const pieceRecorder = piecesRef.current;
+    piecesRef.current = null;
+    if (pieceRecorder) {
+      result.pieces = await pieceRecorder.stop();
+      result.piecesComplete = !pieceRecorder.failed;
+    }
+
     stopRecognition();
     cleanupAudioRef.current();
     cleanupAudioRef.current = () => {};
@@ -318,6 +350,7 @@ export function useMeetingRecorder(
       if (recorder && recorder.state !== 'inactive') {
         try { recorder.stop(); } catch { /* noop */ }
       }
+      void piecesRef.current?.stop();
       stopRecognition();
       cleanupAudioRef.current();
     };

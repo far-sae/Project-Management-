@@ -19,6 +19,8 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { MEETING_LENGTHS, defaultStart, meetingState, startOf, toLocalInput, whenLabel } from '@/lib/crmMeetings';
 import { publicMessage } from '@/lib/publicError';
+import { MeetingNotesPdfButton } from '@/components/calling/MeetingNotesCard';
+import { toPdfInput } from '@/lib/meetingNotes/savedNotes';
 import { errorSentence } from '@/services/automation/client';
 import { createMeetingInvite } from '@/services/livekit/guestApi';
 import { cancelMeeting, createMeeting, emailMeetingInvite, listLeadMeetings, type CrmMeeting } from '@/services/supabase/crmHub/meetings';
@@ -178,6 +180,9 @@ export const LeadMeetings: React.FC<Props> = ({ organizationId, workspaceId, lea
                       <X aria-hidden />
                     </Button>
                   </div>
+                )}
+                {meeting.callNotes && (
+                  <MeetingNotesPdfButton input={toPdfInput(meeting.callNotes)} label="Meeting notes (PDF)" />
                 )}
               </li>
             );

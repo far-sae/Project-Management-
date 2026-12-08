@@ -130,7 +130,9 @@ describe('the credits card in Settings', () => {
     card();
     const table = await screen.findByRole('table', { name: 'What things cost' });
     const rows = within(table).getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell').map((c) => c.textContent));
-    expect(rows).toHaveLength(16);
+    // Meetings are free: meeting notes are not in the list, even while the database still has a price.
+    expect(rows).toHaveLength(15);
+    expect(rows.map((r) => r[0]).join(' ')).not.toMatch(/meeting/i);
     expect(rows).toContainEqual(['AI short writing (email, reply, summary)', '4']);
     expect(rows).toContainEqual(['One lead found', '40']);
     expect(rows).toContainEqual(['Call to the US or UK, per minute', '5']);
@@ -145,7 +147,7 @@ describe('the credits card in Settings', () => {
     answers(o);
     card();
     const table = await screen.findByRole('table', { name: 'What things cost' });
-    expect(within(table).getAllByRole('row')).toHaveLength(16);
+    expect(within(table).getAllByRole('row')).toHaveLength(15);
     expect(within(table).queryByText('AI picture')).toBeNull();
   });
 

@@ -13,6 +13,8 @@ export const CREDIT_ACTIONS = [
   "ai_agent_web",
   "ai_assistant",
   "ai_chat",
+  // No longer charged (meetings are free since migration 259). Kept so old
+  // lines in the usage history still have a name.
   "meeting_minute",
   "email_sent",
   "email_check",
@@ -38,7 +40,7 @@ export const CREDIT_LABEL: Record<CreditAction, string> = {
   ai_agent_web: "An AI agent looking a company up on the web",
   ai_assistant: "AI agent: one answer with a plan of changes",
   ai_chat: "AI agent: one answer to a question",
-  meeting_minute: "Meeting notes from a recording, per minute",
+  meeting_minute: "Meeting notes from a recording (no longer charged)",
   email_sent: "Email sent",
   email_check: "Deep check of one email address",
   lead_found: "One lead found",
@@ -53,6 +55,9 @@ export const CREDIT_LABEL: Record<CreditAction, string> = {
   phone_number_month_uk: "UK phone number, per month",
   phone_check: "Check of one phone number",
 };
+
+/** Actions that are no longer charged: never shown in the price list. */
+export const RETIRED_CREDIT_ACTIONS: readonly CreditAction[] = ["meeting_minute"];
 
 /** The one sentence a person sees when their team cannot pay for an action. */
 export const OUT_OF_CREDITS_MESSAGE = "Your team is out of credits. Top up to continue.";

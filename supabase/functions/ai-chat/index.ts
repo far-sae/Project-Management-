@@ -4,6 +4,10 @@
 // Secrets (Dashboard → Edge Functions → Manage secrets):
 //   OPENAI_API_KEY   — required (sk-… from OpenAI)
 //
+// Meeting notes are a separate, free path ({ purpose: "meeting_notes", transcript }):
+// no credits, the server writes the instructions, a daily limit per person.
+// Every other request ({ prompt }) is charged as short AI writing.
+//
 // Troubleshooting HTTP 502/503/500:
 // • 503 MISSING_OPENAI_KEY — set OPENAI_API_KEY then redeploy
 // • 401/403 from OpenAI — key revoked, typo, or org restrictions
@@ -12,8 +16,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import OpenAI from "https://esm.sh/openai@4.104.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
-import { OUT_OF_CREDITS_MESSAGE, refundCredits, spendCredits } from "../_shared/credits.ts";
-import { chatLimits } from "../_shared/aiChatLimits.ts";
+import { answerAiChat } from "../_shared/aiChatAnswer.ts";
 
 const allowedOriginsRaw = Deno.env.get("ALLOWED_ORIGINS") ?? "";
 const allowedOrigins = allowedOriginsRaw
@@ -93,96 +96,21 @@ serve(async (req) => {
     return json({ error: "Invalid JSON body" }, 400);
   }
 
-  let creditRef: string | null = null;
-  try {
-    const body = payload as {
-      prompt?: unknown;
-      model?: unknown;
-      temperature?: unknown;
-      max_tokens?: unknown;
-    };
-    const prompt = body.prompt;
-
-    // The server decides the model and the longest answer: the price of a call is set for those.
-    const { model, temperature, max_tokens } = chatLimits(body);
-
-    if (typeof prompt !== "string" || !prompt.trim()) {
-      return json({ error: "Missing or invalid prompt" }, 400);
-    }
-
-    // Short AI writing, charged to the person's team before the model is asked.
-    // The Functions client hides the body of an answer that is not 2xx, so "out
-    // of credits" travels as a body the page already reads.
-    creditRef = `chat:${crypto.randomUUID()}`;
-    if (!(await spendCredits(wallet, { userId, action: "ai_short", mode: "charge", ref: creditRef }))) {
-      creditRef = null;
-      return json({ error: OUT_OF_CREDITS_MESSAGE, code: "OUT_OF_CREDITS" }, 200);
-    }
-
-    const client = new OpenAI({ apiKey });
-    const response = await client.chat.completions.create({
-      model,
-      messages: [{ role: "user", content: prompt }],
-      temperature,
-      max_tokens,
-    });
-
-    const content = response.choices[0]?.message?.content ?? "";
-    return json({ content }, 200);
-  } catch (err: unknown) {
-    console.error("ai-chat error:", err);
-    // The model gave nothing: what was charged comes back.
-    if (creditRef) await refundCredits(wallet, creditRef);
-
-    const any = err as {
-      status?: number;
-      code?: string;
-      message?: string;
-    };
-
-    const msgRaw =
-      typeof any.message === "string" && any.message.trim().length > 0
-        ? any.message
-        : err instanceof Error && err.message
-          ? err.message
-          : "AI request failed";
-
-    let hint = msgRaw;
-    const status =
-      typeof any.status === "number" ? any.status : undefined;
-
-    if (
-      /\binvalid\b.*\bapi\b.*\bkey\b/i.test(msgRaw) ||
-      msgRaw.toLowerCase().includes("incorrect api key") ||
-      status === 401
-    ) {
-      hint =
-        `${msgRaw}. Check OPENAI_API_KEY in Supabase Edge Function secrets (sk-… key must be active).`;
-    } else if (status === 429 || /\bquota\b|\brate\b|\blimit\b/i.test(msgRaw)) {
-      hint =
-        `${msgRaw}. You may be rate-limited or out of quota—check usage and billing on platform.openai.com.`;
-    } else if (status === 404) {
-      hint =
-        `${msgRaw}. The requested model may be unavailable or the name incorrect for your org.`;
-    }
-
-    const httpStatus =
-      status === 429
-        ? 429
-        : typeof status === "number" &&
-            status >= 400 &&
-            status < 600
-          ? 502
-          : 500;
-
-    return json(
-      {
-        error: hint,
-        code: typeof any.code === "string"
-          ? any.code
-          : "OPENAI_REQUEST_FAILED",
-      },
-      httpStatus,
-    );
-  }
+  // Meeting notes ({ purpose: "meeting_notes" }) are free and never charged;
+  // everything else is short AI writing, charged to the team. See _shared/aiChatAnswer.ts.
+  const client = new OpenAI({ apiKey });
+  const answer = await answerAiChat(payload, {
+    userId,
+    wallet,
+    complete: async (prompt, { model, temperature, max_tokens }) => {
+      const response = await client.chat.completions.create({
+        model,
+        messages: [{ role: "user", content: prompt }],
+        temperature,
+        max_tokens,
+      });
+      return response.choices[0]?.message?.content ?? "";
+    },
+  });
+  return json(answer.body, answer.status);
 });

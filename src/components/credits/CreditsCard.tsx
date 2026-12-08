@@ -6,7 +6,7 @@ import { startTopupCheckout } from '@/services/billing';
 import { publicMessage } from '@/lib/publicError';
 import { priceText, topupPacksIn } from '@/types/subscription';
 import type { Currency, PackId } from '../../../supabase/functions/_shared/plans';
-import { CREDIT_ACTIONS, CREDIT_LABEL, OUT_OF_CREDITS_MESSAGE, type CreditAction } from '../../../api/_credits/shared/actions';
+import { CREDIT_ACTIONS, CREDIT_LABEL, OUT_OF_CREDITS_MESSAGE, RETIRED_CREDIT_ACTIONS, type CreditAction } from '../../../api/_credits/shared/actions';
 
 /** A price as a person counts it: a tenth of a credit for an email is "1 per 10 emails". */
 function priceWords(action: CreditAction, credits: number): string {
@@ -63,7 +63,8 @@ export const CreditsCard: React.FC<{
   };
 
   const refill = dayWords(credits.periodEnd);
-  const priced = CREDIT_ACTIONS.filter((action) => typeof credits.costs[action] === 'number');
+  // Meetings are free: an action no longer charged is not in the price list, whatever the database still holds.
+  const priced = CREDIT_ACTIONS.filter((action) => typeof credits.costs[action] === 'number' && !RETIRED_CREDIT_ACTIONS.includes(action));
   const empty = !credits.unlimited && credits.enforced && Math.floor(credits.balance) <= 0;
 
   return (

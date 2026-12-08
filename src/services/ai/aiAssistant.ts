@@ -1,5 +1,6 @@
 import { isAIEnabled, AI_CONFIG } from './openai';
-import { invokeAiChatEdge } from './invokeAiChatEdge';
+import { invokeAiChatEdge, invokeMeetingNotesEdge } from './invokeAiChatEdge';
+import { MEETING_TRANSCRIPT_MAX_CHARS } from '../../../supabase/functions/_shared/meetingNotes';
 import { rateLimiter } from './rateLimiter';
 import type { AIError, Subtask } from './types';
 import type { TaskPriority } from '@/types/task';
@@ -694,29 +695,8 @@ export interface MeetingNotes {
   openQuestions: string[];
 }
 
-const MEETING_NOTES_PROMPT = (transcript: string) => `
-You are turning a meeting transcript into clean, shareable notes.
-Use ONLY the transcript. Do not invent participants, tasks, or dates.
-
-Return STRICT JSON with this exact shape:
-{
-  "summary": "<2-4 sentence overview of what was discussed>",
-  "decisions": ["<concrete decision 1>", "..."],
-  "actionItems": [
-    { "title": "<imperative, <=80 chars>", "owner": "<name from transcript or omit>", "dueDate": "<YYYY-MM-DD or null>" }
-  ],
-  "openQuestions": ["<question or unresolved point>", "..."]
-}
-
-Rules:
-- Skip filler ("um", "you know") and repeated phrases when summarising.
-- Action items must be clearly actionable. Do not promote casual mentions.
-- Owners only if a specific person was named in the transcript.
-- 0-12 action items, 0-8 decisions, 0-8 open questions. Quality over quantity.
-
-Transcript:
-${transcript}
-`.trim();
+// The instructions for the AI are written by the server (supabase/functions/_shared/meetingNotes.ts):
+// the meeting-notes path is free, so the browser may send only the transcript.
 
 function parseMeetingNotes(content: string): MeetingNotes {
   const json = extractJsonBlock(content);
@@ -745,9 +725,10 @@ function parseMeetingNotes(content: string): MeetingNotes {
           if (typeof r.owner === 'string' && r.owner.trim()) {
             item.owner = r.owner.trim().slice(0, 120);
           }
+          // A date (YYYY-MM-DD), or the words used ("next week"), as the AI found them.
           item.dueDate =
-            typeof r.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.dueDate)
-              ? r.dueDate
+            typeof r.dueDate === 'string' && r.dueDate.trim() && r.dueDate.trim().toLowerCase() !== 'null'
+              ? r.dueDate.trim().slice(0, 40)
               : null;
           return item;
         })
@@ -762,20 +743,35 @@ function parseMeetingNotes(content: string): MeetingNotes {
   };
 }
 
+/**
+ * Meeting notes from a transcript. Free: it goes through the separate
+ * meeting-notes path of ai-chat, which charges no credits.
+ */
 export async function summarizeMeetingTranscript(
   userId: string,
   transcript: string,
+  options?: { meetingDay?: string | null },
 ): Promise<MeetingNotes> {
-  const trimmed = sanitizeFreeformUserInput(transcript, 12000);
+  const trimmed = sanitizeFreeformUserInput(transcript, MEETING_TRANSCRIPT_MAX_CHARS);
   if (!trimmed) {
     throw {
       code: 'INVALID_INPUT',
       message: 'Transcript is empty.',
     } as AIError;
   }
-  return invokeAI(userId, MEETING_NOTES_PROMPT(trimmed), parseMeetingNotes, {
-    maxTokens: 900,
-  });
+  if (!isAIEnabled()) {
+    throw { code: 'NO_API_KEY', message: 'AI notes are not switched on yet.' } as AIError;
+  }
+  const rate = rateLimiter.checkLimit(userId);
+  if (!rate.allowed) {
+    throw {
+      code: 'RATE_LIMIT',
+      message: `Please wait ${rate.retryAfter} seconds and try again.`,
+      retryAfter: rate.retryAfter,
+    } as AIError;
+  }
+  const content = await invokeMeetingNotesEdge({ transcript: trimmed, meetingDay: options?.meetingDay ?? null });
+  return parseMeetingNotes(String(content));
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
