@@ -3,6 +3,7 @@ import { Loader2, PlayCircle, Timer } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
 import { useProjectChrome } from '@/context/ProjectChromeContext';
 import { useOwnClock } from '@/hooks/useOwnClock';
@@ -21,7 +22,7 @@ function useMinuteTick(active: boolean) {
   }, [active]);
 }
 
-/** Whether the signed-in person has the clock: not a viewer (no shifts). Nothing around it (a screen in a test): no clock. */
+/** Whether the signed-in person has the clock: somebody signed in, not a viewer (no shifts). Nothing around it (a screen in a test): no clock. */
 function useHasClock(): boolean {
   let org: ReturnType<typeof useOrganization> | null = null;
   try {
@@ -31,7 +32,14 @@ function useHasClock(): boolean {
   } catch {
     org = null;
   }
-  return Boolean(org) && !org?.isViewer;
+  let signedIn = false;
+  try {
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    signedIn = Boolean(useAuth().user);
+  } catch {
+    signedIn = false;
+  }
+  return signedIn && Boolean(org) && !org?.isViewer;
 }
 
 const Dot: React.FC<{ on: boolean }> = ({ on }) => (
@@ -75,7 +83,19 @@ const ClockPanel: React.FC<{ clock: Clock }> = ({ clock }) => {
 };
 
 /** The clock itself, once it is known that the person has one. */
-const HeaderClockInner: React.FC = () => {
+/**
+ * pill: the button of a page's top row, from a tablet up (md). icon: the
+ * phone's (below md), in the fixed bar on top of every page. both: a page
+ * outside the app's frame (no phone bar), which needs the two.
+ * Exactly one is seen on any screen: the pill and the phone bar never show at the same width.
+ */
+export type ClockVariant = 'pill' | 'icon' | 'both';
+
+/** The classes that make the two never show at the same width (md is where the phone bar goes away). */
+export const PILL_CLASS = 'hidden md:flex';
+export const ICON_CLASS = 'flex md:hidden';
+
+const HeaderClockInner: React.FC<{ variant: ClockVariant }> = ({ variant }) => {
   const { openEntry, clockIn, clockOut, loading } = useOwnClock();
   const { project } = useProjectChrome();
   const [busy, setBusy] = useState(false);
@@ -117,7 +137,8 @@ const HeaderClockInner: React.FC = () => {
   return (
     <>
       {/* From a tablet up: a small button, or the green dot and the time with Clock out behind it. */}
-      <div data-clock="pill" className="hidden sm:flex">
+      {variant !== 'icon' && (
+      <div data-clock="pill" className={PILL_CLASS}>
         {!openEntry ? (
           <Button type="button" variant="outline" size="sm" onClick={() => void start()} disabled={clock.busy} className="h-8 gap-1.5 rounded-full px-3">
             {clock.busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <PlayCircle className="h-4 w-4" aria-hidden />}
@@ -140,9 +161,11 @@ const HeaderClockInner: React.FC = () => {
           </Popover>
         )}
       </div>
+      )}
 
       {/* On a phone: an icon that says the same thing; a tap opens the clock. */}
-      <div data-clock="icon" className="flex sm:hidden">
+      {variant !== 'pill' && (
+      <div data-clock="icon" className={ICON_CLASS}>
         <Popover>
           <PopoverTrigger asChild>
             <button
@@ -162,23 +185,26 @@ const HeaderClockInner: React.FC = () => {
           </PopoverContent>
         </Popover>
       </div>
+      )}
     </>
   );
 };
 
 /**
- * The clock in the top bar of every page that has one (AppHeader). Starting
+ * The clock, on every signed-in page: the pill in each page's top row
+ * (AppHeader, PageHeader with `clock`, the CRM's top row and a few pages of
+ * their own), and the icon in the phone bar (Sidebar). Starting
  * and ending a shift take the server's time; nothing here ends a shift but
  * the person's own Clock out. A viewer has no shifts. On a project page the
  * owner's switch "Clock in and out" (Team page, "Pages") still decides.
  */
-export const HeaderClock: React.FC = () => {
+export const HeaderClock: React.FC<{ variant?: ClockVariant }> = ({ variant = 'pill' }) => {
   const has = useHasClock();
   const partOpen = usePartOpen();
   const { project } = useProjectChrome();
   if (!has) return null;
   if (project && !partOpen('project_clock')) return null;
-  return <HeaderClockInner />;
+  return <HeaderClockInner variant={variant} />;
 };
 
 export default HeaderClock;

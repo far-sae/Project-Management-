@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { PageCredits } from '@/components/credits/PageCredits';
+import { HeaderClock } from '@/components/time/HeaderClock';
 import { Loader2, Layers, Lock } from 'lucide-react';
 import { usePartOpen } from '@/hooks/usePartOpen';
 import { partForPath } from '@/lib/memberAccess';
@@ -98,6 +99,8 @@ const CrmLayoutInner: React.FC = () => {
             <Layers className="h-3.5 w-3.5" />
             <span className="max-w-[14rem] truncate font-medium text-foreground">{selected.name}</span>
           </div>
+          {/* The clock, once for every CRM page (they have no top bar of their own). */}
+          <HeaderClock />
         </div>
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-clip">

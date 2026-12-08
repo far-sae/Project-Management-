@@ -15,6 +15,7 @@ import {
   type CallCheckResult,
   type CallCheckStatus,
 } from '@/services/calling/callCheck';
+import { HeaderClock } from '@/components/time/HeaderClock';
 
 const RINGING_TIMEOUT_MS = 8_000;
 const TEST_POPUP_DELAY_MS = 5_000;
@@ -147,7 +148,9 @@ export const CallCheck: React.FC = () => {
   const problems = results?.filter((r) => r.status === 'fail').length ?? 0;
 
   return (
-    <div className="flex w-full justify-center px-4 py-8 sm:py-12">
+    <div className="flex w-full flex-col items-center gap-4 px-4 py-8 sm:py-12">
+      {/* The page's top row: only the clock. */}
+      <div className="flex w-full justify-end empty:hidden"><HeaderClock /></div>
       <div className="flex w-full max-w-md flex-col gap-5 rounded-lg border border-border bg-card p-5 sm:p-6">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-balance">Call check</h1>

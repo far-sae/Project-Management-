@@ -16,6 +16,7 @@ import { APP_OWNERS } from '@/lib/platform';
 import { useAuth } from '@/context/AuthContext';
 import { isAppOwner } from '@/lib/app-owner';
 import { NumberRequests } from './NumberRequests';
+import { HeaderClock } from '@/components/time/HeaderClock';
 
 interface AdminStats {
   totalUsers: number;
@@ -154,9 +155,13 @@ export const AdminDashboard: React.FC = () => {
   return (
     <div className="min-h-screen bg-background">
       <div className="p-8">
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold text-foreground">Admin Dashboard</h1>
-          <p className="text-muted-foreground">Monitor your app's performance and user metrics</p>
+        <div className="mb-8 flex items-start justify-between gap-3">
+          <div>
+            <h1 className="text-3xl font-bold text-foreground">Admin Dashboard</h1>
+            <p className="text-muted-foreground">Monitor your app's performance and user metrics</p>
+          </div>
+          {/* Outside the app's frame there is no phone bar: the page has both, the icon on a phone. */}
+          <HeaderClock variant="both" />
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">

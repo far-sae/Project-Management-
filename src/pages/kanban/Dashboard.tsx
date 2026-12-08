@@ -820,6 +820,7 @@ export const Dashboard: React.FC = () => {
           <PageHeader
             title={welcomeTitle(user?.displayName)}
             description="Tasks, activity and projects across your workspace."
+            clock
             actions={
               <>
                 <PageCredits />

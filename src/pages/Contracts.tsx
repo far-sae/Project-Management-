@@ -31,6 +31,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
+import { HeaderClock } from '@/components/time/HeaderClock';
 
 const ValueField = ({
   currency, value, onCurrencyChange, onValueChange, idPrefix,
@@ -263,9 +264,12 @@ export const Contracts: React.FC = () => {
   if (!hasFeature('contracts')) {
     return (
       <main className="flex-1 overflow-y-auto p-8">
-          <div className="mb-8">
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground">Contracts</h1>
-            <p className="text-muted-foreground">Manage your contracts and agreements</p>
+          <div className="mb-8 flex items-start justify-between gap-3">
+            <div>
+              <h1 className="text-2xl font-semibold tracking-tight text-foreground">Contracts</h1>
+              <p className="text-muted-foreground">Manage your contracts and agreements</p>
+            </div>
+            <HeaderClock />
           </div>
           <div className="flex flex-col items-center justify-center py-24 border-2 border-dashed border-border rounded-xl text-center">
             <div className="w-16 h-16 bg-primary-soft rounded-full flex items-center justify-center mb-4">
@@ -295,11 +299,14 @@ export const Contracts: React.FC = () => {
             <h1 className="text-2xl font-semibold tracking-tight text-foreground">Contracts</h1>
             <p className="text-muted-foreground">Manage your contracts and agreements</p>
           </div>
-          <Button
-            onClick={() => setShowCreateModal(true)}
-          >
-            <Plus className="w-4 h-4 mr-2" />New Contract
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              onClick={() => setShowCreateModal(true)}
+            >
+              <Plus className="w-4 h-4 mr-2" />New Contract
+            </Button>
+            <HeaderClock />
+          </div>
         </div>
 
         {/* KPI Cards */}

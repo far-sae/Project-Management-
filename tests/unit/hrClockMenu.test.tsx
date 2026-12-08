@@ -1,8 +1,8 @@
 // The clock is in the top bar of the pages (AppHeader), not in the menu: a
 // small "Clock in" button, or a green dot and "2h 14m" while the person
 // works, with Clock out behind it. On a phone it is an icon with the same
-// states. A viewer has no shifts and no clock. On a project page the owner's
-// switch "Clock in and out" (project part) still decides.
+// states, in the fixed phone bar. A viewer has no shifts and no clock. On a
+// project page the owner's switch "Clock in and out" (project part) still decides.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -55,6 +55,7 @@ const onTheClock = () => {
   h.time.openEntry = { entryId: 'e1', clockedInAt: new Date(2031, 11, 7, 9, 0, 0) };
 };
 const header = (right?: React.ReactNode) => render(<MemoryRouter><AppHeader left={<h1>My Tasks</h1>} right={right} /></MemoryRouter>);
+const sidebar = () => render(<MemoryRouter initialEntries={['/tasks']}><Sidebar /></MemoryRouter>);
 const pill = () => document.querySelector('[data-clock="pill"]') as HTMLElement | null;
 const icon = () => document.querySelector('[data-clock="icon"]') as HTMLElement | null;
 
@@ -119,15 +120,18 @@ describe('the clock in the top bar', () => {
     expect(String(h.toast.error.mock.calls[0][0])).not.toMatch(/permission denied for|time_entries/);
   });
 
-  it('on a phone it is an icon with the same states', async () => {
+  it('on a phone it is an icon with the same states, in the phone bar (not in the top row of the page)', async () => {
     onTheClock();
     header();
+    expect(icon()).toBeNull();
+    cleanup();
+    sidebar();
     const button = within(icon()!).getByRole('button', { name: 'On the clock · 2h 14m' });
     expect(button.getAttribute('title')).toBe('On the clock · 2h 14m');
     expect(icon()!.querySelector('[data-clock-dot="on"]')).toBeTruthy();
     cleanup();
     h.time.openEntry = null;
-    header();
+    sidebar();
     expect(within(icon()!).getByRole('button', { name: 'Clock in' }).getAttribute('title')).toBe('Clock in');
   });
 
@@ -158,11 +162,12 @@ describe('the clock in the top bar', () => {
 });
 
 describe('the menu', () => {
-  it('has no clock any more: it is in the top bar', () => {
+  it('has no clock row any more: only the icon in the phone bar', () => {
     onTheClock();
-    render(<MemoryRouter initialEntries={['/tasks']}><Sidebar /></MemoryRouter>);
+    sidebar();
     expect(screen.queryByText('Clock in')).toBeNull();
     expect(screen.queryByText(/On the clock/)).toBeNull();
-    expect(screen.queryByRole('button', { name: /On the clock|Clock in/ })).toBeNull();
+    expect(pill()).toBeNull();
+    expect(document.querySelectorAll('[data-clock="icon"]')).toHaveLength(1);
   });
 });

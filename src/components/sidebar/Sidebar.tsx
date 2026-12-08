@@ -61,6 +61,7 @@ import {
   clearProjectLockUnlockedInSession,
 } from '@/lib/projectLockPin';
 import { toast } from 'sonner';
+import { HeaderClock } from '@/components/time/HeaderClock';
 
 const QUICK_ITEMS_FULL = [
   { icon: FolderKanban, label: 'Project Management', href: '/dashboard', page: 'dashboard' as PageKey },
@@ -606,6 +607,8 @@ export const Sidebar: React.FC = () => {
           <TaskCalendarLogo sizeClass="h-6 w-6" />
           <span className="font-semibold text-sm text-foreground truncate">TaskCalendar</span>
         </Link>
+        {/* The clock on a phone (the pages' top rows show it from md up, never at the same width). */}
+        <HeaderClock variant="icon" />
         <NotificationBell />
       </div>
       {/* Spacer so page content below the fixed mobile top bar isn't covered. */}
