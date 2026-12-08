@@ -1,20 +1,21 @@
 // The "Phone numbers" window on the Calls page: the team's own numbers, what
-// each costs, looking for one and buying it, the address a United Kingdom
-// number needs, and giving a number back.
+// each costs, looking for one and buying it (or asking for it, when the people
+// who run the site check it first), the business details a number needs, the
+// team's requests, and giving a number back.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import type { NumbersOverview, TeamNumber } from '../../api/_voice/shared/types';
+import type { NumberDetails, NumberRequestView, NumbersOverview, TeamNumber } from '../../api/_voice/shared/types';
 
 const h = vi.hoisted(() => ({
-  teamNumbers: vi.fn(), searchTeamNumbers: vi.fn(), buyTeamNumber: vi.fn(), saveNumberAddress: vi.fn(), releaseTeamNumber: vi.fn(),
+  teamNumbers: vi.fn(), searchTeamNumbers: vi.fn(), buyTeamNumber: vi.fn(), saveNumberDetails: vi.fn(), releaseTeamNumber: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn() },
 }));
 vi.mock('sonner', () => ({ toast: h.toast }));
 vi.mock('@/services/voice/client', () => ({
   teamNumbers: h.teamNumbers, searchTeamNumbers: h.searchTeamNumbers, buyTeamNumber: h.buyTeamNumber,
-  saveNumberAddress: h.saveNumberAddress, releaseTeamNumber: h.releaseTeamNumber,
+  saveNumberDetails: h.saveNumberDetails, releaseTeamNumber: h.releaseTeamNumber,
   errorSentence: (error: unknown) => (error instanceof Error ? error.message : 'The request could not be completed. Please try again.'),
 }));
 
@@ -25,8 +26,21 @@ const number = (over: Partial<TeamNumber> = {}): TeamNumber => ({
   id: 'n-1', number: '+14155550132', display: '+1 (415) 555-0132', country: 'US', status: 'active', included: true, cost: 0,
   paidUntil: '2027-01-04T10:00:00.000Z', keptUntil: null, ...over,
 });
+const US_DETAILS: NumberDetails = {
+  businessName: 'Northwind Studio LLC', contactName: 'Dana Smith', email: 'dana@northwind.example', phone: '+1 415 555 0100', website: '',
+  businessType: 'company', street: '1 Market Street', city: 'San Francisco', region: 'CA', postalCode: '94105', country: 'US', useCase: 'Calling customers back',
+};
+const UK_DETAILS: NumberDetails = {
+  businessName: 'Northwind Studio Ltd', contactName: 'Priya Nair', email: 'priya@northwind.example', phone: '020 7946 0000', website: '',
+  businessType: 'company', street: '1 Harbour Road', city: 'London', region: 'Greater London', postalCode: 'E1 6AN', country: 'GB', useCase: 'Sales calls',
+};
 const overview = (over: Partial<NumbersOverview> = {}): NumbersOverview => ({
-  numbers: [], included: 1, held: 0, mayBuy: true, canRelease: true, cost: { US: 300, GB: 500 }, max: 10, address: null, ...over,
+  numbers: [], included: 1, held: 0, mayBuy: true, canRelease: true, cost: { US: 300, GB: 500 }, max: 10,
+  details: { US: US_DETAILS, GB: null }, detailsDone: { US: true, GB: false }, needsApproval: false, requests: [], ...over,
+});
+const request = (over: Partial<NumberRequestView> = {}): NumberRequestView => ({
+  id: 'r-1', number: '+14155550140', display: '+1 (415) 555-0140', country: 'US', place: 'San Francisco, CA', status: 'waiting', reason: null, boughtDisplay: null,
+  askedAt: '2026-12-04T10:00:00.000Z', decidedAt: null, ...over,
 });
 const OFFERED = [
   { number: '+14155550140', display: '+1 (415) 555-0140', place: 'San Francisco, CA' },
@@ -44,7 +58,7 @@ const search = async () => {
 };
 
 beforeEach(() => {
-  for (const f of [h.teamNumbers, h.searchTeamNumbers, h.buyTeamNumber, h.saveNumberAddress, h.releaseTeamNumber, h.toast.success, h.toast.error, onOpenChange]) f.mockReset();
+  for (const f of [h.teamNumbers, h.searchTeamNumbers, h.buyTeamNumber, h.saveNumberDetails, h.releaseTeamNumber, h.toast.success, h.toast.error, onOpenChange]) f.mockReset();
   h.searchTeamNumbers.mockResolvedValue({ numbers: OFFERED });
 });
 afterEach(cleanup);
@@ -103,7 +117,7 @@ describe('getting a number', () => {
   });
 
   it('says a number of the plan costs nothing, asks once more, then buys it', async () => {
-    h.buyTeamNumber.mockResolvedValue(overview({ held: 1, numbers: [number({ number: '+14155550140', display: '+1 (415) 555-0140' })] }));
+    h.buyTeamNumber.mockResolvedValue({ ...overview({ held: 1, numbers: [number({ number: '+14155550140', display: '+1 (415) 555-0140' })] }), outcome: 'bought' });
     await open();
     await search();
     fireEvent.click(screen.getByRole('button', { name: 'Buy +1 (415) 555-0140' }));
@@ -151,28 +165,51 @@ describe('getting a number', () => {
   });
 });
 
-describe('a United Kingdom number', () => {
+describe('the business details', () => {
   const choose = () => fireEvent.change(screen.getByLabelText('Country'), { target: { value: 'GB' } });
-  const ADDRESS = { businessName: 'Northwind Studio Ltd', street: '1 Harbour Road', city: 'London', region: 'Greater London', postalCode: 'E1 6AN' };
+  const fill = (x: NumberDetails, region: string, postal: string) => {
+    for (const [label, value] of [
+      ['Legal business name', x.businessName], ['Contact name', x.contactName], ['Email', x.email], ['Phone', x.phone], ['Website (optional)', x.website],
+      ['Street', x.street], ['Town or city', x.city], [region, x.region], [postal, x.postalCode], ['What will you use the number for?', x.useCase],
+    ]) fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    fireEvent.change(screen.getByLabelText('Type of business'), { target: { value: x.businessType } });
+    fireEvent.change(screen.getByLabelText('Country of the business'), { target: { value: x.country } });
+  };
 
-  it('asks for the business name and address first, once, and then lets the person search', async () => {
-    h.saveNumberAddress.mockResolvedValue(overview({ address: ADDRESS }));
+  it('are asked for a United Kingdom number first, once, and then the person can search', async () => {
+    h.saveNumberDetails.mockResolvedValue(overview({ details: { US: US_DETAILS, GB: UK_DETAILS }, detailsDone: { US: true, GB: true } }));
     await open();
     choose();
-    expect(screen.getByText('A United Kingdom number needs your business name and address. You give it once.')).toBeTruthy();
+    expect(screen.getByText('A United Kingdom number needs your business details. You give them once.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Search' })).toBeNull();
-    for (const [label, value] of [['Business name', ADDRESS.businessName], ['Street', ADDRESS.street], ['Town or city', ADDRESS.city], ['County', ADDRESS.region], ['Postcode', ADDRESS.postalCode]]) {
-      fireEvent.change(screen.getByLabelText(label), { target: { value } });
-    }
-    fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
-    await waitFor(() => expect(h.saveNumberAddress).toHaveBeenCalledWith(WS, ADDRESS));
+    fill(UK_DETAILS, 'County', 'Postcode');
+    fireEvent.click(screen.getByRole('button', { name: 'Save details' }));
+    await waitFor(() => expect(h.saveNumberDetails).toHaveBeenCalledWith(WS, 'GB', UK_DETAILS));
     fireEvent.change(await screen.findByLabelText('First digits, for example 020 (optional)'), { target: { value: '020' } });
     await search();
     expect(h.searchTeamNumbers).toHaveBeenCalledWith(WS, 'GB', '020');
   });
 
-  it('shows the address that is on file, and the higher price', async () => {
-    await open(overview({ address: ADDRESS, held: 1, numbers: [number()] }));
+  it('are asked for a United States number too, with a state and a ZIP code', async () => {
+    h.saveNumberDetails.mockResolvedValue(overview());
+    await open(overview({ details: { US: null, GB: null }, detailsDone: { US: false, GB: false } }));
+    expect(screen.getByText('A United States number needs your business details. You give them once.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Search' })).toBeNull();
+    fill(US_DETAILS, 'State', 'ZIP code');
+    fireEvent.click(screen.getByRole('button', { name: 'Save details' }));
+    await waitFor(() => expect(h.saveNumberDetails).toHaveBeenCalledWith(WS, 'US', US_DETAILS));
+    expect(await screen.findByRole('button', { name: 'Search' })).toBeTruthy();
+  });
+
+  it('given before only in part are shown again to finish', async () => {
+    await open(overview({ details: { US: US_DETAILS, GB: { ...UK_DETAILS, contactName: '', useCase: '' } }, detailsDone: { US: true, GB: false } }));
+    choose();
+    expect((screen.getByLabelText('Legal business name') as HTMLInputElement).value).toBe('Northwind Studio Ltd');
+    expect((screen.getByLabelText('Contact name') as HTMLInputElement).value).toBe('');
+  });
+
+  it('on file are shown in one line, with the higher price of a United Kingdom number', async () => {
+    await open(overview({ details: { US: US_DETAILS, GB: UK_DETAILS }, detailsDone: { US: true, GB: true }, held: 1, numbers: [number()] }));
     choose();
     expect(screen.getByText('Northwind Studio Ltd, 1 Harbour Road, London, Greater London, E1 6AN')).toBeTruthy();
     await search();
@@ -180,13 +217,47 @@ describe('a United Kingdom number', () => {
     expect(screen.getByText('Buy +1 (415) 555-0140? It costs 500 credits now and 500 credits each month.')).toBeTruthy();
   });
 
-  it('says what is wrong with the address in the server\'s words', async () => {
-    h.saveNumberAddress.mockRejectedValue(new Error('This address could not be checked. Correct it, then try again.'));
+  it('that are not accepted: the server\'s words are shown', async () => {
+    h.saveNumberDetails.mockRejectedValue(new Error('Write a valid email address.'));
     await open();
     choose();
-    fireEvent.change(screen.getByLabelText('Business name'), { target: { value: 'x' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
-    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith('This address could not be checked. Correct it, then try again.'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save details' }));
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith('Write a valid email address.'));
+  });
+});
+
+describe('asking for a number, when it is checked first', () => {
+  it('says nothing is charged until it is approved, then sends the request', async () => {
+    h.buyTeamNumber.mockResolvedValue({ ...overview({ needsApproval: true, requests: [request()] }), outcome: 'requested' });
+    await open(overview({ needsApproval: true }));
+    await search();
+    fireEvent.click(screen.getByRole('button', { name: 'Ask for +1 (415) 555-0140' }));
+    expect(screen.getByText('Ask for +1 (415) 555-0140? We check every number first. Nothing is charged until it is approved. It is included in your plan.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, send request' }));
+    await waitFor(() => expect(h.buyTeamNumber).toHaveBeenCalledWith(WS, '+14155550140', 'US'));
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Request sent. We will tell you when it is approved.'));
+    const rows = within(screen.getByRole('list', { name: 'Your requests' })).getAllByRole('listitem');
+    expect(rows[0].textContent).toContain('Waiting for approval');
+  });
+
+  it('shows each request: waiting, approved, or refused with the reason and Ask again', async () => {
+    h.buyTeamNumber.mockResolvedValue({ ...overview({ needsApproval: true }), outcome: 'requested' });
+    await open(overview({
+      needsApproval: true,
+      requests: [
+        request(),
+        request({ id: 'r-2', number: '+14155550141', display: '+1 (415) 555-0141', status: 'approved' }),
+        request({ id: 'r-3', number: '+14155550142', display: '+1 (415) 555-0142', status: 'approved', boughtDisplay: '+1 (415) 555-0177' }),
+        request({ id: 'r-4', number: '+442079460958', display: '+44 20 7946 0958', country: 'GB', status: 'refused', reason: 'Please give the full legal name.' }),
+      ],
+    }));
+    const rows = within(screen.getByRole('list', { name: 'Your requests' })).getAllByRole('listitem');
+    expect(rows[0].textContent).toContain('Waiting for approval');
+    expect(rows[1].textContent).toContain('Approved. The number is active.');
+    expect(rows[2].textContent).toContain('Approved. That number was taken, so you got +1 (415) 555-0177.');
+    expect(rows[3].textContent).toContain('Refused: Please give the full legal name.');
+    fireEvent.click(within(rows[3]).getByRole('button', { name: 'Ask again' }));
+    await waitFor(() => expect(h.buyTeamNumber).toHaveBeenCalledWith(WS, '+442079460958', 'GB'));
   });
 });
 
