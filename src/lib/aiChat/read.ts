@@ -151,7 +151,9 @@ export async function readFor(agent: AgentId, env: ReadEnv, step: (text: string)
       const mine = members.find((m) => m.userId === env.me.userId);
       const canChange = !env.rights.viewer && (Boolean(env.admin) || env.rights.owner || p.ownerId === env.me.userId || (mine !== undefined && mine.role !== 'viewer'));
       const memberIds = [...new Set([p.ownerId, ...members.map((m) => m.userId)].filter(Boolean))];
-      return { ref: `P${i + 1}`, id: p.projectId, name: p.name, workspaceId: p.workspaceId ?? null, columns: columns.length > 0 ? columns : NEW_PROJECT_COLUMNS, memberIds, canChange };
+      // The people who run a project (its owner, the team's owner and admins) may rename and delete it.
+      const canManage = !env.rights.viewer && (Boolean(env.admin) || env.rights.owner || p.ownerId === env.me.userId);
+      return { ref: `P${i + 1}`, id: p.projectId, name: p.name, workspaceId: p.workspaceId ?? null, columns: columns.length > 0 ? columns : NEW_PROJECT_COLUMNS, memberIds, canChange, canManage };
     });
     step(list === null ? 'Could not read the projects' : ctx.projects.length === 0 ? 'No projects yet' : count(ctx.projects.length, 'project', 'projects'));
     // No project: no task to read.

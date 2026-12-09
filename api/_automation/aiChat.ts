@@ -191,6 +191,13 @@ const KIND_SCHEMAS: Record<AiActionKind, z.ZodObject> = {
     description: opt("A short description, or null."),
     workspace: opt("A workspace ref (W1), A<n> for a workspace this plan makes, or null for the one the person is in now."),
   }),
+  update_project: z.object({
+    type: z.literal("update_project"),
+    project: ref("A project ref (P1)."),
+    name: opt("A new name, or null to leave it."),
+    description: opt("A new description, or null to leave it."),
+  }),
+  delete_project: z.object({ type: z.literal("delete_project"), project: ref("A project ref (P1).") }),
   create_task: z.object({
     type: z.literal("create_task"),
     project: ref("A project ref (P1), or A<n> for a project this plan makes."),
@@ -246,6 +253,27 @@ const KIND_SCHEMAS: Record<AiActionKind, z.ZodObject> = {
     stage: opt("A stage ref (S1), or null for the first stage."),
   }),
   move_deal: z.object({ type: z.literal("move_deal"), deal: ref("A deal ref (D1)."), stage: ref("A stage ref (S2).") }),
+  update_deal: z.object({
+    type: z.literal("update_deal"),
+    deal: ref("A deal ref (D1)."),
+    name: opt("A new name, or null to leave it."),
+    value: z.number().nullable().describe("The new amount, or null to leave it."),
+    close_date: opt("The day it should close, YYYY-MM-DD, or null to leave it."),
+  }),
+  plan_meeting: z.object({
+    type: z.literal("plan_meeting"),
+    lead: ref("A lead ref (L1)."),
+    title: z.string().describe("What the meeting is about."),
+    date: ref("The day, YYYY-MM-DD."),
+    time: ref("The time it starts where the person is, HH:MM on the 24-hour clock (15:00)."),
+    minutes: z.number().nullable().describe("How long, in minutes, or null for 30."),
+  }),
+  email_lead: z.object({
+    type: z.literal("email_lead"),
+    lead: ref("A lead ref (L1) who has an email."),
+    subject: z.string(),
+    body: z.string().describe("The whole email as plain text, ready to send: greeting, message, sign-off. No blanks to fill in."),
+  }),
   delete_lead: z.object({ type: z.literal("delete_lead"), lead: ref("A lead ref (L1).") }),
   draft_template: z.object({ type: z.literal("draft_template"), name: z.string(), subject: z.string(), body: z.string() }),
   draft_campaign: z.object({ type: z.literal("draft_campaign"), name: z.string(), subject: z.string(), body: z.string() }),
@@ -303,6 +331,8 @@ const AGENT_RULES: Record<AgentId, string> = {
 The changes you may plan:
 - create_workspace: a new workspace (a group of projects). Only when the person asks for one, or when they want a project and the data says there is no workspace at all; then name it after their business or what they said.
 - create_project: a new project. name; description or null; workspace: W1, A<n> for a workspace this plan makes, or null for the one the person is in now. When the person asks for a project, plan it: you can always create projects.
+- update_project: a new name and/or description for one listed project (project: P1). Give only what changes and null for the rest.
+- delete_project: only when the person clearly asks to delete a project, and only when the data says they may delete. It deletes all its tasks too.
 - create_task: a new task. project: P1, or A<n> for a project this plan makes. title: short and clear. description or null. status: a column id of that project, or null for its first column. due_date or null. assignee: the ref of one person of that project, or null (in a project this plan makes, only the person themself, "you" in the data). priority: low, medium, high or null.
 - update_task: a change to one task that is listed (task: T3). Give only what changes and null for the rest. To mark a task done, use a done column of its project.
 - add_comment: a comment on one listed task, written as the person would write it.
@@ -315,9 +345,12 @@ The changes you may plan:
 - add_note: a note on a lead (L1, or A<n> for a lead this plan makes).
 - add_follow_up: a follow-up (a thing to do for a lead, such as "Call back"). lead or null; title; due_date or null.
 - create_deal: a new deal. name; lead or null; value or null; currency (three letters) or null; stage: S1… or null for the first stage.
-- move_deal: one listed deal (D1) to another stage (S2).
+- move_deal: one listed deal (D1) to another stage (S2). To mark a deal won or lost, move it to a won or a lost stage.
+- update_deal: a change to one listed deal (deal: D1): name, value and/or close_date (the day it should close). Give only what changes and null for the rest.
+- plan_meeting: a video meeting with one listed lead. lead: L1; title; date (YYYY-MM-DD); time (HH:MM, 24-hour clock, where the person is); minutes or null for 30. It makes the meeting and its link. It does not email the link: say the person can send the invite from the lead's page.
+- email_lead: an email to one listed lead who has an email address, only when the data says the person may email leads. lead: L1; subject; body: the whole email in plain text, ready to send, with a greeting and signed with the person's own name from the data. Write it honest and short. Never leave a blank such as [name] or {{first_name}}: write the real words. It goes out only if the person ticks it in the plan and says yes; in reply, say that it is in the plan to check and is not sent yet.
 - delete_lead: only when the person clearly asks to delete a lead, and only when the data says they may delete.
-You cannot send emails or make calls: say the person can do that on the lead's page.`,
+You cannot make phone calls: say the person can ring from the lead's page.`,
   email: `You know the email marketing of this person's team: templates and campaigns.
 The changes you may plan:
 - draft_template: a new email template. name, subject, body (plain text with empty lines between paragraphs).

@@ -3,8 +3,9 @@
 // services a click uses. Every database rule, plan limit and notification
 // applies exactly as when the person does it by hand. A change that waits for
 // another (the tasks of a new project) is skipped when that one was not made;
-// any other failure does not stop the rest. Nothing is ever sent: emails and
-// invoices are saved as drafts.
+// any other failure does not stop the rest. Campaigns and invoices are saved
+// as drafts. The one thing that goes out is an email to a lead, and only when
+// the person ticked that item themselves (it starts unticked, in red).
 import { publicMessage } from '@/lib/publicError';
 import { applyPlan, localDay } from '@/lib/projectAi/applyPlan';
 import type { ProjectAiAction } from '../../../api/_automation/shared/projectAi';
@@ -14,6 +15,8 @@ import type { ItemResult, InvoiceLine, PlanItem } from './types';
 export type AiServices = {
   createWorkspace(input: { name: string; organizationId: string }): Promise<{ workspaceId: string; name: string }>;
   createProject(ownerId: string, email: string, name: string, photo: string, input: { name: string; description: string; coverColor: string; workspaceId?: string }, organizationId: string): Promise<{ projectId: string; name: string }>;
+  updateProject(projectId: string, input: { name?: string; description?: string }, organizationId: string): Promise<unknown>;
+  deleteProject(projectId: string, organizationId: string): Promise<unknown>;
   createTask(userId: string, input: never, organizationId: string): Promise<unknown>;
   updateTask(taskId: string, input: never, organizationId?: string): Promise<unknown>;
   addCommentWithGlobalSync(...args: never[]): Promise<unknown>;
@@ -27,6 +30,11 @@ export type AiServices = {
   createFollowUp(input: Record<string, unknown>, ownerId: string | null, options: { actorId: string }): Promise<unknown>;
   createDeal(input: Record<string, unknown>, ownerId: string | null): Promise<{ id: string }>;
   moveDealToStage(id: string, stageId: string, status: 'open' | 'won' | 'lost', stageName: string, extras: { actorId: string }): Promise<unknown>;
+  updateDeal(id: string, input: { name?: string; value?: number; expectedCloseDate?: string }): Promise<unknown>;
+  /** A video meeting with a lead: the room and its link are made and the meeting is written down. Nothing is emailed. */
+  planMeeting(input: { organizationId: string; workspaceId: string; contactId: string; title: string; startsAt: Date; durationMinutes: number }): Promise<{ id: string }>;
+  /** One email to one lead, from the CRM mailbox. The server reads the lead's address itself. */
+  emailLead(workspaceId: string, leadId: string, email: { subject: string; body: string }): Promise<{ sentTo: string; queued?: boolean; when?: string }>;
   saveTemplate(input: { organizationId: string; workspaceId: string | null; createdBy: string | null; name: string; subject: string; bodyHtml: string }): Promise<{ id: string }>;
   createCampaign(input: Record<string, unknown>): Promise<{ id: string }>;
   createLeaveRequest(organizationId: string, createdBy: string, input: Record<string, unknown>): Promise<unknown>;
@@ -51,7 +59,7 @@ export function textToEmailHtml(text: string): string {
 
 /** The real services, loaded on the first "Yes, do it" (pages that never use them never load them). */
 export async function realServices(): Promise<AiServices> {
-  const [db, ws, contacts, companies, notes, followUps, deals, audience, email, leave, signroom, signroomClients, billing] = await Promise.all([
+  const [db, ws, contacts, companies, notes, followUps, deals, audience, email, leave, signroom, signroomClients, billing, meetings, guest, automation] = await Promise.all([
     import('@/services/supabase/database'),
     import('@/services/supabase/workspaces'),
     import('@/services/supabase/crmHub/contacts'),
@@ -65,11 +73,16 @@ export async function realServices(): Promise<AiServices> {
     import('@/services/signroom/client'),
     import('@/services/signroom/clients'),
     import('@/lib/signroom/billing'),
+    import('@/services/supabase/crmHub/meetings'),
+    import('@/services/livekit/guestApi'),
+    import('@/services/automation/client'),
   ]);
   type Invoice = { id: string; number: string; revision: number; currency: string; issueDate: string; dueDate: string };
   return {
     createWorkspace: (input) => ws.createWorkspace(input),
     createProject: (owner, mail, name, photo, input, org) => db.createProject(owner, mail, name, photo, input, org),
+    updateProject: (id, input, org) => db.updateProject(id, input, org),
+    deleteProject: (id, org) => db.deleteProject(id, org),
     createTask: db.createTask as AiServices['createTask'],
     updateTask: db.updateTask as AiServices['updateTask'],
     addCommentWithGlobalSync: db.addCommentWithGlobalSync as AiServices['addCommentWithGlobalSync'],
@@ -83,6 +96,15 @@ export async function realServices(): Promise<AiServices> {
     createFollowUp: (input, owner, options) => followUps.createTask(input as never, owner, options),
     createDeal: (input, owner) => deals.createDeal(input as never, owner),
     moveDealToStage: (id, stageId, status, name, extras) => deals.moveDealToStage(id, stageId, status, name, extras),
+    updateDeal: (id, input) => deals.updateDeal(id, input),
+    async planMeeting(input) {
+      // The same two steps as the planner on the lead's page: the room and its link, then the meeting itself.
+      const invite = await guest.createMeetingInvite({ workspaceId: input.workspaceId, startsAt: input.startsAt.toISOString(), label: input.title });
+      const meeting = await meetings.createMeeting({ ...input, roomName: invite.roomName, joinUrl: invite.url });
+      return { id: meeting.id };
+    },
+    emailLead: (workspaceId, leadId, mail) =>
+      automation.automationClient(workspaceId).call<{ sentTo: string; queued?: boolean; when?: string }>(`leads/${encodeURIComponent(leadId)}/email`, mail),
     saveTemplate: (input) => audience.saveTemplate(input),
     createCampaign: (input) => email.createCampaign(input as never),
     createLeaveRequest: (org, by, input) => leave.createLeaveRequest(org, by, input as never),
@@ -143,6 +165,12 @@ async function applyOne(item: PlanItem, actor: AiActor, s: AiServices, made: Map
       }, org);
       return { message: MADE, link: { to: `/project/${p.projectId}`, label: 'Open the project' }, made: { id: p.projectId, name: item.name } };
     }
+    case 'update_project':
+      await s.updateProject(item.projectId, { ...item.changes }, org);
+      return { message: 'Changed.', link: { to: `/project/${item.projectId}`, label: 'Open the project' } };
+    case 'delete_project':
+      await s.deleteProject(item.projectId, org);
+      return { message: 'Deleted.', link: null };
     case 'create_task': {
       const projectId = item.projectId ?? from(item.projectItem)?.id ?? '';
       await viaTaskPlan({
@@ -202,6 +230,25 @@ async function applyOne(item: PlanItem, actor: AiActor, s: AiServices, made: Map
     case 'move_deal':
       await s.moveDealToStage(item.dealId, item.stageId, item.stageStatus, item.stageName, { actorId: actor.userId });
       return { message: 'Moved.', link: { to: `/crm/deals/${item.dealId}`, label: 'Open the deal' } };
+
+    case 'update_deal':
+      await s.updateDeal(item.dealId, { ...item.changes });
+      return { message: 'Changed.', link: { to: `/crm/deals/${item.dealId}`, label: 'Open the deal' } };
+    case 'plan_meeting': {
+      const [y, m, d] = item.day.split('-').map(Number);
+      const [hh, mm] = item.time.split(':').map(Number);
+      // The day and the time are the person's own: their clock, their time zone.
+      const startsAt = new Date(y, m - 1, d, hh, mm, 0);
+      await s.planMeeting({ organizationId: org, workspaceId: item.workspaceId, contactId: item.leadId, title: item.title, startsAt, durationMinutes: item.minutes });
+      return { message: 'Planned. The link was not emailed.', link: { to: `/crm/contacts/${item.leadId}`, label: 'Open the lead' } };
+    }
+    case 'email_lead': {
+      const sent = await s.emailLead(item.workspaceId, item.leadId, { subject: item.subject, body: item.body });
+      return {
+        message: sent.queued ? `It waits. ${sent.when ?? ''}`.trim() : `Sent to ${sent.sentTo}.`,
+        link: { to: `/crm/contacts/${item.leadId}`, label: 'Open the lead' },
+      };
+    }
 
     case 'draft_template':
       await s.saveTemplate({ organizationId: org, workspaceId: item.workspaceId, createdBy: actor.userId, name: item.name, subject: item.subject, bodyHtml: textToEmailHtml(item.body) });

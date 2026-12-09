@@ -180,6 +180,43 @@ export function resolvePlan(agent: AgentId, raw: RawAction[], ctx: AiCtx, firstN
         });
       }
 
+      case 'update_project':
+      case 'delete_project': {
+        const project = byRef(ctx.projects, a.project);
+        if (!project) {
+          notes.add('A change was left out: its project could not be found.');
+          return null;
+        }
+        if (!project.canManage) {
+          notes.add(`Only the people who run the project ${project.name} can change or delete it, so that was left out.`);
+          return null;
+        }
+        if (a.type === 'delete_project') {
+          if (!mayDelete(project.name)) return null;
+          const tasks = ctx.tasks.filter((t) => t.projectId === project.id).length;
+          return push({
+            kind: 'delete_project', projectId: project.id, projectName: project.name,
+            head: `Delete project “${project.name}”`,
+            details: [`With its ${plural(tasks, 'task', 'tasks')} and their comments. It cannot be brought back.`],
+            needs: null, danger: true,
+          });
+        }
+        const changes: Extract<PlanPayload, { kind: 'update_project' }>['changes'] = {};
+        const details: string[] = [];
+        const name = oneLine(a.name, NAME_MAX);
+        if (name && name !== project.name) {
+          changes.name = name;
+          details.push(`Name: ${project.name} → ${name}`);
+        }
+        const description = clip(a.description, 2000);
+        if (description) {
+          changes.description = description;
+          details.push(`Description: ${description.length > 160 ? `${description.slice(0, 160)}…` : description}`);
+        }
+        if (Object.keys(changes).length === 0) return null;
+        return push({ kind: 'update_project', projectId: project.id, projectName: project.name, changes, head: `Change project “${project.name}”`, details, needs: null });
+      }
+
       case 'create_task': {
         const listed = byRef(ctx.projects, a.project);
         const fresh = earlier(a.project, 'create_project');
@@ -432,6 +469,119 @@ export function resolvePlan(agent: AgentId, raw: RawAction[], ctx: AiCtx, firstN
         return push({
           kind: 'move_deal', dealId: deal.id, dealName: deal.name, contactId: deal.contactId, stageId: stage.id, stageName: stage.name, stageStatus: stage.status,
           head: `Move deal “${deal.name}”`, details: [`Stage: ${from || 'none'} → ${stage.name}`], needs: null,
+        });
+      }
+
+      case 'update_deal': {
+        const deal = byRef(ctx.deals, a.deal);
+        if (!deal) {
+          notes.add('A change was left out: its deal could not be found.');
+          return null;
+        }
+        const changes: Extract<PlanPayload, { kind: 'update_deal' }>['changes'] = {};
+        const details: string[] = [];
+        const name = oneLine(a.name, NAME_MAX);
+        if (name && name !== deal.name) {
+          changes.name = name;
+          details.push(`Name: ${deal.name} → ${name}`);
+        }
+        if (typeof a.value === 'number' && Number.isFinite(a.value) && a.value >= 0) {
+          const value = Math.round(a.value * 100) / 100;
+          if (value !== deal.value) {
+            changes.value = value;
+            details.push(`Value: ${money(deal.value)} → ${money(value)} ${deal.currency ?? ctx.currency}`);
+          }
+        }
+        const closes = dayOf(a.close_date);
+        if (closes) {
+          changes.expectedCloseDate = closes;
+          details.push(`Closes: ${dayText(closes)}`);
+        }
+        if (Object.keys(changes).length === 0) return null;
+        return push({ kind: 'update_deal', dealId: deal.id, dealName: deal.name, changes, head: `Change deal “${deal.name}”`, details, needs: null });
+      }
+
+      case 'plan_meeting': {
+        const title = oneLine(a.title, 150) || 'Meeting';
+        const lead = byRef(ctx.leads, a.lead);
+        if (!lead) {
+          notes.add(`“${title}” was left out: its lead could not be found.`);
+          return null;
+        }
+        if (!ctx.rights.canPlanMeetings) {
+          notes.add(`Meetings with leads are not open for you, so “${title}” was left out.`);
+          return null;
+        }
+        const day = realDay(a.date, ctx.today);
+        if (!day) {
+          notes.add(`“${title}” was left out: its day could not be read.`);
+          return null;
+        }
+        if (day < ctx.today) {
+          notes.add(`“${title}” was left out: its day has passed.`);
+          return null;
+        }
+        const clock = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec((a.time ?? '').trim());
+        if (!clock) {
+          notes.add(`“${title}” was left out: its time could not be read.`);
+          return null;
+        }
+        const time = `${clock[1].padStart(2, '0')}:${clock[2]}`;
+        const workspaceId = crmWorkspace(lead);
+        if (!workspaceId) {
+          notes.add(`“${title}” was left out: a meeting needs a workspace, and there is none yet.`);
+          return null;
+        }
+        const minutes = typeof a.minutes === 'number' && Number.isFinite(a.minutes) ? Math.min(240, Math.max(15, Math.round(a.minutes / 15) * 15)) : 30;
+        const name = leadName(lead);
+        return push({
+          kind: 'plan_meeting', leadId: lead.id, leadName: name, workspaceId, title, day, time, minutes,
+          head: `Meeting with ${name}: “${title}”`,
+          details: [`${dayText(day)} at ${time}, ${minutes} minutes`, 'A video meeting with a link. The link is not emailed: send it from the lead’s page.'],
+          needs: null,
+        });
+      }
+
+      case 'email_lead': {
+        const lead = byRef(ctx.leads, a.lead);
+        if (!lead) {
+          notes.add('An email was left out: its lead could not be found.');
+          return null;
+        }
+        const name = leadName(lead);
+        if (!ctx.rights.canEmailLeads) {
+          notes.add(`Emails to leads are not open for you, so the email to ${name} was left out.`);
+          return null;
+        }
+        if (!lead.email) {
+          notes.add(`The email to ${name} was left out: this lead has no email address.`);
+          return null;
+        }
+        const subject = oneLine(a.subject, 200);
+        const body = clip(a.body, 20_000);
+        if (!subject || !body) {
+          notes.add(`The email to ${name} was left out: it needs a subject and a message.`);
+          return null;
+        }
+        // Words still to be filled in ({{first_name}}, [your name]) must never go out.
+        if (/\{\{[^}]*\}\}|\[[^\]\n]*[A-Za-z][^\]\n]*\]/.test(`${subject}\n${body}`)) {
+          notes.add(`The email to ${name} was left out: it still has blanks to fill in.`);
+          return null;
+        }
+        const workspaceId = crmWorkspace(lead);
+        if (!workspaceId) {
+          notes.add(`The email to ${name} was left out: it needs a workspace, and there is none yet.`);
+          return null;
+        }
+        return push({
+          kind: 'email_lead', leadId: lead.id, leadName: name, leadEmail: lead.email, workspaceId, subject, body,
+          head: `Send an email to ${name}`,
+          details: [
+            `To ${lead.email}, from your CRM mailbox. It is sent when you tick it and say yes, and cannot be taken back.`,
+            `Subject: ${subject}`,
+            `“${body}”`,
+          ],
+          needs: null, danger: true,
         });
       }
 

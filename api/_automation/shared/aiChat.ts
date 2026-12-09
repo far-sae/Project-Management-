@@ -19,6 +19,8 @@ export type AgentArea = "dashboard" | "crm" | "email" | null;
 export const AI_ACTION_KINDS = [
   "create_workspace",
   "create_project",
+  "update_project",
+  "delete_project",
   "create_task",
   "update_task",
   "add_comment",
@@ -29,6 +31,9 @@ export const AI_ACTION_KINDS = [
   "add_follow_up",
   "create_deal",
   "move_deal",
+  "update_deal",
+  "plan_meeting",
+  "email_lead",
   "delete_lead",
   "draft_template",
   "draft_campaign",
@@ -38,7 +43,13 @@ export const AI_ACTION_KINDS = [
 export type AiActionKind = (typeof AI_ACTION_KINDS)[number];
 
 /** Changes that delete something: shown in red, and only for a person the owner left "Delete" open for. */
-export const DELETE_KINDS: readonly AiActionKind[] = ["delete_task", "delete_lead"];
+export const DELETE_KINDS: readonly AiActionKind[] = ["delete_task", "delete_lead", "delete_project"];
+/**
+ * Changes that cannot be taken back: every delete, and an email that goes out.
+ * In the plan they are in red and start unticked, so none of them happens by
+ * pressing "Yes, do it" alone.
+ */
+export const CAREFUL_KINDS: readonly AiActionKind[] = [...DELETE_KINDS, "email_lead"];
 
 export type AgentDef = {
   id: AgentId;
@@ -60,12 +71,12 @@ export const AGENTS: readonly AgentDef[] = [
   {
     id: "projects", name: "Projects", color: "#2563eb", icon: "folder-kanban",
     line: "Projects, tasks, dates and people.", reading: "Reading your projects…", area: "dashboard",
-    kinds: ["create_workspace", "create_project", "create_task", "update_task", "add_comment", "delete_task"],
+    kinds: ["create_workspace", "create_project", "update_project", "delete_project", "create_task", "update_task", "add_comment", "delete_task"],
   },
   {
     id: "sales", name: "Sales", color: "#16a34a", icon: "handshake",
-    line: "Leads, deals, follow-ups and notes.", reading: "Checking the CRM…", area: "crm",
-    kinds: ["create_lead", "update_lead", "add_note", "add_follow_up", "create_deal", "move_deal", "delete_lead"],
+    line: "Leads, deals, follow-ups, notes, meetings and emails to a lead.", reading: "Checking the CRM…", area: "crm",
+    kinds: ["create_lead", "update_lead", "add_note", "add_follow_up", "create_deal", "move_deal", "update_deal", "plan_meeting", "email_lead", "delete_lead"],
   },
   {
     id: "email", name: "Email", color: "#9333ea", icon: "mail",
@@ -160,6 +171,8 @@ export type AiTurnRequest = {
 export type RawAction =
   | { type: "create_workspace"; name: string }
   | { type: "create_project"; name: string; description: string | null; workspace: string | null }
+  | { type: "update_project"; project: string; name: string | null; description: string | null }
+  | { type: "delete_project"; project: string }
   | { type: "create_task"; project: string; title: string; description: string | null; status: string | null; due_date: string | null; assignee: string | null; priority: "low" | "medium" | "high" | null }
   | { type: "update_task"; task: string; title: string | null; status: string | null; due_date: string | null; assignee: string | null; priority: "low" | "medium" | "high" | null }
   | { type: "add_comment"; task: string; text: string }
@@ -170,6 +183,9 @@ export type RawAction =
   | { type: "add_follow_up"; lead: string | null; title: string; due_date: string | null }
   | { type: "create_deal"; name: string; lead: string | null; value: number | null; currency: string | null; stage: string | null }
   | { type: "move_deal"; deal: string; stage: string }
+  | { type: "update_deal"; deal: string; name: string | null; value: number | null; close_date: string | null }
+  | { type: "plan_meeting"; lead: string; title: string; date: string; time: string; minutes: number | null }
+  | { type: "email_lead"; lead: string; subject: string; body: string }
   | { type: "delete_lead"; lead: string }
   | { type: "draft_template"; name: string; subject: string; body: string }
   | { type: "draft_campaign"; name: string; subject: string; body: string }

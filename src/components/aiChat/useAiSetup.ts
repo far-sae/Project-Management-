@@ -72,6 +72,9 @@ export function useAiSetup(): AiSetup {
     canDelete: partOpen('action_delete'),
     owner: org.isOwner,
     seesTeamTime: hrRights({ isOwner: org.isOwner, isAdmin: org.isAdmin, hrAccess: org.hrAccess }).seeAllTime,
+    // The same switches as the buttons on a lead's page (Team page, "Pages").
+    canEmailLeads: !org.isViewer && partOpen('crm_lead_email'),
+    canPlanMeetings: !org.isViewer && partOpen('crm_lead_meetings'),
   }), [org.isViewer, org.isOwner, org.isAdmin, org.hrAccess, partOpen]);
 
   const env = (focusProjectId: string | null): ReadEnv | null => {

@@ -40,7 +40,7 @@ function projects(ctx: AiCtx): AiDataSection[] {
       lines: orNone(ctx.projects.map((p) => {
         const columns = p.columns.map((c) => `${c.id} (${c.title}${isDoneColumn(c) ? ', a done column' : ''})`).join(', ');
         const people = p.memberIds.map((id) => personRef.get(id)).filter(Boolean).map((x) => `${x!.ref} ${x!.name || x!.email}`).join(', ');
-        return bits(`${p.ref} ${p.name}`, p.workspaceId && wsRef.get(p.workspaceId) ? `workspace ${wsRef.get(p.workspaceId)}` : null, `columns: ${columns}`, `people: ${people || 'nobody'}`, !p.canChange && 'you can only look at it');
+        return bits(`${p.ref} ${p.name}`, p.workspaceId && wsRef.get(p.workspaceId) ? `workspace ${wsRef.get(p.workspaceId)}` : null, `columns: ${columns}`, `people: ${people || 'nobody'}`, !p.canChange && 'you can only look at it', p.canManage && 'you run it (you may rename or delete it)');
       }), 'No projects yet.'),
     },
     {
@@ -73,6 +73,14 @@ function crm(ctx: AiCtx): AiDataSection[] {
   const leadRef = new Map(ctx.leads.map((l) => [l.id, l.ref]));
   const stage = new Map(ctx.stages.map((s) => [s.id, s]));
   return [
+    // What this person may do with a lead, as the buttons on a lead's page have it.
+    {
+      name: 'you_may',
+      lines: [
+        ctx.rights.canEmailLeads ? 'You may email leads.' : 'You may not email leads.',
+        ctx.rights.canPlanMeetings ? 'You may plan meetings with leads.' : 'You may not plan meetings with leads.',
+      ],
+    },
     leads(ctx),
     { name: 'lead_statuses', lines: [ctx.leadStatuses.join(', ')] },
     { name: 'stages', lines: orNone(ctx.stages.map((s) => `${s.ref} ${s.name} (${s.status})`), 'No deal stages yet.') },

@@ -20,6 +20,8 @@ export type CtxProject = {
   memberIds: string[];
   /** False when the person can only look at it (a viewer of the project). */
   canChange: boolean;
+  /** True for the people who run the project (its owner, the team's owner and admins): they may rename and delete it. */
+  canManage?: boolean;
 };
 export type CtxTask = {
   ref: string;
@@ -63,6 +65,10 @@ export type CtxRights = {
   owner: boolean;
   /** Sees the whole team's leave and hours (HR). */
   seesTeamTime: boolean;
+  /** Emails to a lead are open for the person (part crm_lead_email). */
+  canEmailLeads?: boolean;
+  /** Meetings with a lead are open for the person (part crm_lead_meetings). */
+  canPlanMeetings?: boolean;
 };
 
 /** What an agent read. Each agent fills its own parts; the rest stay empty. */
@@ -108,6 +114,8 @@ export type InvoiceLine = { description: string; quantity: number; price: number
 export type PlanPayload =
   | { kind: 'create_workspace'; name: string }
   | { kind: 'create_project'; name: string; description: string; workspaceId: string | null; workspaceItem: string | null; workspaceName: string }
+  | { kind: 'update_project'; projectId: string; projectName: string; changes: { name?: string; description?: string } }
+  | { kind: 'delete_project'; projectId: string; projectName: string }
   | {
       kind: 'create_task'; projectId: string | null; projectItem: string | null; projectName: string; title: string; description: string;
       status: string; statusLabel: string; dueDate: string | null; assignee: ProjectAiPerson | null; priority: ProjectAiPriority;
@@ -124,6 +132,9 @@ export type PlanPayload =
       stageId: string; stageName: string; stageStatus: 'open' | 'won' | 'lost'; workspaceId: string | null;
     }
   | { kind: 'move_deal'; dealId: string; dealName: string; contactId: string | null; stageId: string; stageName: string; stageStatus: 'open' | 'won' | 'lost' }
+  | { kind: 'update_deal'; dealId: string; dealName: string; changes: { name?: string; value?: number; expectedCloseDate?: string } }
+  | { kind: 'plan_meeting'; leadId: string; leadName: string; workspaceId: string; title: string; day: string; time: string; minutes: number }
+  | { kind: 'email_lead'; leadId: string; leadName: string; leadEmail: string; workspaceId: string; subject: string; body: string }
   | { kind: 'delete_lead'; leadId: string; leadName: string }
   | { kind: 'draft_template'; workspaceId: string | null; name: string; subject: string; body: string }
   | { kind: 'draft_campaign'; workspaceId: string | null; name: string; subject: string; body: string }
