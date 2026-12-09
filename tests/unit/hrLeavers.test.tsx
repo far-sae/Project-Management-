@@ -69,6 +69,7 @@ vi.mock('@/hooks/useEmployeeDocuments', () => ({
 vi.mock('@/hooks/useOrgCurrency', () => ({ useOrgCurrency: () => 'GBP' }));
 vi.mock('@/hooks/useFormatMoney', () => ({ useFormatMoney: () => (n: number, c = 'GBP') => `${c} ${n.toFixed(2)}` }));
 vi.mock('@/components/hr/TimeFixRequestsBox', () => ({ TimeFixRequestsBox: () => null }));
+vi.mock('@/components/hr/ClockOutRequestsBox', () => ({ ClockOutRequestsBox: () => null }));
 vi.mock('@/components/myHr/MyHrPanel', () => ({ MyHrPanel: () => <p>my-own-hr</p> }));
 vi.mock('@/pages/TimeTracking', () => ({ TimeTracking: () => <p>time-tracking-screen</p> }));
 vi.mock('@/pages/Payroll', () => ({ Payroll: () => <p>payroll-screen</p> }));

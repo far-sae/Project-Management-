@@ -15,6 +15,8 @@ interface ShiftEndFieldProps {
   /** Why the time cannot be saved (the database's own sentence), or null. */
   problem: string | null;
   now?: Date;
+  /** The question above the box. "Shift ended at" when left out. */
+  label?: string;
 }
 
 /**
@@ -22,12 +24,12 @@ interface ShiftEndFieldProps {
  * starts empty: the owner always chooses; nothing is filled in for them.
  */
 export const ShiftEndField: React.FC<ShiftEndFieldProps> = ({
-  id, clockedInAt, timeZone, value, onChange, problem, now = new Date(),
+  id, clockedInAt, timeZone, value, onChange, problem, now = new Date(), label = 'Shift ended at',
 }) => {
   const latest = Math.min(now.getTime(), clockedInAt.getTime() + MAX_SHIFT_HOURS * 3600 * 1000);
   return (
     <div className="space-y-1.5">
-      <Label htmlFor={id}>Shift ended at</Label>
+      <Label htmlFor={id}>{label}</Label>
       <Input
         id={id}
         type="datetime-local"

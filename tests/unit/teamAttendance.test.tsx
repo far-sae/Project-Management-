@@ -14,8 +14,11 @@ const h = vi.hoisted(() => ({
   isOwner: true,
   leavers: [] as unknown[],
   fixTimeEntry: vi.fn(),
+  /** Shift id to the state of its clock-out request (waiting, or declined). */
+  held: new Map<string, string>(),
 }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/services/supabase/clockOutRequests', () => ({ heldShifts: async () => h.held }));
 vi.mock('@/services/supabase/hrLeavers', () => ({ listHrLeavers: async () => h.leavers }));
 vi.mock('@/context/OrganizationContext', () => ({
   useOrganization: () => ({
@@ -52,9 +55,31 @@ afterEach(() => {
   h.isOwner = true;
   h.leavers = [];
   h.fixTimeEntry.mockReset();
+  h.held = new Map();
 });
 
 describe('TeamAttendance', () => {
+  it('marks a clock-out that waits for approval, or was declined, by the person', async () => {
+    const start = clockedInToday();
+    const end = new Date(Math.max(start.getTime() + 60_000, now.getTime() - 60_000));
+    const shift = (entryId: string, userId: string) => ({
+      entryId, organizationId: 'o1', userId, clockedInAt: start, clockedOutAt: end, durationSeconds: 60, createdAt: start, updatedAt: start,
+    });
+    h.entries = [shift('e1', 'ana'), shift('e2', 'ben')];
+    h.held = new Map([['e1', 'pending']]);
+    render(<TeamAttendance />);
+    const row = (name: string) => screen.getAllByRole('row').find((r) => within(r).queryByText(name))!;
+    await waitFor(() => expect(within(row('Ana')).getByText('Waiting for approval')).toBeTruthy());
+    expect(within(row('Ana')).getByText('Waiting for approval').getAttribute('data-tone')).toBe('warning');
+    expect(within(row('Ben')).queryByText('Waiting for approval')).toBeNull();
+    cleanup();
+
+    h.held = new Map([['e2', 'declined']]);
+    render(<TeamAttendance />);
+    await waitFor(() => expect(within(row('Ben')).getByText('Declined')).toBeTruthy());
+    expect(within(row('Ana')).queryByText('Declined')).toBeNull();
+  });
+
   it("shows who is on the clock and who hasn't clocked in today", () => {
     const start = clockedInToday();
     h.entries = [

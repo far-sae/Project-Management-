@@ -101,7 +101,14 @@ export function splitOvertime(
   return { regularHours: round2(regular / 3600), overtimeHours: round2(overtime / 3600) };
 }
 
-/** The warning for a shift nobody clocked out of, before a payroll run. */
-export function openShiftText(name: string, clockedInAt: Date, tz: string): string {
-  return `${name} has a shift with no clock-out (${shortDayText(clockedInAt, tz)}). Fix it first or it will not be paid.`;
+/**
+ * The warning for a shift that is not paid yet, before a payroll run: nobody
+ * clocked out of it, or the person gave its end themselves ("forgot to clock
+ * out") and that waits for approval or was declined.
+ */
+export function openShiftText(name: string, clockedInAt: Date, tz: string, waiting?: 'pending' | 'declined'): string {
+  const day = shortDayText(clockedInAt, tz);
+  if (waiting === 'pending') return `${name} has a clock-out waiting for approval (${day}). Approve it first or it will not be paid.`;
+  if (waiting === 'declined') return `${name} has a declined clock-out (${day}). Approve it first or it will not be paid.`;
+  return `${name} has a shift with no clock-out (${day}). Fix it first or it will not be paid.`;
 }

@@ -243,3 +243,67 @@ describe('getOrganizationTimeEntries', () => {
     expect(ranges).toEqual([['range', 0, 999], ['range', 1000, 1999]]);
   });
 });
+
+// Forgot to clock out (265): the person gave the end of the shift themselves.
+// Until the owner or HR approves it, its hours are not paid.
+describe('a clock-out that waits for approval', () => {
+  const MISSING = { code: 'PGRST205', message: "Could not find the table 'public.hr_clock_out_requests' in the schema cache" };
+
+  it('is not paid while it waits, or after it was declined; an approved one is paid', async () => {
+    const approved = row('sam', 'Sam', '2026-12-07T08:00:00Z', '2026-12-07T12:00:00Z');
+    const waiting = row('sam', 'Sam', '2026-12-08T08:00:00Z', '2026-12-08T16:00:00Z');
+    const declined = row('sam', 'Sam', '2026-12-09T08:00:00Z', '2026-12-09T14:00:00Z');
+    h.queues.time_entries = [{ data: [approved, waiting, declined], error: null }];
+    h.queues.hr_clock_out_requests = [{
+      data: [{ entry_id: waiting.entry_id, status: 'pending' }, { entry_id: declined.entry_id, status: 'declined' }],
+      error: null,
+    }];
+    const items = await buildDraftItemsForRun('org1', day('2026-12-07'), day('2026-12-13'), [person('sam', 'Sam')], 'UTC');
+    expect(items[0].regularHours).toBe(4);
+    const asked = h.calls.find((c) => c.table === 'hr_clock_out_requests')!;
+    expect(asked.filters).toContainEqual(['eq', 'organization_id', 'org1']);
+    expect(asked.filters).toContainEqual(['in', 'status', ['pending', 'declined']]);
+  });
+
+  it('pays as before while the database is older (265 not run)', async () => {
+    h.queues.time_entries = [{ data: tenHourDays('sam', 'Sam', [7]), error: null }];
+    h.queues.hr_clock_out_requests = [{ data: null, error: MISSING }];
+    const items = await buildDraftItemsForRun('org1', day('2026-12-07'), day('2026-12-13'), [person('sam', 'Sam')], 'UTC');
+    expect(items[0].regularHours).toBe(10);
+  });
+
+  it('stops with an error when the requests cannot be read, instead of paying hours nobody approved', async () => {
+    h.queues.time_entries = [{ data: tenHourDays('sam', 'Sam', [7]), error: null }];
+    h.queues.hr_clock_out_requests = [{ data: null, error: { code: '500', message: 'boom' } }];
+    await expect(
+      buildDraftItemsForRun('org1', day('2026-12-07'), day('2026-12-13'), [person('sam', 'Sam')], 'UTC'),
+    ).rejects.toBeTruthy();
+  });
+
+  it('is named before a pay run, next to the shifts with no clock-out', async () => {
+    const waiting = row('sam', 'Sam', '2026-12-08T08:00:00Z', '2026-12-08T16:00:00Z');
+    const declined = row('dana', 'Dana', '2026-12-09T08:00:00Z', '2026-12-09T14:00:00Z');
+    h.queues.hr_clock_out_requests = [{
+      data: [{ entry_id: waiting.entry_id, status: 'pending' }, { entry_id: declined.entry_id, status: 'declined' }],
+      error: null,
+    }];
+    h.queues.time_entries = [
+      { data: [row('priya', 'Priya Nair', '2026-12-10T08:00:00Z', null)], error: null },
+      { data: [waiting, declined], error: null },
+    ];
+    const open = await getOpenShiftsForPeriod('org1', day('2026-12-13'), 'UTC');
+    expect(open.map((s) => [s.userName, s.waiting ?? null])).toEqual([
+      ['Sam', 'pending'], ['Dana', 'declined'], ['Priya Nair', null],
+    ]);
+    // The held shifts are read by their ids, and only the ones that started before the period ended.
+    const byId = h.calls.filter((c) => c.table === 'time_entries')[1];
+    expect(byId.filters).toContainEqual(['in', 'entry_id', [waiting.entry_id, declined.entry_id]]);
+    expect(byId.filters.some(([f, column]) => f === 'lt' && column === 'clocked_in_at')).toBe(true);
+  });
+
+  it('asks for no shifts by id when nothing waits', async () => {
+    h.queues.time_entries = [{ data: [], error: null }];
+    await getOpenShiftsForPeriod('org1', day('2026-12-13'), 'UTC');
+    expect(h.calls.filter((c) => c.table === 'time_entries')).toHaveLength(1);
+  });
+});

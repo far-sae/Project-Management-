@@ -278,6 +278,20 @@ describe('Hours on a pay run', () => {
     expect(link.getAttribute('href')).toBe('/hr?tab=time-tracking&fix=t9');
   });
 
+  it('warns about a clock-out that waits for approval, or was declined, with a link to the requests', () => {
+    h.openShifts = [
+      { ...priya, waiting: 'pending' },
+      { entryId: 't10', userId: 'u3', userName: 'Tom Okafor', clockedInAt: new Date('2026-12-02T09:00:00Z'), waiting: 'declined' },
+    ];
+    openRun();
+    const box = screen.getByRole('region', { name: 'Shifts with no clock-out' });
+    expect(within(box).getByText('Priya Nair has a clock-out waiting for approval (Tue 1 Dec). Approve it first or it will not be paid.')).toBeTruthy();
+    expect(within(box).getByText('Tom Okafor has a declined clock-out (Wed 2 Dec). Approve it first or it will not be paid.')).toBeTruthy();
+    const links = within(box).getAllByRole('link', { name: 'Review' });
+    expect(links.map((l) => l.getAttribute('href'))).toEqual(['/hr?tab=attendance', '/hr?tab=attendance']);
+    expect(within(box).queryByRole('link', { name: /fix it/i })).toBeNull();
+  });
+
   it('shows no warning when every shift has a clock-out', () => {
     openRun();
     expect(screen.queryByRole('region', { name: 'Shifts with no clock-out' })).toBeNull();

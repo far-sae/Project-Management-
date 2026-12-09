@@ -55,6 +55,7 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
 import { TimeFixRequestsBox } from '@/components/hr/TimeFixRequestsBox';
+import { ClockOutRequestsBox } from '@/components/hr/ClockOutRequestsBox';
 import { MyHrPanel } from '@/components/myHr/MyHrPanel';
 import { HasLeftDialog, type HasLeftInput } from '@/components/hr/leavers/HasLeftDialog';
 import { FormerStaffList, FormerStaffRecord } from '@/components/hr/leavers/FormerStaff';
@@ -565,6 +566,15 @@ export const HR: React.FC = () => {
 
           <TabsContent value="attendance" className={TAB_PANEL}>
             <div className={TAB_BODY}>
+              {organization?.organizationId && !waiting && (
+                <ClockOutRequestsBox
+                  organizationId={organization.organizationId}
+                  timeZone={timeZone}
+                  currentUserId={user?.userId}
+                  isOwner={isOwner}
+                  canChangeTime={isOwner || hrAccess === 'manage'}
+                />
+              )}
               {organization?.organizationId && !waiting && (
                 <TimeFixRequestsBox
                   organizationId={organization.organizationId}

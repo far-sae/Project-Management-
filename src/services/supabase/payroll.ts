@@ -3,6 +3,8 @@ import { logger } from "@/lib/logger";
 import { EmployeeProfile, PayPeriod, PayType } from "./employees";
 import { allRows } from "./crmHub/allRows";
 import { getOrganizationTimeEntries } from "./timeEntries";
+import { heldShifts } from "./clockOutRequests";
+import type { HeldStatus } from "@/lib/clockOutRequest";
 import { addDaysYmd } from "@/lib/leave";
 import { browserTimeZone, mondayOf, startOfDayInZone } from "@/lib/companyTime";
 import {
@@ -230,12 +232,18 @@ const periodFraction = (
 // Hours for a pay period
 // ---------------------------------------------------------------------------
 
-/** A shift nobody clocked out of. It is not paid until somebody fixes it. */
+/**
+ * A shift that is not paid yet: nobody clocked out of it, or the person gave
+ * its end themselves ("forgot to clock out") and the owner or HR has not
+ * approved that (`waiting`). It is not paid until somebody puts it right.
+ */
 export interface OpenShift {
   entryId: string;
   userId: string;
   userName: string | null;
   clockedInAt: Date;
+  /** Set for a shift with an end that waits for approval ("pending") or was declined. */
+  waiting?: HeldStatus;
 }
 
 /** A run's dates are plain days, kept as midnight UTC: this gives `yyyy-MM-dd` back. */
@@ -296,6 +304,11 @@ const loadPeriodHours = async (
     );
   }
 
+  // "Forgot to clock out": the person gave the end themselves. Until the owner
+  // or HR approves it the hours are not paid. A read that fails throws, like the
+  // hours themselves, so nothing is paid that nobody approved.
+  const held = await heldShifts(organizationId);
+
   const closed: ShiftLike[] = [];
   const openShifts: OpenShift[] = [];
   for (const r of rows) {
@@ -303,6 +316,13 @@ const loadPeriodHours = async (
     if (!r.clocked_out_at) {
       if (clockedInAt.getTime() < periodEnd) {
         openShifts.push({ entryId: r.entry_id, userId: r.user_id, userName: r.user_name ?? null, clockedInAt });
+      }
+      continue;
+    }
+    const waiting = held.get(r.entry_id);
+    if (waiting) {
+      if (clockedInAt.getTime() < periodEnd) {
+        openShifts.push({ entryId: r.entry_id, userId: r.user_id, userName: r.user_name ?? null, clockedInAt, waiting });
       }
       continue;
     }
@@ -336,8 +356,9 @@ const hoursOf = (
 /**
  * The shifts with no clock-out that would be part of a run for this period
  * (they started before its last day ended, also long before its first day:
- * such a shift still runs into the period). They are not paid; the page
- * names them so somebody can fix them first.
+ * such a shift still runs into the period), and the shifts whose end waits
+ * for approval or was declined ("forgot to clock out"). They are not paid;
+ * the page names them so somebody can put them right first.
  */
 export const getOpenShiftsForPeriod = async (
   organizationId: string,
@@ -362,12 +383,37 @@ export const getOpenShiftsForPeriod = async (
       .order("entry_id", { ascending: true })
       .range(from, to),
   );
-  return rows.map((r) => ({
+  const open: OpenShift[] = rows.map((r) => ({
     entryId: r.entry_id,
     userId: r.user_id,
     userName: r.user_name ?? null,
     clockedInAt: new Date(r.clocked_in_at),
   }));
+
+  // The shifts whose end the person gave themselves and nobody approved yet.
+  const held = await heldShifts(organizationId);
+  if (held.size === 0) return open;
+  const heldRows = await allRows<TimeRow>((from, to) =>
+    supabase
+      .from("time_entries")
+      .select("entry_id, user_id, user_name, clocked_in_at, clocked_out_at")
+      .eq("organization_id", organizationId)
+      .in("entry_id", [...held.keys()])
+      .lt("clocked_in_at", endIso)
+      .order("clocked_in_at", { ascending: true })
+      .order("entry_id", { ascending: true })
+      .range(from, to),
+  );
+  const waiting: OpenShift[] = heldRows
+    .filter((r) => r.clocked_out_at)
+    .map((r) => ({
+      entryId: r.entry_id,
+      userId: r.user_id,
+      userName: r.user_name ?? null,
+      clockedInAt: new Date(r.clocked_in_at),
+      waiting: held.get(r.entry_id),
+    }));
+  return [...waiting, ...open];
 };
 
 /**

@@ -14,6 +14,8 @@ import { hoursByWeek, hoursText, shiftSeconds } from '@/lib/hrSelf';
 import {
   askToFixTime, listMyShifts, listMyTimeFixRequests, type MyShift, type TimeFixRequest,
 } from '@/services/supabase/myHr';
+import { listMyClockOutRequests, type ClockOutRequest } from '@/services/supabase/clockOutRequests';
+import { REQUEST_MARK, holdsPay } from '@/lib/clockOutRequest';
 import { TABLE_BOX, TABLE_HEAD_ROW, TABLE_ROW } from '@/components/hr/leave/leaveView';
 import { EmptyBox, ErrorBox, LoadingBox } from './MyHrBits';
 
@@ -29,6 +31,8 @@ interface MyHoursTabProps {
 export const MyHoursTab: React.FC<MyHoursTabProps> = ({ organizationId, userId }) => {
   const [shifts, setShifts] = useState<MyShift[]>([]);
   const [asks, setAsks] = useState<TimeFixRequest[]>([]);
+  // The clock-outs the person sent for approval (a shift they left open).
+  const [clockOuts, setClockOuts] = useState<ClockOutRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [fixing, setFixing] = useState<MyShift | null>(null);
@@ -50,6 +54,12 @@ export const MyHoursTab: React.FC<MyHoursTabProps> = ({ organizationId, userId }
       // The hours still show without the list of asks.
       setAsks([]);
     }
+    try {
+      setClockOuts(await listMyClockOutRequests(organizationId, userId));
+    } catch {
+      // The hours still show without them.
+      setClockOuts([]);
+    }
   }, [organizationId, userId]);
 
   useEffect(() => {
@@ -58,6 +68,11 @@ export const MyHoursTab: React.FC<MyHoursTabProps> = ({ organizationId, userId }
 
   const now = new Date();
   const weeks = useMemo(() => hoursByWeek(shifts, now), [shifts]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Shift id to the state of its request, while its hours wait (not approved yet, or declined). */
+  const held = useMemo(
+    () => new Map(clockOuts.flatMap((r) => (holdsPay(r.status) ? [[r.entryId, r.status] as const] : []))),
+    [clockOuts],
+  );
 
   if (loading) return <LoadingBox label="Loading your hours" />;
   if (error) return <ErrorBox message={error} onRetry={() => void load()} />;
@@ -96,7 +111,14 @@ export const MyHoursTab: React.FC<MyHoursTabProps> = ({ organizationId, userId }
                         <td className="whitespace-nowrap px-4">{format(s.clockedInAt, 'EEE d MMM')}</td>
                         <td className="whitespace-nowrap px-4 tabular-nums">{format(s.clockedInAt, 'HH:mm')}</td>
                         <td className="whitespace-nowrap px-4 tabular-nums">
-                          {s.clockedOutAt ? format(s.clockedOutAt, 'HH:mm') : <StatusPill tone="info">On the clock</StatusPill>}
+                          <span className="inline-flex flex-wrap items-center gap-2">
+                            {s.clockedOutAt ? format(s.clockedOutAt, 'HH:mm') : <StatusPill tone="info">On the clock</StatusPill>}
+                            {held.has(s.entryId) && (
+                              <StatusPill tone={REQUEST_MARK[held.get(s.entryId)!].tone} title={REQUEST_MARK[held.get(s.entryId)!].hint}>
+                                {REQUEST_MARK[held.get(s.entryId)!].label}
+                              </StatusPill>
+                            )}
+                          </span>
                         </td>
                         <td className="px-4 text-right tabular-nums">{hoursText(shiftSeconds(s, now))}</td>
                         <td className="max-w-[14rem] truncate px-4 text-muted-foreground">{s.projectName || '—'}</td>
@@ -118,6 +140,37 @@ export const MyHoursTab: React.FC<MyHoursTabProps> = ({ organizationId, userId }
             </div>
           </section>
         ))
+      )}
+
+      {clockOuts.length > 0 && (
+        <section className="flex flex-col gap-2" aria-label="Your clock-out requests">
+          <h2 className="text-sm font-semibold text-foreground">Your clock-out requests</h2>
+          <p className="text-sm text-muted-foreground">
+            Shifts you did not clock out of. The owner or HR approves the time you gave. The hours are paid after that.
+          </p>
+          <ul className="divide-y divide-border/60 rounded-lg border border-border">
+            {clockOuts.map((r) => {
+              const changed = r.status === 'approved' && r.finalOutAt && r.finalOutAt.getTime() !== r.statedOutAt.getTime();
+              return (
+                <li key={r.id} className="flex flex-wrap items-start justify-between gap-2 px-4 py-2.5 text-sm">
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="font-medium tabular-nums">
+                      {format(r.clockedInAt, 'EEE d MMM yyyy')} · You said you stopped at {format(r.statedOutAt, 'HH:mm')}
+                    </p>
+                    <p className="whitespace-pre-wrap break-words text-muted-foreground">{r.reason}</p>
+                    {changed && r.finalOutAt && (
+                      <p className="tabular-nums text-foreground">Approved with {format(r.finalOutAt, 'HH:mm')} as the end of the shift.</p>
+                    )}
+                    {r.decisionNote && (
+                      <p className="text-foreground">{r.decidedByName ? `${r.decidedByName}: ` : 'Note: '}{r.decisionNote}</p>
+                    )}
+                  </div>
+                  <StatusPill tone={REQUEST_MARK[r.status].tone} title={REQUEST_MARK[r.status].hint}>{REQUEST_MARK[r.status].label}</StatusPill>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
       )}
 
       {asks.length > 0 && (

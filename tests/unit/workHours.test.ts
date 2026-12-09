@@ -140,6 +140,12 @@ describe('splitOvertime', () => {
 });
 
 describe('openShiftText', () => {
+  it('says so when the end of the shift waits for approval, or was declined', () => {
+    const at = new Date('2026-12-01T09:00:00Z');
+    expect(openShiftText('Sam', at, 'UTC', 'pending')).toBe('Sam has a clock-out waiting for approval (Tue 1 Dec). Approve it first or it will not be paid.');
+    expect(openShiftText('Sam', at, 'UTC', 'declined')).toBe('Sam has a declined clock-out (Tue 1 Dec). Approve it first or it will not be paid.');
+  });
+
   it('names the person and the day, in plain words', () => {
     expect(openShiftText('Priya Nair', new Date('2026-12-01T09:00:00Z'), 'UTC')).toBe(
       'Priya Nair has a shift with no clock-out (Tue 1 Dec). Fix it first or it will not be paid.',

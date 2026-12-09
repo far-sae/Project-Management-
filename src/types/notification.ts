@@ -23,6 +23,8 @@ export interface AppNotification {
   /** Who triggered (e.g. who assigned) */
   actorUserId?: string;
   actorDisplayName?: string;
+  /** A page of this app the notification is about ("/hr?tab=attendance"), when it is not about a task. */
+  link?: string;
   read: boolean;
   createdAt: Date;
 }

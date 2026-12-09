@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { useOrganization } from "@/context/OrganizationContext";
 import { resolveMemberDisplayName } from "@/lib/memberIdentity";
+import { useForgottenClockOut } from "@/hooks/useForgottenClockOut";
 import {
   ClockInInput,
   ClockInResult,
@@ -15,7 +16,9 @@ import {
 /**
  * The person's own clock, for the menu: only their open shift is loaded and
  * followed, not the whole team's time (that is useTimeTracking, for the HR
- * pages). Starting and ending a shift take the server's time.
+ * pages). Starting and ending a shift take the server's time. A shift that
+ * was left open is not ended with Clock out: the person says when they
+ * stopped and why, and the owner or HR approves it (`forgot`, `sendForgotten`).
  */
 export const useOwnClock = () => {
   const { user } = useAuth();
@@ -80,5 +83,9 @@ export const useOwnClock = () => {
     [orgId, openEntry],
   );
 
-  return { openEntry, loading, clockIn, clockOut };
+  // A shift that was left open: the person says when they stopped and why (never ended for them).
+  const sent = useCallback(() => setOpenEntry(null), []);
+  const { forgot, sendForgotten, timeZone } = useForgottenClockOut(orgId, openEntry, sent);
+
+  return { openEntry, loading, clockIn, clockOut, forgot, sendForgotten, timeZone };
 };

@@ -42,6 +42,7 @@ import {
   deleteNotification as deleteNotificationApi,
 } from '@/services/supabase/database';
 import type { AppNotification } from '@/types/notification';
+import { notificationTarget } from '@/lib/notificationLink';
 import { cn } from '@/lib/utils';
 import { useSelectedWorkspace } from '@/hooks/useSelectedWorkspace';
 import { notificationsInScope } from '@/lib/workspaceScope';
@@ -210,13 +211,9 @@ export const Inbox: React.FC = () => {
   const handleOpen = useCallback(
     (n: AppNotification) => {
       if (!n.read) markAsRead(n.notificationId);
-      if (n.taskId && n.projectId) {
-        navigate(`/project/${n.projectId}?taskId=${n.taskId}`);
-      } else if (n.projectId) {
-        navigate(`/project/${n.projectId}`);
-      } else {
-        toast.info('This notification has no linked project or task to open.');
-      }
+      const target = notificationTarget(n);
+      if (target) navigate(target);
+      else toast.info('This notification has no linked project or task to open.');
     },
     [markAsRead, navigate],
   );
