@@ -152,7 +152,8 @@ export type PlanPayload =
   | { kind: 'draft_invoice'; workspaceId: string | null; customerName: string; customerEmail: string; currency: string | null; notes: string; lines: InvoiceLine[] }
   /** Days as YYYY-MM-DD. The run is a draft: nobody is paid by it. */
   | { kind: 'create_pay_run'; periodStart: string; periodEnd: string; payDay: string | null; notes: string; timeZone: string; currency: string }
-  | { kind: 'draft_agreement'; workspaceId: string | null; customerName: string; customerEmail: string; agreementType: string; title: string };
+  /** `brief`: what the text must cover, for the agreement writer. Empty: the person writes the text. */
+  | { kind: 'draft_agreement'; workspaceId: string | null; customerName: string; customerEmail: string; agreementType: string; title: string; brief: string };
 
 export type PlanItem = PlanPayload & {
   /** a1, a2…: unique in one chat answer. */

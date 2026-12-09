@@ -43,8 +43,14 @@ export type AiServices = {
     organizationId: string, userId: string, userName: string,
     input: { periodStart: Date; periodEnd: Date; payDate: Date | null; notes: string | null; timeZone: string; currency: string },
   ): Promise<{ runId: string; people: number }>;
-  /** An agreement saved as a draft for this person. Nothing is sent. */
-  draftAgreement(workspaceId: string, person: { name: string; email: string }, draft: { type: string; title: string }): Promise<{ id: string }>;
+  /**
+   * An agreement saved as a draft for this person. Nothing is sent. With a
+   * `brief` the agreement writer writes the text and it is saved in the draft
+   * (`written`); when that cannot be done the draft stays, and `problem` says why.
+   */
+  draftAgreement(
+    workspaceId: string, person: { name: string; email: string }, draft: { type: string; title: string; brief: string },
+  ): Promise<{ id: string; written?: boolean; problem?: string | null }>;
   /** One email to one lead, from the CRM mailbox. The server reads the lead's address itself. */
   emailLead(workspaceId: string, leadId: string, email: { subject: string; body: string }): Promise<{ sentTo: string; queued?: boolean; when?: string }>;
   saveTemplate(input: { organizationId: string; workspaceId: string | null; createdBy: string | null; name: string; subject: string; bodyHtml: string }): Promise<{ id: string }>;
@@ -131,8 +137,17 @@ export async function realServices(): Promise<AiServices> {
     async draftAgreement(workspaceId, person, draft) {
       const client = signroom.signroomClient(workspaceId);
       const customer = await signroomClients.clientForPerson(client, person);
-      const agreement = await client.call<{ id: string }>('agreements', { clientId: customer.id, type: draft.type, title: draft.title || undefined });
-      return { id: agreement.id };
+      const agreement = await client.call<{ id: string; revision: number }>('agreements', { clientId: customer.id, type: draft.type, title: draft.title || undefined });
+      if (!draft.brief) return { id: agreement.id, written: false, problem: null };
+      // The agreement is there now, whatever happens to its text: a failure to write it never loses the draft.
+      try {
+        const written = await client.call<{ content?: string }>(`agreements/${agreement.id}/ai-draft`, { requirements: draft.brief });
+        if (typeof written?.content !== 'string' || !written.content.trim()) return { id: agreement.id, written: false, problem: 'The text came back empty.' };
+        await client.call(`agreements/${agreement.id}/save`, { revision: agreement.revision, content: written.content });
+        return { id: agreement.id, written: true, problem: null };
+      } catch (err) {
+        return { id: agreement.id, written: false, problem: publicMessage(err, 'The text could not be written just now.') };
+      }
     },
     emailLead: (workspaceId, leadId, mail) =>
       automation.automationClient(workspaceId).call<{ sentTo: string; queued?: boolean; when?: string }>(`leads/${encodeURIComponent(leadId)}/email`, mail),
@@ -334,9 +349,14 @@ async function applyOne(item: PlanItem, actor: AiActor, s: AiServices, made: Map
 
     case 'draft_agreement': {
       if (!item.workspaceId) throw new PlainError('Choose a workspace first, then try again.');
-      const agreement = await s.draftAgreement(item.workspaceId, { name: item.customerName, email: item.customerEmail }, { type: item.agreementType, title: item.title });
+      const agreement = await s.draftAgreement(item.workspaceId, { name: item.customerName, email: item.customerEmail }, { type: item.agreementType, title: item.title, brief: item.brief });
+      const how = 'Open it to write the text, by hand or with “Draft with AI”.';
       return {
-        message: 'Agreement saved as a draft. It was not sent. Open it to write the text, by hand or with “Draft with AI”.',
+        message: agreement.written
+          ? 'Agreement written and saved as a draft. It was not sent. Read it, then send it for signing yourself.'
+          : item.brief && agreement.problem
+            ? `Agreement saved as a draft, but its text was not written: ${agreement.problem.replace(/\s+$/, '')}${/[.!?]$/.test(agreement.problem.trim()) ? '' : '.'} ${how}`
+            : `Agreement saved as a draft. It was not sent. ${how}`,
         link: { to: `/crm/agreements/${agreement.id}/edit`, label: 'Open the agreement' },
       };
     }

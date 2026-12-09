@@ -16,7 +16,8 @@ const ctx = (over: Parameters<typeof teamCtx>[0] = {}) => teamCtx({ rights: RIGH
 const section = (data: ReturnType<typeof dataFor>, name: string) => data.find((s) => s.name === name)?.lines ?? [];
 
 const payRun = { type: 'create_pay_run' as const, period_start: '2026-11-01', period_end: '2026-11-30', pay_date: '2026-12-05', notes: ' November ' };
-const agreement = { type: 'draft_agreement' as const, customer: 'L1', customer_name: null, customer_email: null, agreement_type: 'NDA', title: ' NDA with Acme ' };
+const agreement = { type: 'draft_agreement' as const, customer: 'L1', customer_name: null, customer_email: null, agreement_type: 'NDA', title: ' NDA with Acme ', brief: null as string | null };
+const BRIEF = 'A mutual NDA for two years. Both sides keep the website plans secret. English law.';
 const invoiceLines = [{ description: 'Website design', quantity: 1, price: 1200 }];
 
 describe('the kinds of change', () => {
@@ -89,8 +90,40 @@ describe('money: an agreement draft', () => {
     expect(plan.items[0].details).toEqual(['NDA: NDA with Acme', 'Saved as a draft. You write or check the text, then send it for signing yourself.']);
     const draftAgreement = vi.fn(async () => ({ id: 'ag-1' }));
     const [result] = await applyItems(plan.items, ACTOR, { draftAgreement } as unknown as AiServices);
-    expect(draftAgreement).toHaveBeenCalledWith(WS, { name: 'Priya Nair', email: 'priya@acme.example' }, { type: 'NDA', title: 'NDA with Acme' });
+    expect(draftAgreement).toHaveBeenCalledWith(WS, { name: 'Priya Nair', email: 'priya@acme.example' }, { type: 'NDA', title: 'NDA with Acme', brief: '' });
     expect(result).toMatchObject({ ok: true, message: 'Agreement saved as a draft. It was not sent. Open it to write the text, by hand or with “Draft with AI”.', link: { to: '/crm/agreements/ag-1/edit', label: 'Open the agreement' } });
+  });
+
+  it('has its text written by the agreement writer when the person said what it must cover', async () => {
+    const plan = resolvePlan('money', [{ ...agreement, brief: `  ${BRIEF}  ` }], ctx());
+    expect(plan.notes).toEqual([]);
+    expect(plan.items[0]).toMatchObject({ kind: 'draft_agreement', brief: BRIEF });
+    expect(plan.items[0].details).toEqual([
+      'NDA: NDA with Acme',
+      `The text is written by AI from what you asked for: “${BRIEF}”`,
+      'Writing it uses credits (one AI document). It is saved as a draft: read it before you send it for signing yourself.',
+    ]);
+    const draftAgreement = vi.fn(async () => ({ id: 'ag-1', written: true, problem: null }));
+    const [result] = await applyItems(plan.items, ACTOR, { draftAgreement } as unknown as AiServices);
+    expect(draftAgreement).toHaveBeenCalledWith(WS, { name: 'Priya Nair', email: 'priya@acme.example' }, { type: 'NDA', title: 'NDA with Acme', brief: BRIEF });
+    expect(result).toMatchObject({ ok: true, message: 'Agreement written and saved as a draft. It was not sent. Read it, then send it for signing yourself.', link: { to: '/crm/agreements/ag-1/edit', label: 'Open the agreement' } });
+  });
+
+  it('keeps the draft and says why when the text could not be written', async () => {
+    const plan = resolvePlan('money', [{ ...agreement, brief: BRIEF }], ctx());
+    const draftAgreement = vi.fn(async () => ({ id: 'ag-1', written: false, problem: 'Your team is out of credits. Top up to continue.' }));
+    const [result] = await applyItems(plan.items, ACTOR, { draftAgreement } as unknown as AiServices);
+    expect(result).toMatchObject({
+      ok: true,
+      message: 'Agreement saved as a draft, but its text was not written: Your team is out of credits. Top up to continue. Open it to write the text, by hand or with “Draft with AI”.',
+      link: { to: '/crm/agreements/ag-1/edit', label: 'Open the agreement' },
+    });
+  });
+
+  it('leaves the text to the person when what was asked for is too short to write from', () => {
+    const plan = resolvePlan('money', [{ ...agreement, brief: 'an NDA' }], ctx());
+    expect(plan.items[0]).toMatchObject({ brief: '' });
+    expect(plan.items[0].details).toEqual(['NDA: NDA with Acme', 'Saved as a draft. You write or check the text, then send it for signing yourself.']);
   });
 
   it('is made for somebody who is not a lead, from a name and an email', () => {

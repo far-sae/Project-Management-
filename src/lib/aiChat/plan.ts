@@ -778,11 +778,22 @@ export function resolvePlan(agent: AgentId, raw: RawAction[], ctx: AiCtx, firstN
         const asked = oneLine(a.agreement_type, 60).toLowerCase();
         const agreementType = AGREEMENT_TYPES.find((t) => t.toLowerCase() === asked) ?? 'Agreement';
         const title = oneLine(a.title, TITLE_MAX);
+        // The agreement writer needs a real sentence to write from (it refuses less than 20 letters).
+        const askedFor = clip(a.brief, 4000);
+        const brief = askedFor.length >= 20 ? askedFor : '';
         return push({
           kind: 'draft_agreement', workspaceId: ctx.workspaceId ?? ctx.workspaces[0]?.id ?? null, customerName: who.name, customerEmail: who.email,
-          agreementType, title,
+          agreementType, title, brief,
           head: `New agreement draft for “${who.name}” (not sent)`,
-          details: [title ? `${agreementType}: ${title}` : agreementType, 'Saved as a draft. You write or check the text, then send it for signing yourself.'],
+          details: [
+            title ? `${agreementType}: ${title}` : agreementType,
+            ...(brief
+              ? [
+                `The text is written by AI from what you asked for: “${brief.length > 300 ? `${brief.slice(0, 300)}…` : brief}”`,
+                'Writing it uses credits (one AI document). It is saved as a draft: read it before you send it for signing yourself.',
+              ]
+              : ['Saved as a draft. You write or check the text, then send it for signing yourself.']),
+          ],
           needs: null,
         });
       }

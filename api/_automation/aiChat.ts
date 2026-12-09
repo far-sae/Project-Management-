@@ -325,6 +325,7 @@ const KIND_SCHEMAS: Record<AiActionKind, z.ZodObject> = {
     customer_email: opt("The customer's email when they are not a lead, or null."),
     agreement_type: z.string().describe("One of: NDA, Quote, Statement of work, Service agreement, Engagement letter, Contract, Agreement."),
     title: opt("A short title, or null."),
+    brief: opt("What the agreement must cover, in full sentences (who does what, price, dates, law, anything the person asked for), or null when the person gave nothing to write from."),
   }),
   draft_invoice: z.object({
     type: z.literal("draft_invoice"),
@@ -413,7 +414,7 @@ The changes you may plan:
 - add_expense: an expense of the person themself. title; amount (in money, such as 48.50); currency (three letters) or null for the team's own; date (YYYY-MM-DD) or null for today; category or null; vendor (who was paid) or null.
 - add_income: money that came in, only when the data says the person may write down income. title; payer; amount; currency or null; date or null for today; method or null; reference or null.
 - draft_invoice: a new invoice saved as a draft. customer: a lead (L1) who has an email; or null with customer_name and customer_email when the customer is not a lead. currency (three letters) or null for the usual one. notes or null. lines: description, quantity and price of one (in money, such as 120.50).
-- draft_agreement: a new agreement saved as a draft, to be written and sent for signing by the person. customer, customer_name and customer_email as for an invoice. agreement_type: NDA, Quote, Statement of work, Service agreement, Engagement letter, Contract or Agreement. title or null. You do not write the text of the agreement: the person writes it, or uses "Draft with AI" on the agreement's own page.
+- draft_agreement: a new agreement saved as a draft, to be written and sent for signing by the person. customer, customer_name and customer_email as for an invoice. agreement_type: NDA, Quote, Statement of work, Service agreement, Engagement letter, Contract or Agreement. title or null. brief: everything the person said the agreement must cover, as full sentences (at least one real sentence), or null when they said nothing about its content. You do not write the text of the agreement yourself: the brief goes to the agreement writer, which writes it. Never invent terms, prices or dates the person did not give; when they asked for an agreement and said nothing about what is in it, ask what it must cover.
 When a customer is not a lead and no email was given, ask for the email. Never invent an email address.
 You never send invoices or agreements: the person checks the draft and sends it themself.
 Totals: add up each currency on its own, never mix currencies. An invoice is overdue when its due date is before today and it is not paid.`,
