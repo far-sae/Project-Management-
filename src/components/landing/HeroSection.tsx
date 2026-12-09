@@ -14,7 +14,7 @@ const HeroSection = () => {
   const hue = HUE[TOUR[tour.active].hue];
 
   return (
-    <section className="relative flex min-h-[calc(100svh-3.5rem)] items-center overflow-hidden">
+    <section className="relative flex min-h-[calc(100svh-4.5rem)] items-center overflow-hidden">
       <div className={cn(WRAP, "relative grid items-center gap-12 py-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:items-stretch lg:gap-10 lg:py-8")}>
         <div className="min-w-0 lg:self-center lg:py-6">
           <h1 className="text-[2.6rem] font-semibold leading-[1.04] tracking-[-0.035em] text-foreground sm:text-6xl lg:text-[3.25rem] xl:text-7xl">
@@ -60,7 +60,16 @@ const HeroSection = () => {
               hue.wash,
             )}
           />
-          <TourWindow tour={tour} className="relative w-full" />
+          {/* The window hangs in the air: it moves a little, slowly, and light in the area's colour shines from behind it. */}
+          <div className="relative w-full">
+            <div
+              aria-hidden="true"
+              className={cn("pointer-events-none absolute inset-x-8 inset-y-6 rounded-[3rem] blur-3xl transition-colors duration-500", hue.glow)}
+            />
+            <div className="relative [animation:landing-float_7s_ease-in-out_infinite]">
+              <TourWindow tour={tour} />
+            </div>
+          </div>
         </div>
       </div>
     </section>

@@ -12,6 +12,9 @@ const auth = vi.hoisted(() => ({ user: null as null | { userId: string }, loadin
 const navigate = vi.hoisted(() => vi.fn());
 
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => auth }));
+// The theme of the app: the header's switch reads it and changes it.
+const theme = vi.hoisted(() => ({ resolvedMode: 'light' as 'light' | 'dark', setMode: vi.fn() }));
+vi.mock('@/context/ThemeContext', () => ({ useTheme: () => theme }));
 vi.mock('react-router-dom', async (original) => ({
   ...(await original<typeof import('react-router-dom')>()),
   useNavigate: () => navigate,
@@ -24,6 +27,8 @@ const show = () => render(<MemoryRouter><LandingPage /></MemoryRouter>);
 const page = () => document.body.textContent ?? '';
 
 beforeEach(() => {
+  theme.resolvedMode = 'light';
+  theme.setMode.mockClear();
   auth.user = null;
   auth.loading = false;
   navigate.mockClear();
@@ -129,6 +134,24 @@ describe('the homepage', () => {
   });
 });
 
+describe('the header of the homepage', () => {
+  it('has a switch between light and night', () => {
+    show();
+    const menu = screen.getByRole('navigation', { name: 'Main' });
+    fireEvent.click(within(menu).getByRole('button', { name: 'Switch to night mode' }));
+    expect(theme.setMode).toHaveBeenCalledWith('dark');
+  });
+
+  it('offers light again while it is night', () => {
+    theme.resolvedMode = 'dark';
+    show();
+    const menu = screen.getByRole('navigation', { name: 'Main' });
+    expect(within(menu).queryByRole('button', { name: 'Switch to night mode' })).toBeNull();
+    fireEvent.click(within(menu).getByRole('button', { name: 'Switch to light mode' }));
+    expect(theme.setMode).toHaveBeenCalledWith('light');
+  });
+});
+
 describe('the product tour on the homepage', () => {
   it('opens on projects and shows the screen of the tab that was pressed', () => {
     show();
@@ -225,7 +248,7 @@ describe('the look of the homepage', () => {
   it('opens on a first part that fills the screen', () => {
     show();
     const first = screen.getByRole('heading', { level: 1 }).closest('section') as HTMLElement;
-    expect(first.className).toContain('min-h-[calc(100svh-3.5rem)]');
+    expect(first.className).toContain('min-h-[calc(100svh-4.5rem)]');
   });
 
   it('gives each area its own colour, on its tile and on its card', () => {

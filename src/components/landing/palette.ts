@@ -18,40 +18,42 @@ export interface HueClasses {
   line: string;
   /** A border in the colour, shown when the pointer is on it. */
   hoverLine: string;
+  /** The colour as light: behind something, blurred, so it seems to shine from there. */
+  glow: string;
 }
 
 export const HUE: Record<Hue, HueClasses> = {
   violet: {
     solid: 'bg-[hsl(var(--lp-violet))]', soft: 'bg-[hsl(var(--lp-violet)/0.14)]', wash: 'bg-[hsl(var(--lp-violet)/0.08)]',
-    ink: 'text-[hsl(var(--lp-violet))]', line: 'border-[hsl(var(--lp-violet)/0.55)]', hoverLine: '[@media(hover:hover)]:hover:border-[hsl(var(--lp-violet)/0.55)]',
+    ink: 'text-[hsl(var(--lp-violet))]', glow: 'bg-[hsl(var(--lp-violet)/0.5)]', line: 'border-[hsl(var(--lp-violet)/0.55)]', hoverLine: '[@media(hover:hover)]:hover:border-[hsl(var(--lp-violet)/0.55)]',
   },
   blue: {
     solid: 'bg-[hsl(var(--lp-blue))]', soft: 'bg-[hsl(var(--lp-blue)/0.14)]', wash: 'bg-[hsl(var(--lp-blue)/0.08)]',
-    ink: 'text-[hsl(var(--lp-blue))]', line: 'border-[hsl(var(--lp-blue)/0.55)]', hoverLine: '[@media(hover:hover)]:hover:border-[hsl(var(--lp-blue)/0.55)]',
+    ink: 'text-[hsl(var(--lp-blue))]', glow: 'bg-[hsl(var(--lp-blue)/0.5)]', line: 'border-[hsl(var(--lp-blue)/0.55)]', hoverLine: '[@media(hover:hover)]:hover:border-[hsl(var(--lp-blue)/0.55)]',
   },
   teal: {
     solid: 'bg-[hsl(var(--lp-teal))]', soft: 'bg-[hsl(var(--lp-teal)/0.14)]', wash: 'bg-[hsl(var(--lp-teal)/0.08)]',
-    ink: 'text-[hsl(var(--lp-teal))]', line: 'border-[hsl(var(--lp-teal)/0.55)]', hoverLine: '[@media(hover:hover)]:hover:border-[hsl(var(--lp-teal)/0.55)]',
+    ink: 'text-[hsl(var(--lp-teal))]', glow: 'bg-[hsl(var(--lp-teal)/0.5)]', line: 'border-[hsl(var(--lp-teal)/0.55)]', hoverLine: '[@media(hover:hover)]:hover:border-[hsl(var(--lp-teal)/0.55)]',
   },
   amber: {
     solid: 'bg-[hsl(var(--lp-amber))]', soft: 'bg-[hsl(var(--lp-amber)/0.16)]', wash: 'bg-[hsl(var(--lp-amber)/0.09)]',
-    ink: 'text-[hsl(var(--lp-amber))]', line: 'border-[hsl(var(--lp-amber)/0.6)]', hoverLine: '[@media(hover:hover)]:hover:border-[hsl(var(--lp-amber)/0.6)]',
+    ink: 'text-[hsl(var(--lp-amber))]', glow: 'bg-[hsl(var(--lp-amber)/0.5)]', line: 'border-[hsl(var(--lp-amber)/0.6)]', hoverLine: '[@media(hover:hover)]:hover:border-[hsl(var(--lp-amber)/0.6)]',
   },
   green: {
     solid: 'bg-[hsl(var(--lp-green))]', soft: 'bg-[hsl(var(--lp-green)/0.14)]', wash: 'bg-[hsl(var(--lp-green)/0.08)]',
-    ink: 'text-[hsl(var(--lp-green))]', line: 'border-[hsl(var(--lp-green)/0.55)]', hoverLine: '[@media(hover:hover)]:hover:border-[hsl(var(--lp-green)/0.55)]',
+    ink: 'text-[hsl(var(--lp-green))]', glow: 'bg-[hsl(var(--lp-green)/0.5)]', line: 'border-[hsl(var(--lp-green)/0.55)]', hoverLine: '[@media(hover:hover)]:hover:border-[hsl(var(--lp-green)/0.55)]',
   },
   pink: {
     solid: 'bg-[hsl(var(--lp-pink))]', soft: 'bg-[hsl(var(--lp-pink)/0.14)]', wash: 'bg-[hsl(var(--lp-pink)/0.08)]',
-    ink: 'text-[hsl(var(--lp-pink))]', line: 'border-[hsl(var(--lp-pink)/0.55)]', hoverLine: '[@media(hover:hover)]:hover:border-[hsl(var(--lp-pink)/0.55)]',
+    ink: 'text-[hsl(var(--lp-pink))]', glow: 'bg-[hsl(var(--lp-pink)/0.5)]', line: 'border-[hsl(var(--lp-pink)/0.55)]', hoverLine: '[@media(hover:hover)]:hover:border-[hsl(var(--lp-pink)/0.55)]',
   },
   orange: {
     solid: 'bg-[hsl(var(--lp-orange))]', soft: 'bg-[hsl(var(--lp-orange)/0.14)]', wash: 'bg-[hsl(var(--lp-orange)/0.08)]',
-    ink: 'text-[hsl(var(--lp-orange))]', line: 'border-[hsl(var(--lp-orange)/0.55)]', hoverLine: '[@media(hover:hover)]:hover:border-[hsl(var(--lp-orange)/0.55)]',
+    ink: 'text-[hsl(var(--lp-orange))]', glow: 'bg-[hsl(var(--lp-orange)/0.5)]', line: 'border-[hsl(var(--lp-orange)/0.55)]', hoverLine: '[@media(hover:hover)]:hover:border-[hsl(var(--lp-orange)/0.55)]',
   },
   indigo: {
     solid: 'bg-[hsl(var(--lp-indigo))]', soft: 'bg-[hsl(var(--lp-indigo)/0.14)]', wash: 'bg-[hsl(var(--lp-indigo)/0.08)]',
-    ink: 'text-[hsl(var(--lp-indigo))]', line: 'border-[hsl(var(--lp-indigo)/0.55)]', hoverLine: '[@media(hover:hover)]:hover:border-[hsl(var(--lp-indigo)/0.55)]',
+    ink: 'text-[hsl(var(--lp-indigo))]', glow: 'bg-[hsl(var(--lp-indigo)/0.5)]', line: 'border-[hsl(var(--lp-indigo)/0.55)]', hoverLine: '[@media(hover:hover)]:hover:border-[hsl(var(--lp-indigo)/0.55)]',
   },
 };
 

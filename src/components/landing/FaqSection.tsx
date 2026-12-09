@@ -40,7 +40,7 @@ const FaqSection: React.FC = () => {
   const [open, setOpen] = useState<number | null>(null);
 
   return (
-    <section id="faq" className="scroll-mt-14">
+    <section id="faq" className="scroll-mt-[4.5rem]">
       <div className={cn(WRAP, "py-20 lg:py-28")}>
         <h2 className="text-center text-3xl font-semibold leading-[1.1] tracking-tight text-foreground sm:text-5xl">
           Good to know before you start.

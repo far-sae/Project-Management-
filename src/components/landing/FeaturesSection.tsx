@@ -56,7 +56,7 @@ const alsoThere = [
 ];
 
 const FeaturesSection: React.FC = () => (
-  <section id="product" className="scroll-mt-14">
+  <section id="product" className="scroll-mt-[4.5rem]">
     <div className={cn(WRAP, "py-20 lg:py-28")}>
       <div className="mx-auto max-w-2xl text-center">
         <h2 className="text-3xl font-semibold leading-[1.1] tracking-tight text-foreground sm:text-5xl">
