@@ -254,6 +254,15 @@ export const AiPage: React.FC = () => {
     if (!setup.actor) return;
     const results = await applyItems(items, setup.actor, undefined, (n) => onProgress(n));
     await change(messageKey, (p) => ({ ...p, results }));
+    // A change to the team itself (a role, the company's name, currency or time zone): the page reads the team again, so the next question starts from it.
+    const made = new Set(results.filter((r) => r.ok).map((r) => r.id));
+    if (items.some((i) => made.has(i.id) && (i.kind === 'set_person_role' || i.kind === 'update_company'))) {
+      try {
+        await setup.refresh();
+      } catch {
+        /* The change itself is done; the page shows it after a reload. */
+      }
+    }
   };
 
   const dismiss = (messageKey: string) => change(messageKey, (p) => ({ ...p, dismissed: true }));

@@ -8,6 +8,7 @@ import { useOrganization } from '@/context/OrganizationContext';
 import { useSubscription } from '@/context/SubscriptionContext';
 import { useWorkspaceScope } from '@/context/WorkspaceContext';
 import { useOrgCurrency } from '@/hooks/useOrgCurrency';
+import { isValidTimeZone } from '@/lib/companyTime';
 import { hrRights } from '@/lib/memberAccess';
 import type { AiActor } from '@/lib/aiChat/apply';
 import type { ReadEnv } from '@/lib/aiChat/read';
@@ -24,6 +25,8 @@ export type AiSetup = {
   /** What an agent reads with; `focusProjectId` and `now` are filled in per message. */
   env: (focusProjectId: string | null) => ReadEnv | null;
   actor: AiActor | null;
+  /** Reads the team again, after a change to its people or its own settings. */
+  refresh: () => Promise<void>;
 };
 
 export function useAiSetup(): AiSetup {
@@ -77,7 +80,15 @@ export function useAiSetup(): AiSetup {
     canPlanMeetings: !org.isViewer && partOpen('crm_lead_meetings'),
     canAddIncome: hrRights({ isOwner: org.isOwner, isAdmin: org.isAdmin, hrAccess: org.hrAccess }).seeIncome,
     canRunPayroll: hrRights({ isOwner: org.isOwner, isAdmin: org.isAdmin, hrAccess: org.hrAccess }).payroll,
-  }), [org.isViewer, org.isOwner, org.isAdmin, org.hrAccess, partOpen]);
+    // The owner or an Org admin: roles in the team, and the company's own settings.
+    admin: org.isAdmin,
+    // The same switches as the Invite button on the Team page and "Record payment" on an invoice.
+    canInvite: !org.isViewer && partOpen('team_invite'),
+    canRecordPayment: !org.isViewer && partOpen('action_record_payment'),
+    canPostSocial: !org.isViewer && (org.areaLevel?.('social') ?? 'none') !== 'none',
+    seesHrPeople: hrRights({ isOwner: org.isOwner, isAdmin: org.isAdmin, hrAccess: org.hrAccess }).seePeople,
+    // areaLevel changes with the person's rows; the org object carries it.
+  }), [org, partOpen]);
 
   const env = (focusProjectId: string | null): ReadEnv | null => {
     if (!user || !organizationId || !organization) return null;
@@ -94,8 +105,10 @@ export function useAiSetup(): AiSetup {
       open,
       people: (organization.members ?? [])
         .filter((m) => m && m.userId && (m.status === undefined || m.status === 'active'))
-        .map((m) => ({ userId: m.userId, name: m.displayName || m.email || '', email: m.email ?? '', photoURL: m.photoURL ?? '' })),
+        .map((m) => ({ userId: m.userId, name: m.displayName || m.email || '', email: m.email ?? '', photoURL: m.photoURL ?? '', role: m.role })),
       currency,
+      teamOwnerId: organization.ownerId ?? null,
+      companyTimeZone: isValidTimeZone(organization.settings?.companyTimeZone) ? organization.settings.companyTimeZone : null,
     };
   };
 
@@ -106,5 +119,9 @@ export function useAiSetup(): AiSetup {
       }
     : null;
 
-  return { ready, closed, agents, organizationId, env, actor };
+  const refresh = async () => {
+    await org.refreshOrganization?.({ silent: true });
+  };
+
+  return { ready, closed, agents, organizationId, env, actor, refresh };
 }

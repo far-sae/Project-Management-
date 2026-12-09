@@ -3,11 +3,11 @@
 // uses in its plan and that src/lib/aiChat/plan.ts turns back into the thing.
 // No ids ever leave the page: the refs stand in for them.
 import { AI_DATA_CHARS_MAX, AI_DATA_LINE_MAX, AI_DATA_LINES_MAX, type AiDataSection } from '../../../api/_automation/shared/aiChat';
-import { isDoneColumn, leadName } from './plan';
+import { isDoneColumn, leadName, TEAM_ROLE_NAME } from './plan';
 import type { AgentId, AiCtx } from './types';
 
 /** The most of each kind of thing one turn sends: the newest first, as the readers sort them. */
-export const DATA_LIMITS = { tasks: 300, leads: 300, deals: 200, followUps: 200, invoices: 300, hours: 300, leave: 200, templates: 100, campaigns: 100 } as const;
+export const DATA_LIMITS = { tasks: 300, leads: 300, deals: 200, followUps: 200, invoices: 300, hours: 300, leave: 200, templates: 100, campaigns: 100, companies: 300, documents: 300 } as const;
 
 const money = (n: number) => n.toFixed(2);
 const minor = (n: number) => (n / 100).toFixed(2);
@@ -57,6 +57,26 @@ function projects(ctx: AiCtx): AiDataSection[] {
   return out;
 }
 
+/**
+ * The team and who runs it, for the Projects agent: what this person may do
+ * with invitations, roles and pages, and (for somebody who may change roles)
+ * each person's role in the whole team. Nothing for somebody who may do none.
+ */
+function team(ctx: AiCtx): AiDataSection[] {
+  const may: string[] = [];
+  if (ctx.rights.canInvite) may.push('You may invite people to the projects you run.');
+  if (ctx.rights.owner) may.push('You may change the role of anybody in the team but your own: Org admin, member or viewer.');
+  else if (ctx.rights.admin) may.push('You may change a person between member and viewer. Only the owner makes or changes an Org admin.');
+  if (ctx.rights.owner) may.push('You may open and close pages for one person.');
+  const out: AiDataSection[] = [];
+  if (may.length > 0) out.push({ name: 'you_may', lines: may });
+  if (ctx.rights.admin || ctx.rights.owner) {
+    const listed = ctx.people.filter((p) => p.teamRole);
+    if (listed.length > 0) out.push({ name: 'team', lines: listed.map((p) => bits(`${p.ref} ${p.name}${p.email ? ` <${p.email}>` : ''}`, TEAM_ROLE_NAME[p.teamRole!])) });
+  }
+  return out;
+}
+
 function people(ctx: AiCtx): AiDataSection {
   return { name: 'people', lines: orNone(ctx.people.map((p) => `${p.ref} ${p.name}${p.email ? ` <${p.email}>` : ''}`)) };
 }
@@ -72,6 +92,7 @@ function leads(ctx: AiCtx, withEmailOnly = false): AiDataSection {
 function crm(ctx: AiCtx): AiDataSection[] {
   const leadRef = new Map(ctx.leads.map((l) => [l.id, l.ref]));
   const stage = new Map(ctx.stages.map((s) => [s.id, s]));
+  const company = new Map((ctx.companies ?? []).map((c) => [c.id, c.name]));
   return [
     // What this person may do with a lead, as the buttons on a lead's page have it.
     {
@@ -88,7 +109,8 @@ function crm(ctx: AiCtx): AiDataSection[] {
       name: 'deals',
       lines: orNone(ctx.deals.slice(0, DATA_LIMITS.deals).map((d) => bits(
         `${d.ref} ${d.name}`, `${money(d.value)} ${d.currency ?? ctx.currency}`, stage.get(d.stageId) ? `stage ${stage.get(d.stageId)!.ref} ${stage.get(d.stageId)!.name}` : null,
-        d.contactId && leadRef.get(d.contactId) ? `lead ${leadRef.get(d.contactId)}` : null, d.status,
+        d.contactId && leadRef.get(d.contactId) ? `lead ${leadRef.get(d.contactId)}` : null,
+        d.companyId && company.get(d.companyId) ? `company ${company.get(d.companyId)}` : null, d.status,
       )), 'No deals yet.'),
     },
     {
@@ -134,11 +156,15 @@ export function dataFor(agent: AgentId, ctx: AiCtx): AiDataSection[] {
   const closed = new Set(ctx.closed ?? []);
   switch (agent) {
     case 'projects':
-      return [you(ctx), workspaces(ctx), ...projects(ctx)];
+      return [you(ctx), ...team(ctx), workspaces(ctx), ...projects(ctx)];
     case 'sales':
-      return [you(ctx), people(ctx), ...crm(ctx)];
+      return [
+        you(ctx), people(ctx), ...crm(ctx),
+        // So a company is not added twice.
+        ...(ctx.companies ? [{ name: 'companies', lines: orNone(ctx.companies.slice(0, DATA_LIMITS.companies).map((c) => c.name), 'No companies yet.') }] : []),
+      ];
     case 'email':
-      return [you(ctx), ...email(ctx)];
+      return [you(ctx), ...(ctx.rights.canPostSocial ? [{ name: 'you_may', lines: ['You may draft posts for social media.'] }] : []), ...email(ctx)];
     case 'hr':
       return [
         you(ctx),
@@ -152,12 +178,30 @@ export function dataFor(agent: AgentId, ctx: AiCtx): AiDataSection[] {
         // Who a payslip can be for: only for somebody who may make one.
         ...(ctx.rights.canRunPayroll ? [people(ctx)] : []),
         ...hr(ctx),
+        // The documents HR keeps, to answer from: only for somebody who sees the people in HR.
+        ...(ctx.rights.seesHrPeople && ctx.documents
+          ? [{
+              name: 'documents',
+              lines: orNone(ctx.documents.slice(0, DATA_LIMITS.documents).map((d) => bits(d.name, d.category, d.title, d.expiresOn ? `runs out ${d.expiresOn}` : 'no end date')), 'No documents yet.'),
+            }]
+          : []),
       ];
     case 'money':
       return [
         you(ctx),
-        { name: 'you_may', lines: [ctx.rights.canAddIncome ? 'You may write down money that came in.' : 'You may not write down money that came in.'] },
+        {
+          name: 'you_may',
+          lines: [
+            ctx.rights.canAddIncome ? 'You may write down money that came in.' : 'You may not write down money that came in.',
+            ...(ctx.rights.canRecordPayment ? ['You may record a payment on an invoice.'] : []),
+            ...(ctx.rights.admin ? ['You may change the company settings (name, currency, time zone).'] : []),
+          ],
+        },
         { name: 'currency', lines: [`The team's own currency: ${ctx.currency}.`] },
+        // The company as it is set now, for somebody who may change it.
+        ...(ctx.rights.admin
+          ? [{ name: 'company', lines: [`Name: ${ctx.organizationName}`, `Currency: ${ctx.currency}`, `Time zone: ${ctx.companyTimeZone || 'not chosen (each person’s own)'}`] }]
+          : []),
         leads(ctx, true),
         invoices(ctx),
       ];

@@ -48,6 +48,39 @@ describe('routeAgents', () => {
     expect(four).toHaveLength(3);
   });
 
+  it('sends the team, the company, payments, quotes, calls, social posts and documents to the agent that can do them', () => {
+    const goes: Array<[string, AgentId]> = [
+      ['invite sam@example.com to the Website project', 'projects'],
+      ['send an invitation to elena@northwind.example', 'projects'],
+      ['make Dana an admin', 'projects'],
+      ['make Tom Okafor a viewer', 'projects'],
+      ['change the role of Dana to member', 'projects'],
+      ['give Dana the CRM page', 'projects'],
+      ['close the Calls page for Sam', 'projects'],
+      ['open the Email page for Priya Nair', 'projects'],
+      ['add a company called Kestrel Gym', 'sales'],
+      ['log a call with Priya', 'sales'],
+      ['I had a call with Elena Rossi, write it down', 'sales'],
+      ['make a quote for the Acme website deal', 'sales'],
+      ['record a payment of 500 on INV-0012', 'money'],
+      ['INV-0012 was paid today, mark it', 'money'],
+      ['change the company currency to USD', 'money'],
+      ['set our time zone to Europe/London', 'money'],
+      ['rename the company to Northwind Studio Ltd', 'money'],
+      ['draft a social post about our winter offer', 'email'],
+      ['write a post for Instagram about the new gym', 'email'],
+      ['whose documents expire soon', 'hr'],
+      ['what documents does Dana have?', 'hr'],
+    ];
+    for (const [message, agent] of goes) expect(routeAgents(message, ALL), message).toEqual([agent]);
+  });
+
+  it('still sends a company to add, and a project to make, where they went before', () => {
+    expect(routeAgents('add a lead Priya Nair at the company Acme', ALL)).toEqual(['sales']);
+    expect(routeAgents('create a project called Kestrel Gym website', ALL)).toEqual(['projects']);
+    expect(routeAgents('create a project and invite dana@northwind.example to it', ALL)).toEqual(['projects']);
+  });
+
   it('sends pay, payslips and payroll to HR, in the words people really type', () => {
     for (const message of [
       'make payslip for this person', 'make a payslip for Dana for November', 'make the payslips', 'run payroll for last month',

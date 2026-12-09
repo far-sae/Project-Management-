@@ -6,8 +6,10 @@ import type { ProjectAiBefore, ProjectAiChanges, ProjectAiPerson, ProjectAiPrior
 
 export type { AgentId, AiActionKind };
 
-/** Somebody things can be given to. `ref` is how the AI names them (U1). */
-export type CtxPerson = ProjectAiPerson & { ref: string };
+/** A person's role in the whole team. */
+export type TeamRole = 'owner' | 'admin' | 'member' | 'viewer';
+/** Somebody things can be given to. `ref` is how the AI names them (U1). `teamRole`: their role in the whole team, when they are in its list. */
+export type CtxPerson = ProjectAiPerson & { ref: string; teamRole?: TeamRole };
 export type CtxWorkspace = { ref: string; id: string; name: string };
 export type CtxColumn = { id: string; title: string };
 export type CtxProject = {
@@ -22,6 +24,8 @@ export type CtxProject = {
   canChange: boolean;
   /** True for the people who run the project (its owner, the team's owner and admins): they may rename and delete it. */
   canManage?: boolean;
+  /** True for the people who run the project's people: those above, and an admin of this one project. They may invite to it. */
+  canAddPeople?: boolean;
 };
 export type CtxTask = {
   ref: string;
@@ -47,7 +51,11 @@ export type CtxLead = {
   workspaceId: string | null;
 };
 export type CtxStage = { ref: string; id: string; name: string; status: 'open' | 'won' | 'lost'; workspaceId: string };
-export type CtxDeal = { ref: string; id: string; name: string; value: number; currency: string | null; stageId: string; status: string; contactId: string | null; workspaceId: string | null };
+export type CtxDeal = { ref: string; id: string; name: string; value: number; currency: string | null; stageId: string; status: string; contactId: string | null; workspaceId: string | null; companyId?: string | null };
+/** A company of the CRM. */
+export type CtxCompany = { id: string; name: string };
+/** A document kept for somebody in HR. `category` is its kind in plain words (Contract, ID…). */
+export type CtxDocument = { userId: string; name: string; category: string; title: string; expiresOn: string | null };
 /** `ref` (F1) and `id` are there when the follow-up can be pointed at (to mark it done). */
 export type CtxFollowUp = { ref?: string; id?: string; title: string; dueDay: string | null; contactId: string | null; done: boolean };
 export type CtxTemplate = { name: string; subject: string };
@@ -56,7 +64,8 @@ export type CtxCampaign = { name: string; status: string; sent: number; day: str
 export type CtxLeave = { ref?: string; id?: string; userId: string; name: string; leaveType: string; startDate: string; endDate: string; days: number; status: string };
 /** Hours worked by one person on one day. */
 export type CtxHours = { userId: string; name: string; day: string; seconds: number; open: boolean };
-export type CtxInvoice = { number: string; customer: string; status: string; currency: string; totalMinor: number; paidMinor: number; issueDate: string; dueDate: string };
+/** `id` and `revision` are there when a payment can be recorded on the invoice. */
+export type CtxInvoice = { id?: string; revision?: number; number: string; customer: string; status: string; currency: string; totalMinor: number; paidMinor: number; issueDate: string; dueDate: string };
 
 /** What the person may do, as the page knows it. */
 export type CtxRights = {
@@ -75,6 +84,16 @@ export type CtxRights = {
   canAddIncome?: boolean;
   /** May make a pay run (the owner, and somebody with all of HR). */
   canRunPayroll?: boolean;
+  /** The owner or an Org admin: they run the team (roles, the company's own settings). */
+  admin?: boolean;
+  /** Inviting people is open for the person (part team_invite). */
+  canInvite?: boolean;
+  /** Recording a payment on an invoice is open for the person (part action_record_payment). */
+  canRecordPayment?: boolean;
+  /** Has the Social media page to work in. */
+  canPostSocial?: boolean;
+  /** Sees the people of the team in HR (their documents). */
+  seesHrPeople?: boolean;
 };
 
 /** What an agent read. Each agent fills its own parts; the rest stay empty. */
@@ -107,6 +126,14 @@ export type AiCtx = {
   invoices: CtxInvoice[];
   /** The team's own currency (GBP), for a deal or an invoice that names none. */
   currency: string;
+  /** The companies of the CRM, when the agent read them. */
+  companies?: CtxCompany[];
+  /** The team's HR documents, when the person may see them. */
+  documents?: CtxDocument[];
+  /** The time zone the company saved for itself, or null when it follows each person's own. */
+  companyTimeZone?: string | null;
+  /** Who owns the team. */
+  teamOwnerId?: string | null;
   /** Parts of the app that were not read because they are not open for the person (Reports says so instead of "none"). */
   closed?: Array<'projects' | 'crm' | 'email' | 'hr' | 'invoices'>;
 };
@@ -154,7 +181,20 @@ export type PlanPayload =
   /** `personId`: the one person the run is for (their payslip), or null for everybody on the payroll. */
   | { kind: 'create_pay_run'; periodStart: string; periodEnd: string; payDay: string | null; notes: string; timeZone: string; currency: string; personId: string | null; personName: string }
   /** `brief`: what the text must cover, for the agreement writer. Empty: the person writes the text. */
-  | { kind: 'draft_agreement'; workspaceId: string | null; customerName: string; customerEmail: string; agreementType: string; title: string; brief: string };
+  | { kind: 'draft_agreement'; workspaceId: string | null; customerName: string; customerEmail: string; agreementType: string; title: string; brief: string }
+  /** An invitation to one project, by email. */
+  | { kind: 'invite_person'; projectId: string; projectName: string; email: string; projectRole: 'admin' | 'member' | 'viewer'; teamRole: 'admin' | 'member' | 'viewer' }
+  | { kind: 'set_person_role'; personId: string; personName: string; role: 'admin' | 'member' | 'viewer'; before: TeamRole }
+  /** `area` is the page's key (crm, calls…), `pageLabel` its name on the Team page. */
+  | { kind: 'set_person_page'; personId: string; personName: string; personRole: 'admin' | 'member'; area: string; pageLabel: string; open: boolean }
+  | { kind: 'create_company'; workspaceId: string; name: string; website: string; email: string; phone: string; industry: string }
+  /** `day`: the day it happened (YYYY-MM-DD), or null for now. */
+  | { kind: 'log_call'; leadId: string | null; leadItem: string | null; leadName: string; workspaceId: string | null; description: string; outcome: string | null; day: string | null }
+  | { kind: 'draft_quote'; workspaceId: string; dealId: string; dealName: string; customerName: string; title: string; currency: string }
+  /** `amount` as the server takes it ("500.00"). */
+  | { kind: 'record_payment'; workspaceId: string; invoiceId: string; invoiceNumber: string; revision: number; amount: string; currency: string; day: string; method: string; reference: string }
+  | { kind: 'update_company'; changes: { name?: string; currency?: string; timeZone?: string } }
+  | { kind: 'draft_social_post'; workspaceId: string; title: string; text: string };
 
 export type PlanItem = PlanPayload & {
   /** a1, a2…: unique in one chat answer. */

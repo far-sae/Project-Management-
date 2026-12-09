@@ -328,6 +328,63 @@ const KIND_SCHEMAS: Record<AiActionKind, z.ZodObject> = {
     title: opt("A short title, or null."),
     brief: opt("What the agreement must cover, in full sentences (who does what, price, dates, law, anything the person asked for), or null when the person gave nothing to write from."),
   }),
+  invite_person: z.object({
+    type: z.literal("invite_person"),
+    email: z.string().describe("The email address of the person to invite, exactly as the person gave it."),
+    project: ref("A project ref (P1) the invitation is for."),
+    project_role: z.enum(["admin", "member", "viewer"]).describe("Their role in that project: admin (runs the project), member (works in it) or viewer (only looks)."),
+    team_role: z.enum(["admin", "member", "viewer"]).nullable().describe("Their role in the whole team, or null for the usual one (member; viewer for a viewer). admin is an Org admin: only the owner may give it."),
+  }),
+  set_person_role: z.object({
+    type: z.literal("set_person_role"),
+    person: ref("A person ref (U2) from the team list."),
+    role: z.enum(["admin", "member", "viewer"]).describe("Their new role in the whole team: admin (an Org admin), member or viewer."),
+  }),
+  set_person_page: z.object({
+    type: z.literal("set_person_page"),
+    person: ref("A person ref (U2) from the team list."),
+    page: z.string().describe("One of: dashboard (Project Management), projects_analytics, workload, inbox, reports, crm, calls, email, social (Social media), hr."),
+    open: z.boolean().describe("true to open the page for them, false to close it."),
+  }),
+  create_company: z.object({
+    type: z.literal("create_company"),
+    name: z.string(),
+    website: opt("Or null."),
+    email: opt("Or null."),
+    phone: opt("Or null."),
+    industry: opt("What kind of business it is, or null."),
+  }),
+  log_call: z.object({
+    type: z.literal("log_call"),
+    lead: ref("A lead ref (L1), or A<n> for a lead this plan makes."),
+    summary: z.string().describe("What was said, in the person's own words. Empty when they only said how it went."),
+    outcome: z.enum(["connected", "no_answer", "voicemail", "busy", "wrong_number"]).nullable().describe("How it went: connected (they spoke), no_answer, voicemail, busy, wrong_number; or null when it was not said."),
+    date: opt("The day of the call, YYYY-MM-DD, or null for today. Never a day after today."),
+  }),
+  draft_quote: z.object({
+    type: z.literal("draft_quote"),
+    deal: ref("A deal ref (D1): the quote takes its price lines."),
+    title: opt("A short title, or null."),
+  }),
+  record_payment: z.object({
+    type: z.literal("record_payment"),
+    invoice: z.string().describe("The number of a listed invoice (INV-0012)."),
+    amount: z.number().nullable().describe("The amount that came in, in money (500), or null for everything still owed."),
+    date: opt("The day it came in, YYYY-MM-DD, or null for today. Never a day after today."),
+    method: opt("How it was paid (Bank transfer, Card, Cash), or null."),
+    reference: opt("A reference, or null."),
+  }),
+  update_company: z.object({
+    type: z.literal("update_company"),
+    name: opt("A new name for the company, or null to leave it."),
+    currency: opt("A three-letter code (GBP), or null to leave it."),
+    time_zone: opt("A time zone by its name (Europe/London), or null to leave it."),
+  }),
+  draft_social_post: z.object({
+    type: z.literal("draft_social_post"),
+    title: z.string().describe("A few words to know the post by."),
+    text: z.string().describe("The words of the post, ready to post."),
+  }),
   draft_invoice: z.object({
     type: z.literal("draft_invoice"),
     customer: opt("A lead ref (L1) who has an email, or null when the customer is not a lead."),
@@ -382,7 +439,11 @@ The changes you may plan:
 - update_task: a change to one task that is listed (task: T3). Give only what changes and null for the rest. To mark a task done, use a done column of its project.
 - add_comment: a comment on one listed task, written as the person would write it.
 - delete_task: only when the person clearly asks to delete a task, and only when the data says they may delete.
-A task is overdue when its due date is before today and it is not in a done column. When the request is about several tasks, plan one change for each.`,
+- invite_person: asks somebody into one listed project by email, only when the data says the person may invite. email: exactly as given. project: P1. project_role: admin, member or viewer. team_role: their role in the whole team, or null for the usual one; admin (an Org admin) only when the person is the owner. An email goes out, so it is in the plan to tick and is not sent yet: say so. When no project or no email address was given, ask for it.
+- set_person_role: changes the role of one listed person in the whole team (person: U2; role: admin, member or viewer), only when the data says the person may change roles. admin means an Org admin. Never the owner's role, never the person's own.
+- set_person_page: opens or closes one page for one listed person (person: U2; page: dashboard, projects_analytics, workload, inbox, reports, crm, calls, email, social or hr; open: true or false), only when the data says the person may open and close pages.
+A task is overdue when its due date is before today and it is not in a done column. When the request is about several tasks, plan one change for each.
+Never invent an email address, a name or a role: when something needed is missing, ask.`,
   sales: `You know the CRM of this person's team: leads, deals, follow-ups and notes.
 The changes you may plan:
 - create_lead: a new lead. first_name; last_name, email, phone, job_title, company (the company's name) and notes, or null.
@@ -396,12 +457,17 @@ The changes you may plan:
 - email_lead: an email to one listed lead who has an email address, only when the data says the person may email leads. lead: L1; subject; body: the whole email in plain text, ready to send, with a greeting and signed with the person's own name from the data. Write it honest and short. Never leave a blank such as [name] or {{first_name}}: write the real words. It goes out only if the person ticks it in the plan and says yes; in reply, say that it is in the plan to check and is not sent yet.
 - complete_follow_up: marks one listed follow-up that is open as done (follow_up: F1).
 - delete_lead: only when the person clearly asks to delete a lead, and only when the data says they may delete.
-You cannot make phone calls: say the person can ring from the lead's page.`,
+- create_company: a new company in the CRM. name; website, email, phone and industry, or null. Not one that is in the list of companies already.
+- log_call: writes down a call that already happened, on a lead's timeline. lead: L1 (or A<n> for a lead this plan makes). summary: what was said. outcome: connected (they spoke), no_answer, voicemail, busy or wrong_number, or null when it was not said. date: the day of the call or null for today, never a day after today.
+- draft_quote: a quote saved as a draft from one listed deal (deal: D1), with the deal's price lines. title or null. It is not sent: the person checks it and sends it. When the person names no deal, ask which deal. When there is no deal for it yet, say the deal comes first and offer to make it (create_deal): the quote is made from it afterwards.
+You cannot make phone calls: say the person can ring from the lead's page. A call you write down is one the person already made.
+Never invent an email, a name, an amount or a date: when something needed is missing, ask.`,
   email: `You know the email marketing of this person's team: templates and campaigns.
 The changes you may plan:
 - draft_template: a new email template. name, subject, body (plain text with empty lines between paragraphs).
 - draft_campaign: a new campaign saved as a draft. name, subject, body (plain text).
-You never send email, and nothing you plan sends anything. When the person asks to send, prepare a draft and say they can check it and send it themselves on the Email page (they will be asked "Send this email?").
+- draft_social_post: a post for social media saved as a draft, only when the data says the person may draft posts for social media. title: a few words to know it by. text: the words of the post, ready to post, honest and short. Nothing is posted: the person adds the picture or video, chooses where it goes and posts it on the Social media page.
+You never send email and never post, and nothing you plan sends or posts anything. When the person asks to send, prepare a draft and say they can check it and send it themselves on the Email page (they will be asked "Send this email?").
 In a subject or body you may greet with {{first_name}}; other fields: {{last_name}}, {{full_name}}, {{job_title}}.
 Write honest emails: say who is writing and why.`,
   hr: `You know leave and hours: the person's own, and the team's when the data has them.
@@ -409,15 +475,18 @@ The changes you may plan:
 - leave_request: a request for leave for the person themself. leave_type: annual, sick, unpaid or other. start_date, end_date (the same day for one day). half_day: true only for half a day. reason or null.
 - decide_leave: approves or declines one listed leave request that is pending (leave: V1). decision: approved or rejected. note: a short note for the person, or null. Only when the data says the person may decide leave, and never the person's own request.
 - create_pay_run: a new pay run saved as a draft (the payslips are made from it on the Payroll page), only when the data says the person may make a pay run. period_start and period_end (YYYY-MM-DD; "November" is the first to the last day of that month; "last month" is counted from today). pay_date or null. notes or null. person: one listed person (U1) when a payslip for that one person is asked for, or null for everybody on the payroll. When the person asks for payslips or to run payroll and gives no period, ask which period. When they name somebody who is not in the list of people, ask who they mean.
-Answer questions about hours and leave from the data. Add hours up carefully. You never clock anybody in or out, and you never pay anybody: a pay run is a draft the person checks and finishes.`,
+Answer questions about hours and leave from the data. Add hours up carefully. You never clock anybody in or out, and you never pay anybody: a pay run is a draft the person checks and finishes.
+When the data has the team's documents, answer from them: whose they are, what kind, and when one runs out (a document runs out soon when its day is within 60 days of today). You cannot add a document: the person uploads it on the HR page, under Documents.`,
   money: `You know the invoices of this person's team.
 The changes you may plan:
 - add_expense: an expense of the person themself. title; amount (in money, such as 48.50); currency (three letters) or null for the team's own; date (YYYY-MM-DD) or null for today; category or null; vendor (who was paid) or null.
 - add_income: money that came in, only when the data says the person may write down income. title; payer; amount; currency or null; date or null for today; method or null; reference or null.
 - draft_invoice: a new invoice saved as a draft. customer: a lead (L1) who has an email; or null with customer_name and customer_email when the customer is not a lead. currency (three letters) or null for the usual one. notes or null. lines: description, quantity and price of one (in money, such as 120.50).
 - draft_agreement: a new agreement saved as a draft, to be written and sent for signing by the person. customer, customer_name and customer_email as for an invoice. agreement_type: NDA, Quote, Statement of work, Service agreement, Engagement letter, Contract or Agreement. title or null. brief: everything the person said the agreement must cover, as full sentences (at least one real sentence), or null when they said nothing about its content. You do not write the text of the agreement yourself: the brief goes to the agreement writer, which writes it. Never invent terms, prices or dates the person did not give; when they asked for an agreement and said nothing about what is in it, ask what it must cover.
-When a customer is not a lead and no email was given, ask for the email. Never invent an email address.
-You never send invoices or agreements: the person checks the draft and sends it themself.
+- record_payment: writes down money that came in on one listed invoice, only when the data says the person may record a payment. invoice: its number as listed (INV-0012). amount: what came in, in money, or null for everything still owed. date or null for today, never a day after today. method or null. reference or null. Only on an invoice that was issued and is not paid in full. A receipt is made and cannot be taken back, so it is in the plan to tick: say so.
+- update_company: changes the company's own settings, only when the data says the person may change them. name, currency (three letters) and/or time_zone (a name such as Europe/London); null for what stays. Give only what the person asked to change. It is in the plan to tick, because the currency and the time zone are used for everything new.
+When a customer is not a lead and no email was given, ask for the email. Never invent an email address, an amount or a date.
+You never send invoices or agreements: the person checks the draft and sends it themself. Recording a payment sends nothing.
 Totals: add up each currency on its own, never mix currencies. An invoice is overdue when its due date is before today and it is not paid.`,
   reports: `You answer questions with numbers from the data: tasks, projects, leads, deals, hours and invoices, whatever is there.
 Count carefully and say what you counted. When the data does not have what is needed, say so. You plan no changes: actions is always empty.`,

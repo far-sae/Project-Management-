@@ -5,11 +5,13 @@
 // A read that fails is said in the steps; the agent goes on with what it has.
 import type { ProjectAiPriority } from '../../../api/_automation/shared/projectAi';
 import { NEW_PROJECT_COLUMNS } from './plan';
-import type { AgentId, AiCtx, CtxHours, CtxLead, CtxPerson, CtxRights } from './types';
+import type { AgentId, AiCtx, CtxHours, CtxLead, CtxPerson, CtxRights, TeamRole } from './types';
 
 const LEAD_STATUSES = ['new', 'open', 'in_progress', 'open_deal', 'unqualified', 'attempted_to_contact', 'connected', 'bad_timing'];
 /** How far back hours are read. */
 const HOURS_DAYS = 31;
+/** The kinds of HR document, as the HR page names them (src/services/supabase/hrDocuments.ts). */
+const DOCUMENT_KIND: Record<string, string> = { contract: 'Contract', id: 'ID', letter: 'Letter', certificate: 'Certificate', other: 'Other' };
 
 // ── what the readers give ───────────────────────────────────────────────────
 
@@ -18,11 +20,12 @@ export type RProject = { projectId: string; name: string; workspaceId?: string |
 export type RTask = { taskId: string; projectId: string; title: string; status: string; priority: string; dueDate: Date | null; assignees: Array<{ userId: string; displayName: string }>; isLocked?: boolean; updatedAt: Date };
 export type RLead = { id: string; firstName: string; lastName: string | null; email: string | null; phone: string | null; jobTitle: string | null; companyId: string | null; leadStatus: string; workspaceId: string | null; updatedAt: Date };
 export type RStage = { id: string; name: string; status: 'open' | 'won' | 'lost'; workspaceId: string; sortOrder: number };
-export type RDeal = { id: string; name: string; value: number; currency: string | null; stageId: string; status: string; contactId: string | null; workspaceId: string | null; updatedAt: Date };
+export type RDeal = { id: string; name: string; value: number; currency: string | null; stageId: string; status: string; contactId: string | null; companyId?: string | null; workspaceId: string | null; updatedAt: Date };
 export type RFollowUp = { id?: string; title: string; dueDate: Date | null; contactId: string | null; status: string };
 export type RLeave = { id?: string; userId: string; leaveType: string; startDate: string; endDate: string; days: number; status: string };
 export type RTime = { userId: string; userName?: string; clockedInAt: Date; clockedOutAt: Date | null; durationSeconds: number | null };
-export type RInvoice = { number: string; customer?: { name: string }; clientId: string; status: string; currency: string; totalMinor: number; payments: Array<{ amountMinor: number }>; issueDate: string; dueDate: string };
+export type RInvoice = { id?: string; revision?: number; number: string; customer?: { name: string }; clientId: string; status: string; currency: string; totalMinor: number; payments: Array<{ amountMinor: number }>; issueDate: string; dueDate: string };
+export type RDocument = { userId: string; title: string; category: string; fileName: string; expiresOn: string | null };
 
 /** Where an agent's data comes from. The page uses the app's own services; tests hand in their own. */
 export type Readers = {
@@ -41,6 +44,8 @@ export type Readers = {
   leave(organizationId: string): Promise<RLeave[]>;
   hours(organizationId: string): Promise<RTime[]>;
   invoices(workspaceId: string): Promise<RInvoice[]>;
+  /** The documents HR keeps for the team's people. Read only for somebody who sees the people in HR. */
+  documents?(organizationId: string): Promise<RDocument[]>;
 };
 
 /** Who is asking, where, and what is open for them. */
@@ -58,9 +63,13 @@ export type ReadEnv = {
   focusProjectId: string | null;
   /** The parts of the app open for the person (the Team page's pages and parts, the plan's features). */
   open: { projects: boolean; crm: boolean; email: boolean; invoices: boolean };
-  /** The team's people, for names. */
-  people: Array<{ userId: string; name: string; email: string; photoURL: string }>;
+  /** The team's people, for names. `role`: their role in the whole team. */
+  people: Array<{ userId: string; name: string; email: string; photoURL: string; role?: string }>;
   currency: string;
+  /** Who owns the team. */
+  teamOwnerId?: string | null;
+  /** The time zone the company saved for itself, or null when it follows each person's own. */
+  companyTimeZone?: string | null;
 };
 
 // ── helpers ─────────────────────────────────────────────────────────────────
@@ -105,6 +114,8 @@ export function emptyCtx(env: ReadEnv): AiCtx {
     hours: [],
     invoices: [],
     currency: env.currency,
+    ...(env.teamOwnerId !== undefined ? { teamOwnerId: env.teamOwnerId } : {}),
+    ...(env.companyTimeZone !== undefined ? { companyTimeZone: env.companyTimeZone } : {}),
   };
 }
 
@@ -117,9 +128,16 @@ export function emptyCtx(env: ReadEnv): AiCtx {
 export async function readFor(agent: AgentId, env: ReadEnv, step: (text: string) => void, r: Readers): Promise<AiCtx> {
   const ctx = emptyCtx(env);
   const people = new Map<string, CtxPerson>();
+  /** A person's role in the whole team, from the team's own list (a role in one project is another thing). */
+  const teamRoleOf = (userId: string): TeamRole | undefined => {
+    const role = env.people.find((x) => x.userId === userId)?.role;
+    if ((env.teamOwnerId && userId === env.teamOwnerId) || role === 'owner') return 'owner';
+    return role === 'admin' || role === 'member' || role === 'viewer' ? role : undefined;
+  };
   const addPerson = (p: { userId: string; name?: string; email?: string; photoURL?: string }) => {
     if (!p.userId || people.has(p.userId)) return;
-    people.set(p.userId, { userId: p.userId, name: p.name || p.email || '', email: p.email ?? '', photoURL: p.photoURL ?? '', ref: `U${people.size + 1}` });
+    const teamRole = teamRoleOf(p.userId);
+    people.set(p.userId, { userId: p.userId, name: p.name || p.email || '', email: p.email ?? '', photoURL: p.photoURL ?? '', ref: `U${people.size + 1}`, ...(teamRole ? { teamRole } : {}) });
   };
   addPerson(env.me);
 
@@ -153,7 +171,9 @@ export async function readFor(agent: AgentId, env: ReadEnv, step: (text: string)
       const memberIds = [...new Set([p.ownerId, ...members.map((m) => m.userId)].filter(Boolean))];
       // The people who run a project (its owner, the team's owner and admins) may rename and delete it.
       const canManage = !env.rights.viewer && (Boolean(env.admin) || env.rights.owner || p.ownerId === env.me.userId);
-      return { ref: `P${i + 1}`, id: p.projectId, name: p.name, workspaceId: p.workspaceId ?? null, columns: columns.length > 0 ? columns : NEW_PROJECT_COLUMNS, memberIds, canChange, canManage };
+      // Who may invite to it, as on the Team page: those who run it, and an admin of this one project.
+      const canAddPeople = canManage || (!env.rights.viewer && mine?.role === 'admin');
+      return { ref: `P${i + 1}`, id: p.projectId, name: p.name, workspaceId: p.workspaceId ?? null, columns: columns.length > 0 ? columns : NEW_PROJECT_COLUMNS, memberIds, canChange, canManage, canAddPeople };
     });
     step(list === null ? 'Could not read the projects' : ctx.projects.length === 0 ? 'No projects yet' : count(ctx.projects.length, 'project', 'projects'));
     // No project: no task to read.
@@ -178,6 +198,7 @@ export async function readFor(agent: AgentId, env: ReadEnv, step: (text: string)
       r.companies(env.organizationId, env.workspaceId).catch(() => []),
     ]);
     const company = new Map(companies.map((c) => [c.id, c.name]));
+    ctx.companies = companies.map((c) => ({ id: c.id, name: c.name }));
     ctx.leads = [...(list ?? [])]
       .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
       .map((l, i): CtxLead => ({
@@ -198,6 +219,7 @@ export async function readFor(agent: AgentId, env: ReadEnv, step: (text: string)
     ctx.stages = [...(stages ?? [])].sort((a, b) => a.sortOrder - b.sortOrder).map((s, i) => ({ ref: `S${i + 1}`, id: s.id, name: s.name, status: s.status, workspaceId: s.workspaceId }));
     ctx.deals = [...(deals ?? [])].sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime()).map((d, i) => ({
       ref: `D${i + 1}`, id: d.id, name: d.name, value: Number(d.value) || 0, currency: d.currency, stageId: d.stageId, status: d.status, contactId: d.contactId, workspaceId: d.workspaceId,
+      ...(d.companyId ? { companyId: d.companyId } : {}),
     }));
     // One that has an id can be pointed at (F1), to be marked done.
     ctx.followUps = (followUps ?? []).map((f, i) => ({
@@ -251,10 +273,24 @@ export async function readFor(agent: AgentId, env: ReadEnv, step: (text: string)
     }
     const list = await attempt('invoices', () => r.invoices(ws));
     ctx.invoices = (list ?? []).map((i) => ({
+      // What a payment needs: which invoice, and the state it was read in.
+      ...(i.id && typeof i.revision === 'number' ? { id: i.id, revision: i.revision } : {}),
       number: i.number, customer: i.customer?.name ?? '', status: i.status, currency: i.currency, totalMinor: i.totalMinor,
       paidMinor: (i.payments ?? []).reduce((n, p) => n + (Number(p.amountMinor) || 0), 0), issueDate: i.issueDate, dueDate: i.dueDate,
     }));
     if (list !== null) step(count(ctx.invoices.length, 'invoice', 'invoices'));
+  }
+
+  /** The documents HR keeps, only for somebody who sees the people in HR. Read after the people, for their names. */
+  async function readDocuments() {
+    const read = r.documents;
+    if (!env.rights.seesHrPeople || !read) return;
+    const list = await attempt('documents', () => read(env.organizationId));
+    if (list === null) return;
+    ctx.documents = list.map((d) => ({
+      userId: d.userId, name: people.get(d.userId)?.name || 'Someone', category: DOCUMENT_KIND[d.category] ?? 'Other', title: d.title || d.fileName || '', expiresOn: d.expiresOn ?? null,
+    }));
+    step(count(ctx.documents.length, 'document', 'documents'));
   }
 
   switch (agent) {
@@ -274,6 +310,7 @@ export async function readFor(agent: AgentId, env: ReadEnv, step: (text: string)
       break;
     case 'hr':
       await readTime();
+      await readDocuments();
       break;
     case 'money':
       await readWorkspaces(true);
@@ -302,7 +339,7 @@ export async function readFor(agent: AgentId, env: ReadEnv, step: (text: string)
 
 /** The app's own services, loaded when the AI page first reads. */
 export async function realReaders(): Promise<Readers> {
-  const [db, ws, plan, contacts, companies, stages, deals, tasks, audience, email, leave, time, signroom] = await Promise.all([
+  const [db, ws, plan, contacts, companies, stages, deals, tasks, audience, email, leave, time, signroom, hrDocuments] = await Promise.all([
     import('@/services/supabase/database'),
     import('@/services/supabase/workspaces'),
     import('@/services/plan'),
@@ -316,6 +353,7 @@ export async function realReaders(): Promise<Readers> {
     import('@/services/supabase/leave'),
     import('@/services/supabase/timeEntries'),
     import('@/services/signroom/client'),
+    import('@/services/supabase/hrDocuments'),
   ]);
   return {
     workspaces: (org) => ws.getOrganizationWorkspaces(org),
@@ -335,5 +373,6 @@ export async function realReaders(): Promise<Readers> {
     leave: (org) => leave.listLeaveRequests(org),
     hours: (org) => time.getOrganizationTimeEntries(org),
     invoices: (w) => signroom.signroomClient(w).call<RInvoice[]>('billing'),
+    documents: (org) => hrDocuments.listEmployeeDocuments(org),
   };
 }

@@ -5,9 +5,15 @@
 // in plain words. Nothing is changed here.
 import { agentOf, type RawAction } from '../../../api/_automation/shared/aiChat';
 import type { ProjectAiChanges, ProjectAiPerson, ProjectAiPriority } from '../../../api/_automation/shared/projectAi';
+import { OUTCOMES, type CallOutcome } from '../../../api/_voice/shared/types';
+import { orgRoleChoices } from '@/lib/adminPowers';
+import { isValidTimeZone } from '@/lib/companyTime';
+import { CURRENCIES } from '@/lib/crmCurrency';
+import { loggedDescription } from '@/lib/crmLoggedActivity';
 import { countLeaveDays, LEAVE_TYPE_LABEL } from '@/lib/leave';
+import { ACCESS_PAGES } from '@/lib/memberAccess';
 import { PROJECTS_FULL_MESSAGE } from '@/lib/publicError';
-import type { AgentId, AiCtx, CtxColumn, CtxLead, CtxProject, InvoiceLine, PlanItem, PlanPayload, ResolvedPlan } from './types';
+import type { AgentId, AiCtx, CtxColumn, CtxLead, CtxProject, InvoiceLine, PlanItem, PlanPayload, ResolvedPlan, TeamRole } from './types';
 
 /** The columns a new project starts with (the app's own five). */
 export const NEW_PROJECT_COLUMNS: CtxColumn[] = [
@@ -52,6 +58,13 @@ export function dayText(day: string | null | undefined): string {
 }
 
 const PRIORITY: Record<ProjectAiPriority, string> = { low: 'Low', medium: 'Medium', high: 'High' };
+/** A role in one project, and a role in the whole team, as the plan says them. */
+const PROJECT_ROLE = { admin: 'Project admin', member: 'Member', viewer: 'Viewer' } as const;
+const INVITED_AS = { admin: 'Org admin', member: 'Member', viewer: 'Viewer (only looks)' } as const;
+export const TEAM_ROLE_NAME: Record<TeamRole, string> = { owner: 'owner', admin: 'Org admin', member: 'member', viewer: 'viewer' };
+const ROLE_AS = { admin: 'an Org admin', member: 'a member', viewer: 'a viewer' } as const;
+/** A name written many ways is one name: capitals and spaces do not count. */
+const sameName = (a: string, b: string): boolean => a.toLowerCase().replace(/\s+/g, ' ').trim() === b.toLowerCase().replace(/\s+/g, ' ').trim();
 export const leadName = (l: Pick<CtxLead, 'firstName' | 'lastName'>): string => `${l.firstName} ${l.lastName}`.trim();
 const statusWords = (s: string): string => (s ? s.replace(/_/g, ' ') : 'none');
 const money = (n: number): string => n.toFixed(2);
@@ -727,6 +740,375 @@ export function resolvePlan(agent: AgentId, raw: RawAction[], ctx: AiCtx, firstN
           kind: 'leave_request', leaveType: a.leave_type, startDate: start, endDate: end, days, halfDay, reason,
           head: `${label}: ${when} (${length})`,
           details: ['For you, waiting to be agreed', reason].filter(Boolean),
+          needs: null,
+        });
+      }
+
+      case 'invite_person': {
+        const email = oneLine(a.email, 254).toLowerCase();
+        if (!ctx.rights.canInvite) {
+          notes.add(`Inviting people is not open for you, so the invitation to ${email || 'them'} was left out.`);
+          return null;
+        }
+        if (!EMAIL.test(email)) {
+          notes.add(`An invitation was left out: “${oneLine(a.email, 80)}” is not an email address.`);
+          return null;
+        }
+        const project = byRef(ctx.projects, a.project);
+        if (!project) {
+          notes.add('An invitation was left out: its project could not be found.');
+          return null;
+        }
+        if (!project.canAddPeople) {
+          notes.add(`Only the people who run the project ${project.name} can invite to it, so that was left out.`);
+          return null;
+        }
+        if (email === ctx.me.email.trim().toLowerCase()) {
+          notes.add('You cannot invite yourself.');
+          return null;
+        }
+        const emailOf = (userId: string) => (ctx.people.find((x) => x.userId === userId)?.email ?? '').trim().toLowerCase();
+        if (project.memberIds.some((id) => emailOf(id) === email)) {
+          notes.add(`${email} is already on the project ${project.name}, so that was left out.`);
+          return null;
+        }
+        const projectRole = a.project_role === 'admin' || a.project_role === 'viewer' ? a.project_role : 'member';
+        let teamRole: 'admin' | 'member' | 'viewer' =
+          a.team_role === 'admin' || a.team_role === 'member' || a.team_role === 'viewer' ? a.team_role : projectRole === 'viewer' ? 'viewer' : 'member';
+        // An admin of the whole team is the owner's to give (the database refuses it from anybody else).
+        if (teamRole === 'admin' && !ctx.rights.owner) {
+          teamRole = 'member';
+          notes.add(`Only the owner can invite an Org admin, so ${email} is invited as a member of the team.`);
+        }
+        return push({
+          kind: 'invite_person', projectId: project.id, projectName: project.name, email, projectRole, teamRole,
+          head: `Invite ${email} to “${project.name}”`,
+          details: [
+            `In the project: ${PROJECT_ROLE[projectRole]}. In the team: ${INVITED_AS[teamRole]}.`,
+            'An email with a link goes to them when you tick this and say yes. It cannot be taken back.',
+          ],
+          needs: null, danger: true,
+        });
+      }
+
+      case 'set_person_role': {
+        const who = byRef(ctx.people, a.person);
+        if (!who || !who.teamRole) {
+          notes.add('A change of role was left out: its person could not be found.');
+          return null;
+        }
+        const name = who.name || who.email;
+        if (!ctx.rights.admin) {
+          notes.add('Only the owner and Org admins can change roles, so that was left out.');
+          return null;
+        }
+        if (who.teamRole === 'owner' || who.userId === ctx.teamOwnerId) {
+          notes.add(`${name} is the owner of the team: their role cannot be changed.`);
+          return null;
+        }
+        if (who.userId === ctx.me.userId) {
+          notes.add('You cannot change your own role.');
+          return null;
+        }
+        // The same rule as the Team page: the owner gives any role; an Org admin only member or viewer, and never to an Org admin.
+        const choices = orgRoleChoices({ userId: ctx.me.userId, isOwner: ctx.rights.owner, isAdmin: true }, { userId: who.userId, role: who.teamRole }, ctx.teamOwnerId);
+        if (!choices) {
+          notes.add(`Only the owner can change the role of an Org admin, so ${name} was left out.`);
+          return null;
+        }
+        const role = a.role === 'admin' || a.role === 'viewer' ? a.role : 'member';
+        if (!choices.includes(role)) {
+          notes.add('Only the owner can make somebody an Org admin, so that was left out.');
+          return null;
+        }
+        if (role === who.teamRole) {
+          notes.add(`${name} is ${ROLE_AS[role]} already, so nothing was changed.`);
+          return null;
+        }
+        return push({
+          kind: 'set_person_role', personId: who.userId, personName: name, role, before: who.teamRole,
+          head: `Make ${name} ${ROLE_AS[role]}`,
+          details: [
+            `Role in the team: ${TEAM_ROLE_NAME[who.teamRole]} → ${TEAM_ROLE_NAME[role]}`,
+            role === 'admin' ? 'An Org admin runs the team: its projects, people and settings.' : role === 'viewer' ? 'A viewer only looks: they cannot change anything.' : '',
+          ].filter(Boolean),
+          needs: null,
+        });
+      }
+
+      case 'set_person_page': {
+        if (!ctx.rights.owner) {
+          notes.add('Only the owner can choose what a person sees, so that was left out.');
+          return null;
+        }
+        const who = byRef(ctx.people, a.person);
+        if (!who || !who.teamRole) {
+          notes.add('A page change was left out: its person could not be found.');
+          return null;
+        }
+        const name = who.name || who.email;
+        if (who.teamRole === 'owner' || who.userId === ctx.me.userId) {
+          notes.add(`${name} is the owner and always sees every page.`);
+          return null;
+        }
+        if (who.teamRole === 'viewer') {
+          notes.add(`${name} is a viewer: their pages are chosen on the Team page.`);
+          return null;
+        }
+        const asked = oneLine(a.page, 60);
+        const found = ACCESS_PAGES.find((x) => x.area === asked.toLowerCase().replace(/\s+/g, '_') || sameName(x.label, asked));
+        if (!found) {
+          notes.add(`A page change was left out: “${asked}” is not one of the pages.`);
+          return null;
+        }
+        const open = a.open === true;
+        return push({
+          kind: 'set_person_page', personId: who.userId, personName: name, personRole: who.teamRole, area: found.area, pageLabel: found.label, open,
+          head: `${open ? 'Open' : 'Close'} ${found.label} for ${name}`,
+          details: [open ? `${name} will see the ${found.label} page.` : `${name} will no longer see the ${found.label} page.`],
+          needs: null,
+        });
+      }
+
+      case 'create_company': {
+        const name = oneLine(a.name, NAME_MAX);
+        if (!name) {
+          notes.add('A new company without a name was left out.');
+          return null;
+        }
+        if ((ctx.companies ?? []).some((c) => sameName(c.name, name))) {
+          notes.add(`The company “${name}” is in the CRM already, so it was left out.`);
+          return null;
+        }
+        const workspaceId = crmWorkspace();
+        if (!workspaceId) {
+          notes.add(`“${name}” was left out: companies are kept in a workspace, and there is none yet.`);
+          return null;
+        }
+        const website = oneLine(a.website, 200);
+        const typedEmail = oneLine(a.email, 254).toLowerCase();
+        const email = EMAIL.test(typedEmail) ? typedEmail : '';
+        const phone = oneLine(a.phone, 40);
+        const industry = oneLine(a.industry, 80);
+        return push({
+          kind: 'create_company', workspaceId, name, website, email, phone, industry,
+          head: `New company: “${name}”`,
+          details: [website, email, phone, industry].filter(Boolean),
+          needs: null,
+        });
+      }
+
+      case 'log_call': {
+        const lead = leadOf(a.lead);
+        if (!lead) {
+          notes.add('A call was left out: its lead could not be found.');
+          return null;
+        }
+        const outcome: CallOutcome | null = (OUTCOMES as readonly string[]).includes(a.outcome ?? '') ? (a.outcome as CallOutcome) : null;
+        // The same words as a call logged by hand on the lead's page: how it went first, then what was said.
+        const description = loggedDescription('call', outcome, clip(a.summary, 2000));
+        if (!description) {
+          notes.add(`The call with ${lead.name} was left out: it needs how it went, or a few words about it.`);
+          return null;
+        }
+        let day: string | null = null;
+        if (typeof a.date === 'string' && a.date.trim() !== '') {
+          const said = realDay(a.date, ctx.today);
+          if (!said) {
+            notes.add('A date that is not a real day was left out.');
+            return null;
+          }
+          if (said > ctx.today) {
+            notes.add('A call cannot be written down for a day that has not come yet, so it was left out.');
+            return null;
+          }
+          day = said === ctx.today ? null : said;
+        }
+        return push({
+          kind: 'log_call', leadId: lead.id, leadItem: lead.item?.id ?? null, leadName: lead.name, workspaceId: crmWorkspace(lead), description, outcome, day,
+          head: `Log a call with ${lead.name}`,
+          details: [day ? dayText(day) : 'Today', description],
+          needs: lead.item?.id ?? null,
+        });
+      }
+
+      case 'draft_quote': {
+        const deal = byRef(ctx.deals, a.deal);
+        if (!deal) {
+          notes.add('A quote was left out: its deal could not be found.');
+          return null;
+        }
+        // Who it is for: the deal's company, or the deal's lead when it has no company.
+        let customerName: string;
+        if (deal.companyId) {
+          customerName = ctx.companies?.find((c) => c.id === deal.companyId)?.name ?? 'the deal’s company';
+        } else {
+          const lead = deal.contactId ? ctx.leads.find((l) => l.id === deal.contactId) : undefined;
+          if (!lead) {
+            notes.add(`The quote for “${deal.name}” was left out: the deal has no company and no lead to make it for.`);
+            return null;
+          }
+          if (!lead.email) {
+            notes.add(`The quote for “${deal.name}” was left out: ${leadName(lead)} has no email address.`);
+            return null;
+          }
+          customerName = leadName(lead);
+        }
+        const workspaceId = deal.workspaceId ?? crmWorkspace();
+        if (!workspaceId) {
+          notes.add(`The quote for “${deal.name}” was left out: it needs a workspace, and there is none yet.`);
+          return null;
+        }
+        const title = oneLine(a.title, TITLE_MAX);
+        return push({
+          kind: 'draft_quote', workspaceId, dealId: deal.id, dealName: deal.name, customerName, title, currency: ctx.currency,
+          head: `New quote draft for “${customerName}” (not sent)`,
+          details: [
+            `From the deal “${deal.name}”: ${money(deal.value)} ${deal.currency ?? ctx.currency}`,
+            'Saved as a draft with the deal’s price lines. You check it and send it yourself.',
+          ],
+          needs: null,
+        });
+      }
+
+      case 'record_payment': {
+        if (!ctx.rights.canRecordPayment) {
+          notes.add('Recording payments is not open for you, so that was left out.');
+          return null;
+        }
+        const asked = oneLine(a.invoice, 60);
+        const invoice = ctx.invoices.find((i) => i.number.trim().toLowerCase() === asked.toLowerCase());
+        if (!invoice || !invoice.id || typeof invoice.revision !== 'number') {
+          notes.add(`A payment was left out: the invoice “${asked}” could not be found.`);
+          return null;
+        }
+        const number = invoice.number;
+        if (invoice.status === 'Draft') {
+          notes.add(`${number} is still a draft: it has to be sent before a payment can be recorded on it.`);
+          return null;
+        }
+        if (invoice.status === 'Voided') {
+          notes.add(`${number} was voided, so no payment can be recorded on it.`);
+          return null;
+        }
+        const owed = invoice.totalMinor - invoice.paidMinor;
+        if (invoice.status === 'Paid' || owed <= 0) {
+          notes.add(`${number} is paid in full already, so no payment was recorded.`);
+          return null;
+        }
+        const minor = a.amount === null || a.amount === undefined ? owed : typeof a.amount === 'number' && Number.isFinite(a.amount) ? Math.round(a.amount * 100) : 0;
+        if (minor <= 0) {
+          notes.add(`The payment on ${number} was left out: it needs an amount above nothing.`);
+          return null;
+        }
+        if (minor > owed) {
+          notes.add(`The payment on ${number} was left out: ${money(minor / 100)} ${invoice.currency} is more than the ${money(owed / 100)} ${invoice.currency} still owed.`);
+          return null;
+        }
+        let day = ctx.today;
+        if (typeof a.date === 'string' && a.date.trim() !== '') {
+          const said = realDay(a.date, ctx.today);
+          if (!said) {
+            notes.add('A date that is not a real day was left out.');
+            return null;
+          }
+          if (said > ctx.today) {
+            notes.add('A payment cannot be dated on a day that has not come yet, so it was left out.');
+            return null;
+          }
+          day = said;
+        }
+        // The invoices were read from this workspace: the payment goes to the same one.
+        const workspaceId = ctx.workspaceId ?? ctx.workspaces[0]?.id ?? null;
+        if (!workspaceId) {
+          notes.add(`The payment on ${number} was left out: it needs a workspace, and there is none yet.`);
+          return null;
+        }
+        const method = oneLine(a.method, 100) || 'Bank transfer';
+        const reference = oneLine(a.reference, 200);
+        const amount = money(minor / 100);
+        const rest = owed - minor;
+        return push({
+          kind: 'record_payment', workspaceId, invoiceId: invoice.id, invoiceNumber: number, revision: invoice.revision, amount, currency: invoice.currency, day, method, reference,
+          head: `Record a payment on ${number}`,
+          details: [
+            `${amount} ${invoice.currency}${invoice.customer ? ` from ${invoice.customer}` : ''}, on ${dayText(day)}`,
+            reference ? `${method}, reference ${reference}` : method,
+            `${rest === 0 ? 'This pays the invoice in full.' : `${money(rest / 100)} ${invoice.currency} will still be owed.`} A receipt is made, and it cannot be taken back.`,
+          ],
+          needs: null, danger: true,
+        });
+      }
+
+      case 'update_company': {
+        if (!ctx.rights.admin) {
+          notes.add('Only the owner and Org admins can change the company settings, so that was left out.');
+          return null;
+        }
+        const changes: Extract<PlanPayload, { kind: 'update_company' }>['changes'] = {};
+        const details: string[] = [];
+        let asked = 0;
+        let unreal = false;
+        const name = oneLine(a.name, NAME_MAX);
+        if (name) {
+          asked += 1;
+          if (name !== ctx.organizationName) {
+            changes.name = name;
+            details.push(`Name: ${ctx.organizationName || 'none'} → ${name}`);
+          }
+        }
+        const currency = oneLine(a.currency, 10).toUpperCase();
+        if (currency) {
+          asked += 1;
+          if (!CURRENCIES.some((c) => c.code === currency)) {
+            notes.add(`“${currency}” is not a currency the app knows, so it was left out.`);
+            unreal = true;
+          } else if (currency !== ctx.currency.toUpperCase()) {
+            changes.currency = currency;
+            details.push(`Currency: ${ctx.currency} → ${currency}. New deals, invoices, expenses and pay start in it. What is written already keeps its own currency.`);
+          }
+        }
+        const zone = oneLine(a.time_zone, 64);
+        if (zone) {
+          asked += 1;
+          if (!isValidTimeZone(zone)) {
+            notes.add(`“${zone}” is not a time zone the app knows (it needs a name such as Europe/London), so it was left out.`);
+            unreal = true;
+          } else if (zone !== (ctx.companyTimeZone ?? '')) {
+            changes.timeZone = zone;
+            details.push(`Time zone: ${ctx.companyTimeZone || 'each person’s own'} → ${zone}. The days and hours of the team are counted in it.`);
+          }
+        }
+        if (Object.keys(changes).length === 0) {
+          if (asked > 0 && !unreal) notes.add('The company settings are like that already, so nothing was changed.');
+          return null;
+        }
+        return push({ kind: 'update_company', changes, head: 'Change the company settings', details, needs: null, danger: true });
+      }
+
+      case 'draft_social_post': {
+        if (!ctx.rights.canPostSocial) {
+          notes.add('Social media is not open for you, so the post was left out.');
+          return null;
+        }
+        const text = clip(a.text, 5000);
+        if (!text) {
+          notes.add('A social post without words was left out.');
+          return null;
+        }
+        const workspaceId = ctx.workspaceId ?? ctx.workspaces[0]?.id ?? null;
+        if (!workspaceId) {
+          notes.add('The social post was left out: posts are kept in a workspace, and there is none yet.');
+          return null;
+        }
+        const title = oneLine(a.title, 150) || oneLine(text, 80);
+        return push({
+          kind: 'draft_social_post', workspaceId, title, text,
+          head: `New social post draft: “${title}” (not posted)`,
+          details: [
+            `“${text.length > 300 ? `${text.slice(0, 300)}…` : text}”`,
+            'Saved as a draft on the Social media page. You add the picture or video, choose where it goes and post it yourself.',
+          ],
           needs: null,
         });
       }

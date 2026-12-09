@@ -45,17 +45,28 @@ export const AI_ACTION_KINDS = [
   "add_income",
   "create_pay_run",
   "draft_agreement",
+  "invite_person",
+  "set_person_role",
+  "set_person_page",
+  "create_company",
+  "log_call",
+  "draft_quote",
+  "record_payment",
+  "update_company",
+  "draft_social_post",
 ] as const;
 export type AiActionKind = (typeof AI_ACTION_KINDS)[number];
 
 /** Changes that delete something: shown in red, and only for a person the owner left "Delete" open for. */
 export const DELETE_KINDS: readonly AiActionKind[] = ["delete_task", "delete_lead", "delete_project"];
 /**
- * Changes that cannot be taken back: every delete, and an email that goes out.
- * In the plan they are in red and start unticked, so none of them happens by
- * pressing "Yes, do it" alone.
+ * Changes that cannot be taken back, or that reach further than they look:
+ * every delete, an email that goes out (to a lead, or an invitation), a
+ * payment (its receipt is kept for good) and the company's own settings (the
+ * currency and the time zone of everything new). In the plan they are in red
+ * and start unticked, so none of them happens by pressing "Yes, do it" alone.
  */
-export const CAREFUL_KINDS: readonly AiActionKind[] = [...DELETE_KINDS, "email_lead"];
+export const CAREFUL_KINDS: readonly AiActionKind[] = [...DELETE_KINDS, "email_lead", "invite_person", "record_payment", "update_company"];
 
 export type AgentDef = {
   id: AgentId;
@@ -76,28 +87,34 @@ export type AgentDef = {
 export const AGENTS: readonly AgentDef[] = [
   {
     id: "projects", name: "Projects", color: "#2563eb", icon: "folder-kanban",
-    line: "Projects, tasks, dates and people.", reading: "Reading your projects…", area: "dashboard",
-    kinds: ["create_workspace", "create_project", "update_project", "delete_project", "create_task", "update_task", "add_comment", "delete_task"],
+    line: "Projects, tasks, dates and people: invites, roles and pages.", reading: "Reading your projects…", area: "dashboard",
+    kinds: [
+      "create_workspace", "create_project", "update_project", "delete_project", "create_task", "update_task", "add_comment", "delete_task",
+      "invite_person", "set_person_role", "set_person_page",
+    ],
   },
   {
     id: "sales", name: "Sales", color: "#16a34a", icon: "handshake",
-    line: "Leads, deals, follow-ups, notes, meetings and emails to a lead.", reading: "Checking the CRM…", area: "crm",
-    kinds: ["create_lead", "update_lead", "add_note", "add_follow_up", "create_deal", "move_deal", "update_deal", "plan_meeting", "email_lead", "complete_follow_up", "delete_lead"],
+    line: "Leads, deals, companies, calls, quotes, meetings, emails to a lead.", reading: "Checking the CRM…", area: "crm",
+    kinds: [
+      "create_lead", "update_lead", "add_note", "add_follow_up", "create_deal", "move_deal", "update_deal", "plan_meeting", "email_lead", "complete_follow_up", "delete_lead",
+      "create_company", "log_call", "draft_quote",
+    ],
   },
   {
     id: "email", name: "Email", color: "#9333ea", icon: "mail",
-    line: "Email templates and campaign drafts. It never sends.", reading: "Reading your email…", area: "email",
-    kinds: ["draft_template", "draft_campaign"],
+    line: "Email and social drafts: templates, campaigns, posts. It never sends.", reading: "Reading your email…", area: "email",
+    kinds: ["draft_template", "draft_campaign", "draft_social_post"],
   },
   {
     id: "hr", name: "HR", color: "#ea580c", icon: "user-check",
-    line: "Leave, hours and pay runs. It can decide the team's leave.", reading: "Reading leave and hours…", area: null,
+    line: "Leave, hours, pay runs and documents. It can decide leave.", reading: "Reading leave and hours…", area: null,
     kinds: ["leave_request", "decide_leave", "create_pay_run"],
   },
   {
     id: "money", name: "Money", color: "#0d9488", icon: "wallet",
-    line: "Invoices, agreements, expenses, money in. It never sends.", reading: "Reading your invoices…", area: "crm",
-    kinds: ["draft_invoice", "draft_agreement", "add_expense", "add_income"],
+    line: "Invoices, payments, agreements, expenses, settings. It never sends.", reading: "Reading your invoices…", area: "crm",
+    kinds: ["draft_invoice", "draft_agreement", "add_expense", "add_income", "record_payment", "update_company"],
   },
   {
     id: "reports", name: "Reports", color: "#db2777", icon: "bar-chart",
@@ -202,6 +219,15 @@ export type RawAction =
   | { type: "leave_request"; leave_type: "annual" | "sick" | "unpaid" | "other"; start_date: string; end_date: string; half_day: boolean; reason: string | null }
   | { type: "create_pay_run"; period_start: string; period_end: string; pay_date: string | null; notes: string | null; person?: string | null }
   | { type: "draft_agreement"; customer: string | null; customer_name: string | null; customer_email: string | null; agreement_type: string; title: string | null; brief?: string | null }
+  | { type: "invite_person"; email: string; project: string; project_role: "admin" | "member" | "viewer"; team_role: "admin" | "member" | "viewer" | null }
+  | { type: "set_person_role"; person: string; role: "admin" | "member" | "viewer" }
+  | { type: "set_person_page"; person: string; page: string; open: boolean }
+  | { type: "create_company"; name: string; website: string | null; email: string | null; phone: string | null; industry: string | null }
+  | { type: "log_call"; lead: string; summary: string; outcome: "connected" | "no_answer" | "voicemail" | "busy" | "wrong_number" | null; date: string | null }
+  | { type: "draft_quote"; deal: string; title: string | null }
+  | { type: "record_payment"; invoice: string; amount: number | null; date: string | null; method: string | null; reference: string | null }
+  | { type: "update_company"; name: string | null; currency: string | null; time_zone: string | null }
+  | { type: "draft_social_post"; title: string; text: string }
   | {
       type: "draft_invoice";
       /** A lead (L1), or null with a name and an email for somebody who is not a lead. */
@@ -222,13 +248,34 @@ export type AiTurnReply = {
 // ── which agent ─────────────────────────────────────────────────────────────
 
 const WORDS: Record<Exclude<AgentId, "reports">, RegExp> = {
-  projects: /\b(projects?|tasks?|boards?|columns?|deadlines?|milestones?|sprints?|workspaces?|kanban|to-?dos?|assign(ed|ee)?|overdue tasks?)\b/,
-  sales: /\b(leads?|deals?|crm|clients?|customers?|prospects?|follow[- ]?ups?|pipeline|sales|compan(y|ies)|contacts?|call ?backs?)\b/,
-  email: /\b(e-?mails?|campaigns?|templates?|newsletters?|sequences?|subject lines?|mail ?outs?)\b/,
+  // The people of the team are Projects' too: invitations, roles and the pages one person sees.
+  projects: /\b(projects?|tasks?|boards?|columns?|deadlines?|milestones?|sprints?|workspaces?|kanban|to-?dos?|assign(ed|ee)?|overdue tasks?|invit(e|es|ed|ing|ations?)|roles?|org admins?|admins?|viewers?|team ?mates?)\b/,
+  // A quote is made from a deal, so it is Sales'. A call written down goes on a lead's timeline.
+  sales: /\b(leads?|deals?|crm|clients?|customers?|prospects?|follow[- ]?ups?|pipeline|sales|compan(y|ies)|contacts?|call ?backs?|quotes?|quotations?|(a|the|my|our|this|that|phone|sales) calls?|calls? (with|to|from)|phoned|rang)\b/,
+  email: /\b(e-?mails?|campaigns?|templates?|newsletters?|sequences?|subject lines?|mail ?outs?|social (media )?posts?|social media|posts? (for|on|to) (social media|facebook|instagram|linkedin|tiktok|youtube|x|twitter)|facebook|instagram|linkedin|tiktok)\b/,
   // Pay is asked for in many words: every one of them is HR's (a pay run, and the payslips made from it).
-  hr: /\b(leave|holidays?|vacations?|days? off|time off|sick|hours|timesheets?|clock(ed)? (in|out)|attendance|worked|annual leave|pay ?slips?|payroll|pay ?runs?|pay periods?|salar(y|ies)|wages?|overtime|employees?|staff)\b/,
-  money: /\b(invoices?|invoiced|quotes?|payments?|paid|unpaid|money|revenue|income|currenc(y|ies)|bills?|billing|receipts?|agreements?|contracts?|ndas?|statements? of work|engagement letters?|expenses?|proposals?)\b/,
+  hr: /\b(leave|holidays?|vacations?|days? off|time off|sick|hours|timesheets?|clock(ed)? (in|out)|attendance|worked|annual leave|pay ?slips?|payroll|pay ?runs?|pay periods?|salar(y|ies)|wages?|overtime|employees?|staff|documents?|passports?|visas?|certificates?)\b/,
+  money: /\b(invoices?|invoiced|inv-?\d+|payments?|paid|unpaid|money|revenue|income|currenc(y|ies)|bills?|billing|receipts?|agreements?|contracts?|ndas?|statements? of work|engagement letters?|expenses?|proposals?|time ?zones?)\b/,
 };
+
+/**
+ * Words that settle it. A request about a page for one person names the page
+ * ("the CRM page", "the Calls page"), and one about the company's own settings
+ * says "company": counted as plain words those would send it to Sales, which
+ * cannot do it. So these phrases are read first; each gives the request to its
+ * agent and is then taken out, so the words inside it are not counted again.
+ */
+const DECIDES: ReadonlyArray<readonly [RegExp, Exclude<AgentId, "reports">]> = [
+  // "give Dana the CRM page", "close the Calls page for Sam", "open the Email page for Priya".
+  [/\b(give|open|close|hide|show|take away|switch (on|off)|turn (on|off))\b[^.?!]{0,60}\bpages?\b( (for|to|from) [^.?!]{1,40})?/, "projects"],
+  [/\bpage access\b|\baccess to the [^.?!]{1,30} page\b/, "projects"],
+  // "make Dana an admin", "change the role of Dana to member".
+  [/\b(make|made|set)\b[^.?!]{1,40}\b(an? )?(org |team )?(admin|member|viewer)\b/, "projects"],
+  [/\b(change|set)\b[^.?!]{0,20}\broles?\b[^.?!]{0,60}/, "projects"],
+  // The company's own settings, not a company in the CRM.
+  [/\b(company|organi[sz]ation|business|team)('s)? (currency|name|settings|time ?zone)\b|\b(rename|name of) (the|our|my) (company|organi[sz]ation|business)\b/, "money"],
+  [/\b(our|the|my) (currency|time ?zone)\b/, "money"],
+];
 const REPORT_WORDS = /\b(how many|how much|reports?|totals?|summary|summari[sz]e|numbers|stats|statistics|average|count|compare|trend)\b/;
 const ACTION_WORDS = /\b(create|make|add|new|move|assign|change|update|rename|delete|remove|draft|write|set|mark|schedule|book|plan|put|prepare|request|ask for|log|close)\b/;
 const QUESTION_START = /^(how|what|which|who|when|where|why|is|are|does|did|can|could|show|list|tell)\b/;
@@ -242,8 +289,20 @@ const QUESTION_START = /^(how|what|which|who|when|where|why|is|are|does|did|can|
 export function routeAgents(message: string, available: readonly AgentId[]): AgentId[] {
   const text = message.toLowerCase().replace(/\s+/g, " ").trim();
   const open = (id: AgentId) => available.includes(id);
+  // The phrases that settle it are read first and taken out; the plain words are counted in what is left.
+  const settled = new Map<AgentId, number>();
+  let rest = text;
+  for (const [phrase, id] of DECIDES) {
+    if (!phrase.test(rest)) continue;
+    settled.set(id, (settled.get(id) ?? 0) + 10);
+    rest = rest.replace(phrase, " ");
+  }
   const scored = (Object.keys(WORDS) as Array<keyof typeof WORDS>)
-    .map((id) => ({ id, hits: (text.match(new RegExp(WORDS[id].source, "g")) ?? []).length, at: text.search(WORDS[id]) }))
+    .map((id) => ({
+      id,
+      hits: (rest.match(new RegExp(WORDS[id].source, "g")) ?? []).length + (settled.get(id) ?? 0),
+      at: settled.has(id) ? -1 : rest.search(WORDS[id]),
+    }))
     .filter((s) => s.hits > 0 && open(s.id))
     .sort((a, b) => b.hits - a.hits || a.at - b.at)
     .map((s) => s.id as AgentId);
