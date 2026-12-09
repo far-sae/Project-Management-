@@ -15,13 +15,8 @@ const HeroSection = () => {
 
   return (
     <section className="relative flex min-h-[calc(100svh-3.5rem)] items-center overflow-hidden">
-      <div
-        aria-hidden="true"
-        className={cn("pointer-events-none absolute inset-y-0 right-0 hidden w-[54%] rounded-l-[3.5rem] transition-colors duration-500 lg:block", hue.wash)}
-      />
-
-      <div className={cn(WRAP, "relative grid items-center gap-12 py-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-14 lg:py-12")}>
-        <div className="min-w-0">
+      <div className={cn(WRAP, "relative grid items-center gap-12 py-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:items-stretch lg:gap-10 lg:py-8")}>
+        <div className="min-w-0 lg:self-center lg:py-6">
           <h1 className="text-[2.6rem] font-semibold leading-[1.04] tracking-[-0.035em] text-foreground sm:text-6xl lg:text-[3.25rem] xl:text-7xl">
             Win the client.
             <br />
@@ -55,9 +50,17 @@ const HeroSection = () => {
           </p>
         </div>
 
-        <div className="relative min-w-0">
-          <div aria-hidden="true" className={cn("absolute -inset-x-5 -inset-y-6 rounded-[2rem] transition-colors duration-500 lg:hidden", hue.wash)} />
-          <TourWindow tour={tour} className="relative" />
+        {/* The coloured box, and the window inside it. From its left edge the box runs to the edge of the screen. */}
+        <div className="relative min-w-0 lg:flex lg:items-center lg:py-12 lg:pl-12">
+          <div
+            aria-hidden="true"
+            className={cn(
+              "pointer-events-none absolute -inset-x-5 -inset-y-6 rounded-[2rem] transition-colors duration-500",
+              "lg:inset-y-0 lg:left-0 lg:right-[-50vw] lg:rounded-l-[3rem] lg:rounded-r-none",
+              hue.wash,
+            )}
+          />
+          <TourWindow tour={tour} className="relative w-full" />
         </div>
       </div>
     </section>
