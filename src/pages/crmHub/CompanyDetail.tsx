@@ -39,6 +39,8 @@ import { CallDialog } from '@/components/crmHub/CallDialog';
 import { LeadEmailDialog } from '@/components/crmHub/LeadEmailDialog';
 import { CallRecording, recordedCallId } from '@/components/crmHub/CallRecording';
 import { useCalling } from '@/hooks/useCalling';
+import { useActivityPages } from '@/hooks/useActivityPages';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
 import { usePartOpen } from '@/hooks/usePartOpen';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -61,6 +63,8 @@ const BOX = 'overflow-hidden rounded-lg border border-border bg-card';
 const ROW = 'border-b border-border/60 px-4 py-2.5 last:border-0';
 /** How many rows a card on the right shows before "Show all". */
 const SHORT_LIST = 5;
+/** How many timeline entries the page loads at first. Older ones are fetched as pages need them. */
+const ACTIVITY_BATCH = 100;
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 const dateTime = (date: Date): string => format(date, 'd MMM yyyy, HH:mm');
@@ -134,6 +138,12 @@ export const CrmCompanyDetailPage: React.FC = () => {
   const [showEdit, setShowEdit] = useState(false);
   // Ringing the company from the browser: owners and admins, once a phone provider is set up.
   const calling = useCalling();
+  // The Activity tab a page at a time, and one day when a day is chosen.
+  const feed = useActivityPages(activities, {
+    key: id ?? '',
+    batch: ACTIVITY_BATCH,
+    fetch: (o) => (orgId && id ? listActivities(orgId, { companyId: id, ...o }) : Promise.resolve([])),
+  });
   const [showCall, setShowCall] = useState(false);
   /** The window that writes an email to the company's own address, sent from the app. */
   const [writingEmail, setWritingEmail] = useState(false);
@@ -161,7 +171,7 @@ export const CrmCompanyDetailPage: React.FC = () => {
       const [contactRows, dealRows, actRows, taskRows, noteRows] = await Promise.all([
         listContacts(orgId, { companyId: id }),
         listDeals(orgId, { companyId: id }),
-        listActivities(orgId, { companyId: id, limit: 100 }),
+        listActivities(orgId, { companyId: id, limit: ACTIVITY_BATCH }),
         listTasks(orgId, { companyId: id }),
         listNotes(orgId, { companyId: id }),
       ]);
@@ -464,7 +474,7 @@ export const CrmCompanyDetailPage: React.FC = () => {
           <Tabs value={tab} onValueChange={setTab} className="flex min-w-0 flex-col gap-4">
             <TabsList className="self-start">
               <TabsTrigger value="overview">Overview</TabsTrigger>
-              <TabsTrigger value="activity">Activity <span className="ml-1.5 tabular-nums text-muted-foreground">{activities.length}</span></TabsTrigger>
+              <TabsTrigger value="activity">Activity <span className="ml-1.5 tabular-nums text-muted-foreground">{feed.count}</span></TabsTrigger>
               {can.notes && <TabsTrigger value="notes">Notes <span className="ml-1.5 tabular-nums text-muted-foreground">{notes.length}</span></TabsTrigger>}
               {can.accounts && <TabsTrigger value="account">Account</TabsTrigger>}
             </TabsList>
@@ -514,10 +524,10 @@ export const CrmCompanyDetailPage: React.FC = () => {
             </TabsContent>
 
             <TabsContent value="activity" className="mt-0">
-              <Card title="Activity" count={activities.length}>
-                {activities.length === 0
+              <Card title="Activity" count={feed.count}>
+                {!feed.any && !feed.day
                   ? <Empty>Nothing has happened with this company yet.</Empty>
-                  : timeline(activities)}
+                  : <ActivityPaged pages={feed}>{timeline(feed.shown)}</ActivityPaged>}
               </Card>
             </TabsContent>
 

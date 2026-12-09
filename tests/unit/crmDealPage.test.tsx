@@ -23,6 +23,8 @@ const h = vi.hoisted(() => {
     ],
     moveDealToStage: vi.fn(),
     updateDeal: vi.fn(),
+    /** More timeline entries than the two every deal here has. */
+    moreActivities: [] as Array<Record<string, unknown>>,
     // The company works in pounds. 1 USD = 0.8 GBP.
     currency: { code: 'GBP', format: (n: number) => `£${Math.round(n).toLocaleString('en-GB')}` },
     fx: { rates: { USD: 1, GBP: 0.8 } as Record<string, number>, usingFallback: false, fetchedAt: 1 },
@@ -50,6 +52,7 @@ vi.mock('@/services/supabase/crmHub/activities', () => ({
   listActivities: async () => [
     { id: 'a1', type: 'deal_stage_changed', description: 'Moved to Proposal Sent', createdAt: h.now },
     { id: 'a2', type: 'deal_created', description: 'Northwind website', createdAt: h.now },
+    ...h.moreActivities,
   ],
 }));
 vi.mock('@/services/supabase/crmHub/notes', () => ({
@@ -95,6 +98,7 @@ const show = async (over: Record<string, unknown> = {}) => {
 };
 
 beforeEach(() => {
+  h.moreActivities = [];
   h.moveDealToStage.mockReset();
   h.updateDeal.mockReset().mockResolvedValue({});
 });
@@ -219,5 +223,39 @@ describe('editing a deal', () => {
     await waitFor(() => expect(h.updateDeal).toHaveBeenCalledTimes(1));
     expect(h.updateDeal.mock.calls[0]![1]).toMatchObject({ value: 12000 });
     expect(h.updateDeal.mock.calls[0]![1]).not.toHaveProperty('currency');
+  });
+});
+
+describe('the deal timeline a page at a time', () => {
+  const timeline = () => within(screen.getByRole('heading', { name: 'Timeline' }).closest('section') as HTMLElement);
+
+  it('lets a day be chosen, and has no page buttons while everything fits', async () => {
+    await show();
+    expect(timeline().getByText('Moved to Proposal Sent')).toBeTruthy();
+    expect(timeline().getByLabelText('Show a day')).toBeTruthy();
+    expect(timeline().queryByRole('navigation', { name: 'Activity pages' })).toBeNull();
+  });
+
+  it('shows ten entries and the pages under them when there are more', async () => {
+    // Twenty-one older entries, an hour apart, before the two of the deal itself.
+    h.moreActivities = Array.from({ length: 21 }, (_, i) => ({
+      id: `m${i}`, type: 'note', description: `Entry ${i} here`, createdAt: new Date(h.now.getTime() - (i + 1) * 3_600_000),
+    }));
+    await show();
+    expect(timeline().queryAllByText(/^Entry \d+ here$/)).toHaveLength(8);
+    const nav = within(timeline().getByRole('navigation', { name: 'Activity pages' }));
+    expect(nav.getByText('Page 1 of 3')).toBeTruthy();
+    fireEvent.click(nav.getByRole('button', { name: 'Next' }));
+    fireEvent.click(nav.getByRole('button', { name: 'Next' }));
+    // The last page: the old cut at twenty entries is gone.
+    expect(timeline().getByText('Entry 20 here')).toBeTruthy();
+    expect(nav.getByText('Page 3 of 3')).toBeTruthy();
+  });
+
+  it('says in plain words that nothing happened on an empty day', async () => {
+    await show();
+    fireEvent.change(timeline().getByLabelText('Show a day'), { target: { value: '2026-01-15' } });
+    expect(await timeline().findByText('Nothing happened on 15 Jan 2026.')).toBeTruthy();
+    expect(timeline().queryByText('Moved to Proposal Sent')).toBeNull();
   });
 });

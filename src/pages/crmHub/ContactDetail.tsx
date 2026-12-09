@@ -75,6 +75,8 @@ import { CallDialog } from '@/components/crmHub/CallDialog';
 import { LeadPhoneCheck } from '@/components/crmHub/PhoneCheck';
 import { CallRecording, recordedCallId } from '@/components/crmHub/CallRecording';
 import { useCalling } from '@/hooks/useCalling';
+import { useActivityPages } from '@/hooks/useActivityPages';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
 import {
   customFieldLabel, customFieldRows, readCustomFieldRows, type CustomFieldRow,
 } from '@/lib/customFields';
@@ -94,6 +96,8 @@ const FIELD = 'flex flex-col gap-1.5';
 /** Two fields side by side; stacked on phones. */
 const FIELD_ROW = 'grid grid-cols-1 gap-3 sm:grid-cols-2';
 const NONE = '__none__';
+/** How many timeline entries the page loads at first. Older ones are fetched as pages need them. */
+const ACTIVITY_BATCH = 100;
 /** The "New company…" and "New category…" choices of the lead form's lists. */
 const NEW_COMPANY = '__new_company__';
 const NEW_CATEGORY = '__new_category__';
@@ -312,6 +316,14 @@ export const CrmContactDetailPage: React.FC = () => {
   const [showLog, setShowLog] = useState(false);
   // Ringing the lead from the browser: owners and admins, once a phone provider is set up.
   const calling = useCalling();
+  // The timeline a page at a time, each tab on its own, and one day when a day is chosen.
+  const feed = useActivityPages(activities, {
+    key: id ?? '',
+    batch: ACTIVITY_BATCH,
+    fetch: (o) => (orgId && id ? listActivities(orgId, { contactId: id, ...o }) : Promise.resolve([])),
+    onlyKey: tab,
+    only: tab === 'all' ? undefined : (a) => a.type === tab,
+  });
   const [showCall, setShowCall] = useState(false);
   const [showNewFollowUp, setShowNewFollowUp] = useState(false);
   /** The follow-up open in the edit window. */
@@ -377,7 +389,7 @@ export const CrmContactDetailPage: React.FC = () => {
       setOpenRecord({ id: c.id, workspaceId: c.workspaceId });
       const [notesRows, actRows, taskRows, dealRows] = await Promise.all([
         listNotes(orgId, { contactId: id }),
-        listActivities(orgId, { contactId: id, limit: 100 }),
+        listActivities(orgId, { contactId: id, limit: ACTIVITY_BATCH }),
         listTasks(orgId, { contactId: id }),
         listDeals(orgId, { contactId: id }),
       ]);
@@ -618,10 +630,6 @@ export const CrmContactDetailPage: React.FC = () => {
     ? [company, ...companies]
     : companies;
 
-  const filteredActivities = activities.filter((a) => {
-    if (tab === 'all') return true;
-    return a.type === tab;
-  });
   const visibleFollowUps = showAllFollowUps ? tasks : tasks.slice(0, SHORT_LIST);
   const logLabel = tab === 'all' || tab === 'accounts' ? 'activity' : tab;
 
@@ -766,7 +774,7 @@ export const CrmContactDetailPage: React.FC = () => {
                   />
                 ) : (
                   <div className={BOX}>
-                    {filteredActivities.length === 0 ? (
+                    {!feed.any && !feed.day ? (
                       <div className="flex flex-col items-center gap-1 px-4 py-10 text-center">
                         <History className="mb-1 h-5 w-5 text-muted-foreground" aria-hidden />
                         <p className="text-sm font-medium">No {tab === 'all' ? 'activity' : `${tab}s`} yet.</p>
@@ -785,7 +793,7 @@ export const CrmContactDetailPage: React.FC = () => {
                           </Button>
                         </div>
                       </div>
-                    ) : filteredActivities.map((a) => {
+                    ) : <ActivityPaged pages={feed}>{feed.shown.map((a) => {
                       const Icon = activityIcon(a.type);
                       return (
                         <div key={a.id} className={`${ROW} flex items-start gap-3`}>
@@ -804,7 +812,7 @@ export const CrmContactDetailPage: React.FC = () => {
                           </div>
                         </div>
                       );
-                    })}
+                    })}</ActivityPaged>}
                   </div>
                 )}
               </TabsContent>

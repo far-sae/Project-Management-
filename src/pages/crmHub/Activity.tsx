@@ -9,7 +9,9 @@ import { useAuth } from '@/context/AuthContext';
 import {
   useCrmActivities, useCrmContacts, useCrmCompanies, useCrmDeals, useWorkspaceForCreate,
 } from '@/hooks/useCrmHub';
-import { logActivity } from '@/services/supabase/crmHub/activities';
+import { listActivities, logActivity } from '@/services/supabase/crmHub/activities';
+import { useActivityPages } from '@/hooks/useActivityPages';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
 import { MANUAL_ACTIVITY_TYPES } from '@/types/crmHub';
 import type { ActivityType, CrmActivity } from '@/types/crmHub';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -70,15 +72,15 @@ const humanTimestamp = (d: Date) => {
   return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 };
 
-/** Events loaded at first, and added by each "Show older activity". */
-const ACTIVITY_PAGE = 200;
+/** Events loaded at first. Older ones are fetched behind them, so the last pages are real. */
+const ACTIVITY_BATCH = 200;
+/** Events on one page: the page never grows down the screen without end. */
+const EVENTS_ON_A_PAGE = 25;
 
 export const CrmActivityPage: React.FC = () => {
   const { user } = useAuth();
   const { organization } = useOrganization();
-  /** How many of the latest events are loaded. "Show older activity" raises it. */
-  const [limit, setLimit] = useState(ACTIVITY_PAGE);
-  const { items: activities, loading, refresh } = useCrmActivities(limit);
+  const { items: activities, loading, refresh } = useCrmActivities(ACTIVITY_BATCH);
   const { items: contacts } = useCrmContacts();
   const { items: companies } = useCrmCompanies();
   const { items: deals } = useCrmDeals();
@@ -100,11 +102,17 @@ export const CrmActivityPage: React.FC = () => {
   const companyById = useMemo(() => new Map(companies.map((c) => [c.id, c.name])), [companies]);
   const dealById = useMemo(() => new Map(deals.map((d) => [d.id, d.name])), [deals]);
 
-  const filtered = useMemo(
-    () => (filter === 'all' ? activities : activities.filter((a) => a.type === filter)),
-    [activities, filter],
-  );
-  const grouped = useMemo(() => groupByDay(filtered), [filtered]);
+  // A page of events at a time, each kind on its own, and one day when a day is chosen.
+  const orgId = organization?.organizationId ?? null;
+  const feed = useActivityPages(activities, {
+    key: `${orgId ?? ''}|${workspaceId ?? ''}`,
+    batch: ACTIVITY_BATCH,
+    size: EVENTS_ON_A_PAGE,
+    fetch: (o) => (orgId && workspaceId ? listActivities(orgId, { workspaceId, ...o }) : Promise.resolve([])),
+    onlyKey: filter,
+    only: filter === 'all' ? undefined : (a) => a.type === filter,
+  });
+  const grouped = groupByDay(feed.shown);
 
   const resetForm = () => {
     setLogType('note'); setDescription('');
@@ -174,7 +182,7 @@ export const CrmActivityPage: React.FC = () => {
         <section className="overflow-hidden rounded-lg border border-border bg-background">
           <div className="flex min-h-11 items-center border-b border-border px-4">
             <h2 className="text-sm font-semibold text-foreground">
-              <span className="tabular-nums">{filtered.length}</span> event{filtered.length === 1 ? '' : 's'}
+              <span className="tabular-nums">{feed.total}</span> event{feed.total === 1 ? '' : 's'}
             </h2>
           </div>
           {loading ? (
@@ -182,7 +190,7 @@ export const CrmActivityPage: React.FC = () => {
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
               Loading activity…
             </div>
-          ) : filtered.length === 0 ? (
+          ) : !feed.any && !feed.day ? (
             <div className="flex flex-col items-center gap-1 px-4 py-12 text-center">
               <Waypoints className="mb-1 h-5 w-5 text-muted-foreground" aria-hidden />
               {filter === 'all' ? (
@@ -206,6 +214,7 @@ export const CrmActivityPage: React.FC = () => {
               )}
             </div>
           ) : (
+            <ActivityPaged pages={feed}>
             <div className="flex flex-col gap-6 p-4">
               {grouped.map(([day, items]) => (
                 <div key={day}>
@@ -248,15 +257,7 @@ export const CrmActivityPage: React.FC = () => {
                 </div>
               ))}
             </div>
-          )}
-          {/* A full list means there may be more: the page never ends silently at 200. */}
-          {activities.length >= limit && (
-            <div className="mt-4 flex justify-center">
-              <Button variant="outline" size="sm" onClick={() => setLimit((n) => n + ACTIVITY_PAGE)} disabled={loading}>
-                {loading && <Loader2 className="animate-spin" aria-hidden />}
-                Show older activity
-              </Button>
-            </div>
+            </ActivityPaged>
           )}
         </section>
       </div>

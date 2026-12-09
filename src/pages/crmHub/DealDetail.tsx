@@ -12,6 +12,8 @@ import { getCompany } from '@/services/supabase/crmHub/companies';
 import { getContact } from '@/services/supabase/crmHub/contacts';
 import { listDealStages } from '@/services/supabase/crmHub/dealStages';
 import { listActivities } from '@/services/supabase/crmHub/activities';
+import { useActivityPages } from '@/hooks/useActivityPages';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
 import { listNotes, createNote } from '@/services/supabase/crmHub/notes';
 import { listTasks } from '@/services/supabase/crmHub/tasks';
 import { COMMON_CURRENCIES } from '@/lib/countries';
@@ -47,6 +49,9 @@ import { DealMoneySummary } from '@/components/crmHub/DealMoneySummary';
 import { DealQuote } from '@/components/crmHub/DealQuote';
 
 const when = (d: Date) => d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+/** How many timeline entries the page loads at first. Older ones are fetched as pages need them. */
+const ACTIVITY_BATCH = 100;
 
 const Section: React.FC<{ title: React.ReactNode; action?: React.ReactNode; children: React.ReactNode }> = ({
   title, action, children,
@@ -96,6 +101,12 @@ export const CrmDealDetailPage: React.FC = () => {
     delete: partOpen('action_delete'),
   };
   const [noteBody, setNoteBody] = useState('');
+  // The timeline a page at a time, and one day when a day is chosen.
+  const feed = useActivityPages(activities, {
+    key: id ?? '',
+    batch: ACTIVITY_BATCH,
+    fetch: (o) => (orgId && id ? listActivities(orgId, { dealId: id, ...o }) : Promise.resolve([])),
+  });
   const [busy, setBusy] = useState(false);
 
   const refresh = React.useCallback(async () => {
@@ -107,7 +118,7 @@ export const CrmDealDetailPage: React.FC = () => {
       setOpenRecord({ id: d.id, workspaceId: d.workspaceId });
       const [stageRows, actRows, noteRows, taskRows] = await Promise.all([
         d.workspaceId ? listDealStages(orgId, d.workspaceId) : Promise.resolve([]),
-        listActivities(orgId, { dealId: id, limit: 100 }),
+        listActivities(orgId, { dealId: id, limit: ACTIVITY_BATCH }),
         listNotes(orgId, { dealId: id }),
         listTasks(orgId, { dealId: id }),
       ]);
@@ -344,11 +355,12 @@ export const CrmDealDetailPage: React.FC = () => {
             </Section>
 
             <Section title="Timeline">
-              {activities.length === 0 ? (
+              {!feed.any && !feed.day ? (
                 <p className="text-sm text-muted-foreground">Nothing has happened on this deal yet.</p>
               ) : (
+                <ActivityPaged pages={feed} inset={false} className="-my-2 gap-3">
                 <ol className="flex flex-col gap-3 border-l border-border pl-4">
-                  {activities.slice(0, 20).map((a) => (
+                  {feed.shown.map((a) => (
                     <li key={a.id} className="relative">
                       <span aria-hidden className="absolute -left-[1.3125rem] top-1.5 h-2 w-2 rounded-full border border-border bg-background" />
                       <p className="text-sm">{a.description ?? a.type.replace(/_/g, ' ')}</p>
@@ -356,6 +368,7 @@ export const CrmDealDetailPage: React.FC = () => {
                     </li>
                   ))}
                 </ol>
+                </ActivityPaged>
               )}
             </Section>
           </div>

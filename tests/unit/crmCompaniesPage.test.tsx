@@ -1,7 +1,7 @@
 // Companies: the list shows what is going on with each company, and a company's
 // page is laid out as details, story and what is linked to it.
 import React from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
@@ -256,5 +256,68 @@ describe('Company page', () => {
     await openCompany('c1');
     fireEvent.mouseDown(screen.getByRole('tab', { name: /Notes/ }));
     expect(await screen.findByText('They want to launch before spring.')).toBeTruthy();
+  });
+});
+
+describe('Company page: activity a page at a time', () => {
+  // Twenty-three older entries, an hour apart, the newest at noon on 3 March 2026.
+  const NOON = new Date(2026, 2, 3, 12, 0, 0).getTime();
+  const many = Array.from({ length: 23 }, (_, i) => ({
+    id: `m${i}`, organizationId: 'o', workspaceId: 'w', userId: 'u1', type: 'note', description: `Entry ${i} here`,
+    contactId: null, companyId: 'c1', dealId: null, taskId: null, metadata: {}, createdAt: new Date(NOON - i * 3_600_000),
+  }));
+  const before = data.activities.length;
+  beforeEach(() => { data.activities.push(...(many as unknown as typeof data.activities)); });
+  afterEach(() => { data.activities.splice(before); });
+
+  const openActivity = async () => {
+    await openCompany('c1');
+    const tab = screen.getByRole('tab', { name: /^Activity/ });
+    fireEvent.mouseDown(tab);
+    fireEvent.click(tab);
+    return within(await screen.findByRole('region', { name: /^Activity/ }));
+  };
+  const entriesIn = (box: ReturnType<typeof within>) => box.queryAllByText(/^Entry \d+ here$/).map((el) => el.textContent);
+
+  it('shows ten entries, newest first, with the pages under them', async () => {
+    const box = await openActivity();
+    // The two newest are the won deal and the call; eight of the older ones fill the page.
+    expect(box.getByText('Intro call with Elena')).toBeTruthy();
+    expect(entriesIn(box)).toEqual(Array.from({ length: 8 }, (_, i) => `Entry ${i} here`));
+    const nav = within(box.getByRole('navigation', { name: 'Activity pages' }));
+    expect(nav.getByText('Page 1 of 3')).toBeTruthy();
+    fireEvent.click(nav.getByRole('button', { name: 'Next' }));
+    expect(entriesIn(box)[0]).toBe('Entry 8 here');
+    expect(nav.getByText('Page 2 of 3')).toBeTruthy();
+  });
+
+  it('counts every entry on the tab, not only the page on screen', async () => {
+    await openCompany('c1');
+    expect(screen.getByRole('tab', { name: /^Activity/ }).textContent).toBe('Activity 25');
+  });
+
+  it('shows one chosen day, and every day again on request', async () => {
+    const box = await openActivity();
+    fireEvent.change(box.getByLabelText('Show a day'), { target: { value: '2026-03-03' } });
+    // Entries 0 to 12 are on 3 March.
+    await waitFor(() => expect(entriesIn(box)).toHaveLength(10));
+    expect(box.queryByText('Intro call with Elena')).toBeNull();
+    expect(within(box.getByRole('navigation', { name: 'Activity pages' })).getByText('Page 1 of 2')).toBeTruthy();
+    fireEvent.click(box.getByRole('button', { name: 'Show all days' }));
+    expect(box.getByText('Intro call with Elena')).toBeTruthy();
+  });
+
+  it('says in plain words that nothing happened on an empty day', async () => {
+    const box = await openActivity();
+    fireEvent.change(box.getByLabelText('Show a day'), { target: { value: '2026-01-15' } });
+    expect(await box.findByText('Nothing happened on 15 Jan 2026.')).toBeTruthy();
+    expect(entriesIn(box)).toEqual([]);
+  });
+
+  it('keeps the overview to the five latest, as before', async () => {
+    await openCompany('c1');
+    const latest = within(card('Latest activity'));
+    expect(latest.queryAllByText(/^Entry \d+ here$/)).toHaveLength(3);
+    expect(latest.queryByLabelText('Show a day')).toBeNull();
   });
 });

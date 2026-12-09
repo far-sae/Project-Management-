@@ -38,6 +38,12 @@ interface ListOptions {
   dealId?: string;
   type?: ActivityType;
   limit?: number;
+  /** Only what happened at this moment or before it: the entries older than the ones a timeline has already. */
+  before?: Date;
+  /** Only what happened from this moment on (one chosen day starts here). */
+  from?: Date;
+  /** Only what happened before this moment (one chosen day ends here). */
+  to?: Date;
 }
 
 export const listActivities = async (
@@ -54,6 +60,9 @@ export const listActivities = async (
   if (opts.companyId) q = q.eq('company_id', opts.companyId);
   if (opts.dealId) q = q.eq('deal_id', opts.dealId);
   if (opts.type) q = q.eq('type', opts.type);
+  if (opts.before) q = q.lte('created_at', opts.before.toISOString());
+  if (opts.from) q = q.gte('created_at', opts.from.toISOString());
+  if (opts.to) q = q.lt('created_at', opts.to.toISOString());
   q = applyWorkspaceFilter(q, opts.workspaceId);
   if (opts.limit) q = q.limit(opts.limit);
 
