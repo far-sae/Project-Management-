@@ -17,6 +17,13 @@ vi.mock('@/services/supabase/crmHub/notes', () => ({
   NOTE_HISTORY_NOT_SET_UP_MESSAGE: 'The history of notes is not set up yet. Run supabase/crm_setup.sql in the Supabase SQL editor, then reload.',
 }));
 vi.mock('@/services/supabase/crmHub/tasks', () => ({ updateTask: h.updateTask, deleteTask: h.deleteTask }));
+// The files of a note live in the file store: a stand-in here, so no test waits on a server that is not there.
+vi.mock('@/services/supabase/crmHub/noteAttachments', async (original) => ({
+  ...(await original<typeof import('@/services/supabase/crmHub/noteAttachments')>()),
+  listNoteAttachments: async () => ({ byNote: new Map(), ready: true }),
+  removeNoteFiles: async () => undefined,
+  uploadNoteFiles: async () => ({ added: [], failed: [] }),
+}));
 
 import { LeadNotes, loggedOnly, wasEdited } from '@/components/crmHub/LeadNotes';
 import { FollowUpEditDialog, fromInput } from '@/components/crmHub/FollowUpEditDialog';
