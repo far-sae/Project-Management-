@@ -200,7 +200,7 @@ export type RawAction =
   | { type: "draft_template"; name: string; subject: string; body: string }
   | { type: "draft_campaign"; name: string; subject: string; body: string }
   | { type: "leave_request"; leave_type: "annual" | "sick" | "unpaid" | "other"; start_date: string; end_date: string; half_day: boolean; reason: string | null }
-  | { type: "create_pay_run"; period_start: string; period_end: string; pay_date: string | null; notes: string | null }
+  | { type: "create_pay_run"; period_start: string; period_end: string; pay_date: string | null; notes: string | null; person?: string | null }
   | { type: "draft_agreement"; customer: string | null; customer_name: string | null; customer_email: string | null; agreement_type: string; title: string | null; brief?: string | null }
   | {
       type: "draft_invoice";

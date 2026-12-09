@@ -41,7 +41,7 @@ export type AiServices = {
   /** A pay run saved as a draft, with the hours of everybody on the payroll. `people`: how many are in it. */
   createPayRun(
     organizationId: string, userId: string, userName: string,
-    input: { periodStart: Date; periodEnd: Date; payDate: Date | null; notes: string | null; timeZone: string; currency: string },
+    input: { periodStart: Date; periodEnd: Date; payDate: Date | null; notes: string | null; timeZone: string; currency: string; onlyUserId: string | null },
   ): Promise<{ runId: string; people: number }>;
   /**
    * An agreement saved as a draft for this person. Nothing is sent. With a
@@ -129,9 +129,12 @@ export async function realServices(): Promise<AiServices> {
     createExpense: (org, userId, userName, input) => expenses.createExpense(org, userId, userName, input),
     createIncome: (input) => income.createIncomeEntry(input),
     async createPayRun(organizationId, userId, userName, input) {
-      const people = await employees.getOrganizationEmployees(organizationId);
-      if (people.length === 0) throw new PlainError('Nobody is on the payroll yet. Set up the people in HR first, then try again.');
-      const { run, items } = await payroll.createPayrollRun(organizationId, userId, userName, { ...input, employees: people });
+      const everybody = await employees.getOrganizationEmployees(organizationId);
+      if (everybody.length === 0) throw new PlainError('Nobody is on the payroll yet. Set up the people in HR first, then try again.');
+      const { onlyUserId, ...period } = input;
+      const people = onlyUserId ? everybody.filter((e) => e.userId === onlyUserId) : everybody;
+      if (people.length === 0) throw new PlainError('This person is not on the payroll yet. Set them up in HR first, then try again.');
+      const { run, items } = await payroll.createPayrollRun(organizationId, userId, userName, { ...period, employees: people });
       return { runId: run.runId, people: items.length };
     },
     async draftAgreement(workspaceId, person, draft) {
@@ -339,10 +342,12 @@ async function applyOne(item: PlanItem, actor: AiActor, s: AiServices, made: Map
     case 'create_pay_run': {
       const made = await s.createPayRun(org, actor.userId, actor.displayName, {
         periodStart: new Date(item.periodStart), periodEnd: new Date(item.periodEnd), payDate: item.payDay ? new Date(item.payDay) : null,
-        notes: item.notes || null, timeZone: item.timeZone, currency: item.currency,
+        notes: item.notes || null, timeZone: item.timeZone, currency: item.currency, onlyUserId: item.personId,
       });
       return {
-        message: `Pay run saved as a draft for ${made.people} ${made.people === 1 ? 'person' : 'people'}. Check it on the Payroll page, then finish it to make the payslips.`,
+        message: item.personId
+          ? `Pay run saved as a draft for ${item.personName}. Check it on the Payroll page, then finish it to make the payslip.`
+          : `Pay run saved as a draft for ${made.people} ${made.people === 1 ? 'person' : 'people'}. Check it on the Payroll page, then finish it to make the payslips.`,
         link: { to: '/payroll', label: 'Open payroll' },
       };
     }

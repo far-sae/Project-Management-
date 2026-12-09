@@ -317,6 +317,7 @@ const KIND_SCHEMAS: Record<AiActionKind, z.ZodObject> = {
     period_end: z.string().describe("The last day of the pay period, YYYY-MM-DD."),
     pay_date: opt("The day people are paid, YYYY-MM-DD, or null."),
     notes: opt("A short note for the run, or null."),
+    person: opt("A person ref (U1) when the pay run, and so the payslip, is for that one person; or null for everybody on the payroll."),
   }),
   draft_agreement: z.object({
     type: z.literal("draft_agreement"),
@@ -407,7 +408,7 @@ Write honest emails: say who is writing and why.`,
 The changes you may plan:
 - leave_request: a request for leave for the person themself. leave_type: annual, sick, unpaid or other. start_date, end_date (the same day for one day). half_day: true only for half a day. reason or null.
 - decide_leave: approves or declines one listed leave request that is pending (leave: V1). decision: approved or rejected. note: a short note for the person, or null. Only when the data says the person may decide leave, and never the person's own request.
-- create_pay_run: a new pay run saved as a draft (the payslips are made from it on the Payroll page), only when the data says the person may make a pay run. period_start and period_end (YYYY-MM-DD; "November" is the first to the last day of that month; "last month" is counted from today). pay_date or null. notes or null. A pay run is for everybody on the payroll at once: when the person asks for a payslip for one person, make the pay run for the period and say that this person's payslip is made from it on the Payroll page. When the person asks for payslips or to run payroll and gives no period, ask which period.
+- create_pay_run: a new pay run saved as a draft (the payslips are made from it on the Payroll page), only when the data says the person may make a pay run. period_start and period_end (YYYY-MM-DD; "November" is the first to the last day of that month; "last month" is counted from today). pay_date or null. notes or null. person: one listed person (U1) when a payslip for that one person is asked for, or null for everybody on the payroll. When the person asks for payslips or to run payroll and gives no period, ask which period. When they name somebody who is not in the list of people, ask who they mean.
 Answer questions about hours and leave from the data. Add hours up carefully. You never clock anybody in or out, and you never pay anybody: a pay run is a draft the person checks and finishes.`,
   money: `You know the invoices of this person's team.
 The changes you may plan:

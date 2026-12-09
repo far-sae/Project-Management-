@@ -753,12 +753,22 @@ export function resolvePlan(agent: AgentId, raw: RawAction[], ctx: AiCtx, firstN
         }
         const payDay = dayOf(a.pay_date) ?? null;
         const note = oneLine(a.notes, 300);
+        // One person's payslip: a pay run with only that person in it.
+        const one = typeof a.person === 'string' && a.person.trim() ? byRef(ctx.people, a.person) : null;
+        if (typeof a.person === 'string' && a.person.trim() && !one) {
+          notes.add('A pay run was left out: the person it is for could not be found.');
+          return null;
+        }
+        const oneName = one ? one.name || one.email : '';
         return push({
           kind: 'create_pay_run', periodStart: start, periodEnd: end, payDay, notes: note, timeZone: ctx.timeZone, currency: ctx.currency,
-          head: `New pay run (draft): ${dayText(start)} to ${dayText(end)}`,
+          personId: one?.userId ?? null, personName: oneName,
+          head: one ? `New pay run (draft) for ${oneName}: ${dayText(start)} to ${dayText(end)}` : `New pay run (draft): ${dayText(start)} to ${dayText(end)}`,
           details: [
             payDay ? `Pay day: ${dayText(payDay)}` : '',
-            'The hours of everybody on the payroll are added up. Nobody is paid until you check it and finish it on the Payroll page.',
+            one
+              ? `Only ${oneName} is in it. Their hours are added up. Nobody is paid until you check it and finish it on the Payroll page: the payslip is made then.`
+              : 'The hours of everybody on the payroll are added up. Nobody is paid until you check it and finish it on the Payroll page.',
             note ? `Note: ${note}` : '',
           ].filter(Boolean),
           needs: null,

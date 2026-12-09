@@ -149,6 +149,8 @@ export function dataFor(agent: AgentId, ctx: AiCtx): AiDataSection[] {
             ctx.rights.canRunPayroll ? 'You may make a pay run (the payslips are made from it).' : 'You may not make a pay run.',
           ],
         },
+        // Who a payslip can be for: only for somebody who may make one.
+        ...(ctx.rights.canRunPayroll ? [people(ctx)] : []),
         ...hr(ctx),
       ];
     case 'money':

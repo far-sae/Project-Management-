@@ -8,14 +8,14 @@ import { dataFor } from '@/lib/aiChat/data';
 import { resolvePlan } from '@/lib/aiChat/plan';
 import { AGENTS } from '../../../api/_automation/shared/aiChat';
 import { outputSchemaOf } from '../../../api/_automation/aiChat';
-import { ORG, SAM, teamCtx, WS } from './fixtures';
+import { DANA, ORG, SAM, teamCtx, WS } from './fixtures';
 
 const ACTOR = { userId: SAM.userId, displayName: 'Sam', email: SAM.email, photoURL: '', organizationId: ORG, hr: true };
 const RIGHTS = { viewer: false, canDelete: true, owner: true, seesTeamTime: true, canAddIncome: true, canRunPayroll: true };
 const ctx = (over: Parameters<typeof teamCtx>[0] = {}) => teamCtx({ rights: RIGHTS, ...over });
 const section = (data: ReturnType<typeof dataFor>, name: string) => data.find((s) => s.name === name)?.lines ?? [];
 
-const payRun = { type: 'create_pay_run' as const, period_start: '2026-11-01', period_end: '2026-11-30', pay_date: '2026-12-05', notes: ' November ' };
+const payRun = { type: 'create_pay_run' as const, period_start: '2026-11-01', period_end: '2026-11-30', pay_date: '2026-12-05', notes: ' November ', person: null as string | null };
 const agreement = { type: 'draft_agreement' as const, customer: 'L1', customer_name: null, customer_email: null, agreement_type: 'NDA', title: ' NDA with Acme ', brief: null as string | null };
 const BRIEF = 'A mutual NDA for two years. Both sides keep the website plans secret. English law.';
 const invoiceLines = [{ description: 'Website design', quantity: 1, price: 1200 }];
@@ -53,8 +53,35 @@ describe('HR: a pay run', () => {
     const [result] = await applyItems(plan.items, ACTOR, { createPayRun } as unknown as AiServices);
     expect(createPayRun).toHaveBeenCalledWith(ORG, SAM.userId, 'Sam', {
       periodStart: new Date('2026-11-01'), periodEnd: new Date('2026-11-30'), payDate: new Date('2026-12-05'), notes: 'November', timeZone: 'Europe/London', currency: 'GBP',
+      onlyUserId: null,
     });
     expect(result).toMatchObject({ ok: true, message: 'Pay run saved as a draft for 4 people. Check it on the Payroll page, then finish it to make the payslips.', link: { to: '/payroll', label: 'Open payroll' } });
+  });
+
+  it('is made for one person when a payslip for that person is asked for', async () => {
+    // U2 is Dana in the team the tests use.
+    const plan = resolvePlan('hr', [{ ...payRun, person: 'U2', notes: null }], ctx());
+    expect(plan.notes).toEqual([]);
+    expect(plan.items[0]).toMatchObject({ kind: 'create_pay_run', personId: DANA.userId, personName: 'Dana' });
+    expect(plan.items[0].head).toBe('New pay run (draft) for Dana: Sun 1 Nov to Mon 30 Nov');
+    expect(plan.items[0].details).toEqual([
+      'Pay day: Sat 5 Dec',
+      'Only Dana is in it. Their hours are added up. Nobody is paid until you check it and finish it on the Payroll page: the payslip is made then.',
+    ]);
+    const createPayRun = vi.fn(async () => ({ runId: 'run-2', people: 1 }));
+    const [result] = await applyItems(plan.items, ACTOR, { createPayRun } as unknown as AiServices);
+    expect(createPayRun.mock.calls[0][3]).toMatchObject({ onlyUserId: DANA.userId });
+    expect(result).toMatchObject({ ok: true, message: 'Pay run saved as a draft for Dana. Check it on the Payroll page, then finish it to make the payslip.', link: { to: '/payroll', label: 'Open payroll' } });
+  });
+
+  it('is left out when the person it is for cannot be found', () => {
+    expect(resolvePlan('hr', [{ ...payRun, person: 'U99' }], ctx()).notes).toEqual(['A pay run was left out: the person it is for could not be found.']);
+  });
+
+  it('tells the AI who is on the team, so it can point at one person', () => {
+    expect(section(dataFor('hr', ctx()), 'people')).toEqual(expect.arrayContaining([expect.stringContaining('U2 Dana')]));
+    expect(dataFor('hr', ctx({ rights: { ...RIGHTS, owner: false, canRunPayroll: false } })).some((s) => s.name === 'people')).toBe(false);
+    expect(outputSchemaOf('hr').safeParse({ reply: 'x', question: null, actions: [{ ...payRun, person: 'U2' }] }).success).toBe(true);
   });
 
   it('is only for somebody who runs the payroll', () => {
