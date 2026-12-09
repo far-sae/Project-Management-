@@ -6,6 +6,7 @@ import { useOrganization } from '@/context/OrganizationContext';
 import { useSubscription, AppFeature } from '@/context/SubscriptionContext';
 import { Loader2, Lock } from 'lucide-react';
 import type { PageKey } from '@/lib/pageCatalog';
+import { TwoFactorGate } from './TwoFactorGate';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -22,7 +23,23 @@ interface ProtectedRouteProps {
   requirePart?: string;
 }
 
-export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
+/**
+ * A page that needs a log-in. First: is somebody logged in, and, for an
+ * account with two-factor, was the code given in this log-in (TwoFactorGate)?
+ * Only then the rest is looked at: the plan, the role, the pages that are open.
+ */
+export const ProtectedRoute: React.FC<ProtectedRouteProps> = (props) => {
+  const { user, loading: authLoading } = useAuth();
+  // While it is not known who is here, and for nobody, the checks below say what to show (a spinner, the log-in page).
+  if (authLoading || !user) return <GuardedRoute {...props} />;
+  return (
+    <TwoFactorGate userId={user.userId}>
+      <GuardedRoute {...props} />
+    </TwoFactorGate>
+  );
+};
+
+const GuardedRoute: React.FC<ProtectedRouteProps> = ({
   children,
   requireSubscription = false,
   requireAdmin = false,
