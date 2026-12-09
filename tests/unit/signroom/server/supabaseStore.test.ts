@@ -629,11 +629,34 @@ describe("supabaseStore: tenancy from TaskCalendar's own tables", () => {
       organizations: org([{ userId: U, role: "admin", status: "active" }]),
     });
     expect(await supabaseStore(sb).workspaceAccess(WSID, U)).toEqual({ workspaceId: WSID, name: "Design team", role: "admin" });
-    expect(calls.map((c) => c.table)).toEqual(["workspaces", "organizations"]);
+    // For an Org admin, where the owner placed them is read too (not placed here: every workspace, as before).
+    expect(calls.map((c) => c.table)).toEqual(["workspaces", "organizations", "hr_person_workspaces"]);
+    expect(calls[2].ops).toContainEqual(["eq", "organization_id", ORGID]);
+    expect(calls[2].ops).toContainEqual(["eq", "user_id", U]);
     expect(calls[0].ops).toContainEqual(["eq", "workspace_id", WSID]);
     expect(calls[1].ops).toContainEqual(["eq", "organization_id", ORGID]);
     // Only what the check needs is read from the organisation.
     expect(calls[1].ops).toContainEqual(["select", "owner_id, members"]);
+  });
+
+  it("workspaceAccess keeps an Org admin to the one workspace the owner put them in; the owner and a member are not asked", async () => {
+    const tables = (role: string, home: string | null, owner: string | null = "boss") => ({
+      workspaces: { workspace_id: WSID, organization_id: ORGID, name: "Design team" },
+      organizations: org([{ userId: U, role, status: "active" }], owner),
+      hr_person_workspaces: home ? { workspace_id: home } : null,
+    });
+    const ELSEWHERE = "0a000000-0000-4000-8000-0000000000ee";
+    // Placed in another workspace: this one is as if it were not there.
+    expect(await supabaseStore(fakeSb(tables("admin", ELSEWHERE)).sb).workspaceAccess(WSID, U)).toBeNull();
+    // Placed here: theirs.
+    expect((await supabaseStore(fakeSb(tables("admin", WSID)).sb).workspaceAccess(WSID, U))?.role).toBe("admin");
+    // A member and the owner have no fence, and their place is never read.
+    const member = fakeSb(tables("member", ELSEWHERE));
+    expect((await supabaseStore(member.sb).workspaceAccess(WSID, U))?.role).toBe("member");
+    expect(member.calls.map((c) => c.table)).toEqual(["workspaces", "organizations"]);
+    const owner = fakeSb(tables("admin", ELSEWHERE, U));
+    expect((await supabaseStore(owner.sb).workspaceAccess(WSID, U))?.role).toBe("owner");
+    expect(owner.calls.map((c) => c.table)).toEqual(["workspaces", "organizations"]);
   });
 
   it("workspaceAccess returns the stored workspace id, so a differently-cased header maps to one row", async () => {
