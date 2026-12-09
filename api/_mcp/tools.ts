@@ -49,6 +49,8 @@ export type ContactFilter = { groupId?: string; ids?: string[]; ownerId?: string
 
 export interface EmailStore {
   orgRole(organizationId: string, userId: string): Promise<OrgRole | null>;
+  /** The one workspace an Org admin runs (the Team page), or null when they are not placed. Asked for an Org admin only. */
+  adminHome?(organizationId: string, userId: string): Promise<string | null>;
   /** What the owner chose for this member's Email page on the Team page, or null when nothing was chosen. */
   emailGiven(organizationId: string, userId: string): Promise<string | null>;
   workspaces(organizationId: string): Promise<Workspace[]>;
@@ -145,10 +147,15 @@ export type Reach = { role: OrgRole; workspaces: Workspace[] };
  * only when the owner switched the Email page on for them, and only the
  * workspaces where they are on a project. Anybody else: nothing.
  */
-export async function emailReach(store: Pick<EmailStore, "orgRole" | "emailGiven" | "workspaces" | "memberWorkspaceIds">, organizationId: string, userId: string): Promise<Reach | null> {
+export async function emailReach(store: Pick<EmailStore, "orgRole" | "emailGiven" | "workspaces" | "memberWorkspaceIds" | "adminHome">, organizationId: string, userId: string): Promise<Reach | null> {
   const role = await store.orgRole(organizationId, userId);
   if (role === "owner") return { role, workspaces: await store.workspaces(organizationId) };
-  if (role === "admin") return (await store.emailGiven(organizationId, userId)) === "off" ? null : { role, workspaces: await store.workspaces(organizationId) };
+  if (role === "admin") {
+    if ((await store.emailGiven(organizationId, userId)) === "off") return null;
+    // An Org admin runs one workspace: the one the owner put them in. Not placed yet: every workspace, as before.
+    const home = store.adminHome ? await store.adminHome(organizationId, userId) : null;
+    return { role, workspaces: (await store.workspaces(organizationId)).filter((w) => !home || w.id === home) };
+  }
   if (role !== "member") return null;
   const given = await store.emailGiven(organizationId, userId);
   if (given !== "use" && given !== "manage") return null;

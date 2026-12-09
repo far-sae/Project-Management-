@@ -3,6 +3,7 @@ import nodemailer from 'nodemailer';
 import type { Transporter } from 'nodemailer';
 import { serviceClient } from '../_lib/context';
 import { decryptSecret } from '../_lib/crypto';
+import { outsideFence } from '../_signroom/adminFence';
 import { checkMailbox, NO_PASSWORD_MESSAGE } from '../_lib/mailboxCheck';
 import { buildTestEmail, readTestDraft } from '../_lib/testEmail';
 
@@ -50,6 +51,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   );
   if (!org || (org.owner_id !== callerId && !isAdmin)) {
     return res.status(403).json({ error: 'Forbidden' });
+  }
+  // An Org admin runs one workspace: a mailbox of another one is not theirs.
+  if (org.owner_id !== callerId) {
+    const mailboxWorkspace = typeof account.workspace_id === 'string' ? account.workspace_id : null;
+    let outside = true;
+    try {
+      outside = await outsideFence(db, String(account.organization_id), callerId, 'admin', mailboxWorkspace);
+    } catch {
+      outside = true;
+    }
+    if (outside) return res.status(403).json({ error: 'Forbidden' });
   }
 
   // A failure is stored and shown as a sentence a person can act on (see

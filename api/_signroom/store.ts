@@ -24,6 +24,7 @@ import type {
   Workspace,
 } from "./shared/types.js";
 import { orgRoleOf, type OrgRole } from "./context.js";
+import { outsideFence } from "./adminFence.js";
 import { deleteMailbox, loadMailbox, markMailbox, upsertMailbox, type MailboxRow } from "./mailbox/store.js";
 import * as crm from "./crmEmailStore.js";
 import type { CrmEmailSettings, CrmMailboxRow, MailboxReadingRow, MailboxRef, MailboxReply, OpenLeadEmail } from "./crmEmailStore.js";
@@ -941,7 +942,10 @@ export function supabaseStore(sb: SupabaseClient): Store {
       const o = must(await sb.from("organizations").select("owner_id, members").eq("organization_id", w.organization_id).maybeSingle()) as Row | null;
       if (!o) return null;
       const role = orgRoleOf(o, userId);
-      return role ? { workspaceId: w.workspace_id as string, name: (w.name ?? "") as string, role } : null;
+      if (!role) return null;
+      // An Org admin runs one workspace: every other one is as if it were not there.
+      if (await outsideFence(sb, w.organization_id as string, userId, role, w.workspace_id as string)) return null;
+      return { workspaceId: w.workspace_id as string, name: (w.name ?? "") as string, role };
     },
 
     async closedParts(workspaceId, userId) {

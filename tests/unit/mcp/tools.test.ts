@@ -199,6 +199,10 @@ describe("Claude and email: who it may act for", () => {
     const ADMIN = "0c000000-0000-4000-8000-00000000000a";
     w.roles[ADMIN] = "admin";
     expect((await emailReach(w.store, ORG, ADMIN))?.workspaces.map((x) => x.id)).toEqual([WS, WS2]);
+    // An Org admin the owner put in one workspace has that workspace alone.
+    expect((await emailReach({ ...w.store, adminHome: async () => WS2 }, ORG, ADMIN))?.workspaces.map((x) => x.id)).toEqual([WS2]);
+    expect((await emailReach({ ...w.store, adminHome: async () => null }, ORG, ADMIN))?.workspaces.map((x) => x.id)).toEqual([WS, WS2]);
+    expect((await emailReach({ ...w.store, adminHome: async () => WS2 }, ORG, OWNER))?.workspaces.map((x) => x.id)).toEqual([WS, WS2]);
     w.given[ADMIN] = "off";
     expect(await emailReach(w.store, ORG, ADMIN)).toBeNull();
     w.given[OWNER] = "off";

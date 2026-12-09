@@ -189,3 +189,44 @@ describe('where the credits went', () => {
     expect(await usage(SAM)).toEqual({ allowed: false });
   });
 });
+
+describe('the people of an Org admin (268)', () => {
+  const PEOPLE_FILES = [...FILES, '268_org_admin_own_people.sql'];
+  const reaches = (db: PGlite, who: string, person: string) => ask<boolean>(db, who, `select admin_reaches_person($1, $2)`, [ORG, person]);
+  /** The list of people with one person's role changed, or with them taken off it. */
+  const changed = async (db: PGlite, person: string, role: string | null) => {
+    const list = await one<Array<{ userId: string; role: string; status: string }>>(db, `select members from organizations where organization_id = $1`, [ORG]);
+    return JSON.stringify(role === null ? list.filter((m) => m.userId !== person) : list.map((m) => (m.userId === person ? { ...m, role } : m)));
+  };
+  const setRole = async (db: PGlite, who: string, person: string, role: string | null) => {
+    const next = await changed(db, person, role);
+    return asUser(db, who, () => db.query(`update organizations set members = $2::jsonb where organization_id = $1`, [ORG, next]));
+  };
+
+  it('are the people of their workspace, and people who are in no workspace and on none of the other projects', async () => {
+    const db = await team(PEOPLE_FILES);
+    // Dana is new: in no workspace, on no project. Sam is on a project of workspace B only.
+    expect(await reaches(db, TOM, DANA)).toBe(true);
+    expect(await reaches(db, TOM, SAM)).toBe(false);
+    await asUser(db, OWNER, () => db.query(`insert into hr_person_workspaces (organization_id, user_id, workspace_id) values ($1, $2, $3)`, [ORG, SAM, WS_A]));
+    expect(await reaches(db, TOM, SAM)).toBe(true);
+    await asUser(db, OWNER, () => db.query(`insert into hr_person_workspaces (organization_id, user_id, workspace_id) values ($1, $2, $3)`, [ORG, DANA, WS_B]));
+    expect(await reaches(db, TOM, DANA)).toBe(false);
+    // The owner and an Org admin who is not placed yet reach everybody.
+    for (const who of [OWNER, PRIYA]) expect(await reaches(db, who, DANA)).toBe(true);
+  });
+
+  it('an Org admin changes or takes out only their own people', async () => {
+    const db = await team(PEOPLE_FILES);
+    await setRole(db, TOM, DANA, 'viewer');
+    await expect(setRole(db, TOM, SAM, 'viewer')).rejects.toThrow(/another workspace/);
+    await expect(setRole(db, TOM, SAM, null)).rejects.toThrow(/another workspace/);
+    await setRole(db, TOM, DANA, null);
+    // Not placed yet, and the owner: as before.
+    await setRole(db, PRIYA, SAM, 'viewer');
+    await setRole(db, OWNER, SAM, 'member');
+    // The server is never fenced.
+    const next = await changed(db, SAM, 'viewer');
+    await asService(db, () => db.query(`update organizations set members = $2::jsonb where organization_id = $1`, [ORG, next]));
+  });
+});

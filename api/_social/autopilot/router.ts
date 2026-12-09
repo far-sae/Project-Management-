@@ -36,7 +36,8 @@ export type PilotRouterDeps = {
   userOf: (req: VercelRequest) => Promise<string | null>;
   /** The organisation a workspace belongs to, or null when there is no such workspace. */
   organizationOf: (workspaceId: string) => Promise<string | null>;
-  isAdmin: (organizationId: string, userId: string) => Promise<boolean>;
+  /** `workspaceId`: the workspace the request is about, so an Org admin who runs one workspace is refused for another. */
+  isAdmin: (organizationId: string, userId: string, workspaceId?: string) => Promise<boolean>;
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -107,7 +108,7 @@ function routes(d: PilotRouterDeps) {
       const workspaceId = String((req.body ?? {}).workspaceId ?? "");
       const organizationId = UUID.test(workspaceId) ? await d.organizationOf(workspaceId) : null;
       // The same answer for "no such workspace" and "not yours": nothing is told about other organisations.
-      if (!organizationId || !(await d.isAdmin(organizationId, userId))) { res.status(403).json({ error: "Only the owner or an admin can run the autopilot." }); return; }
+      if (!organizationId || !(await d.isAdmin(organizationId, userId, workspaceId))) { res.status(403).json({ error: "Only the owner or an admin can run the autopilot." }); return; }
       const result = await runNow(d.store, d.engine, workspaceId);
       const why = result.status === "none" ? SAVE_FIRST
         : result.status === "off" ? SWITCH_ON_FIRST
@@ -124,7 +125,7 @@ function routes(d: PilotRouterDeps) {
       const body = (req.body ?? {}) as Record<string, unknown>;
       const workspaceId = String(body.workspaceId ?? "");
       const organizationId = UUID.test(workspaceId) ? await d.organizationOf(workspaceId) : null;
-      if (!organizationId || !(await d.isAdmin(organizationId, userId))) { res.status(403).json({ error: "Only the owner or an admin can do this." }); return; }
+      if (!organizationId || !(await d.isAdmin(organizationId, userId, workspaceId))) { res.status(403).json({ error: "Only the owner or an admin can do this." }); return; }
       const site = siteOf(typeof body.website === "string" ? body.website : "");
       if (!site) { res.status(400).json({ error: "The website address does not look right. It should look like yourbusiness.com." }); return; }
       if (!d.engine.claude) { res.status(503).json({ error: "Writing is not switched on yet." }); return; }
@@ -145,7 +146,7 @@ function routes(d: PilotRouterDeps) {
     if (route === "trends" && req.method === "POST") {
       const workspaceId = String((req.body ?? {}).workspaceId ?? "");
       const organizationId = UUID.test(workspaceId) ? await d.organizationOf(workspaceId) : null;
-      if (!organizationId || !(await d.isAdmin(organizationId, userId))) { res.status(403).json({ error: "Only the owner or an admin can do this." }); return; }
+      if (!organizationId || !(await d.isAdmin(organizationId, userId, workspaceId))) { res.status(403).json({ error: "Only the owner or an admin can do this." }); return; }
       if (!d.engine.claude) { res.status(503).json({ error: "Writing is not switched on yet." }); return; }
       // Taken like a run, so a timed run does not look the trends up at the same moment.
       const claimed = await d.store.claim(1, new Date(d.engine.now()), workspaceId);
@@ -170,7 +171,7 @@ function routes(d: PilotRouterDeps) {
     if (route === "numbers" && req.method === "POST") {
       const workspaceId = String((req.body ?? {}).workspaceId ?? "");
       const organizationId = UUID.test(workspaceId) ? await d.organizationOf(workspaceId) : null;
-      if (!organizationId || !(await d.isAdmin(organizationId, userId))) { res.status(403).json({ error: "Only the people who manage social media can refresh the numbers." }); return; }
+      if (!organizationId || !(await d.isAdmin(organizationId, userId, workspaceId))) { res.status(403).json({ error: "Only the people who manage social media can refresh the numbers." }); return; }
       if (!d.numbers) { res.status(503).json({ error: NUMBERS_FAILED }); return; }
       let result: Awaited<ReturnType<typeof refreshNumbers>>;
       try {
@@ -190,7 +191,7 @@ function routes(d: PilotRouterDeps) {
       const body = (req.body ?? {}) as Record<string, unknown>;
       const workspaceId = String(body.workspaceId ?? "");
       const organizationId = UUID.test(workspaceId) ? await d.organizationOf(workspaceId) : null;
-      if (!organizationId || !(await d.isAdmin(organizationId, userId))) { res.status(403).json({ error: "Only the owner or an admin can do this." }); return; }
+      if (!organizationId || !(await d.isAdmin(organizationId, userId, workspaceId))) { res.status(403).json({ error: "Only the owner or an admin can do this." }); return; }
       const row = await d.store.get(workspaceId);
       if (!row || row.settings.mode === "off") { res.status(409).json({ error: SWITCH_ON_FIRST }); return; }
 

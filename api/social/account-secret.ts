@@ -9,12 +9,12 @@ import { SERVICE_REF } from '../_social/service';
 import { writeSecret } from '../_social/tokens';
 
 /** True for the owner, an admin, and a member who was given social media to manage. */
-const isOrgAdmin = (db: SupabaseClient, organizationId: string, userId: string): Promise<boolean> => mayManageSocial(db, organizationId, userId);
+const isOrgAdmin = (db: SupabaseClient, organizationId: string, userId: string, workspaceId?: string | null): Promise<boolean> => mayManageSocial(db, organizationId, userId, workspaceId);
 
 /** Where "Connect" keeps what it found: the same two tables a key pasted by hand goes to. */
 export function connectStore(db: SupabaseClient, key: () => string): ConnectStore {
   return {
-    isAdmin: (organizationId, userId) => isOrgAdmin(db, organizationId, userId),
+    isAdmin: (organizationId, userId, workspaceId) => isOrgAdmin(db, organizationId, userId, workspaceId),
     async workspaceOrg(workspaceId) {
       const { data } = await db.from('workspaces').select('organization_id').eq('workspace_id', workspaceId).maybeSingle();
       return data?.organization_id ? String(data.organization_id) : null;
@@ -104,9 +104,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!accountId || !accessToken) return res.status(400).json({ error: 'accountId and accessToken are required' });
   if (accessToken.length > 4000 || refreshToken.length > 4000) return res.status(400).json({ error: 'That key is too long.' });
 
-  const { data: account } = await db.from('social_accounts').select('organization_id').eq('id', accountId).maybeSingle();
+  const { data: account } = await db.from('social_accounts').select('organization_id, workspace_id').eq('id', accountId).maybeSingle();
   if (!account) return res.status(404).json({ error: 'Account not found' });
-  if (!(await isOrgAdmin(db, String(account.organization_id), auth.user.id))) return res.status(403).json({ error: 'Forbidden' });
+  // The account's own workspace is named, so an Org admin who runs another workspace is refused.
+  const accountWorkspace = typeof account.workspace_id === 'string' ? account.workspace_id : null;
+  if (!(await isOrgAdmin(db, String(account.organization_id), auth.user.id, accountWorkspace))) return res.status(403).json({ error: 'Forbidden' });
 
   let encrypted: string;
   try { encrypted = await encryptSecret(refreshToken ? JSON.stringify({ accessToken, refreshToken }) : accessToken, env('INTEGRATION_TOKEN_KEY')); }

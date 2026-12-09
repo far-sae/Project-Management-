@@ -51,6 +51,8 @@ export type TaskPatch = Partial<Pick<PmTask, "status" | "dueDate" | "assignees">
 
 export interface ProjectStore {
   orgRole(organizationId: string, userId: string): Promise<OrgRole | null>;
+  /** The one workspace an Org admin runs (the Team page), or null when they are not placed. Asked for an Org admin only. */
+  adminHome?(organizationId: string, userId: string): Promise<string | null>;
   /** What the owner chose for this person on the Team page for one page or part, or null when nothing was chosen. */
   pageGiven(organizationId: string, userId: string, area: string): Promise<string | null>;
   projects(organizationId: string): Promise<PmProject[]>;
@@ -97,28 +99,33 @@ const nowOf = (d: PmDeps): Date => (d.now ? d.now() : new Date());
 
 // ── Who may do what ────────────────────────────────────────────────────────
 
-export type PmReach = { role: OrgRole; all: boolean };
+/** `home`: the one workspace a placed Org admin runs. Projects of every other workspace are not theirs to see. */
+export type PmReach = { role: OrgRole; all: boolean; home?: string | null };
 
 /** What a person may use of Project Management today, or null. */
-export async function projectReach(store: Pick<ProjectStore, "orgRole" | "pageGiven">, organizationId: string, userId: string): Promise<PmReach | null> {
+export async function projectReach(store: Pick<ProjectStore, "orgRole" | "pageGiven" | "adminHome">, organizationId: string, userId: string): Promise<PmReach | null> {
   const role = await store.orgRole(organizationId, userId);
   if (!role) return null;
   if (role !== "owner" && (await store.pageGiven(organizationId, userId, "dashboard")) === "off") return null;
-  return { role, all: role === "owner" || role === "admin" };
+  const home = role === "admin" && store.adminHome ? await store.adminHome(organizationId, userId) : null;
+  return { role, all: role === "owner" || role === "admin", home };
 }
 
 type Ctx = { d: PmDeps; store: ProjectStore; who: PmPerson; reach: PmReach };
 
 const memberOf = (p: PmProject, userId: string): PmMember | undefined => p.members.find((m) => m.userId === userId);
 
+/** False for a project outside the one workspace a placed Org admin runs. */
+const inReach = (c: Ctx, p: PmProject): boolean => !c.reach.home || p.workspaceId === c.reach.home;
+
 function canSee(c: Ctx, p: PmProject): boolean {
-  if (p.archived) return false;
+  if (p.archived || !inReach(c, p)) return false;
   if (c.reach.all || p.ownerId === c.who.userId) return true;
   return !p.locked && memberOf(p, c.who.userId) !== undefined;
 }
 
 function canChange(c: Ctx, p: PmProject): boolean {
-  if (c.reach.role === "viewer") return false;
+  if (c.reach.role === "viewer" || !inReach(c, p)) return false;
   if (c.reach.all || p.ownerId === c.who.userId) return true;
   return memberOf(p, c.who.userId)?.role !== "viewer";
 }

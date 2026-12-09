@@ -10,6 +10,7 @@
  * who is no longer an active member, whatever rows were left behind.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { outsideFence } from "../_signroom/adminFence.js";
 
 export type OrgRole = "owner" | "admin" | "member" | "viewer";
 
@@ -29,11 +30,22 @@ export function roleIn(org: { owner_id?: unknown; members?: unknown } | null, us
 export const managesSocial = (role: OrgRole | null, given: string | null): boolean =>
   role === "owner" || (role === "admin" && given !== "off") || (role === "member" && given === "manage");
 
-/** The same question asked of the database, on the service key. Any failure is a no. */
-export async function mayManageSocial(db: SupabaseClient, organizationId: string, userId: string): Promise<boolean> {
+/**
+ * The same question asked of the database, on the service key. Any failure is
+ * a no. With `workspaceId` (the workspace the request is about) an Org admin
+ * who runs one workspace is refused for every other one.
+ */
+export async function mayManageSocial(db: SupabaseClient, organizationId: string, userId: string, workspaceId?: string | null): Promise<boolean> {
   if (!organizationId || !userId) return false;
   const { data: org } = await db.from("organizations").select("owner_id, members").eq("organization_id", organizationId).maybeSingle();
   const role = roleIn(org, userId);
+  if (workspaceId !== undefined) {
+    try {
+      if (await outsideFence(db, organizationId, userId, role, workspaceId)) return false;
+    } catch {
+      return false;
+    }
+  }
   if (role !== "member" && role !== "admin") return managesSocial(role, null);
   // Before 213_member_access.sql is run the table is not there: nothing was chosen (no for a member, yes for an admin), as before.
   const { data: row, error } = await db.from("org_member_access").select("level")

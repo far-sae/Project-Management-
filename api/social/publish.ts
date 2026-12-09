@@ -143,7 +143,7 @@ const autopilot = (req: VercelRequest, res: VercelResponse, route: string) => {
       return data?.organization_id ? String(data.organization_id) : null;
     },
     // The owner, the admins, and a member who was given social media to manage.
-    isAdmin: (organizationId, userId) => mayManageSocial(db, organizationId, userId),
+    isAdmin: (organizationId, userId, workspaceId) => mayManageSocial(db, organizationId, userId, workspaceId),
   })(req, res, route);
 };
 

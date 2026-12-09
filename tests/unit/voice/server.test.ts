@@ -181,6 +181,31 @@ function world() {
   return { ...fake, deps, as, hook, startCall, fetchMock };
 }
 
+describe("calling: an Org admin who runs one workspace", () => {
+  const ELSEWHERE = "0a000000-0000-4000-8000-0000000000ee";
+  const placedIn = (home: string | null) => {
+    const w = world();
+    w.deps.store = { ...w.store, adminHome: async () => home };
+    return w;
+  };
+
+  it("cannot call a lead of another workspace: it is as if the lead were not there", async () => {
+    const w = placedIn(ELSEWHERE);
+    const out = await w.as(ADMIN).post("calls", { contactId: LEAD, to: "+44 7700 900123" });
+    expect(out.status).toBe(404);
+    expect(w.calls.size).toBe(0);
+  });
+
+  it("calls the leads of their own workspace as before, and so does an Org admin who is not placed yet", async () => {
+    expect((await placedIn(WS).as(ADMIN).post("calls", { contactId: LEAD, to: "+44 7700 900123" })).status).toBe(200);
+    expect((await placedIn(null).as(ADMIN).post("calls", { contactId: LEAD, to: "+44 7700 900123" })).status).toBe(200);
+  });
+
+  it("does not fence the owner", async () => {
+    expect((await placedIn(ELSEWHERE).as(OWNER).post("calls", { contactId: LEAD, to: "+44 7700 900123" })).status).toBe(200);
+  });
+});
+
 describe("calling: settings", () => {
   it("is not configured while no setting exists, so the Call button stays as it was", () => {
     expect(readConfig({})).toEqual({ configured: false, config: null, problem: null });
@@ -1319,6 +1344,36 @@ describe("calling: the way in", () => {
     const out = res();
     await voiceHandler(handlerDeps({ authToken: () => null }))(providerReq("/api/voice?path=twiml", "x"), out as never);
     expect(out.statusCode).toBe(503);
+  });
+
+  it("refuses an Org admin who names a workspace that is not the one they run, before any route reads anything", async () => {
+    const HOME = "0a000000-0000-4000-8000-0000000000aa";
+    const OTHER = "0a000000-0000-4000-8000-0000000000bb";
+    const store = (role: string, home: string | null) => ({
+      workspaceOrg: async () => ORG, orgRole: async () => role, adminHome: async () => home,
+    });
+    const ask = async (role: string, home: string | null, over: Record<string, unknown>) => {
+      const prospects = vi.fn(async () => ({ status: 200, json: { ready: true } }));
+      const d = handlerDeps({ prospects, build: () => ({ store: store(role, home) }) as never } as never);
+      const out = res();
+      await voiceHandler(d)({ method: "GET", url: "/api/voice?path=prospects/setup", headers: { origin: SITE }, body: {}, ...over } as never, out as never);
+      return { out, prospects, route: d.route };
+    };
+    const inQuery = (workspaceId: string) => ({ query: { path: "prospects/setup", workspaceId } });
+
+    // A placed Org admin: their own workspace is open, another one is not, by the address or by the body.
+    expect((await ask("admin", HOME, inQuery(HOME))).out.body).toEqual({ ready: true });
+    const refused = await ask("admin", HOME, inQuery(OTHER));
+    expect(refused.out.statusCode).toBe(403);
+    expect(refused.out.body).toEqual({ error: "Choose a workspace." });
+    expect(refused.prospects).not.toHaveBeenCalled();
+    const byBody = await ask("admin", HOME, { method: "POST", url: "/api/voice?path=calls", query: { path: "calls" }, body: { workspaceId: OTHER } });
+    expect(byBody.out.statusCode).toBe(403);
+    expect(byBody.route).not.toHaveBeenCalled();
+    // The owner, a member, and an Org admin who is not placed yet are not fenced.
+    expect((await ask("owner", HOME, inQuery(OTHER))).out.body).toEqual({ ready: true });
+    expect((await ask("member", HOME, inQuery(OTHER))).out.body).toEqual({ ready: true });
+    expect((await ask("admin", null, inQuery(OTHER))).out.body).toEqual({ ready: true });
   });
 
   it("lets the page in only from our own site and signed in", async () => {

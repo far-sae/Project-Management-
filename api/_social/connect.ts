@@ -53,7 +53,7 @@ export type SavedServiceAccount = {
 
 export type ConnectStore = {
   /** True when the person is the owner or an admin of the organisation. */
-  isAdmin(organizationId: string, userId: string): Promise<boolean>;
+  isAdmin(organizationId: string, userId: string, workspaceId?: string): Promise<boolean>;
   /** The organisation a workspace belongs to, or null when there is no such workspace. */
   workspaceOrg(workspaceId: string): Promise<string | null>;
   /** Stores the account (new, or the same one connected again) with its keys sealed. */
@@ -213,7 +213,7 @@ function loginAddress(kind: ConnectKind, env: Env, redirect: string, state: stri
 
 async function mayConnect(d: ConnectDeps, organizationId: string, workspaceId: string, userId: string): Promise<boolean> {
   if (!organizationId || !workspaceId || !userId) return false;
-  if (!(await d.store.isAdmin(organizationId, userId))) return false;
+  if (!(await d.store.isAdmin(organizationId, userId, workspaceId))) return false;
   return (await d.store.workspaceOrg(workspaceId)) === organizationId;
 }
 

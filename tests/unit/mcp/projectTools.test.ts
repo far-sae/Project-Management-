@@ -39,8 +39,11 @@ function world() {
   const comments: Array<{ taskId: string; userId: string; text: string }> = [];
   const actions: Array<{ tool: string; targetId: string | null; summary: string; userId: string }> = [];
   let n = 0;
+  /** The one workspace the Org admin runs (the Team page), when the owner placed them. */
+  const home: { of: string | null } = { of: null };
 
   const pm: ProjectStore = {
+    adminHome: async () => home.of,
     orgRole: async (org, user) => (org === ORG ? roles[user] ?? null : null),
     pageGiven: async (_org, user, area) => pages[user]?.[area] ?? null,
     projects: async (org) => projects.filter((p) => p.organizationId === org),
@@ -75,7 +78,7 @@ function world() {
   } as unknown as EmailStore;
   const deps: ToolDeps = { store: email, projects: pm, site: "https://app.example.test", now: () => new Date("2026-12-07T10:00:00Z") };
   const as = (userId: string) => (name: string, args: Record<string, unknown> = {}) => callTool(deps, { organizationId: ORG, userId, connectionId: "conn-1" }, name, args);
-  return { pages, projects, tasks, comments, actions, as };
+  return { pages, projects, tasks, comments, actions, as, home };
 }
 
 const refusal = (r: { ok: boolean; message?: string }) => (r.ok ? "" : r.message ?? "");
@@ -104,6 +107,23 @@ describe("project tools: who sees what", () => {
       const out = data<{ projects: Array<{ id: string }> }>(await w.as(who)("list_projects"));
       expect(out.projects.map((p) => p.id).sort()).toEqual([P1, P2, LOCKED].sort());
     }
+  });
+
+  it("shows an Org admin who runs one workspace the projects of that workspace only, and lets them change nothing outside it", async () => {
+    const w = world();
+    const STUDIO = "0a000000-0000-4000-8000-0000000000aa";
+    w.projects[0].workspaceId = STUDIO;
+    w.projects[1].workspaceId = "0a000000-0000-4000-8000-0000000000bb";
+    w.home.of = STUDIO;
+    const mine = data<{ projects: Array<{ name: string }> }>(await w.as(ADMIN)("list_projects"));
+    expect(mine.projects.map((p) => p.name)).toEqual(["Website"]);
+    expect((await w.as(ADMIN)("create_task", { project_id: P2, title: "Sneak in" })).ok).toBe(false);
+    expect(w.tasks.some((t) => t.title === "Sneak in")).toBe(false);
+    expect((await w.as(ADMIN)("create_task", { project_id: P1, title: "Fix the footer" })).ok).toBe(true);
+    // The owner is never fenced, and an Org admin who is not placed yet sees everything as before.
+    expect(data<{ projects: unknown[] }>(await w.as(OWNER)("list_projects")).projects).toHaveLength(3);
+    w.home.of = null;
+    expect(data<{ projects: unknown[] }>(await w.as(ADMIN)("list_projects")).projects).toHaveLength(3);
   });
 
   it("works without the Email page: project tools do not need it, email tools still do", async () => {

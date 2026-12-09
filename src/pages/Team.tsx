@@ -952,7 +952,9 @@ export const Team: React.FC = () => {
                         const isSelf = member.userId === user?.userId;
                         const isOwnerRow = member.role === 'owner';
                         const inOrg = !!organization && (organization.members ?? []).some((m) => m.userId === member.userId);
-                        const roleChoices = inOrg
+                        // An Org admin who runs one workspace changes its own people only (268): somebody of another workspace is shown, not changed.
+                        const ofAnotherWorkspace = !insideFence(homeWorkspaceId, placeScope.workspaceOf(member.userId) ?? homeWorkspaceId);
+                        const roleChoices = inOrg && !ofAnotherWorkspace
                           ? orgRoleChoices(runner, { userId: member.userId, role: orgRoleOf(member.userId) ?? undefined }, organization?.ownerId)
                           : null;
                         const canSetOrgRole = roleChoices !== null;

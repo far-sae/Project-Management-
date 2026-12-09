@@ -19,6 +19,7 @@ import { runAutoSearches } from "./_prospect/auto.js";
 import { supabaseAutoStore } from "./_prospect/autoStore.js";
 import { readLeadOrgs, readProspectConfig, type EveryTeam } from "./_prospect/config.js";
 import { supabasePhoneCheckStore } from "./_prospect/phoneStore.js";
+import { OTHER_WORKSPACE_MESSAGE, workspaceFencedOut } from "./_signroom/adminFence.js";
 import { supabaseRecordCheckStore } from "./_prospect/recordStore.js";
 import { route as prospectRoute } from "./_prospect/router.js";
 import { route as realRoute, webhook as realWebhook, WEBHOOKS, type RouteRequest, type RouteResult, type VoiceDeps, type Webhook, type WebhookRequest } from "./_voice/router.js";
@@ -40,6 +41,8 @@ import { answerToken, callToken } from "./_voice/token.js";
  * and fields it sent, made with the account's Auth Token.
  */
 export const config = { maxDuration: 60 };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const MAX_BODY_BYTES = 20_000;
 export const BODY_TOO_LARGE_MESSAGE = "That is too much text. Shorten the note and try again.";
@@ -245,6 +248,13 @@ export function voiceHandler(d: VoiceHandlerDeps) {
       const query: Record<string, string> = {};
       for (const [k, v] of Object.entries(req.query ?? {})) if (k !== "path") query[k] = first(v);
       const request: RouteRequest = { method: String(req.method), path, body: bodyOf(req.body), query, user: { id: who.id } };
+      // An Org admin runs one workspace. A request that names another one is refused here, before any route reads anything.
+      for (const named of [query.workspaceId, request.body.workspaceId]) {
+        if (typeof named === "string" && UUID.test(named) && (await workspaceFencedOut(deps.store, named, who.id))) {
+          res.status(403).json({ error: OTHER_WORKSPACE_MESSAGE });
+          return;
+        }
+      }
       out = path[0] === "prospects" && d.prospects ? await d.prospects(deps, request)
         : path[0] === "numbers" && d.numbers ? await d.numbers(deps, request)
         : await d.route(deps, request);

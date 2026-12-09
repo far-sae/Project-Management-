@@ -1,6 +1,7 @@
 import { FREE, type Credits, type EveryTeam } from "../_credits/credits.js";
 import { callAction, startedMinutes } from "../_credits/shared/actions.js";
 import { AppError } from "../_signroom/errors.js";
+import { fencedOut } from "../_signroom/adminFence.js";
 import { isUuid } from "../_signroom/validate.js";
 import { callingWallet, usesHouseNumbers, type ConfigState, type VoiceConfig } from "./config.js";
 import { dialable, formatNumber, COUNTRY_NAME, type CallCountry } from "./shared/numbers.js";
@@ -386,6 +387,10 @@ async function start(d: VoiceDeps, r: RouteRequest): Promise<RouteResult> {
     target = { kind: "contact", id: "", organizationId, workspaceId: workspaceId as string };
   }
   if (!target) throw new AppError(NOT_FOUND_MESSAGE, 404);
+  // An Org admin runs one workspace: a lead of another one is as if it were not there.
+  if (await fencedOut(d.store, await d.store.orgRole(target.organizationId, r.user.id), target.organizationId, r.user.id, target.workspaceId)) {
+    throw new AppError(NOT_FOUND_MESSAGE, 404);
+  }
   await reachOrRefuse(d, target.organizationId, r.user.id);
   // The phone account is one for the whole site: only the teams it lets call may spend it.
   const wallet = await walletOf(d, config, target.organizationId);
@@ -655,6 +660,8 @@ async function leadFor(d: VoiceDeps, r: RouteRequest, contactId: string): Promis
   const lead = isUuid(contactId) ? await d.store.contact(contactId) : null;
   const role = lead ? await d.store.orgRole(lead.organizationId, r.user.id) : null;
   if (!lead || !role) throw new AppError(LEAD_NOT_FOUND_MESSAGE, 404);
+  // An Org admin runs one workspace: a lead of another one is as if it were not there.
+  if (await fencedOut(d.store, role, lead.organizationId, r.user.id, lead.workspaceId)) throw new AppError(LEAD_NOT_FOUND_MESSAGE, 404);
   return { role: role as "owner" | "admin" | "member" };
 }
 

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { suppressionReason } from "./suppression.js";
 import { orgRoleOf, type OrgRole } from "../_signroom/context.js";
+import { outsideFence } from "../_signroom/adminFence.js";
 import { AppError, StoreError } from "../_signroom/errors.js";
 import { AUTOMATION_NAME_TAKEN } from "./messages.js";
 import { withProspectColumn } from "../_lib/prospectColumn.js";
@@ -326,7 +327,10 @@ export function supabaseStore(sb: SupabaseClient): AutoStore {
     async workspaceAccess(workspaceId, userId) {
       const row = await workspaceRow(workspaceId);
       const role = row ? orgRoleOf(row.o, userId) : null;
-      return row && role ? { ...info(row), role } : null;
+      if (!row || !role) return null;
+      // An Org admin runs one workspace: every other one is as if it were not there.
+      if (await outsideFence(sb, row.w.organization_id as string, userId, role, row.w.workspace_id as string)) return null;
+      return { ...info(row), role };
     },
 
     async workspaceInfo(workspaceId) {

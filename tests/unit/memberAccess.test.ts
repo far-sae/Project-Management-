@@ -85,7 +85,7 @@ describe('who may connect accounts and change the autopilot', () => {
   });
 
   /** A stand-in for the database on the service key. */
-  const db = (given: { level?: string; missing?: boolean; who?: string } = {}) => {
+  const db = (given: { level?: string; missing?: boolean; who?: string; home?: string } = {}) => {
     const asked: string[] = [];
     const client = {
       from: (table: string) => {
@@ -96,6 +96,8 @@ describe('who may connect accounts and change the autopilot', () => {
           eq: (c: string, v: unknown) => { filters[c] = v; return link; },
           maybeSingle: async () => {
             if (table === 'organizations') return { data: filters.organization_id === ORG ? org : null, error: null };
+            // Where the owner put an Org admin on the Team page.
+            if (table === 'hr_person_workspaces') return { data: given.home ? { workspace_id: given.home } : null, error: null };
             if (given.missing) return { data: null, error: { code: 'PGRST205', message: "Could not find the table 'public.org_member_access' in the schema cache" } };
             const mine = filters.user_id === (given.who ?? 'u-junaid') && filters.area === 'social' && given.level;
             return { data: mine ? { level: given.level } : null, error: null };
@@ -106,6 +108,20 @@ describe('who may connect accounts and change the autopilot', () => {
     } as unknown as SupabaseClient;
     return { client, asked };
   };
+
+  it('refuses an Org admin for a workspace that is not the one they run, when the request names its workspace', async () => {
+    const placed = () => db({ home: 'ws-a' }).client;
+    expect(await mayManageSocial(placed(), ORG, 'u-admin', 'ws-a')).toBe(true);
+    expect(await mayManageSocial(placed(), ORG, 'u-admin', 'ws-b')).toBe(false);
+    // Something that is in no workspace is outside the fence too.
+    expect(await mayManageSocial(placed(), ORG, 'u-admin', null)).toBe(false);
+    // No workspace named: the question is about the team, as before.
+    expect(await mayManageSocial(placed(), ORG, 'u-admin')).toBe(true);
+    // An Org admin who is not placed yet, the owner, and a member who manages social media are not fenced.
+    expect(await mayManageSocial(db().client, ORG, 'u-admin', 'ws-b')).toBe(true);
+    expect(await mayManageSocial(placed(), ORG, OWNER, 'ws-b')).toBe(true);
+    expect(await mayManageSocial(db({ level: 'manage', home: 'ws-a' }).client, ORG, 'u-junaid', 'ws-b')).toBe(true);
+  });
 
   it('asks the database for a member or an admin, never for the owner', async () => {
     const admin = db();

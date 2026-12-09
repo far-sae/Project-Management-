@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { env, serviceClient } from '../_lib/context';
 import { encryptSecret } from '../_lib/crypto';
+import { outsideFence } from '../_signroom/adminFence';
 
 // Stores the encrypted SMTP password for a sending account.
 // `email_account_secrets` denies all access to `authenticated` (migration
@@ -52,6 +53,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   );
   if (!org || (org.owner_id !== callerId && !isAdmin)) {
     return res.status(403).json({ error: 'Forbidden' });
+  }
+  // An Org admin runs one workspace: a mailbox of another one is not theirs.
+  if (org.owner_id !== callerId) {
+    const mailboxWorkspace = typeof account.workspace_id === 'string' ? account.workspace_id : null;
+    let outside = true;
+    try {
+      outside = await outsideFence(db, String(account.organization_id), callerId, 'admin', mailboxWorkspace);
+    } catch {
+      outside = true;
+    }
+    if (outside) return res.status(403).json({ error: 'Forbidden' });
   }
 
   let secretEncrypted: string;
