@@ -105,7 +105,7 @@ serve(async (req) => {
   // Fetch project with members to verify ownership/admin role and then remove member
   const { data: project, error: fetchError } = await supabase
     .from("projects")
-    .select("project_id, owner_id, organization_id, members, stats")
+    .select("project_id, owner_id, organization_id, workspace_id, members, stats")
     .eq("project_id", projectId)
     .maybeSingle();
 
@@ -145,6 +145,37 @@ serve(async (req) => {
     isOrgAdmin = org?.owner_id === requesterId || orgMembers.some(
       (m) => (m.userId || m.user_id) === requesterId && (m.role === "admin" || m.role === "owner"),
     );
+  }
+
+  // An Org admin runs one workspace (267): a project of another workspace is not theirs,
+  // whatever they are on that project. The organisation's owner is never fenced.
+  if (project.organization_id) {
+    const { data: orgRow } = await supabase
+      .from("organizations")
+      .select("owner_id, members")
+      .eq("organization_id", project.organization_id)
+      .maybeSingle();
+    const orgAdmin = orgRow && orgRow.owner_id !== requesterId && ((orgRow.members || []) as any[]).some(
+      (m) => (m.userId || m.user_id) === requesterId && m.role === "admin",
+    );
+    if (orgAdmin) {
+      const { data: placed, error: placedError } = await supabase
+        .from("hr_person_workspaces")
+        .select("workspace_id")
+        .eq("organization_id", project.organization_id)
+        .eq("user_id", requesterId)
+        .maybeSingle();
+      const tableMissing = placedError && (placedError.code === "42P01" || placedError.code === "PGRST205");
+      const outside = placedError
+        ? !tableMissing
+        : Boolean(placed?.workspace_id) && placed.workspace_id !== project.workspace_id;
+      if (outside) {
+        return new Response(JSON.stringify({ error: "Project not found" }), {
+          status: 404,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+    }
   }
 
   if (!isOwner && !isAdmin && !isOrgAdmin) {

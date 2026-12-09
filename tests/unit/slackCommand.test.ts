@@ -14,6 +14,8 @@ const VIEWER = "u-viewer";
 
 function world() {
   const roles: Record<string, string> = { [OWNER]: "owner", [MEMBER]: "member", [VIEWER]: "viewer" };
+  /** The one workspace an Org admin runs (the Team page), when the owner placed them. */
+  const home: { of: string | null } = { of: null };
   const emails: Record<string, string> = { "owner@team.test": OWNER, "mia@team.test": MEMBER, "vic@team.test": VIEWER };
   const slackUsers: Record<string, string> = { U1: "owner@team.test", U2: "mia@team.test", U3: "vic@team.test", U4: "stranger@else.test" };
   const pages: Record<string, string> = {};
@@ -26,7 +28,8 @@ function world() {
     orgForTeam: async (team) => (team === "T1" ? { organizationId: ORG, token: "xoxb" } : null),
     slackEmail: async (_t, user) => slackUsers[user] ?? null,
     memberByEmail: async (_org, email) => emails[email] ?? null,
-    orgRole: async (_org, user) => (roles[user] as "owner" | "member" | "viewer") ?? null,
+    orgRole: async (_org, user) => (roles[user] as "owner" | "admin" | "member" | "viewer") ?? null,
+    adminHome: async () => home.of,
     pageGiven: async (_org, user, area) => (area === "dashboard" ? pages[user] ?? null : null),
     projects: async () => projects,
     createTask: async (t) => {
@@ -36,7 +39,7 @@ function world() {
     myTasks: async () => [{ title: "Write the home page", projectId: "p1", status: "todo", due: null }],
   };
   const run = (user: string, text: string, team = "T1") => runCommand(store, { teamId: team, slackUserId: user, text }, "https://app.example.test");
-  return { run, made, pages };
+  return { run, made, pages, roles, projects, home };
 }
 
 describe("/taskcalendar: reading what was typed", () => {
@@ -65,6 +68,26 @@ describe("/taskcalendar: doing it with the person's own rights", () => {
     const w = world();
     expect(await w.run("U2", "add Peek in Secret plans")).toContain('No project called "Secret plans"');
     expect(w.made).toEqual([]);
+  });
+
+  it("keeps an Org admin who runs one workspace to the projects of that workspace", async () => {
+    const w = world();
+    w.roles[MEMBER] = "admin";
+    w.projects[0].workspaceId = "ws-a";
+    w.projects[1].workspaceId = "ws-b";
+    w.home.of = "ws-a";
+    // "Secret plans" is in another workspace: for them it is as if it were not there.
+    await w.run("U2", "add Sneak in in Secret plans");
+    expect(w.made).toEqual([]);
+    await w.run("U2", "add Fix the footer in Website");
+    expect(w.made.map((t) => t.projectId)).toEqual(["p1"]);
+    // Not placed yet: every project, as before. The owner is never fenced.
+    w.home.of = null;
+    await w.run("U2", "add Plan the launch in Secret plans");
+    expect(w.made.map((t) => t.projectId)).toEqual(["p1", "p2"]);
+    w.home.of = "ws-a";
+    await w.run("U1", "add Owner task in Secret plans");
+    expect(w.made.map((t) => t.projectId)).toEqual(["p1", "p2", "p2"]);
   });
 
   it("refuses a viewer, a person with Project Management closed, and a Slack user who is not in the team", async () => {

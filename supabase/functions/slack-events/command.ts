@@ -23,6 +23,8 @@ export type CmdProject = {
   /** True when the project has a PIN. */
   locked: boolean;
   columns: Array<{ id: string; title: string }>;
+  /** The workspace the project is in, when the store reads it. */
+  workspaceId?: string | null;
 };
 
 export interface CommandStore {
@@ -33,6 +35,8 @@ export interface CommandStore {
   /** The TaskCalendar account in this organisation with this email address. */
   memberByEmail(organizationId: string, email: string): Promise<string | null>;
   orgRole(organizationId: string, userId: string): Promise<CmdRole | null>;
+  /** The one workspace an Org admin runs (the Team page), or null when they are not placed. Asked for an Org admin only. */
+  adminHome?(organizationId: string, userId: string): Promise<string | null>;
   pageGiven(organizationId: string, userId: string, area: string): Promise<string | null>;
   projects(organizationId: string): Promise<CmdProject[]>;
   createTask(t: { organizationId: string; projectId: string; title: string; status: string; createdBy: string }): Promise<string>;
@@ -90,7 +94,9 @@ export async function runCommand(store: CommandStore, input: { teamId: string; s
   if (!role) return 'TaskCalendar could not find you in this organisation.';
   if (role !== 'owner' && (await store.pageGiven(org.organizationId, userId, 'dashboard')) === 'off') return 'Project Management is not open for you in TaskCalendar. Ask the owner.';
   const all = role === 'owner' || role === 'admin';
-  const projects = (await store.projects(org.organizationId)).filter((p) => visible(p, userId, all));
+  // An Org admin runs one workspace: only its projects are theirs here too (267).
+  const home = role === 'admin' && store.adminHome ? await store.adminHome(org.organizationId, userId) : null;
+  const projects = (await store.projects(org.organizationId)).filter((p) => (!home || p.workspaceId === home) && visible(p, userId, all));
 
   if (command.kind === 'mine') {
     const byId = new Map(projects.map((p) => [p.id, p]));

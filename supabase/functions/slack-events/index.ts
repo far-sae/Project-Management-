@@ -65,6 +65,16 @@ function storeOf(sb: any, tokenKey: string): CommandStore {
       const json = (await res.json().catch(() => ({}))) as Row;
       return json.ok ? (json.user?.profile?.email ?? null) : null;
     },
+    async adminHome(organizationId, userId) {
+      // Where the owner put this Org admin on the Team page. Before that table exists nobody is placed.
+      const { data, error } = await sb.from('hr_person_workspaces').select('workspace_id').eq('organization_id', organizationId).eq('user_id', userId).maybeSingle();
+      if (error) {
+        const missing = error.code === '42P01' || error.code === 'PGRST205';
+        if (!missing) throw new Error('the workspace of this person could not be read');
+        return null;
+      }
+      return data?.workspace_id ? String(data.workspace_id) : null;
+    },
     async memberByEmail(organizationId, email) {
       const o = await orgRow(organizationId);
       if (!o) return null;
@@ -94,9 +104,10 @@ function storeOf(sb: any, tokenKey: string): CommandStore {
       return error || !data ? null : String(data.level ?? '') || null;
     },
     async projects(organizationId): Promise<CmdProject[]> {
-      const { data } = await sb.from('projects').select('project_id, name, owner_id, members, columns, settings, is_locked, lock_pin_hash').eq('organization_id', organizationId).limit(1000);
+      const { data } = await sb.from('projects').select('project_id, name, owner_id, workspace_id, members, columns, settings, is_locked, lock_pin_hash').eq('organization_id', organizationId).limit(1000);
       return ((data as Row[] | null) ?? []).map((r) => ({
         id: String(r.project_id),
+        workspaceId: r.workspace_id ? String(r.workspace_id) : null,
         name: String(r.name ?? ''),
         ownerId: String(r.owner_id ?? ''),
         members: (Array.isArray(r.members) ? r.members : []).map((m: Row) => ({ userId: idOf(m), role: String(m?.role ?? 'member') })),
