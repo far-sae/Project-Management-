@@ -42,6 +42,8 @@ import { CallRecording, recordedCallId } from '@/components/crmHub/CallRecording
 import { useCalling } from '@/hooks/useCalling';
 import { useActivityPages } from '@/hooks/useActivityPages';
 import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
+import { usePagedList } from '@/hooks/usePagedList';
+import { NOTE_WORDS } from '@/components/crmHub/LeadNotes';
 import { usePartOpen } from '@/hooks/usePartOpen';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -140,6 +142,8 @@ export const CrmCompanyDetailPage: React.FC = () => {
   // Ringing the company from the browser: owners and admins, once a phone provider is set up.
   const calling = useCalling();
   // The Activity tab a page at a time, and one day when a day is chosen.
+  // The notes a page at a time, with a day to choose, like the activity.
+  const pagedNotes = usePagedList(notes, { key: id ?? '', at: (note) => note.createdAt });
   const feed = useActivityPages(activities, {
     key: id ?? '',
     batch: ACTIVITY_BATCH,
@@ -560,12 +564,14 @@ export const CrmCompanyDetailPage: React.FC = () => {
                 </div>
                 {notes.length > 0 && (
                   <div className="border-t border-border">
-                    {notes.map((n) => (
-                      <div key={n.id} className={ROW}>
-                        <p className="whitespace-pre-wrap break-words text-sm">{n.body}</p>
-                        <p className="mt-1 text-xs tabular-nums text-muted-foreground">{dateTime(n.createdAt)}</p>
-                      </div>
-                    ))}
+                    <ActivityPaged pages={pagedNotes} what={NOTE_WORDS}>
+                      {pagedNotes.shown.map((n) => (
+                        <div key={n.id} className={ROW}>
+                          <p className="whitespace-pre-wrap break-words text-sm">{n.body}</p>
+                          <p className="mt-1 text-xs tabular-nums text-muted-foreground">{dateTime(n.createdAt)}</p>
+                        </div>
+                      ))}
+                    </ActivityPaged>
                   </div>
                 )}
               </Card>

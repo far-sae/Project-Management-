@@ -9,8 +9,13 @@ import { cn } from '@/lib/utils';
 import { dayWords, todayYmd } from '@/lib/activityPages';
 import type { ActivityPages } from '@/hooks/useActivityPages';
 
+/** What the bars need to know: a timeline (useActivityPages) and a plain list (usePagedList) both have it. */
+type PagedBars = Pick<ActivityPages, 'day' | 'setDay' | 'total' | 'problem' | 'dayBusy' | 'capped' | 'pages' | 'page' | 'setPage'>;
+
 interface ActivityPagedProps {
-  pages: ActivityPages;
+  pages: PagedBars;
+  /** What the list holds, for the words around it. A timeline when left out. */
+  what?: { pagesLabel: string; nothingOn: (day: string) => string };
   /** The entries of the page on screen. */
   children: React.ReactNode;
   /** Side padding of the bars: a boxed list has it, a list in an open section does not. */
@@ -18,7 +23,7 @@ interface ActivityPagedProps {
   className?: string;
 }
 
-export const ActivityPaged: React.FC<ActivityPagedProps> = ({ pages, children, inset = true, className }) => {
+export const ActivityPaged: React.FC<ActivityPagedProps> = ({ pages, children, inset = true, className, what }) => {
   const dayId = useId();
   const pad = inset ? 'px-4' : '';
   const chosen = dayWords(pages.day);
@@ -54,7 +59,7 @@ export const ActivityPaged: React.FC<ActivityPagedProps> = ({ pages, children, i
             Loading that day…
           </p>
         ) : !pages.problem && (
-          <p className={cn('py-8 text-center text-sm text-muted-foreground', pad)}>Nothing happened on {chosen}.</p>
+          <p className={cn('py-8 text-center text-sm text-muted-foreground', pad)}>{what ? what.nothingOn(chosen) : `Nothing happened on ${chosen}.`}</p>
         )
       ) : <div>{children}</div>}
 
@@ -65,7 +70,7 @@ export const ActivityPaged: React.FC<ActivityPagedProps> = ({ pages, children, i
       )}
 
       {pages.pages > 1 && (
-        <nav aria-label="Activity pages" className={cn('flex items-center justify-between gap-2 border-t border-border/60 py-2', pad)}>
+        <nav aria-label={what?.pagesLabel ?? 'Activity pages'} className={cn('flex items-center justify-between gap-2 border-t border-border/60 py-2', pad)}>
           <Button variant="outline" size="sm" disabled={pages.page <= 1} onClick={() => pages.setPage(pages.page - 1)}>
             <ChevronLeft aria-hidden />Previous
           </Button>

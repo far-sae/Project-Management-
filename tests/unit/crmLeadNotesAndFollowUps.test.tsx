@@ -74,6 +74,27 @@ describe('the notes of a lead', () => {
     expect(within(items[2]).queryByRole('button')).toBeNull();
   });
 
+  it('shows the notes a page at a time, and only the notes of a day that is chosen', () => {
+    // 12 notes, one a day, newest first: note 12 on 12 Dec, note 1 on 1 Dec.
+    const many = Array.from({ length: 12 }, (_, i) => note(`n${12 - i}`, `Note number ${12 - i}`, `2026-12-${String(12 - i).padStart(2, '0')}T12:00:00`));
+    render(<LeadNotes organizationId="org-1" workspaceId="ws-1" contactId="lead-1" userId="u1" notes={many} activities={[]} onChanged={vi.fn()} />);
+    const list = () => within(screen.getByRole('list', { name: 'Notes' })).getAllByRole('listitem').map((li) => li.textContent ?? '');
+    expect(list()).toHaveLength(10);
+    expect(list()[0]).toContain('Note number 12');
+    expect(within(screen.getByRole('navigation', { name: 'Note pages' })).getByText('Page 1 of 2')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(list().map((t) => t.match(/Note number \d+/)?.[0])).toEqual(['Note number 2', 'Note number 1']);
+
+    fireEvent.change(screen.getByLabelText('Show a day'), { target: { value: '2026-12-07' } });
+    expect(list()).toHaveLength(1);
+    expect(list()[0]).toContain('Note number 7');
+    expect(screen.queryByRole('navigation', { name: 'Note pages' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Show a day'), { target: { value: '2026-11-01' } });
+    expect(screen.getByText('No notes on 1 Nov 2026.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all days' }));
+    expect(list()).toHaveLength(10);
+  });
+
   it('knows a timeline line that only mirrors a written note, and a note that was changed', () => {
     expect(loggedOnly(TIMELINE, NOTES).map((a) => a.id)).toEqual(['a0']);
     expect(loggedOnly([activity('x', 'Machine line', '2026-11-01T10:00:00Z', { metadata: { automation: 'true' } })], [])).toEqual([]);

@@ -15,6 +15,8 @@ import { publicMessage } from '@/lib/publicError';
 import { createNote, deleteNote, listNoteHistory, updateNote, type CrmNoteVersion } from '@/services/supabase/crmHub/notes';
 import { listNoteAttachments, removeNoteFiles, uploadNoteFiles, type NoteAttachment } from '@/services/supabase/crmHub/noteAttachments';
 import { FilePicker, NoteFiles } from './NoteFiles';
+import { ActivityPaged } from './ActivityPaged';
+import { usePagedList } from '@/hooks/usePagedList';
 import type { CrmActivity, CrmNote } from '@/types/crmHub';
 
 interface Props {
@@ -45,6 +47,9 @@ export function loggedOnly(activities: CrmActivity[], notes: CrmNote[]): CrmActi
 export const wasEdited = (note: CrmNote): boolean => note.updatedAt.getTime() - note.createdAt.getTime() > 2000;
 
 type Row = { key: string; at: Date; note: CrmNote | null; text: string };
+
+/** The words around a list of notes shown a page at a time. */
+export const NOTE_WORDS = { pagesLabel: 'Note pages', nothingOn: (day: string) => `No notes on ${day}.` };
 
 export const LeadNotes: React.FC<Props> = ({ organizationId, workspaceId, contactId, userId, notes, activities, onChanged }) => {
   const [draft, setDraft] = useState('');
@@ -88,6 +93,8 @@ export const LeadNotes: React.FC<Props> = ({ organizationId, workspaceId, contac
     ...notes.map((n) => ({ key: `n-${n.id}`, at: n.createdAt, note: n, text: n.body })),
     ...loggedOnly(activities, notes).map((a) => ({ key: `a-${a.id}`, at: a.createdAt, note: null, text: a.description ?? '' })),
   ].sort((a, b) => b.at.getTime() - a.at.getTime()), [notes, activities]);
+  // A page at a time, with a day to choose, so a long history does not run down the screen.
+  const paged = usePagedList(rows, { key: contactId, at: (row) => row.at });
 
   const add = async () => {
     // A note can be files alone: a photo or a document needs no words.
@@ -170,8 +177,9 @@ export const LeadNotes: React.FC<Props> = ({ organizationId, workspaceId, contac
       {rows.length === 0 ? (
         <p className="px-4 py-8 text-center text-sm text-muted-foreground">No notes yet. Write the first one above.</p>
       ) : (
+        <ActivityPaged pages={paged} what={NOTE_WORDS}>
         <ul aria-label="Notes" className="divide-y divide-border">
-          {rows.map(({ key, at, note, text }) => (
+          {paged.shown.map(({ key, at, note, text }) => (
             <li key={key} className="px-4 py-3">
               {note && editing === note.id ? (
                 <div className="flex flex-col gap-2">
@@ -218,6 +226,7 @@ export const LeadNotes: React.FC<Props> = ({ organizationId, workspaceId, contac
             </li>
           ))}
         </ul>
+        </ActivityPaged>
       )}
 
       <AlertDialog open={deleting !== null} onOpenChange={(open) => { if (!open && busyId === null) setDeleting(null); }}>
