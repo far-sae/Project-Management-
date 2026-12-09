@@ -46,6 +46,8 @@ export type Readers = {
   invoices(workspaceId: string): Promise<RInvoice[]>;
   /** The documents HR keeps for the team's people. Read only for somebody who sees the people in HR. */
   documents?(organizationId: string): Promise<RDocument[]>;
+  /** Which workspace each person is placed in (the Team page), or null when people are not placed in workspaces. */
+  placements?(organizationId: string): Promise<Array<{ userId: string; workspaceId: string }> | null>;
 };
 
 /** Who is asking, where, and what is open for them. */
@@ -54,6 +56,12 @@ export type ReadEnv = {
   organizationName: string;
   /** The workspace the person is in (or the one they used last), or null. */
   workspaceId: string | null;
+  /**
+   * The workspace chosen in the switcher, when one is chosen: an agent then
+   * reads the projects, tasks and HR records of that workspace only. Null or
+   * absent under "All workspaces": everything the person may see.
+   */
+  onlyWorkspaceId?: string | null;
   me: { userId: string; name: string; email: string; photoURL: string };
   timeZone: string;
   now: Date;
@@ -160,7 +168,8 @@ export async function readFor(agent: AgentId, env: ReadEnv, step: (text: string)
   async function readProjects() {
     const [list, limit] = await Promise.all([attempt('projects', () => r.projects(env.me.userId, env.organizationId)), r.plan().catch(() => null)]);
     ctx.projectLimit = limit;
-    const live = (list ?? []).filter((p) => !p.settings?.isArchived);
+    const only = env.onlyWorkspaceId ?? null;
+    const live = (list ?? []).filter((p) => !p.settings?.isArchived && (!only || p.workspaceId === only));
     live.sort((a, b) => (a.projectId === env.focusProjectId ? -1 : b.projectId === env.focusProjectId ? 1 : a.name.localeCompare(b.name)));
     ctx.projects = live.map((p, i) => {
       const members = p.members.filter((m) => m && m.userId);
@@ -244,8 +253,9 @@ export async function readFor(agent: AgentId, env: ReadEnv, step: (text: string)
   async function readTime() {
     for (const p of env.people) addPerson(p);
     const team = env.rights.seesTeamTime;
-    const mine = (id: string) => team || id === env.me.userId;
-    const [leave, hours] = await Promise.all([attempt('leave', () => r.leave(env.organizationId)), attempt('hours', () => r.hours(env.organizationId))]);
+    const [leave, hours, here] = await Promise.all([attempt('leave', () => r.leave(env.organizationId)), attempt('hours', () => r.hours(env.organizationId)), peopleHere()]);
+    // The person's own records always; other people's only for somebody who sees the team's time, and only of this workspace.
+    const mine = (id: string) => id === env.me.userId || (team && (here === null || here.has(id)));
     const nameOf = (id: string, fallback = '') => people.get(id)?.name || fallback || 'Someone';
     // One that has an id can be pointed at (V1), to be approved or declined.
     ctx.leave = (leave ?? []).filter((l) => mine(l.userId)).map((l, i) => ({
@@ -263,6 +273,22 @@ export async function readFor(agent: AgentId, env: ReadEnv, step: (text: string)
       });
     if (leave !== null) step(count(ctx.leave.length, 'leave request', 'leave requests'));
     if (hours !== null) step(count(ctx.hours.length, 'clock entry', 'clock entries'));
+  }
+
+  /**
+   * The people placed in the chosen workspace, as on the HR page. Null: do
+   * not sort by workspace (All workspaces, or people are not placed in
+   * workspaces, or the list could not be read).
+   */
+  let placed: Promise<Set<string> | null> | null = null;
+  function peopleHere(): Promise<Set<string> | null> {
+    const only = env.onlyWorkspaceId ?? null;
+    const read = r.placements;
+    if (!only || !read) return Promise.resolve(null);
+    placed ??= read(env.organizationId)
+      .then((rows) => (rows === null ? null : new Set(rows.filter((x) => x.workspaceId === only).map((x) => x.userId))))
+      .catch(() => null);
+    return placed;
   }
 
   async function readInvoices() {
@@ -285,9 +311,9 @@ export async function readFor(agent: AgentId, env: ReadEnv, step: (text: string)
   async function readDocuments() {
     const read = r.documents;
     if (!env.rights.seesHrPeople || !read) return;
-    const list = await attempt('documents', () => read(env.organizationId));
+    const [list, here] = await Promise.all([attempt('documents', () => read(env.organizationId)), peopleHere()]);
     if (list === null) return;
-    ctx.documents = list.map((d) => ({
+    ctx.documents = list.filter((d) => here === null || here.has(d.userId) || d.userId === env.me.userId).map((d) => ({
       userId: d.userId, name: people.get(d.userId)?.name || 'Someone', category: DOCUMENT_KIND[d.category] ?? 'Other', title: d.title || d.fileName || '', expiresOn: d.expiresOn ?? null,
     }));
     step(count(ctx.documents.length, 'document', 'documents'));
@@ -339,7 +365,7 @@ export async function readFor(agent: AgentId, env: ReadEnv, step: (text: string)
 
 /** The app's own services, loaded when the AI page first reads. */
 export async function realReaders(): Promise<Readers> {
-  const [db, ws, plan, contacts, companies, stages, deals, tasks, audience, email, leave, time, signroom, hrDocuments] = await Promise.all([
+  const [db, ws, plan, contacts, companies, stages, deals, tasks, audience, email, leave, time, signroom, hrDocuments, hrWorkspaces] = await Promise.all([
     import('@/services/supabase/database'),
     import('@/services/supabase/workspaces'),
     import('@/services/plan'),
@@ -354,6 +380,7 @@ export async function realReaders(): Promise<Readers> {
     import('@/services/supabase/timeEntries'),
     import('@/services/signroom/client'),
     import('@/services/supabase/hrDocuments'),
+    import('@/services/supabase/hrWorkspaces'),
   ]);
   return {
     workspaces: (org) => ws.getOrganizationWorkspaces(org),
@@ -374,5 +401,9 @@ export async function realReaders(): Promise<Readers> {
     hours: (org) => time.getOrganizationTimeEntries(org),
     invoices: (w) => signroom.signroomClient(w).call<RInvoice[]>('billing'),
     documents: (org) => hrDocuments.listEmployeeDocuments(org),
+    placements: async (org) => {
+      const placed = await hrWorkspaces.listPersonWorkspaces(org);
+      return placed.available ? placed.assignments : null;
+    },
   };
 }

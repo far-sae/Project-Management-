@@ -24,11 +24,12 @@ export const NotificationBell: React.FC = () => {
     user?.userId ?? null,
     100,
   );
-  // Same rule as the inbox: this workspace's projects, plus what is not about a project.
-  const { projectIds } = useSelectedWorkspace();
+  // Same rule as the inbox: this workspace's projects, leads, deals and calls, plus what belongs to no workspace.
+  const { projectIds, selectedId, isAll } = useSelectedWorkspace();
+  const inWorkspace = isAll ? null : selectedId;
   const notifications = useMemo(
-    () => notificationsInScope(allNotifications, projectIds),
-    [allNotifications, projectIds],
+    () => notificationsInScope(allNotifications, projectIds, inWorkspace),
+    [allNotifications, projectIds, inWorkspace],
   );
   // Under "All workspaces" nothing is filtered, so the full count stands.
   const unreadCount = useMemo(

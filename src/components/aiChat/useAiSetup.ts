@@ -22,6 +22,10 @@ export type AiSetup = {
   /** The agents this person may use, in the usual order. Empty: none is switched on for them. */
   agents: AgentId[];
   organizationId: string | null;
+  /** The workspace a new chat is filed under: the one the person is in, or the one they used last. */
+  workspaceId: string | null;
+  /** The workspace chosen in the switcher, or null under "All workspaces": the page shows and reads only that one. */
+  onlyWorkspaceId: string | null;
   /** What an agent reads with; `focusProjectId` and `now` are filled in per message. */
   env: (focusProjectId: string | null) => ReadEnv | null;
   actor: AiActor | null;
@@ -70,6 +74,7 @@ export function useAiSetup(): AiSetup {
   }, [closed, org.isViewer, open, partOpen]);
 
   const workspaceId = scope.selected?.workspaceId ?? scope.preferredWorkspaceId ?? null;
+  const onlyWorkspaceId = scope.isAll ? null : scope.selected?.workspaceId ?? null;
   const rights = useMemo(() => ({
     viewer: org.isViewer,
     canDelete: partOpen('action_delete'),
@@ -96,6 +101,7 @@ export function useAiSetup(): AiSetup {
       organizationId,
       organizationName: organization.name ?? '',
       workspaceId,
+      onlyWorkspaceId,
       me: { userId: user.userId, name: user.displayName || user.email || 'You', email: user.email ?? '', photoURL: user.photoURL ?? '' },
       timeZone: browserTimeZone(),
       now: new Date(),
@@ -123,5 +129,5 @@ export function useAiSetup(): AiSetup {
     await org.refreshOrganization?.({ silent: true });
   };
 
-  return { ready, closed, agents, organizationId, env, actor, refresh };
+  return { ready, closed, agents, organizationId, workspaceId, onlyWorkspaceId, env, actor, refresh };
 }

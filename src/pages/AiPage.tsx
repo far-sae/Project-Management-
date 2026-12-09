@@ -82,6 +82,13 @@ export const AiPage: React.FC = () => {
     latest.current = messages;
   }, [messages]);
   const box = useRef<HTMLTextAreaElement>(null);
+  /** The open chat and whether an answer is being made, as they are now, for the read that finishes later. */
+  const activeRef = useRef<string | null>(null);
+  const busyRef = useRef(false);
+  useEffect(() => {
+    activeRef.current = activeId;
+    busyRef.current = busy;
+  }, [activeId, busy]);
 
   const focusProjectId = params.get('project');
   const focusProject = focusProjectId ? projects.find((p) => p.projectId === focusProjectId) : undefined;
@@ -102,14 +109,28 @@ export const AiPage: React.FC = () => {
     else setPicked((old) => (old === 'auto' || setup.agents.includes(old) ? old : 'auto'));
   }, [onlyAgent, setup.agents.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The chats follow the workspace switcher: in a workspace, its chats; under "All workspaces", every chat.
+  const onlyWorkspaceId = setup.onlyWorkspaceId;
   useEffect(() => {
     if (!orgId) return;
     let alive = true;
-    listChats(orgId)
-      .then((list) => { if (alive) { setChats(list); setSaving(true); } })
+    listChats(orgId, onlyWorkspaceId)
+      .then((list) => {
+        if (!alive) return;
+        setChats(list);
+        setSaving(true);
+        // A chat of another workspace does not stay open after the switch: the page starts a new one.
+        const open = activeRef.current;
+        if (open && !busyRef.current && !list.some((c) => c.id === open)) {
+          setActiveId(null);
+          setMessages([]);
+          setPanel(null);
+          setError(null);
+        }
+      })
       .catch((err) => { if (alive && err instanceof ChatsUnavailable) setSaving(false); else if (alive) setSaving(false); });
     return () => { alive = false; };
-  }, [orgId]);
+  }, [orgId, onlyWorkspaceId]);
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'end' });
@@ -197,7 +218,7 @@ export const AiPage: React.FC = () => {
     let chatId = activeId;
     if (!chatId && saving && orgId) {
       try {
-        const chat = await createChat(orgId, message);
+        const chat = await createChat(orgId, message, setup.workspaceId);
         chatId = chat.id;
         setActiveId(chat.id);
         setChats((list) => [chat, ...list]);

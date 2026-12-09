@@ -143,6 +143,25 @@ describe("notificationsInScope", () => {
   });
   it("keeps everything under All workspaces", () => {
     expect(notificationsInScope(list, null)).toHaveLength(4);
+    expect(notificationsInScope(crm, null, "w1")).toHaveLength(crm.length);
+  });
+
+  // A notice about a lead, a deal or a call is not about a project, but it does belong to one workspace.
+  const crm = [
+    { id: "lead-here", projectId: null, workspaceId: "w1" },
+    { id: "lead-there", projectId: null, workspaceId: "w2" },
+    { id: "billing", projectId: null, workspaceId: null },
+    { id: "old", projectId: undefined },
+    // A project decides for itself: it may have moved to another workspace since.
+    { id: "moved-in", projectId: "p1", workspaceId: "w2" },
+    { id: "moved-out", projectId: "p2", workspaceId: "w1" },
+  ];
+  it("keeps a notice that belongs to this workspace and drops one of another workspace", () => {
+    expect(ids(notificationsInScope(crm, new Set(["p1"]), "w1"))).toEqual(["lead-here", "billing", "old", "moved-in"]);
+    expect(ids(notificationsInScope(crm, new Set(["p2"]), "w2"))).toEqual(["lead-there", "billing", "old", "moved-out"]);
+  });
+  it("without the id of the workspace, a notice that is not about a project still shows", () => {
+    expect(ids(notificationsInScope(crm, new Set(["p1"])))).toEqual(["lead-here", "lead-there", "billing", "old", "moved-in"]);
   });
 });
 

@@ -63,6 +63,60 @@ const ENV: ReadEnv = {
   currency: 'GBP',
 };
 
+describe('readFor, in one workspace', () => {
+  const OTHER = '99999999-9999-4999-8999-999999999999';
+  const two = () => readers({
+    projects: vi.fn(async () => [
+      { projectId: 'p-web', name: 'Website launch', workspaceId: WS, ownerId: SAM.userId, members: [{ userId: SAM.userId, displayName: 'Sam', email: SAM.email, photoURL: '', role: 'owner' }], columns: [], settings: { isArchived: false } },
+      { projectId: 'p-shop', name: 'Shop fit-out', workspaceId: OTHER, ownerId: SAM.userId, members: [{ userId: SAM.userId, displayName: 'Sam', email: SAM.email, photoURL: '', role: 'owner' }, { userId: PRIYA.userId, displayName: 'Priya Nair', email: PRIYA.email, photoURL: '', role: 'member' }], columns: [], settings: { isArchived: false } },
+      { projectId: 'p-loose', name: 'No workspace', workspaceId: null, ownerId: SAM.userId, members: [], columns: [], settings: { isArchived: false } },
+    ]),
+    tasks: vi.fn(async () => [
+      { taskId: 't-1', projectId: 'p-web', title: 'Logo', status: 'todo', priority: 'high', dueDate: null, assignees: [], isLocked: false, updatedAt: at('2026-12-01T00:00:00Z') },
+      { taskId: 't-9', projectId: 'p-shop', title: 'Order shelves', status: 'todo', priority: 'low', dueDate: null, assignees: [], isLocked: false, updatedAt: at('2026-12-02T00:00:00Z') },
+    ]),
+  });
+
+  it('Projects and Reports read only the projects and tasks of the workspace the person is in', async () => {
+    for (const agent of ['projects', 'reports'] as const) {
+      const ctx = await readFor(agent, { ...ENV, focusProjectId: null, onlyWorkspaceId: WS }, () => undefined, two());
+      expect(ctx.projects.map((p) => p.name), agent).toEqual(['Website launch']);
+      expect(ctx.tasks.map((t) => t.title), agent).toEqual(['Logo']);
+      // Nobody who is only on a project of another workspace is named.
+      expect(ctx.people.map((x) => x.name), agent).not.toContain('Priya Nair');
+    }
+  });
+
+  it('a project of another workspace is not read even when the page was opened from it', async () => {
+    const ctx = await readFor('projects', { ...ENV, focusProjectId: 'p-shop', onlyWorkspaceId: WS }, () => undefined, two());
+    expect(ctx.projects.map((p) => p.name)).toEqual(['Website launch']);
+  });
+
+  it('under All workspaces every project is read, as before', async () => {
+    for (const env of [{ ...ENV, focusProjectId: null }, { ...ENV, focusProjectId: null, onlyWorkspaceId: null }]) {
+      const ctx = await readFor('projects', env, () => undefined, two());
+      expect(ctx.projects.map((p) => p.name)).toEqual(['No workspace', 'Shop fit-out', 'Website launch']);
+      expect(ctx.tasks).toHaveLength(2);
+    }
+  });
+
+  it('HR reads the leave and hours of the people of that workspace only, when people are placed in workspaces', async () => {
+    const env: ReadEnv = { ...ENV, onlyWorkspaceId: WS, rights: { ...ENV.rights, seesTeamTime: true } };
+    const placed = readers({ placements: vi.fn(async () => [{ userId: SAM.userId, workspaceId: WS }, { userId: DANA.userId, workspaceId: OTHER }]) });
+    const ctx = await readFor('hr', env, () => undefined, placed);
+    expect(ctx.leave.map((l) => l.userId)).toEqual([SAM.userId]);
+    expect([...new Set(ctx.hours.map((h) => h.userId))]).toEqual([SAM.userId]);
+    // Not placed yet (the list could not be read, or HR is not split by workspace): everybody, as before.
+    for (const placements of [vi.fn(async () => null), vi.fn(async () => { throw new Error('no'); })]) {
+      const all = await readFor('hr', env, () => undefined, readers({ placements }));
+      expect(all.leave.map((l) => l.userId).sort()).toEqual([SAM.userId, DANA.userId].sort());
+    }
+    // All workspaces: everybody.
+    const whole = await readFor('hr', { ...env, onlyWorkspaceId: null }, () => undefined, placed);
+    expect(whole.leave).toHaveLength(2);
+  });
+});
+
 describe('readFor', () => {
   it('Projects: the projects the person is on (the one they came from first), their people and the tasks they may see', async () => {
     const r = readers();

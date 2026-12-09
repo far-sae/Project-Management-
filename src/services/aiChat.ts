@@ -1,6 +1,9 @@
 // The AI page's own storage and server call. Chats and their messages are
 // kept in ai_chats / ai_chat_messages (migration 253), private to the person:
-// the database lets nobody else read them. One agent's turn goes to the
+// the database lets nobody else read them. A chat belongs to the workspace it
+// was started in (migration 270), so the list follows the workspace switcher;
+// where that column is not there yet, chats are listed and made as before.
+// One agent's turn goes to the
 // server (POST /api/automation/ai/turn), which answers and changes nothing.
 import { supabase } from '@/services/supabase/config';
 import { automationClient } from '@/services/automation/client';
@@ -26,6 +29,10 @@ export class ChatsUnavailable extends Error {
 const missing = (e: { code?: string; message?: string } | null): boolean =>
   Boolean(e) && (e!.code === '42P01' || e!.code === 'PGRST205' || /could not find the table|does not exist/i.test(e!.message ?? ''));
 
+/** Chats have no workspace yet: the database is older than migration 270. */
+const noWorkspaceColumn = (e: { code?: string; message?: string } | null): boolean =>
+  Boolean(e) && (e!.code === '42703' || e!.code === 'PGRST204' || /workspace_id/i.test(e!.message ?? ''));
+
 function must<T>(r: { data: T | null; error: { code?: string; message?: string } | null }): T {
   if (r.error) throw missing(r.error) ? new ChatsUnavailable() : r.error;
   return r.data as T;
@@ -47,15 +54,29 @@ const messageOf = (r: Row): AiMessage => ({
   createdAt: new Date(String(r.created_at)),
 });
 
-/** The person's chats in this team, the newest first. */
-export async function listChats(organizationId: string): Promise<AiChat[]> {
-  const rows = must(await supabase.from('ai_chats').select('id, title, updated_at').eq('organization_id', organizationId).order('updated_at', { ascending: false }).limit(200)) as Row[] | null;
-  return (rows ?? []).map(chatOf);
+/**
+ * The person's chats in this team, the newest first. With a workspace: the
+ * chats of that workspace, and the old ones that belong to none. Without one
+ * (All workspaces): every chat.
+ */
+export async function listChats(organizationId: string, workspaceId: string | null = null): Promise<AiChat[]> {
+  const read = (inWorkspace: string | null) => {
+    const all = supabase.from('ai_chats').select('id, title, updated_at').eq('organization_id', organizationId);
+    const some = inWorkspace ? all.or(`workspace_id.eq.${inWorkspace},workspace_id.is.null`) : all;
+    return some.order('updated_at', { ascending: false }).limit(200);
+  };
+  let answer = await read(workspaceId);
+  if (workspaceId && noWorkspaceColumn(answer.error)) answer = await read(null);
+  return ((must(answer) as Row[] | null) ?? []).map(chatOf);
 }
 
-export async function createChat(organizationId: string, title: string): Promise<AiChat> {
-  const row = must(await supabase.from('ai_chats').insert({ organization_id: organizationId, title: titleFrom(title).slice(0, CHAT_TITLE_MAX) }).select('id, title, updated_at').single()) as Row;
-  return chatOf(row);
+/** A new chat, in the workspace the person is in. */
+export async function createChat(organizationId: string, title: string, workspaceId: string | null = null): Promise<AiChat> {
+  const row = { organization_id: organizationId, title: titleFrom(title).slice(0, CHAT_TITLE_MAX) };
+  const make = (values: Record<string, unknown>) => supabase.from('ai_chats').insert(values).select('id, title, updated_at').single();
+  let answer = await make(workspaceId ? { ...row, workspace_id: workspaceId } : row);
+  if (workspaceId && noWorkspaceColumn(answer.error)) answer = await make(row);
+  return chatOf(must(answer) as Row);
 }
 
 export async function renameChat(id: string, title: string): Promise<void> {

@@ -56,15 +56,22 @@ export function tasksInScope<T extends { projectId: string }>(
 }
 
 /**
- * Notifications for the selected workspace. One that is not about a project
- * (an invite, billing) has no workspace, so it shows everywhere.
+ * Notifications for the selected workspace. One about a project goes with its
+ * project (wherever that is now). One about a lead, a deal or a call carries
+ * the workspace it belongs to (`workspaceId`, filled in by the database) and
+ * shows only there. One that belongs to no workspace (an invite, billing)
+ * shows everywhere. `workspaceId` is the selected workspace's id; without it,
+ * only projects are sorted.
  */
-export function notificationsInScope<N extends { projectId?: string | null }>(
+export function notificationsInScope<N extends { projectId?: string | null; workspaceId?: string | null }>(
   notifications: N[],
   projectIds: Set<string> | null | undefined,
+  workspaceId?: string | null,
 ): N[] {
   if (!projectIds) return notifications;
-  return notifications.filter((n) => !n.projectId || projectIds.has(n.projectId));
+  return notifications.filter((n) =>
+    n.projectId ? projectIds.has(n.projectId) : !workspaceId || !n.workspaceId || n.workspaceId === workspaceId,
+  );
 }
 
 /**

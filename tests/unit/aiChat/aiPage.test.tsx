@@ -16,6 +16,8 @@ const h = vi.hoisted(() => ({
   apply: vi.fn(),
   saved: [] as Array<{ role: string; content: string }>,
   release: null as null | (() => void),
+  /** The workspace chosen in the switcher; null is "All workspaces". */
+  only: 'ws-studio' as string | null,
 }));
 
 vi.mock('@/components/aiChat/useAiSetup', () => ({
@@ -24,6 +26,8 @@ vi.mock('@/components/aiChat/useAiSetup', () => ({
     closed: h.closed,
     agents: h.agents,
     organizationId: 'org-north',
+    workspaceId: h.only ?? 'ws-studio',
+    onlyWorkspaceId: h.only,
     env: (focusProjectId: string | null) => ({
       organizationId: 'org-north', organizationName: 'Northwind Studio', workspaceId: 'ws-studio',
       me: { userId: 'u-sam', name: 'Sam', email: 'sam@northwind.example', photoURL: '' }, timeZone: 'Europe/London', now: new Date('2026-12-07T10:00:00Z'),
@@ -100,6 +104,7 @@ afterEach(() => {
   cleanup();
   h.closed = false;
   h.agents = ['projects', 'sales', 'email', 'hr', 'money', 'reports'];
+  h.only = 'ws-studio';
 });
 
 describe('the AI page', () => {
@@ -212,6 +217,40 @@ describe('the AI page', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(chats.deleteChat).toHaveBeenCalledWith('chat-old'));
     expect(await screen.findByRole('heading', { name: 'What can I do for you?' })).toBeTruthy();
+  });
+
+  it('the chats follow the workspace: another workspace shows its own chats, and a chat of the first one does not stay open', async () => {
+    const chats = await import('@/services/aiChat');
+    vi.mocked(chats.listChats).mockClear();
+    vi.mocked(chats.listMessages).mockResolvedValueOnce([{ id: 'm-1', role: 'user', content: 'Plan the Studio launch', payload: {}, createdAt: new Date() }]);
+    const page = open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Old plan' }));
+    expect(await screen.findByText('Plan the Studio launch')).toBeTruthy();
+    expect(chats.listChats).toHaveBeenLastCalledWith('org-north', 'ws-studio');
+
+    // The person picks another workspace in the switcher.
+    vi.mocked(chats.listChats).mockResolvedValueOnce([{ id: 'chat-shop', title: 'Shop opening', updatedAt: new Date('2026-12-02') }]);
+    h.only = 'ws-shop';
+    page.rerender(<MemoryRouter initialEntries={['/ai']}><AiPage /></MemoryRouter>);
+    expect(await screen.findByRole('button', { name: 'Shop opening' })).toBeTruthy();
+    expect(chats.listChats).toHaveBeenLastCalledWith('org-north', 'ws-shop');
+    expect(screen.queryByRole('button', { name: 'Old plan' })).toBeNull();
+    // The Studio chat is closed: the page is ready for a new one.
+    expect(screen.queryByText('Plan the Studio launch')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'What can I do for you?' })).toBeTruthy();
+
+    // A new chat is filed under the workspace the person is in now.
+    say('Create a task to order shelves');
+    await waitFor(() => expect(chats.createChat).toHaveBeenLastCalledWith('org-north', 'Create a task to order shelves', 'ws-shop'));
+  });
+
+  it('under All workspaces every chat is listed', async () => {
+    const chats = await import('@/services/aiChat');
+    vi.mocked(chats.listChats).mockClear();
+    h.only = null;
+    open();
+    expect(await screen.findByRole('button', { name: 'Old plan' })).toBeTruthy();
+    expect(chats.listChats).toHaveBeenLastCalledWith('org-north', null);
   });
 
   it('closed by the owner: says so plainly', () => {

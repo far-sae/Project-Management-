@@ -2190,6 +2190,7 @@ export const fetchUserNotifications = async (
     actorUserId: n.actor_user_id,
     actorDisplayName: n.actor_display_name,
     link: appLinkOf(n.link),
+    workspaceId: n.workspace_id ?? null,
     read: n.read,
     createdAt: new Date(n.created_at),
   }));
@@ -2621,6 +2622,7 @@ export const subscribeToUserNotifications = (
               actorUserId: n.actor_user_id,
               actorDisplayName: n.actor_display_name,
               link: appLinkOf(n.link),
+              workspaceId: n.workspace_id ?? null,
               read: n.read,
               createdAt: new Date(n.created_at),
             })),

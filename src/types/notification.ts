@@ -25,6 +25,8 @@ export interface AppNotification {
   actorDisplayName?: string;
   /** A page of this app the notification is about ("/hr?tab=attendance"), when it is not about a task. */
   link?: string;
+  /** The workspace it belongs to, when it is about a lead, a deal or a call. Absent when it belongs to none. */
+  workspaceId?: string | null;
   read: boolean;
   createdAt: Date;
 }

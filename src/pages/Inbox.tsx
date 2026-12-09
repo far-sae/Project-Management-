@@ -144,12 +144,13 @@ export const Inbox: React.FC = () => {
   );
   const { notifications: allNotifications, loading, unreadCount: totalUnread, markAsRead, markAllAsReadLocally, refresh, removeLocal } =
     useNotifications(user?.userId ?? null, 200);
-  // The inbox follows the workspace switcher: only this workspace's projects,
-  // plus the notifications that are not about a project at all.
-  const { projectIds } = useSelectedWorkspace();
+  // The inbox follows the workspace switcher: this workspace's projects, its
+  // leads, deals and calls, plus what belongs to no workspace at all.
+  const { projectIds, selectedId, isAll } = useSelectedWorkspace();
+  const inWorkspace = isAll ? null : selectedId;
   const notifications = useMemo(
-    () => notificationsInScope(allNotifications, projectIds),
-    [allNotifications, projectIds],
+    () => notificationsInScope(allNotifications, projectIds, inWorkspace),
+    [allNotifications, projectIds, inWorkspace],
   );
   // Under "All workspaces" nothing is filtered, so the full count stands.
   const unreadCount = useMemo(
