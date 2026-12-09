@@ -1,18 +1,23 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  BarChart3, Calendar, Check, CheckSquare, Clock, FolderKanban, Handshake, Mail,
-  Megaphone, Phone, PhoneMissed, Sparkles, UserCheck, UserSearch, Video, type LucideIcon,
+  Check, Clock, FileSignature, FolderKanban, Handshake, Mail, Megaphone, Phone, PhoneMissed,
+  Sparkles, UserCheck, Video, type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { HUE, type Hue } from "@/components/landing/palette";
 
 /**
- * The product, shown as it looks: one tab for each big area, drawn the way
- * the app draws it. The line under the tab fills while the tour waits, then
- * the tour moves to the next tab. It stops moving by itself once the visitor
- * chooses a tab, waits while the pointer or the keyboard is on it, and never
- * moves by itself for somebody who asked their device for less motion.
+ * The product, shown as it looks. On the left of the first screen the visitor
+ * picks what they want to run (a tile for each of the eight areas); on the
+ * right the window shows that area the way the app draws it, on a background
+ * in the area's colour.
  *
- * Every name and figure in the screens is made up, and the page says so.
+ * The tour moves to the next tile by itself (a line under the tile fills while
+ * it waits) until the visitor picks one. It waits while the pointer or the
+ * keyboard is on it, and never moves by itself for somebody who asked their
+ * device for less motion.
+ *
+ * Every name and figure in the screens is made up, and the window says so.
  */
 
 type Tone = "neutral" | "primary" | "success" | "warning" | "danger";
@@ -355,34 +360,94 @@ const HrScreen: React.FC = () => (
   </>
 );
 
-// ── the window ──────────────────────────────────────────────────────────────
+const PostRow: React.FC<{ day: string; text: string; where: string; pill: string; tone: Tone }> = ({ day, text, where, pill, tone }) => (
+  <li className="flex items-center gap-3 border-b border-border/60 px-3 py-2 last:border-0">
+    <span className="w-9 shrink-0 text-xs font-medium text-muted-foreground">{day}</span>
+    <span className="min-w-0 flex-1">
+      <span className="block truncate text-[13px] font-medium text-foreground">{text}</span>
+      <span className="block truncate text-[11px] text-muted-foreground">{where}</span>
+    </span>
+    <Pill tone={tone}>{pill}</Pill>
+  </li>
+);
 
-const TABS: Array<{ id: string; label: string; menu: string; Screen: React.FC }> = [
-  { id: "projects", label: "Projects", menu: "Projects", Screen: ProjectsScreen },
-  { id: "crm", label: "CRM", menu: "CRM", Screen: CrmScreen },
-  { id: "agreements", label: "Agreements", menu: "CRM", Screen: AgreementsScreen },
-  { id: "email", label: "Email", menu: "Email", Screen: EmailScreen },
-  { id: "calls", label: "Calls", menu: "Calls", Screen: CallsScreen },
-  { id: "hr", label: "HR", menu: "HR", Screen: HrScreen },
-];
+const SocialScreen: React.FC = () => (
+  <>
+    <ScreenHead title="Social media" meta="Write a post once · send it to every platform" right={<MockButton primary>New post</MockButton>} />
+    <div className="grid gap-3 sm:grid-cols-[1fr_1.1fr]">
+      <Box className="p-3">
+        <p className="text-[13px] leading-snug text-foreground">
+          Opening week at Kestrel Gym. Your first class is free: bring a friend.
+        </p>
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {["YouTube", "TikTok", "Instagram", "Facebook", "X"].map((place) => (
+            <span key={place} className="inline-flex items-center gap-1 rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium text-foreground">
+              <Check className="h-3 w-3 text-success" />{place}
+            </span>
+          ))}
+        </div>
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <span className="text-[11px] text-muted-foreground">Goes out Wed, 09:00</span>
+          <MockButton primary>Post to 5</MockButton>
+        </div>
+      </Box>
+      <ul className="rounded-md border border-border bg-background">
+        <PostRow day="Mon" text="Meet the trainers" where="Instagram, Facebook" pill="Posted" tone="success" />
+        <PostRow day="Wed" text="Opening week: first class free" where="All five platforms" pill="Planned" tone="primary" />
+        <PostRow day="Fri" text="A look inside the new studio" where="YouTube, TikTok" pill="Draft" tone="neutral" />
+      </ul>
+    </div>
+  </>
+);
 
-const MENU: Array<{ label: string; icon: LucideIcon }> = [
-  { label: "Projects", icon: FolderKanban },
-  { label: "My Tasks", icon: CheckSquare },
-  { label: "Find leads", icon: UserSearch },
-  { label: "CRM", icon: Handshake },
-  { label: "Calls", icon: Phone },
-  { label: "Email", icon: Mail },
-  { label: "Social", icon: Megaphone },
-  { label: "Calendar", icon: Calendar },
-  { label: "Reports", icon: BarChart3 },
-  { label: "HR", icon: UserCheck },
-  { label: "AI", icon: Sparkles },
+const AiScreen: React.FC = () => (
+  <>
+    <ScreenHead title="AI assistant" meta="Ask about your work · it writes the draft, you say yes" right={<Pill tone="primary">42 credits left</Pill>} />
+    <div className="grid gap-3 sm:grid-cols-[1.2fr_1fr]">
+      <div className="flex flex-col gap-2 rounded-md border border-border bg-background p-3">
+        <p className="ml-auto max-w-[88%] rounded-lg rounded-br-sm bg-primary px-3 py-2 text-[13px] leading-snug text-primary-foreground">
+          Which leads should I ring today?
+        </p>
+        <p className="max-w-[88%] rounded-lg rounded-bl-sm bg-secondary px-3 py-2 text-[13px] leading-snug text-foreground">
+          Three. Harbour Dental asked for a quote, Pine and Co has a meeting on Thursday, and Elm Street Bakery missed your call.
+        </p>
+        <p className="ml-auto max-w-[88%] rounded-lg rounded-br-sm bg-primary px-3 py-2 text-[13px] leading-snug text-primary-foreground">
+          Write the follow-up email for Harbour Dental.
+        </p>
+      </div>
+      <Box className="p-3">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-[13px] font-medium text-foreground">Draft email</p>
+          <Pill tone="warning">Not sent</Pill>
+        </div>
+        <p className="mt-2 text-[13px] leading-snug text-muted-foreground">
+          Hello Tom, thank you for your time today. Here is the quote we spoke about…
+        </p>
+        <div className="mt-3 flex gap-2">
+          <MockButton primary>Read and send</MockButton>
+          <MockButton>Change</MockButton>
+        </div>
+      </Box>
+    </div>
+  </>
+);
+
+// ── the eight areas ─────────────────────────────────────────────────────────
+
+export interface TourArea { id: string; label: string; hue: Hue; icon: LucideIcon; Screen: React.FC }
+
+export const TOUR: TourArea[] = [
+  { id: "projects", label: "Projects", hue: "violet", icon: FolderKanban, Screen: ProjectsScreen },
+  { id: "crm", label: "CRM", hue: "blue", icon: Handshake, Screen: CrmScreen },
+  { id: "agreements", label: "Agreements", hue: "teal", icon: FileSignature, Screen: AgreementsScreen },
+  { id: "email", label: "Email", hue: "amber", icon: Mail, Screen: EmailScreen },
+  { id: "calls", label: "Calls", hue: "green", icon: Phone, Screen: CallsScreen },
+  { id: "social", label: "Social", hue: "pink", icon: Megaphone, Screen: SocialScreen },
+  { id: "hr", label: "HR", hue: "orange", icon: UserCheck, Screen: HrScreen },
+  { id: "ai", label: "AI", hue: "indigo", icon: Sparkles, Screen: AiScreen },
 ];
 
 const NEXT_AFTER_MS = 6000;
-/** Strong ease-out: the line starts at once and settles. */
-const EASE_OUT = "cubic-bezier(0.23, 1, 0.32, 1)";
 
 const wantsLessMotion = (): boolean => {
   if (typeof window === "undefined") return true;
@@ -390,154 +455,152 @@ const wantsLessMotion = (): boolean => {
   return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 };
 
-const ProductTour: React.FC = () => {
-  const [active, setActive] = useState(0);
-  /** Moves by itself until the visitor chooses a tab. */
-  const [auto, setAuto] = useState(true);
+export interface Tour {
+  active: number;
+  /** Still moving by itself. */
+  running: boolean;
   /** The pointer or the keyboard is on the tour: it waits. */
+  resting: boolean;
+  /** The screen fades in (chosen with the pointer, or came by itself); never for the keyboard. */
+  fade: boolean;
+  choose: (index: number, byKey?: boolean) => void;
+  next: () => void;
+  rest: (on: boolean) => void;
+}
+
+/** The tour's place and pace, shared by the tiles and the window. */
+export function useTour(): Tour {
+  const [active, setActive] = useState(0);
+  const [auto, setAuto] = useState(true);
   const [resting, setResting] = useState(false);
-  /** A screen fades in when it was chosen with the pointer or came by itself; never for the keyboard. */
   const [fade, setFade] = useState(false);
   const [lessMotion] = useState(wantsLessMotion);
-  const [line, setLine] = useState({ left: 0, width: 0 });
-  const list = useRef<HTMLDivElement>(null);
-  const tabs = useRef<Array<HTMLButtonElement | null>>([]);
 
-  /** Puts the line under the chosen tab, and keeps that tab in view when the tabs scroll sideways. */
-  const place = useCallback(() => {
-    const tab = tabs.current[active];
-    const row = list.current;
-    if (!tab || !row) return;
-    setLine({ left: tab.offsetLeft, width: tab.offsetWidth });
-    const right = tab.offsetLeft + tab.offsetWidth;
-    if (tab.offsetLeft < row.scrollLeft) row.scrollLeft = tab.offsetLeft;
-    else if (right > row.scrollLeft + row.clientWidth) row.scrollLeft = right - row.clientWidth;
-  }, [active]);
-
-  useLayoutEffect(place, [place]);
-  useEffect(() => {
-    window.addEventListener("resize", place);
-    // The tabs are measured again once the font is in: its letters are a different width.
-    void document.fonts?.ready.then(place);
-    return () => window.removeEventListener("resize", place);
-  }, [place]);
-
-  const choose = (index: number, byKey = false) => {
+  const choose = useCallback((index: number, byKey = false) => {
     setAuto(false);
     setFade(!byKey);
     setActive(index);
-    if (byKey) tabs.current[index]?.focus();
-  };
-
-  const next = () => {
+  }, []);
+  const next = useCallback(() => {
     setFade(true);
-    setActive((i) => (i + 1) % TABS.length);
-  };
+    setActive((i) => (i + 1) % TOUR.length);
+  }, []);
+
+  return { active, running: auto && !lessMotion, resting, fade, choose, next, rest: setResting };
+}
+
+/** The tiles: "What do you want to run?" One for each area, in the area's colour. */
+export const TourTiles: React.FC<{ tour: Tour; className?: string }> = ({ tour, className }) => {
+  const tiles = useRef<Array<HTMLButtonElement | null>>([]);
+  const focusNext = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (focusNext.current === null) return;
+    tiles.current[focusNext.current]?.focus();
+    focusNext.current = null;
+  });
 
   const onKeyDown = (event: React.KeyboardEvent, index: number) => {
-    const last = TABS.length - 1;
+    const last = TOUR.length - 1;
     const to =
-      event.key === "ArrowRight" ? (index === last ? 0 : index + 1)
-      : event.key === "ArrowLeft" ? (index === 0 ? last : index - 1)
+      event.key === "ArrowRight" || event.key === "ArrowDown" ? (index === last ? 0 : index + 1)
+      : event.key === "ArrowLeft" || event.key === "ArrowUp" ? (index === 0 ? last : index - 1)
       : event.key === "Home" ? 0
       : event.key === "End" ? last
       : null;
     if (to === null) return;
     event.preventDefault();
-    choose(to, true);
+    focusNext.current = to;
+    tour.choose(to, true);
   };
-
-  const current = TABS[active];
-  const Screen = current.Screen;
-  const running = auto && !lessMotion;
 
   return (
     <div
-      className="border-t border-border bg-card text-left"
-      onMouseEnter={() => setResting(true)}
-      onMouseLeave={() => setResting(false)}
-      onFocus={() => setResting(true)}
-      onBlur={() => setResting(false)}
+      role="tablist"
+      aria-label="Product tour"
+      className={cn("grid grid-cols-4 gap-2 sm:gap-2.5", className)}
+      onMouseEnter={() => tour.rest(true)}
+      onMouseLeave={() => tour.rest(false)}
+      onFocus={() => tour.rest(true)}
+      onBlur={() => tour.rest(false)}
     >
-      <div className="flex h-12 items-stretch justify-between gap-4 border-b border-border px-1 sm:px-5 lg:px-7">
-        <div
-          ref={list}
-          role="tablist"
-          aria-label="Product tour"
-          className="relative flex min-w-0 items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
-          {TABS.map((tab, index) => {
-            const selected = index === active;
-            return (
-              <button
-                key={tab.id}
-                ref={(node) => { tabs.current[index] = node; }}
-                type="button"
-                role="tab"
-                id={`tour-tab-${tab.id}`}
-                aria-selected={selected}
-                aria-controls="tour-panel"
-                tabIndex={selected ? 0 : -1}
-                onClick={() => choose(index)}
-                onKeyDown={(event) => onKeyDown(event, index)}
-                className={cn(
-                  "shrink-0 px-3 text-[13px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                  selected ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute bottom-0 left-0 h-0.5 overflow-hidden bg-foreground/15"
-            style={{
-              width: line.width,
-              transform: `translateX(${line.left}px)`,
-              transition: `transform 220ms ${EASE_OUT}, width 220ms ${EASE_OUT}`,
-            }}
+      {TOUR.map((area, index) => {
+        const selected = index === tour.active;
+        const hue = HUE[area.hue];
+        return (
+          <button
+            key={area.id}
+            ref={(node) => { tiles.current[index] = node; }}
+            type="button"
+            role="tab"
+            id={`tour-tab-${area.id}`}
+            data-hue={area.hue}
+            aria-selected={selected}
+            aria-controls="tour-panel"
+            tabIndex={selected ? 0 : -1}
+            onClick={() => tour.choose(index)}
+            onKeyDown={(event) => onKeyDown(event, index)}
+            className={cn(
+              "group relative flex flex-col items-center gap-1.5 overflow-hidden rounded-xl border bg-card px-1 pb-2.5 pt-3 text-xs font-medium",
+              "transition-[border-color,background-color,transform] duration-150 ease-out active:scale-[0.97]",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+              selected ? cn(hue.line, hue.wash, "text-foreground") : cn("border-border text-muted-foreground hover:text-foreground", hue.hoverLine),
+            )}
           >
-            <span
-              key={running ? `fill-${active}` : "full"}
-              className="block h-full origin-left bg-foreground"
-              style={running
-                ? { animation: `landing-tour-progress ${NEXT_AFTER_MS}ms linear both`, animationPlayState: resting ? "paused" : "running" }
-                : undefined}
-              onAnimationEnd={running ? next : undefined}
-            />
-          </span>
-        </div>
-        <span className="hidden shrink-0 items-center text-xs text-muted-foreground sm:flex">Example data</span>
-      </div>
-
-      <div className="grid md:grid-cols-[176px_1fr]">
-        <div className="hidden border-r border-border bg-surface-2 p-2 md:block" aria-hidden="true">
-          {MENU.map((item) => (
-            <div
-              key={item.label}
-              className={cn(
-                "flex h-8 items-center gap-2 rounded-md px-2 text-[13px]",
-                item.label === current.menu ? "bg-foreground/[0.06] font-medium text-foreground" : "text-muted-foreground",
-              )}
-            >
-              <item.icon className="h-4 w-4" />
-              {item.label}
-            </div>
-          ))}
-        </div>
-        <div
-          key={current.id}
-          role="tabpanel"
-          id="tour-panel"
-          aria-labelledby={`tour-tab-${current.id}`}
-          className={cn("min-h-[392px] min-w-0 p-4 sm:p-6", fade && "animate-in fade-in duration-200 ease-out")}
-        >
-          <Screen />
-        </div>
-      </div>
+            <span className={cn("grid h-9 w-9 place-items-center rounded-lg transition-colors duration-150", selected ? cn(hue.solid, "text-white") : cn(hue.soft, hue.ink))}>
+              <area.icon className="h-[18px] w-[18px]" aria-hidden="true" />
+            </span>
+            {area.label}
+            {selected && (
+              <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[3px] bg-foreground/10">
+                <span
+                  key={tour.running ? `fill-${index}` : "full"}
+                  className={cn("block h-full origin-left", hue.solid)}
+                  style={tour.running
+                    ? { animation: `landing-tour-progress ${NEXT_AFTER_MS}ms linear both`, animationPlayState: tour.resting ? "paused" : "running" }
+                    : undefined}
+                  onAnimationEnd={tour.running ? tour.next : undefined}
+                />
+              </span>
+            )}
+          </button>
+        );
+      })}
     </div>
   );
 };
 
-export default ProductTour;
+/** The window: the chosen area as the app draws it. */
+export const TourWindow: React.FC<{ tour: Tour; className?: string }> = ({ tour, className }) => {
+  const area = TOUR[tour.active];
+  const Screen = area.Screen;
+  return (
+    <div
+      className={cn("overflow-hidden rounded-2xl border border-border bg-card text-left shadow-[0_32px_80px_-24px_rgb(0_0_0/0.28)]", className)}
+      onMouseEnter={() => tour.rest(true)}
+      onMouseLeave={() => tour.rest(false)}
+    >
+      <div className="flex h-11 items-center gap-3 border-b border-border bg-surface-2 px-4">
+        <div className="flex shrink-0 items-center gap-1.5" aria-hidden="true">
+          <span className="h-2.5 w-2.5 rounded-full bg-foreground/15" />
+          <span className="h-2.5 w-2.5 rounded-full bg-foreground/15" />
+          <span className="h-2.5 w-2.5 rounded-full bg-foreground/15" />
+        </div>
+        <span className={cn("grid h-6 w-6 shrink-0 place-items-center rounded-md text-white", HUE[area.hue].solid)} aria-hidden="true">
+          <area.icon className="h-3.5 w-3.5" />
+        </span>
+        <span className="min-w-0 truncate text-[13px] font-medium text-foreground">TaskCalendar · {area.label}</span>
+        <span className="ml-auto shrink-0 text-xs text-muted-foreground">Example data</span>
+      </div>
+      <div
+        key={area.id}
+        role="tabpanel"
+        id="tour-panel"
+        aria-labelledby={`tour-tab-${area.id}`}
+        className={cn("min-h-[388px] min-w-0 p-4 sm:p-5", tour.fade && "animate-in fade-in duration-200 ease-out")}
+      >
+        <Screen />
+      </div>
+    </div>
+  );
+};

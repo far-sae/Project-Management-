@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { FREE_PLAN_SUMMARY } from "@/types/subscription";
-import { Frame, PAD } from "@/components/landing/Frame";
+import { WRAP } from "@/components/landing/palette";
 
 // What a visitor asks before signing up. Every answer is true of the app today.
 const questions: Array<{ q: string; a: string }> = [
@@ -40,21 +40,17 @@ const FaqSection: React.FC = () => {
   const [open, setOpen] = useState<number | null>(null);
 
   return (
-    <section id="faq" className="scroll-mt-14 border-b border-border">
-      <Frame marks className="grid lg:grid-cols-[1fr_2fr]">
-        <div className={`pb-8 pt-16 lg:py-24 ${PAD}`}>
-          <h2 className="text-3xl font-semibold leading-[1.1] tracking-tight text-foreground sm:text-4xl">
-            Good to know
-            <br />
-            before you start.
-          </h2>
-        </div>
+    <section id="faq" className="scroll-mt-14">
+      <div className={cn(WRAP, "py-20 lg:py-28")}>
+        <h2 className="text-center text-3xl font-semibold leading-[1.1] tracking-tight text-foreground sm:text-5xl">
+          Good to know before you start.
+        </h2>
 
-        <div className="border-t border-border lg:border-l lg:border-t-0">
+        <div className="mx-auto mt-12 flex max-w-3xl flex-col gap-3">
           {questions.map((item, i) => {
             const isOpen = open === i;
             return (
-              <div key={item.q} className="border-b border-border last:border-0">
+              <div key={item.q} className={cn("overflow-hidden rounded-2xl border bg-card transition-colors duration-150", isOpen ? "border-primary/50" : "border-border")}>
                 <h3>
                   <button
                     type="button"
@@ -62,13 +58,12 @@ const FaqSection: React.FC = () => {
                     aria-expanded={isOpen}
                     aria-controls={`faq-a-${i}`}
                     onClick={() => setOpen(isOpen ? null : i)}
-                    className={`flex w-full items-center justify-between gap-4 py-5 text-left text-base font-medium text-foreground transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [@media(hover:hover)]:hover:bg-surface-2 ${PAD}`}
+                    className="flex w-full items-center justify-between gap-4 px-6 py-5 text-left text-base font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   >
                     {item.q}
-                    <Plus
-                      className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200 ease-out", isOpen && "rotate-45")}
-                      aria-hidden="true"
-                    />
+                    <span className={cn("grid h-7 w-7 shrink-0 place-items-center rounded-full transition-colors duration-150", isOpen ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground")}>
+                      <Plus className={cn("h-4 w-4 transition-transform duration-200 ease-out", isOpen && "rotate-45")} aria-hidden="true" />
+                    </span>
                   </button>
                 </h3>
                 <div
@@ -76,7 +71,7 @@ const FaqSection: React.FC = () => {
                   role="region"
                   aria-labelledby={`faq-q-${i}`}
                   hidden={!isOpen}
-                  className={`max-w-2xl pb-6 text-sm leading-relaxed text-muted-foreground ${PAD}`}
+                  className="px-6 pb-6 text-sm leading-relaxed text-muted-foreground"
                 >
                   {item.a}
                 </div>
@@ -84,7 +79,7 @@ const FaqSection: React.FC = () => {
             );
           })}
         </div>
-      </Frame>
+      </div>
     </section>
   );
 };

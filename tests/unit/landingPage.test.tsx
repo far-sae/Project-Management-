@@ -150,7 +150,8 @@ describe('the product tour on the homepage', () => {
   it('has a screen for each tab', () => {
     show();
     const tabs = within(screen.getByRole('tablist', { name: 'Product tour' })).getAllByRole('tab');
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['Projects', 'CRM', 'Agreements', 'Email', 'Calls', 'HR']);
+    // One tile for each of the eight areas.
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Projects', 'CRM', 'Agreements', 'Email', 'Calls', 'Social', 'HR', 'AI']);
     for (const tab of tabs) {
       fireEvent.click(tab);
       expect(screen.getByRole('tabpanel').textContent?.trim().length).toBeGreaterThan(20);
@@ -202,28 +203,39 @@ describe('the questions on the homepage', () => {
 });
 
 describe('the look of the homepage', () => {
-  // The redesign's rule: theme colours only, so the light (blue) and dark
-  // (orange) themes both work; borders separate things, no glow or glass.
+  // A friendly, colourful page that uses the whole width of the screen. Its
+  // colours are the theme's and the homepage's own set (--lp-* in index.css),
+  // never a colour written into one place, so light and dark both work.
   const files = [
-    'Frame', 'Navbar', 'HeroSection', 'ProductTour', 'FlowSection', 'FeaturesSection',
+    'Navbar', 'HeroSection', 'ProductTour', 'FlowSection', 'FeaturesSection',
     'ControlSection', 'PricingSection', 'FaqSection', 'CTASection', 'Footer',
   ];
   const read = (name: string) => readFileSync(resolve(process.cwd(), `src/components/landing/${name}.tsx`), 'utf8');
 
-  it('uses the theme colours, never a colour of its own', () => {
+  it('uses the theme colours and the homepage colours, never a colour of its own', () => {
     const own = /\b(?:bg|text|border|from|via|to|ring|shadow|fill|stroke)-(?:orange|emerald|rose|amber|violet|sky|purple|pink|teal|indigo|fuchsia|yellow|blue|red|green|gray|slate|zinc)-\d{2,3}\b/;
     for (const name of files) expect(read(name), name).not.toMatch(own);
+    expect(readFileSync(resolve(process.cwd(), 'src/components/landing/palette.ts'), 'utf8')).not.toMatch(own);
   });
 
-  // What a template looks like: a row of the same card, each with an icon in a
-  // tinted square and a list of ticks. The areas are a plain numbered list.
-  it('has no icon cards with ticks', () => {
-    for (const name of ['FlowSection', 'FeaturesSection', 'ControlSection', 'PricingSection', 'CTASection', 'HeroSection']) {
-      expect(read(name), name).not.toMatch(/lucide-react/);
-    }
+  it('uses the whole width of the screen: no narrow column with side lines', () => {
+    for (const name of files) expect(read(name), name).not.toMatch(/max-w-6xl|xl:border-x/);
   });
 
-  it('has no gradient, glass or glow', () => {
-    for (const name of files) expect(read(name), name).not.toMatch(/bg-gradient|backdrop-blur|blur-3xl|text-gradient/);
+  it('opens on a first part that fills the screen', () => {
+    show();
+    const first = screen.getByRole('heading', { level: 1 }).closest('section') as HTMLElement;
+    expect(first.className).toContain('min-h-[calc(100svh-3.5rem)]');
+  });
+
+  it('gives each area its own colour, on its tile and on its card', () => {
+    show();
+    const tiles = within(screen.getByRole('tablist', { name: 'Product tour' })).getAllByRole('tab');
+    const colours = tiles.map((tile) => tile.getAttribute('data-hue'));
+    expect(new Set(colours).size).toBe(8);
+    const cards = within(document.getElementById('product') as HTMLElement).getAllByRole('listitem');
+    expect(cards.map((card) => card.getAttribute('data-hue'))).toEqual(
+      ['Projects', 'CRM', 'Agreements', 'Email', 'Calls', 'Social', 'HR', 'AI'].map((label) => colours[tiles.findIndex((t) => t.textContent === label)]),
+    );
   });
 });

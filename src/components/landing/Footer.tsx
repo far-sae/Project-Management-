@@ -5,7 +5,7 @@ import { LEGAL_CONTACT_EMAIL } from "@/lib/legalBrand";
 const Footer = () => {
   return (
     <footer className="border-t border-border py-12">
-      <div className="mx-auto w-full max-w-6xl px-4 sm:px-8 lg:px-10">
+      <div className="mx-auto w-full max-w-[90rem] px-5 sm:px-8 lg:px-12">
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-8 mb-12">
           <div>
             <div className="flex items-center gap-2 mb-4">

@@ -717,3 +717,30 @@ html.app-shell body {
     transform: scaleX(1);
   }
 }
+
+/* ────────────────────────────────────────────────────────────
+   Homepage colours. Each area of the product has its own colour
+   on the homepage (src/components/landing/palette.ts). They are
+   set here, once for light and once for dark, so both themes work.
+   ──────────────────────────────────────────────────────────── */
+:root {
+  --lp-violet: 258 85% 60%;
+  --lp-blue: 214 95% 52%;
+  --lp-teal: 178 70% 34%;
+  --lp-amber: 36 95% 47%;
+  --lp-green: 150 62% 38%;
+  --lp-pink: 332 82% 57%;
+  --lp-orange: 18 92% 54%;
+  --lp-indigo: 235 78% 62%;
+}
+
+.dark {
+  --lp-violet: 258 90% 72%;
+  --lp-blue: 214 95% 66%;
+  --lp-teal: 178 60% 52%;
+  --lp-amber: 38 95% 60%;
+  --lp-green: 150 55% 55%;
+  --lp-pink: 332 85% 70%;
+  --lp-orange: 20 95% 64%;
+  --lp-indigo: 235 90% 76%;
+}

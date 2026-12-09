@@ -18,7 +18,7 @@ const Navbar = () => {
 
   return (
     <nav aria-label="Main" className="fixed inset-x-0 top-0 z-50 border-b border-border bg-background">
-      <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between gap-6 px-4 sm:px-8 lg:px-10">
+      <div className="mx-auto flex h-14 w-full max-w-[90rem] items-center justify-between gap-6 px-5 sm:px-8 lg:px-12">
         <Link to="/" className="flex shrink-0 items-center gap-2">
           <TaskCalendarLogo sizeClass="h-7 w-7" />
           <span className="text-base font-semibold tracking-tight text-foreground">TaskCalendar</span>
@@ -37,10 +37,10 @@ const Navbar = () => {
         </div>
 
         <div className="hidden items-center gap-2 md:flex">
-          <Button variant="ghost" asChild>
+          <Button variant="ghost" className="rounded-full px-4" asChild>
             <Link to="/login">Log in</Link>
           </Button>
-          <Button asChild>
+          <Button className="rounded-full px-5" asChild>
             <Link to="/signup">Start free</Link>
           </Button>
         </div>

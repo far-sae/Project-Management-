@@ -1,9 +1,12 @@
 import React from "react";
-import { Frame, PAD } from "@/components/landing/Frame";
+import { cn } from "@/lib/utils";
+import { TOUR } from "@/components/landing/ProductTour";
+import { HUE, WRAP } from "@/components/landing/palette";
 
-// The areas of the app, as the plans name them (EVERY_FEATURE in
-// src/types/subscription.ts), as a plain numbered list: what it does, and the
-// tool it is used in place of. Each line says something the app does today.
+// The eight areas of the app, as the plans name them (EVERY_FEATURE in
+// src/types/subscription.ts), in the order of the tiles on the first screen:
+// each card wears its tile's colour and sign. Each line says something the
+// app does today, and the tool it is used in place of.
 const areas: Array<{ title: string; text: string; inPlaceOf: string }> = [
   {
     title: "Project management",
@@ -47,44 +50,64 @@ const areas: Array<{ title: string; text: string; inPlaceOf: string }> = [
   },
 ];
 
+const alsoThere = [
+  "Team chat", "Voice and video calls", "Calendar", "Time tracking", "Reports",
+  "Files", "Inbox", "Workspaces", "Dark mode",
+];
+
 const FeaturesSection: React.FC = () => (
-  <section id="product" className="scroll-mt-14 border-b border-border">
-    <Frame marks>
-      <div className={`flex flex-wrap items-end justify-between gap-x-12 gap-y-6 pb-12 pt-16 lg:pt-24 ${PAD}`}>
-        <h2 className="text-3xl font-semibold leading-[1.1] tracking-tight text-foreground sm:text-4xl">
-          Eight tools.
-          <br />
-          One bill.
+  <section id="product" className="scroll-mt-14">
+    <div className={cn(WRAP, "py-20 lg:py-28")}>
+      <div className="mx-auto max-w-2xl text-center">
+        <h2 className="text-3xl font-semibold leading-[1.1] tracking-tight text-foreground sm:text-5xl">
+          Eight tools. One bill.
         </h2>
-        <p className="max-w-md text-base leading-relaxed text-muted-foreground">
+        <p className="mt-4 text-base leading-relaxed text-muted-foreground sm:text-lg">
           Each one is a full part of TaskCalendar and is on every plan. They
           share the same people and the same clients, so nothing is copied
           from one tool into the next.
         </p>
       </div>
 
-      <ol className="border-t border-border">
-        {areas.map((area, i) => (
-          <li
-            key={area.title}
-            className={`grid gap-x-8 gap-y-1.5 border-b border-border py-5 transition-colors duration-150 [@media(hover:hover)]:hover:bg-surface-2 lg:grid-cols-[2.5rem_15rem_1fr_13rem] lg:items-baseline lg:py-6 ${PAD}`}
-          >
-            <span className="text-xs tabular-nums text-muted-foreground">{String(i + 1).padStart(2, "0")}</span>
-            <h3 className="text-lg font-semibold tracking-tight text-foreground">{area.title}</h3>
-            <p className="max-w-xl text-sm leading-relaxed text-muted-foreground">{area.text}</p>
-            <p className="pt-1 text-sm text-foreground lg:pt-0 lg:text-right">
-              <span className="block text-xs text-muted-foreground">In place of</span>
-              {area.inPlaceOf}
-            </p>
-          </li>
-        ))}
+      <ol className="mt-12 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {areas.map((area, i) => {
+          const tile = TOUR[i];
+          const hue = HUE[tile.hue];
+          return (
+            <li
+              key={area.title}
+              data-hue={tile.hue}
+              className={cn(
+                "flex flex-col rounded-2xl border border-border bg-card p-6",
+                "transition-[border-color,transform] duration-200 ease-out [@media(hover:hover)]:hover:-translate-y-0.5",
+                hue.hoverLine,
+              )}
+            >
+              <span className={cn("grid h-11 w-11 place-items-center rounded-xl text-white", hue.solid)}>
+                <tile.icon className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <h3 className="mt-5 text-lg font-semibold tracking-tight text-foreground">{area.title}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{area.text}</p>
+              <p className="mt-auto pt-5">
+                <span className={cn("inline-flex flex-wrap rounded-lg px-2.5 py-1.5 text-xs leading-snug", hue.soft)}>
+                  <span className="mr-1 text-muted-foreground">In place of</span>
+                  <span className="font-medium text-foreground">{area.inPlaceOf}</span>
+                </span>
+              </p>
+            </li>
+          );
+        })}
       </ol>
 
-      <p className={`py-5 text-sm leading-relaxed text-muted-foreground ${PAD}`}>
-        Also in the app: team chat, voice and video calls, a calendar, time
-        tracking, reports, files, an inbox, workspaces and dark mode.
-      </p>
-    </Frame>
+      <div className="mt-8 flex flex-wrap items-center justify-center gap-2">
+        <span className="mr-1 text-sm text-muted-foreground">Also in the app:</span>
+        {alsoThere.map((item) => (
+          <span key={item} className="rounded-full border border-border bg-card px-3 py-1 text-xs text-foreground">
+            {item}
+          </span>
+        ))}
+      </div>
+    </div>
   </section>
 );
 
