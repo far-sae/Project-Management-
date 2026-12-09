@@ -103,6 +103,7 @@ import {
   FOCUS_RING, GHOST_FIELD, ICON_BUTTON_SM, PRESS, PROPERTY_GRID, PROPERTY_VALUE,
   SECTION_LABEL, SECTION_META, TEXT_LINK,
 } from './task-modal/styles';
+import { FolderPickButton } from '@/components/common/FolderPickButton';
 
 interface Subtask {
   id: string;
@@ -198,6 +199,15 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [commentSummaryError, setCommentSummaryError] = useState<string | null>(null);
   const [commentSummaryOpen, setCommentSummaryOpen] = useState(false);
   const commentFileInputRef = useRef<HTMLInputElement>(null);
+  /** The files of a whole folder, attached to the comment like chosen files. */
+  const takeCommentFolder = (chosen: File[]) => {
+    const fit = chosen.filter((file) => {
+      if (file.size <= MAX_FILE_SIZE) return true;
+      toast.error(`${file.name} exceeds 500MB limit`);
+      return false;
+    });
+    if (fit.length > 0) setCommentAttachmentFiles((prev) => [...prev, ...fit]);
+  };
   const descriptionTextareaRef = useRef<HTMLTextAreaElement>(null);
   /** Existing tasks show the description as text with clickable links until you click to edit. */
   const [editingDescription, setEditingDescription] = useState(false);
@@ -2145,6 +2155,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                             // 28px to match the row (the shared button is 32px by default).
                             className="min-h-10 min-w-10 hover:bg-secondary md:h-7 md:min-h-7 md:w-7 md:min-w-7"
                           />
+                          <FolderPickButton onFiles={takeCommentFolder} className="h-7 w-7 text-muted-foreground" />
                           <Button
                             type="button"
                             variant="ghost"

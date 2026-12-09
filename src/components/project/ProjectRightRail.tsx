@@ -69,6 +69,8 @@ import {
 import { usePartOpen } from '@/hooks/usePartOpen';
 import { MeetingNotesCard, MeetingNotesPdfButton } from '@/components/calling/MeetingNotesCard';
 import { parseMeetingNotesCard } from '@/lib/meetingNotes/savedNotes';
+import { FolderPickButton } from '@/components/common/FolderPickButton';
+import { CHAT_FILES_MAX } from '@/lib/folderFiles';
 
 interface ProjectRightRailProps {
   project: Project;
@@ -810,7 +812,11 @@ export const ProjectRightRail: React.FC<ProjectRightRailProps> = ({
       }
       return true;
     });
-    setChatPendingFiles((prev) => [...prev, ...filtered].slice(0, 5));
+    setChatPendingFiles((prev) => {
+      const all = [...prev, ...filtered];
+      if (all.length > CHAT_FILES_MAX) toast.message(`A message takes ${CHAT_FILES_MAX} files at most. The first ${CHAT_FILES_MAX} were taken.`);
+      return all.slice(0, CHAT_FILES_MAX);
+    });
     if (e.target) e.target.value = '';
   }, []);
 
@@ -1236,6 +1242,10 @@ export const ProjectRightRail: React.FC<ProjectRightRailProps> = ({
                 onChange={setChatInput}
                 disabled={!user || chatSending}
                 className="rounded-full"
+              />
+              <FolderPickButton
+                className="rounded-full text-muted-foreground" disabled={!user || chatSending}
+                onFiles={(_files, list) => onPickChatFiles({ target: { files: list, value: '' } } as unknown as React.ChangeEvent<HTMLInputElement>)}
               />
               <Button
                 type="button"

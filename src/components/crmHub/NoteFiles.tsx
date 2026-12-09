@@ -9,6 +9,7 @@ import { FILE_MAX_BYTES, NOTE_FILES_MAX, checkNoteFiles, fileSizeText, isImage }
 import { publicMessage } from '@/lib/publicError';
 import { cn } from '@/lib/utils';
 import { deleteNoteAttachment, noteFileLink, type NoteAttachment } from '@/services/supabase/crmHub/noteAttachments';
+import { FolderPickButton } from '@/components/common/FolderPickButton';
 
 /** Says in one message which files were left out and why. */
 export const sayRefused = (refused: string[]) => {
@@ -35,6 +36,15 @@ export const FilePicker: React.FC<{ files: File[]; onChange: (files: File[]) => 
       <Button type="button" variant="outline" size="sm" disabled={disabled || existing + files.length >= NOTE_FILES_MAX} onClick={() => input.current?.click()} title={`Any kind of file, up to ${Math.round(FILE_MAX_BYTES / 1024 / 1024)} MB each`}>
         <Paperclip aria-hidden />{label}
       </Button>
+      {/* A whole folder: every file in it goes through the same checks as chosen files. */}
+      <FolderPickButton
+        variant="outline" disabled={disabled || existing + files.length >= NOTE_FILES_MAX}
+        onFiles={(chosen) => {
+          const { ok, refused } = checkNoteFiles(chosen, existing + files.length);
+          sayRefused(refused);
+          if (ok.length) onChange([...files, ...ok]);
+        }}
+      />
       {files.map((f, n) => (
         <span key={`${f.name}-${n}`} className="inline-flex max-w-[14rem] items-center gap-1 rounded-full border border-border bg-secondary/60 py-0.5 pl-2 pr-1 text-xs">
           <span className="truncate">{f.name}</span>
@@ -163,6 +173,20 @@ export const NoteFiles: React.FC<NoteFilesProps> = ({ files, onAdd, onRemoved, d
             onChange={async (e) => {
               const chosen = Array.from(e.target.files ?? []);
               e.target.value = '';
+              const { ok, refused } = checkNoteFiles(chosen, files.length);
+              sayRefused(refused);
+              if (!ok.length) return;
+              setAdding(true);
+              try {
+                await onAdd(ok);
+              } finally {
+                setAdding(false);
+              }
+            }}
+          />
+          <FolderPickButton
+            label="Add a folder to this note" className="h-7 w-7 text-muted-foreground" disabled={disabled || adding}
+            onFiles={async (chosen) => {
               const { ok, refused } = checkNoteFiles(chosen, files.length);
               sayRefused(refused);
               if (!ok.length) return;

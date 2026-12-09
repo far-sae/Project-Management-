@@ -3,6 +3,8 @@ import { Upload, Loader2, X, AlertCircle, FileWarning } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
+import { FolderPickButton } from '@/components/common/FolderPickButton';
+import { filesFromDrop, folderNotice } from '@/lib/folderFiles';
 import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert';
 import {
   AlertDialog,
@@ -85,16 +87,23 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
 
     if (disabled) return;
 
-    const files = e.dataTransfer.files;
-    if (files.length > 0) {
-      const validFiles = validateFiles(files);
-      if (validFiles.length > 0) {
-        onFilesSelected(multiple ? validFiles : [validFiles[0]]);
-        toast.success(`File${validFiles.length > 1 ? 's' : ''} ready for upload`, {
-          description: `${validFiles.length} file${validFiles.length > 1 ? 's' : ''} selected`,
-        });
-      }
-    }
+    // A dropped folder is opened: every file in it, and in the folders inside it, is taken.
+    void filesFromDrop(e.dataTransfer).then((dropped) => {
+      const notice = dropped.files.length === 0 || dropped.leftOut > 0 ? folderNotice(dropped) : null;
+      if (notice) toast.message(notice);
+      takeFiles(dropped.files, 'ready for upload', 'selected');
+    });
+  };
+
+  /** Chosen, dropped or from a folder: the same check, then they are handed on. */
+  const takeFiles = (files: File[], did: string, then: string) => {
+    if (files.length === 0) return;
+    const validFiles = validateFiles(files);
+    if (validFiles.length === 0) return;
+    onFilesSelected(multiple ? validFiles : [validFiles[0]]);
+    toast.success(`File${validFiles.length > 1 ? 's' : ''} ${did}`, {
+      description: `${validFiles.length} file${validFiles.length > 1 ? 's' : ''} ${then}`,
+    });
   };
 
   const handleClick = () => {
@@ -138,9 +147,18 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
       >
         <Upload className="h-5 w-5 mx-auto mb-3 text-muted-foreground" />
         <p className="text-sm font-medium text-foreground">
-          {isDragging ? 'Drop files here' : 'Drag and drop files here'}
+          {isDragging ? 'Drop them here' : multiple ? 'Drag and drop files or a whole folder here' : 'Drag and drop files here'}
         </p>
         <p className="text-xs text-muted-foreground mt-1">or click to browse</p>
+        {multiple && (
+          // Its own press: the zone under it opens the file window, this opens the folder window.
+          <span className="mt-2 inline-flex" onClick={(e) => e.stopPropagation()}>
+            <FolderPickButton
+              variant="outline" size="sm" showLabel label="Choose a folder" disabled={disabled}
+              onFiles={(chosen) => { setError(null); takeFiles(chosen, 'selected', 'ready for upload'); }}
+            />
+          </span>
+        )}
         <p className="text-xs text-muted-foreground mt-2">Max file size: {maxSizeMB}MB</p>
 
         <input

@@ -32,6 +32,7 @@ import type {
 } from './ProjectMindMap';
 import { cn } from '@/lib/utils';
 import { logger } from '@/lib/logger';
+import { FolderPickButton } from '@/components/common/FolderPickButton';
 
 interface PlaceholderForPanel {
   id: string;
@@ -545,6 +546,7 @@ export const MindMapPlaceholderPanel: React.FC<MindMapPlaceholderPanelProps> = (
                   <label className="text-xs font-semibold text-muted-foreground">
                     Attachments
                   </label>
+                  <FolderPickButton variant="outline" disabled={uploading} onFiles={(_files, list) => void handleFilesPicked(list)} />
                   <Button
                     type="button"
                     size="sm"

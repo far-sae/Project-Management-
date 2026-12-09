@@ -34,6 +34,8 @@ import { useMessageAccess } from '@/hooks/useMessageAccess';
 import { NOT_ALLOWED_MESSAGE, READ_ONLY_NOTE, RECIPIENT_OFF_MESSAGE } from '@/lib/messageAccess';
 import { fetchMessageClosedPeople } from '@/services/supabase/messageAccess';
 import type { PresencePeer } from '@/hooks/usePresence';
+import { FolderPickButton } from '@/components/common/FolderPickButton';
+import { CHAT_FILES_MAX } from '@/lib/folderFiles';
 
 export interface DirectMessageRecipient {
   userId: string;
@@ -257,7 +259,11 @@ export const DirectMessageWindow: React.FC<DirectMessageWindowProps> = ({
       }
       return true;
     });
-    setPendingFiles((prev) => [...prev, ...filtered].slice(0, 5));
+    setPendingFiles((prev) => {
+      const all = [...prev, ...filtered];
+      if (all.length > CHAT_FILES_MAX) toast.message(`A message takes ${CHAT_FILES_MAX} files at most. The first ${CHAT_FILES_MAX} were taken.`);
+      return all.slice(0, CHAT_FILES_MAX);
+    });
     if (e.target) e.target.value = '';
   };
 
@@ -562,6 +568,10 @@ export const DirectMessageWindow: React.FC<DirectMessageWindowProps> = ({
         )}
         <div className="flex items-end gap-0.5 rounded-[20px] border border-input p-1 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/25">
           <input ref={fileInputRef} type="file" multiple hidden onChange={onPickFiles} />
+          <FolderPickButton
+            className="rounded-full text-muted-foreground" disabled={!user || sending}
+            onFiles={(_files, list) => onPickFiles({ target: { files: list, value: '' } } as unknown as React.ChangeEvent<HTMLInputElement>)}
+          />
           <EmojiPickerButton
             value={input}
             onChange={setInput}

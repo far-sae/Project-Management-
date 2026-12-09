@@ -24,6 +24,7 @@ import {
 import type { Task, TaskSubtask } from '@/types';
 import type { ProjectFile } from '@/types/file';
 import { cn } from '@/lib/utils';
+import { FolderPickButton } from '@/components/common/FolderPickButton';
 
 interface MindMapTaskPanelProps {
   open: boolean;
@@ -382,6 +383,7 @@ export const MindMapTaskPanel: React.FC<MindMapTaskPanelProps> = ({
                   <label className="text-xs font-semibold text-muted-foreground">
                     Attachments
                   </label>
+                  <FolderPickButton variant="outline" disabled={uploading} onFiles={(_files, list) => void handleFilePicked(list)} />
                   <Button
                     type="button"
                     size="sm"

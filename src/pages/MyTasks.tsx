@@ -78,6 +78,7 @@ import {
   taskLevel,
 } from '@/components/common/TaskBadges';
 import { urgentFirst } from '@/lib/myTasksOrder';
+import { FolderPickButton } from '@/components/common/FolderPickButton';
 
 function startOfDayFromYmd(ymd: string): Date | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd.trim())) return null;
@@ -1352,6 +1353,7 @@ export const MyTasks: React.FC = () => {
                                       e.target.value = '';
                                     }}
                                   />
+                                  <FolderPickButton className="text-muted-foreground" onFiles={(chosen) => setCommentAttachmentFiles((prev) => [...prev, ...chosen])} />
                                   <Button type="button" variant="ghost" size="sm" onClick={() => commentFileInputRef.current?.click()} className="text-muted-foreground">
                                     <Paperclip aria-hidden />Attach files
                                   </Button>
