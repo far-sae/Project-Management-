@@ -134,7 +134,52 @@ describe('the homepage', () => {
     show();
     const pricing = document.getElementById('pricing') as HTMLElement;
     expect(within(pricing).getAllByText(/Email marketing/)).toHaveLength(1);
-    expect(within(pricing).getAllByText(/Unlimited projects/)).toHaveLength(2);
+    // What is on every plan is a list of its own, one line for each area.
+    const every = within(pricing).getByRole('list', { name: 'On every plan' });
+    expect(within(every).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'Project management', 'CRM and sales', 'Calls', 'Email marketing', 'Social media', 'HR and payroll', 'AI assistant',
+    ]);
+  });
+
+  it('each plan shows its people, credits and projects in the same three rows, from the one price list', () => {
+    show();
+    const pricing = document.getElementById('pricing') as HTMLElement;
+    const { tiers } = DEFAULT_PRICING;
+    const cards = within(pricing).getAllByRole('article');
+    expect(cards.map((c) => within(c).getByRole('heading', { level: 3 }).textContent)).toEqual(['Starter', 'Basic', 'Advanced', 'Premium']);
+    (['starter', 'basic', 'advanced', 'premium'] as const).forEach((tier, i) => {
+      const terms = [...cards[i].querySelectorAll('dt')].map((d) => d.textContent);
+      const values = [...cards[i].querySelectorAll('dd')].map((d) => d.textContent);
+      expect(terms, tier).toEqual(['People', 'Credits a month', 'Projects']);
+      expect(values, tier).toEqual([
+        String(tiers[tier].maxUsers),
+        tiers[tier].credits.toLocaleString('en-GB'),
+        tiers[tier].limits.projects === null ? 'Unlimited' : String(tiers[tier].limits.projects),
+      ]);
+    });
+    // What only some plans have stays on those plans, in the words of the price list.
+    expect(cards[0].textContent).not.toMatch(/phone number|Priority support/);
+    expect(cards[2].textContent).toContain('1 phone number included');
+    expect(cards[3].textContent).toContain('3 phone numbers included');
+    expect(cards[3].textContent).toContain('Priority support');
+    // Every plan sends the visitor to sign up, and one plan is pointed out.
+    for (const card of cards) expect(within(card).getByRole('link').getAttribute('href')).toBe('/signup');
+    expect(cards.filter((c) => /Good for most teams/.test(c.textContent ?? ''))).toHaveLength(1);
+    expect(cards[2].textContent).toContain('Good for most teams');
+  });
+
+  it('the pricing part wears the colours of the homepage, and comes in when it is scrolled to', () => {
+    show();
+    const pricing = document.getElementById('pricing') as HTMLElement;
+    const cards = within(pricing).getAllByRole('article');
+    // One colour for each plan, the brand's own for the one pointed out.
+    expect(cards.map((c) => c.getAttribute('data-hue'))).toEqual(['green', 'teal', 'brand', 'violet']);
+    // Where the browser cannot watch scrolling (as here), nothing stays hidden.
+    for (const card of cards) expect(card.getAttribute('data-visible')).toBe('true');
+    const source = readFileSync(resolve(process.cwd(), 'src/components/landing/PricingSection.tsx'), 'utf8');
+    expect(source).toContain('useInViewOnce');
+    expect(source).toContain('motion-reduce:transform-none');
+    expect(source).not.toMatch(/transition-all/);
   });
 
   it('shows the yearly prices when yearly is switched on', () => {
@@ -301,21 +346,34 @@ describe('the last part of the homepage', () => {
     expect(box().textContent).toContain('Start on the free plan.');
   });
 
-  it('comes in when the visitor scrolls to it, once', () => {
-    let seen: ((entries: Array<{ isIntersecting: boolean }>) => void) | null = null;
+  it('comes in when the visitor scrolls to it, once; the plans do the same when they are scrolled to', () => {
+    // Each part of the page that comes in has a watcher of its own, on its own element.
+    type Entries = Array<{ isIntersecting: boolean }>;
+    const watchers: Array<{ tell: (entries: Entries) => void; on: Element | null }> = [];
     const stop = vi.fn();
     class Watcher {
-      constructor(fn: (entries: Array<{ isIntersecting: boolean }>) => void) { seen = fn; }
-      observe() {}
+      private me: { tell: (entries: Entries) => void; on: Element | null };
+      constructor(fn: (entries: Entries) => void) { this.me = { tell: fn, on: null }; watchers.push(this.me); }
+      observe(el: Element) { this.me.on = el; }
       disconnect() { stop(); }
     }
+    const scrollTo = (inside: (el: Element) => boolean, isIntersecting: boolean) =>
+      act(() => watchers.filter((w) => w.on && inside(w.on)).forEach((w) => w.tell([{ isIntersecting }])));
     vi.stubGlobal('IntersectionObserver', Watcher);
     try {
       show();
+      const plans = () => [...document.querySelectorAll('#pricing article')].map((a) => a.getAttribute('data-visible'));
+      const inCta = (el: Element) => el.closest('#cta') !== null;
+      const arePlans = (el: Element) => el.querySelector('article') !== null && el.closest('#pricing') !== null;
       expect(box().getAttribute('data-visible')).toBe('false');
-      act(() => seen?.([{ isIntersecting: false }]));
+      expect(plans()).toEqual(['false', 'false', 'false', 'false']);
+      scrollTo(inCta, false);
       expect(box().getAttribute('data-visible')).toBe('false');
-      act(() => seen?.([{ isIntersecting: true }]));
+      // The plans come in when the plans are reached; the last part still waits.
+      scrollTo(arePlans, true);
+      expect(plans()).toEqual(['true', 'true', 'true', 'true']);
+      expect(box().getAttribute('data-visible')).toBe('false');
+      scrollTo(inCta, true);
       expect(box().getAttribute('data-visible')).toBe('true');
       // It does not play again when the visitor scrolls past once more.
       expect(stop).toHaveBeenCalled();
