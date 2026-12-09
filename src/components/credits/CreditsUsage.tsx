@@ -75,6 +75,9 @@ export const CreditsUsage: React.FC<{
       <CardContent className="space-y-6">
         <div>
           <p className="text-lg font-semibold tabular-nums text-foreground">{credits(usage.used)} credits used in the last {usage.days} days</p>
+          {usage.workspaceId && (
+            <p className="mt-1 text-sm text-muted-foreground">These are the credits used in the workspace you run. The owner sees the whole team and buys the credits.</p>
+          )}
           {usage.owed > 0 && (
             <p className="mt-1 text-sm text-destructive tabular-nums">{credits(usage.owed)} of them were not paid for: the team was out of credits.</p>
           )}

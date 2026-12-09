@@ -2,7 +2,7 @@
 // with the things the owner keeps.
 import { describe, expect, it } from 'vitest';
 import {
-  canAddProjectLock, canChangeProjectLock, canOpenPlan, canResetProjectLock, canDeleteProject, canDeleteWorkspaceWithData, canEditProject, canMovePersonBetweenProjects,
+  canAddProjectLock, canChangeProjectLock, canOpenPlan, canPlacePerson, canResetProjectLock, canSeeCreditUse, canDeleteProject, canDeleteWorkspaceWithData, canEditProject, canMovePersonBetweenProjects,
   canMoveProject, canPlacePeopleInWorkspaces, canRemoveFromOrganization, orgRoleChoices,
 } from '@/lib/adminPowers';
 
@@ -67,6 +67,24 @@ describe('the plan', () => {
     expect(canOpenPlan(OWNER)).toBe(true);
     expect(canOpenPlan(ADMIN)).toBe(false);
     expect(canOpenPlan(MEMBER)).toBe(false);
+  });
+
+  it('an Org admin reads where the credits went (of their workspace), and buys nothing', () => {
+    expect(canSeeCreditUse(OWNER)).toBe(true);
+    expect(canSeeCreditUse(ADMIN)).toBe(true);
+    expect(canSeeCreditUse(MEMBER)).toBe(false);
+  });
+});
+
+describe('who is in which workspace', () => {
+  it('the owner places anybody; an Org admin places everybody but an Org admin, themself too', () => {
+    expect(canPlacePerson(OWNER, { userId: 'priya', role: 'admin' })).toBe(true);
+    expect(canPlacePerson(OWNER, { userId: 'sam', role: 'member' })).toBe(true);
+    expect(canPlacePerson(ADMIN, { userId: 'sam', role: 'member' })).toBe(true);
+    expect(canPlacePerson(ADMIN, { userId: 'dana', role: 'viewer' })).toBe(true);
+    expect(canPlacePerson(ADMIN, { userId: 'tom', role: 'admin' })).toBe(false);
+    expect(canPlacePerson(ADMIN, { userId: 'priya', role: 'admin' })).toBe(false);
+    expect(canPlacePerson(MEMBER, { userId: 'dana', role: 'member' })).toBe(false);
   });
 });
 

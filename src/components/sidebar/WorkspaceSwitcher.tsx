@@ -44,7 +44,7 @@ export const WorkspaceSwitcher: React.FC<WorkspaceSwitcherProps> = ({
 
   const { workspaces, selectedId, selected, isAll, isUnassigned, select, workspacesKnown } =
     useSelectedWorkspace();
-  const { isAdmin: isOrgAdminOrOwner } = useOrganization();
+  const { isAdmin: isOrgAdminOrOwner, homeWorkspaceId } = useOrganization();
   const { projects, loading: projectsLoading } = useProjects();
   const { addWorkspace } = useWorkspaces();
   const navigate = useNavigate();
@@ -143,12 +143,16 @@ export const WorkspaceSwitcher: React.FC<WorkspaceSwitcherProps> = ({
           >
             <DropdownMenuLabel>Switch workspace</DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => select(ALL_WORKSPACES_ID)}>
-              <LayoutGrid className="w-4 h-4 mr-2" />
-              <span className="flex-1">All workspaces</span>
-              {isAll && <Check className="w-4 h-4 text-primary" />}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
+            {!homeWorkspaceId && (
+              <>
+                <DropdownMenuItem onSelect={() => select(ALL_WORKSPACES_ID)}>
+                  <LayoutGrid className="w-4 h-4 mr-2" />
+                  <span className="flex-1">All workspaces</span>
+                  {isAll && <Check className="w-4 h-4 text-primary" />}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </>
+            )}
             {visibleWorkspaces.length === 0 && (
               <DropdownMenuItem disabled>
                 <span className="text-muted-foreground">No workspaces yet</span>

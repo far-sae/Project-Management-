@@ -64,6 +64,8 @@ export type CreditUsage = {
   owed: number;
   /** Credits bought as top-ups. */
   bought: number;
+  /** Set when the figures are of one workspace only (an Org admin reads the use of the workspace they run). */
+  workspaceId?: string | null;
   byAction: UsageByAction[];
   byPerson: Array<{ userId: string | null; credits: number }>;
   /** The last lines, newest first: what was used and what was bought. */
@@ -90,6 +92,7 @@ export async function fetchCreditUsage(days: number): Promise<CreditUsage | null
       used: num(d.used),
       owed: num(d.owed),
       bought: num(d.bought),
+      workspaceId: text(d.workspaceId),
       byAction: list(d.byAction).map((a) => ({ action: text(a.action) ?? '', credits: num(a.credits), units: num(a.units), times: num(a.times) })).filter((a) => a.action),
       byPerson: list(d.byPerson).map((p) => ({ userId: text(p.userId), credits: num(p.credits) })),
       recent: list(d.recent).map((r) => ({

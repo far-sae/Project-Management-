@@ -9,7 +9,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
 import { useSubscription } from "@/context/SubscriptionContext";
-import { canOpenPlan } from "@/lib/adminPowers";
+import { canOpenPlan, canSeeCreditUse } from "@/lib/adminPowers";
 import {
   Card,
   CardContent,
@@ -77,7 +77,7 @@ export const Settings: React.FC = () => {
   // The tabs the owner closed for this person (Team page, "Pages") are not shown, nor opened by their address.
   const partOpen = usePartOpen();
   const tabOpen = (tab: string) => partOpen(partForTab('settings', tab));
-  const SETTINGS_TABS = ['profile', 'appearance', 'notifications', 'security', 'subscription', 'capacity', 'organization', 'audit-log', 'mfa', 'connectors', 'support'];
+  const SETTINGS_TABS = ['profile', 'appearance', 'notifications', 'security', 'subscription', 'credits-used', 'capacity', 'organization', 'audit-log', 'mfa', 'connectors', 'support'];
   const asked = searchParams.get('tab') || 'profile';
   const initialTab = tabOpen(asked) ? asked : SETTINGS_TABS.find(tabOpen) ?? asked;
   const noTabOpen = !SETTINGS_TABS.some(tabOpen);
@@ -94,6 +94,8 @@ export const Settings: React.FC = () => {
   const { canManageSettings, organization, isOwner } = useOrganization();
   /** The Subscription page is the owner's alone. */
   const ownsPlan = canOpenPlan({ isOwner: Boolean(isOwner) });
+  /** An Org admin reads where the credits of their workspace went: a page of its own, with nothing to buy on it. */
+  const seesCreditUse = !ownsPlan && canSeeCreditUse({ isAdmin: Boolean(canManageSettings) });
 
   const [cancelLoading, setCancelLoading] = useState(false);
   const [cancelNowLoading, setCancelNowLoading] = useState(false);
@@ -514,6 +516,12 @@ export const Settings: React.FC = () => {
                   <SettingsTab value="subscription" icon={CreditCard}>Subscription</SettingsTab>
                 </>
               )}
+              {seesCreditUse && (
+                <>
+                  <SettingsSectionLabel>Credits</SettingsSectionLabel>
+                  <SettingsTab value="credits-used" icon={CreditCard}>Credits used</SettingsTab>
+                </>
+              )}
 
               {/* ───── Workspace ───── */}
               <SettingsSectionLabel>Workspace</SettingsSectionLabel>
@@ -821,6 +829,11 @@ export const Settings: React.FC = () => {
               (not just the tab trigger) so deep-links like
               /settings?tab=subscription show nothing for members
               instead of leaking plan + payment details. */}
+          {seesCreditUse && (
+            <TabsContent value="credits-used" className="space-y-3">
+              <CreditsUsage people={organization?.members ?? []} />
+            </TabsContent>
+          )}
           {ownsPlan && tabOpen('subscription') && <>
           {canManageSettings && (
           <TabsContent value="subscription" className="space-y-3">

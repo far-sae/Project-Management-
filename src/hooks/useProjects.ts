@@ -1,5 +1,5 @@
 import { publicMessage } from '@/lib/publicError';
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { useOrganization } from "@/context/OrganizationContext";
 import {
@@ -11,12 +11,13 @@ import {
 } from "@/services/supabase/database";
 import { Project, CreateProjectInput, UpdateProjectInput } from "@/types";
 import { PROJECTS_CHANGED_EVENT } from "@/services/supabase/projectMove";
+import { withinFence } from "@/lib/adminHome";
 // ── Limit error is identifiable by this prefix ───────────────────────
 export const LIMIT_ERROR_PREFIX = "LIMIT_REACHED:";
 
 export const useProjects = () => {
   const { user, ensureValidSession } = useAuth();
-  const { organization } = useOrganization();
+  const { organization, homeWorkspaceId } = useOrganization();
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -221,8 +222,11 @@ export const useProjects = () => {
     return () => window.removeEventListener(PROJECTS_CHANGED_EVENT, onProjectsChanged);
   }, [refreshProjects, user, effectiveOrgId]);
 
+  const fencedProjects = useMemo(() => withinFence(projects, homeWorkspaceId), [projects, homeWorkspaceId]);
+
   return {
-    projects,
+    // An Org admin who runs one workspace has the projects of that workspace alone.
+    projects: fencedProjects,
     loading,
     error,
     addProject,

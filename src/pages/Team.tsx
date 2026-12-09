@@ -15,9 +15,8 @@ import { usePartOpen } from '@/hooks/usePartOpen';
 import { loadOrgAccess, type OrgAccess } from '@/services/supabase/memberAccess';
 import { removeOrganizationMember, setOrgMemberRole } from '@/services/supabase/organizations';
 import { removeProjectMember, upsertProjectMember, type ProjectRole } from '@/services/supabase/projectMembers';
-import {
-  canMovePersonBetweenProjects, canPlacePeopleInWorkspaces, canRemoveFromOrganization, orgRoleChoices, type OrgRole,
-} from '@/lib/adminPowers';
+import { canMovePersonBetweenProjects, canPlacePeopleInWorkspaces, canRemoveFromOrganization, orgRoleChoices, type OrgRole, canPlacePerson } from '@/lib/adminPowers';
+import { insideFence } from '@/lib/adminHome';
 import { useHrWorkspacePeople } from '@/hooks/useHrWorkspacePeople';
 import { PersonWorkspaceSelect } from '@/components/team/PersonWorkspaceSelect';
 import type { Organization } from '@/types/organization';
@@ -160,7 +159,7 @@ const MemberRoleSelect: React.FC<{
 
 export const Team: React.FC = () => {
   const { user } = useAuth();
-  const { organization, refreshOrganization, isAdmin, isOwner, canAccessPage } = useOrganization();
+  const { organization, refreshOrganization, isAdmin, isOwner, canAccessPage, homeWorkspaceId } = useOrganization();
   // The owner can close "Invite people" for one person (Team page, "Pages").
   const partOpen = usePartOpen();
   const mayInvite = partOpen('team_invite');
@@ -506,7 +505,9 @@ export const Team: React.FC = () => {
   const availableToAdd = (organization?.members ?? []).filter(
     (m) => m.status !== 'removed'
       && m.userId !== effectiveOwnerId
-      && !inProjectIds.has(m.userId),
+      && !inProjectIds.has(m.userId)
+      // An Org admin who runs one workspace adds its people, and people who are in no workspace yet.
+      && insideFence(homeWorkspaceId, placeScope.workspaceOf(m.userId) ?? homeWorkspaceId),
   );
 
   const pendingInvitations = invitations.filter(
@@ -1042,14 +1043,33 @@ export const Team: React.FC = () => {
                             </td>
                             {showWorkspaceColumn && (
                               <td className="px-4 py-2.5">
-                                {inOrg ? (
-                                  <PersonWorkspaceSelect
-                                    name={member.displayName || member.email || 'this person'}
-                                    value={placeScope.workspaceOf(member.userId)}
-                                    workspaces={allWorkspaces ?? []}
-                                    onChange={(workspaceId) => void placeInWorkspace(member, workspaceId)}
-                                  />
-                                ) : null}
+                                {inOrg ? (() => {
+                                  const placedIn = placeScope.workspaceOf(member.userId);
+                                  const rowRole = orgRoleOf(member.userId) ?? undefined;
+                                  // Only the owner places an Org admin, and an Org admin places people in their own workspace.
+                                  const mayPlace = canPlacePerson(runner, { userId: member.userId, role: rowRole }) && insideFence(homeWorkspaceId, placedIn ?? homeWorkspaceId);
+                                  return mayPlace ? (
+                                    <>
+                                      <PersonWorkspaceSelect
+                                        name={member.displayName || member.email || 'this person'}
+                                        value={placedIn}
+                                        workspaces={allWorkspaces ?? []}
+                                        onChange={(workspaceId) => void placeInWorkspace(member, workspaceId)}
+                                      />
+                                      {isOwner && rowRole === 'admin' && (
+                                        <p className="mt-1 max-w-40 text-xs text-muted-foreground">
+                                          {placedIn ? 'Org admin of this workspace only.' : 'Sees every workspace until you choose one.'}
+                                        </p>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <span className="text-xs text-muted-foreground">
+                                      {placedIn
+                                        ? (allWorkspaces ?? []).find((w) => w.workspaceId === placedIn)?.name ?? 'Another workspace'
+                                        : 'No workspace'}
+                                    </span>
+                                  );
+                                })() : null}
                               </td>
                             )}
                             <td className="px-4 py-2.5">

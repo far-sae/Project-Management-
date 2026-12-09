@@ -33,8 +33,12 @@ function useRecentDrop(drop: CreditsDrop | null): CreditsDrop | null {
  * there, where the price list is; for everybody else it is words only.
  * Nothing is shown until credits exist.
  */
-export const CreditsChip: React.FC<{ className?: string; canManage?: boolean; variant?: 'menu' | 'page' }> = ({
-  className, canManage = true, variant = 'menu',
+export const CreditsChip: React.FC<{
+  className?: string; canManage?: boolean; variant?: 'menu' | 'page';
+  /** An Org admin: the chip leads to "Credits used" (where the credits of their workspace went), with nothing to buy. */
+  seesUse?: boolean;
+}> = ({
+  className, canManage = true, variant = 'menu', seesUse = false,
 }) => {
   const { credits, drop } = useCredits();
   const recent = useRecentDrop(drop);
@@ -68,12 +72,12 @@ export const CreditsChip: React.FC<{ className?: string; canManage?: boolean; va
     className,
   );
 
-  if (!canManage) {
+  if (!canManage && !seesUse) {
     return <p aria-label={label} title={label} className={look}>{inside}</p>;
   }
   return (
     <Link
-      to="/settings?tab=subscription"
+      to={canManage ? '/settings?tab=subscription' : '/settings?tab=credits-used'}
       aria-label={label}
       title={label}
       className={cn(look, 'transition-colors hover:bg-foreground/[0.05] hover:text-foreground', empty && 'hover:text-destructive')}

@@ -9,6 +9,8 @@ import { resolvePagePermissions, type BuiltinRole } from "@/lib/pagePermissions"
 import { type PageKey, type PageAccessLevel } from "@/lib/pageCatalog";
 import { givenIn, partOpenFor, type AccessArea, type AreaAccess, type MemberAccess } from '@/lib/memberAccess';
 import { loadMyAccess } from '@/services/supabase/memberAccess';
+import { adminHomeOf } from '@/lib/adminHome';
+import { subscribeToPersonWorkspaces } from '@/services/supabase/hrWorkspaces';
 import { chosenCurrency, currencyToSave } from '@/lib/preferredCurrency';
 
 interface OrganizationContextType {
@@ -24,6 +26,12 @@ interface OrganizationContextType {
   canInviteMembers: boolean;
   canManageBilling: boolean;
   canManageSettings: boolean;
+  /**
+   * The one workspace an Org admin runs: the one the owner put them in on the
+   * Team page. Null for everybody who has no fence (the owner, members, and an
+   * Org admin who is not placed yet). See src/lib/adminHome.ts.
+   */
+  homeWorkspaceId: string | null;
   /** Current user's effective access to a page: 'none' | 'view' | 'edit'.
    *  Owner is always 'edit'; otherwise driven by the assigned custom role, or
    *  the built-in role's today-equivalent surface. Does NOT include the plan
@@ -270,6 +278,22 @@ export const OrganizationProvider: React.FC<{ children: ReactNode; }> = ({ child
     return () => { alive = false; document.removeEventListener('visibilitychange', onVisible); };
   }, [organizationId, memberId]);
   const accessLoading = accessKey !== null && accessFor !== accessKey;
+
+  // An Org admin runs one workspace. Read again whenever somebody is placed or moved.
+  const [homeWorkspaceId, setHomeWorkspaceId] = useState<string | null>(null);
+  const fencedId = role === 'admin' ? (user?.userId ?? null) : null;
+  useEffect(() => {
+    if (!organizationId || !fencedId) { setHomeWorkspaceId(null); return; }
+    let stop: (() => void) | undefined;
+    try {
+      stop = subscribeToPersonWorkspaces(organizationId, (result) => {
+        setHomeWorkspaceId(adminHomeOf({ userId: fencedId, isOwner: false, isAdmin: true }, result.available ? result.assignments : null));
+      });
+    } catch {
+      /* not known: the database still holds the fence */
+    }
+    return () => stop?.();
+  }, [organizationId, fencedId]);
   // A part of a page (a tab, a window or an action) the owner closed for this person.
   const partOpen = (key: string): boolean => {
     if (isOwner) return true;
@@ -395,6 +419,7 @@ export const OrganizationProvider: React.FC<{ children: ReactNode; }> = ({ child
       canInviteMembers,
       canManageBilling,
       canManageSettings,
+      homeWorkspaceId,
       pageLevel,
       canAccessPage: (page: PageKey) => pageLevel(page) !== 'none',
       canEditPage: (page: PageKey) => pageLevel(page) === 'edit',
@@ -406,7 +431,7 @@ export const OrganizationProvider: React.FC<{ children: ReactNode; }> = ({ child
       hrAccess: (isOwner ? 'manage' : role === 'member' || role === 'admin' ? givenIn(access, 'hr') : 'none') as AreaAccess,
       partOpen,
     };
-  }, [organization, loading, error, isOwner, isAdmin, isViewer, canInviteMembers, canManageBilling, canManageSettings, role, user?.userId, access, accessLoading]);
+  }, [organization, loading, error, isOwner, isAdmin, isViewer, canInviteMembers, canManageBilling, canManageSettings, role, user?.userId, access, accessLoading, homeWorkspaceId]);
 
   return (
     <OrganizationContext.Provider value={value}>

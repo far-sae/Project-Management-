@@ -77,6 +77,12 @@ export const canOpenPlan = (who: Pick<TeamRunner, 'isOwner'>): boolean => who.is
 /** Put people in a workspace and move them between workspaces (hr_person_workspaces, 185): the owner and Org admins. */
 export const canPlacePeopleInWorkspaces = (who: Pick<TeamRunner, 'isAdmin'>): boolean => who.isAdmin;
 
+/**
+ * Where the credits went (read only): the owner for the whole team, an Org
+ * admin for the workspace they run (the database cuts the list down, 267).
+ */
+export const canSeeCreditUse = (who: Pick<TeamRunner, 'isAdmin'>): boolean => who.isAdmin;
+
 interface TeamPerson {
   userId: string;
   /** Their organisation role. */
@@ -95,6 +101,16 @@ export function orgRoleChoices(who: TeamRunner, person: TeamPerson, organisation
   if (who.isOwner) return ['admin', 'member', 'viewer'];
   if (isOrgAdminRole(person.role)) return null;
   return ['member', 'viewer'];
+}
+
+/**
+ * Put this one person in a workspace. The owner places anybody. An Org admin
+ * places everybody but an Org admin (themself too): an Org admin runs the one
+ * workspace the owner put them in, so only the owner chooses it (267).
+ */
+export function canPlacePerson(who: TeamRunner, person: TeamPerson): boolean {
+  if (who.isOwner) return true;
+  return who.isAdmin && !isOrgAdminRole(person.role);
 }
 
 /** Take somebody out of the whole organisation: the owner and Org admins; an Org admin only by the owner. */

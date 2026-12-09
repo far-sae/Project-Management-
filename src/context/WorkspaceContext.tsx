@@ -109,8 +109,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const { workspaces, loading, DEFAULT_WORKSPACE_ID, listOrgId, refresh } = useWorkspaces();
   const { projects } = useProjects();
   const { user, loading: authLoading } = useAuth();
-  const { loading: orgLoading, organization } = useOrganization();
-  const [id, setId] = useState<string>(() => readStored() || ALL_WORKSPACES_ID);
+  const { loading: orgLoading, organization, homeWorkspaceId } = useOrganization();
+  const [chosen, setId] = useState<string>(() => readStored() || ALL_WORKSPACES_ID);
+  // An Org admin who runs one workspace is always in it: never in another one, never in "All workspaces".
+  const home = homeWorkspaceId ?? null;
+  const id = home ?? chosen;
 
   // The list can be trusted only when it was read for the organisation the
   // person is in now. Everything that acts on "this workspace is not in the
@@ -151,6 +154,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const refreshWorkspaces = useCallback(() => refresh({ silent: true }), [refresh]);
 
   const select = useCallback((asked: string) => {
+    if (home) return;
     const newId = withoutUnassigned(asked) ?? ALL_WORKSPACES_ID;
     setId(newId);
     writeStored(newId);
@@ -159,7 +163,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     } catch {
       /* ignore */
     }
-  }, []);
+  }, [home]);
 
   const selected = useMemo<Workspace | null>(() => {
     if (id === ALL_WORKSPACES_ID) return null;

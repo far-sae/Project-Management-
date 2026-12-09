@@ -17,11 +17,14 @@ import {
 // ✅ Static import — fixes dynamic/static conflict warning
 import { checkWorkspaceLimit } from "@/services/supabase/database";
 import { logger } from "@/lib/logger";
+import { withinFence } from "@/lib/adminHome";
 
 export const useWorkspaces = () => {
   const { user } = useAuth();
-  const { organization } = useOrganization();
-  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const { organization, homeWorkspaceId } = useOrganization();
+  const [allWorkspaces, setWorkspaces] = useState<Workspace[]>([]);
+  // An Org admin who runs one workspace has that workspace alone in every list.
+  const workspaces = useMemo(() => withinFence(allWorkspaces, homeWorkspaceId), [allWorkspaces, homeWorkspaceId]);
   const [loading, setLoading] = useState(true);
   /**
    * The organisation the list in `workspaces` was read for, or null before any

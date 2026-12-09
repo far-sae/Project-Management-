@@ -81,6 +81,21 @@ describe('where the credits went', () => {
     expect(screen.queryByText(/not paid for/)).toBeNull();
   });
 
+  it('tells an Org admin that it is the use of the workspace they run, with nothing bought on it', async () => {
+    answers(usage({ used: 120, bought: 0, workspaceId: '0a000000-0000-4000-8000-000000000001' }));
+    show();
+    expect(await screen.findByText('120 credits used in the last 30 days')).toBeTruthy();
+    expect(screen.getByText(/credits used in the workspace you run/)).toBeTruthy();
+    expect(screen.queryByText(/credits bought/)).toBeNull();
+  });
+
+  it('says nothing about a workspace to the owner, who reads the whole team', async () => {
+    answers(usage());
+    show();
+    await screen.findByText('1,272.4 credits used in the last 30 days');
+    expect(screen.queryByText(/workspace you run/)).toBeNull();
+  });
+
   it('shows the use by area with its share, and what each area is made of', async () => {
     answers(usage());
     show();
