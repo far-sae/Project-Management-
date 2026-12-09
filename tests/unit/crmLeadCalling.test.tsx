@@ -13,6 +13,7 @@ const state = vi.hoisted(() => {
     on,
     calling: off,
     activities: [] as Record<string, unknown>[],
+    customFields: {} as Record<string, string>,
     fetchRecording: vi.fn(async () => new Blob(['audio'], { type: 'audio/mpeg' })),
     organization: {
       organization: {
@@ -54,7 +55,7 @@ vi.mock('@/services/supabase/crmHub/contacts', () => ({
   getContact: async () => ({
     id: 'lead-1', organizationId: 'org-1', workspaceId: 'ws-1', ownerId: 'u1', companyId: null,
     firstName: 'Elena', lastName: 'Rossi', email: 'elena@harbour.test', phone: '020 7946 0958', jobTitle: null,
-    lifecycleStage: 'lead', leadStatus: 'connected', source: null, notes: null, category: null, customFields: {},
+    lifecycleStage: 'lead', leadStatus: 'connected', source: null, notes: null, category: null, customFields: state.customFields,
     lastContactedAt: null, createdAt: new Date('2026-11-01T09:00:00Z'), updatedAt: new Date('2026-11-01T09:00:00Z'),
   }),
   updateContact: vi.fn(),
@@ -125,6 +126,7 @@ const recordedCall = {
 beforeEach(() => {
   state.calling = state.off;
   state.activities = [];
+  state.customFields = {};
   state.fetchRecording.mockClear();
   // jsdom has no object URLs.
   URL.createObjectURL = vi.fn(() => 'blob:recording');
@@ -139,6 +141,14 @@ describe('lead page: calling', () => {
     expect(screen.queryByRole('dialog', { name: 'Call window' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Call' }));
     expect(screen.getByRole('dialog', { name: 'Call window' }).textContent).toBe('Elena Rossi · 020 7946 0958 · lead-1');
+  });
+
+  it('rings another number kept in a custom field, in the Call window', async () => {
+    state.calling = state.on;
+    state.customFields = { other_phone: '+44 20 7946 0111' };
+    await renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Phone: +44 20 7946 0111' }));
+    expect(screen.getByRole('dialog', { name: 'Call window' }).textContent).toBe('Elena Rossi · +44 20 7946 0111 · lead-1');
   });
 
   it('keeps the Call button as it was while calling is not set up', async () => {

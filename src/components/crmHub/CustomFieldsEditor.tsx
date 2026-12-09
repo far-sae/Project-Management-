@@ -7,11 +7,42 @@ import {
   customFieldLabel, newCustomFieldRow, type CustomFieldRow,
 } from '@/lib/customFields';
 import { defFor, fieldKey, type FieldDef } from '@/lib/crmFieldTypes';
-import { readSmartValue, smartFieldName } from '@/lib/smartField';
+import { readSmartValue, smartFieldName, type SmartKind } from '@/lib/smartField';
 import { SMART_ICON } from '@/components/crmHub/SmartFieldValue';
 
 /** How many already-used names are offered as one-click buttons. */
 const SUGGESTION_LIMIT = 6;
+
+/**
+ * The kinds of field that are one press away. Each gives the field its name,
+ * a box that suits it (an email box, a phone box) and a word under the box
+ * when what was typed is not that kind of thing.
+ */
+const QUICK: Array<{ kind: SmartKind; chip: string; add: string; name: string; type?: string; inputMode?: 'email' | 'tel' | 'url'; placeholder: string; wrong: string }> = [
+  { kind: 'email', chip: 'Email', add: 'Add an email field', name: 'Other email', type: 'email', inputMode: 'email', placeholder: 'name@company.com', wrong: 'This does not look like an email address.' },
+  { kind: 'phone', chip: 'Phone', add: 'Add a phone field', name: 'Other phone', type: 'tel', inputMode: 'tel', placeholder: '+44 7700 900123', wrong: 'This does not look like a phone number.' },
+  { kind: 'website', chip: 'Website', add: 'Add a website field', name: 'Website', inputMode: 'url', placeholder: 'northwind.co.uk', wrong: 'This does not look like a web address.' },
+  { kind: 'linkedin', chip: 'LinkedIn', add: 'Add a LinkedIn field', name: 'LinkedIn', inputMode: 'url', placeholder: 'Paste the link, or type the name', wrong: 'This does not look like a LinkedIn page.' },
+  { kind: 'instagram', chip: 'Instagram', add: 'Add an Instagram field', name: 'Instagram', inputMode: 'url', placeholder: 'Paste the link, or type the @name', wrong: 'This does not look like an Instagram page.' },
+  { kind: 'facebook', chip: 'Facebook', add: 'Add a Facebook field', name: 'Facebook', inputMode: 'url', placeholder: 'Paste the link, or type the name', wrong: 'This does not look like a Facebook page.' },
+  { kind: 'whatsapp', chip: 'WhatsApp', add: 'Add a WhatsApp field', name: 'WhatsApp', type: 'tel', inputMode: 'tel', placeholder: '+44 7700 900123', wrong: 'This does not look like a WhatsApp number.' },
+];
+const quickOf = (kind: SmartKind | undefined) => QUICK.find((q) => q.kind === kind);
+/** A field saved earlier under one of these names ("Other email", "Other email 2") is that kind again when the form opens. */
+const quickByName = (name: string) => {
+  const key = fieldKey(name).replace(/ \d+$/, '');
+  return QUICK.find((q) => fieldKey(q.name) === key);
+};
+
+/** The next free name: "Other email", then "Other email 2". */
+function freeName(base: string, taken: string[]): string {
+  const used = new Set(taken.map(fieldKey));
+  if (!used.has(fieldKey(base))) return base;
+  for (let n = 2; n < 100; n += 1) {
+    if (!used.has(fieldKey(`${base} ${n}`))) return `${base} ${n}`;
+  }
+  return base;
+}
 
 interface CustomFieldsEditorProps {
   rows: CustomFieldRow[];
@@ -42,6 +73,8 @@ export const CustomFieldsEditor: React.FC<CustomFieldsEditorProps> = ({
   const [focus, setFocus] = useState<string | null>(null);
   /** Rows this form named by itself. Such a name follows the value until somebody writes a name of their own. */
   const named = useRef(new Set<string>());
+  /** Rows added with one of the kind buttons, and the kind each was added as. */
+  const kinds = useRef(new Map<string, SmartKind>());
 
   // A new row takes the cursor: its name, or its value when the name is filled in.
   useEffect(() => {
@@ -61,6 +94,14 @@ export const CustomFieldsEditor: React.FC<CustomFieldsEditorProps> = ({
     const row = newCustomFieldRow(name);
     onChange([...rows, row]);
     setFocus(`${row.id}:${name ? 'value' : 'name'}`);
+  };
+  const addKind = (kind: SmartKind) => {
+    const quick = quickOf(kind);
+    if (!quick) return;
+    const row = newCustomFieldRow(freeName(quick.name, rows.map((r) => r.name)));
+    kinds.current.set(row.id, kind);
+    onChange([...rows, row]);
+    setFocus(`${row.id}:value`);
   };
   const patch = (id: string, change: Partial<CustomFieldRow>) =>
     onChange(rows.map((r) => (r.id === id ? { ...r, ...change } : r)));
@@ -100,7 +141,8 @@ export const CustomFieldsEditor: React.FC<CustomFieldsEditorProps> = ({
         <p className="text-sm font-medium text-foreground">Custom fields</p>
         <p className="text-xs text-muted-foreground">
           Anything else worth keeping about this lead, like a budget or an industry.
-          A link, an email address or a phone number is recognised by itself.
+          Add another email, a phone number, a website or a social media page with one press;
+          a link you paste is recognised by itself.
         </p>
       </div>
 
@@ -136,14 +178,16 @@ export const CustomFieldsEditor: React.FC<CustomFieldsEditorProps> = ({
                 </select>
               );
             }
+            // A row added as an email, a phone or a page gets the box that suits it.
+            const quick = def ? undefined : quickOf(kinds.current.get(row.id)) ?? quickByName(row.name);
             return (
               <Input
                 ref={hold(`${row.id}:value`)}
-                type={def?.kind === 'date' ? 'date' : 'text'}
-                inputMode={def?.kind === 'number' ? 'decimal' : undefined}
+                type={def?.kind === 'date' ? 'date' : quick?.type ?? 'text'}
+                inputMode={def?.kind === 'number' ? 'decimal' : quick?.inputMode}
                 value={row.value}
                 onChange={(e) => (def ? patch(row.id, { value: e.target.value }) : setValue(row, e.target.value))}
-                placeholder={def?.kind === 'number' ? 'A number' : 'Value, or paste a link'}
+                placeholder={def?.kind === 'number' ? 'A number' : quick?.placeholder ?? 'Value, or paste a link'}
                 aria-label={`Custom field ${i + 1} value`}
                 maxLength={CUSTOM_FIELD_VALUE_MAX}
                 autoComplete="off"
@@ -157,14 +201,22 @@ export const CustomFieldsEditor: React.FC<CustomFieldsEditorProps> = ({
             size="icon"
             className="text-muted-foreground"
             aria-label={`Remove custom field ${row.name.trim() || i + 1}`}
-            onClick={() => onChange(rows.filter((r) => r.id !== row.id))}
+            onClick={() => { kinds.current.delete(row.id); named.current.delete(row.id); onChange(rows.filter((r) => r.id !== row.id)); }}
             disabled={disabled}
           >
             <X aria-hidden />
           </Button>
           {(() => {
             // Under the value: what it was recognised as. Typed fields (number, date, list) say what they are already.
-            const read = defFor(defs, row.name) ? null : readSmartValue(row.value, row.name);
+            if (defFor(defs, row.name)) return null;
+            const read = readSmartValue(row.value, row.name);
+            const quick = quickOf(kinds.current.get(row.id)) ?? quickByName(row.name);
+            // Added as an email (or a phone, or a page) and what was typed is something else: said, never stopped.
+            const fits = !quick || !read || read.kind === quick.kind
+              || (quick.kind === 'whatsapp' && read.kind === 'phone') || (quick.kind === 'phone' && read.kind === 'whatsapp');
+            if (quick && row.value.trim() !== '' && (!read || !fits)) {
+              return <p className="col-start-2 -mt-1 text-xs text-warning-soft-foreground">{quick.wrong}</p>;
+            }
             if (!read) return null;
             const Icon = SMART_ICON[read.kind];
             return (
@@ -190,6 +242,21 @@ export const CustomFieldsEditor: React.FC<CustomFieldsEditorProps> = ({
         >
           <Plus aria-hidden />Add field
         </Button>
+        {!full && QUICK.map((quick) => {
+          const Icon = SMART_ICON[quick.kind];
+          return (
+            <button
+              key={quick.kind}
+              type="button"
+              aria-label={quick.add}
+              onClick={() => addKind(quick.kind)}
+              disabled={disabled}
+              className="inline-flex min-h-7 items-center gap-1 rounded-full border border-border px-2.5 text-xs text-foreground transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+            >
+              <Icon className="h-3 w-3 text-muted-foreground" aria-hidden />{quick.chip}
+            </button>
+          );
+        })}
         {!full && offered.map((label) => (
           <button
             key={label}

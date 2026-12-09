@@ -341,6 +341,18 @@ describe('lead page', () => {
     expect(state.updateContact).not.toHaveBeenCalled();
   });
 
+  it('writes to another email address kept in a custom field, from the app', async () => {
+    state.lead = { ...makeLead('lead', 'connected'), customFields: { other_email: 'accounts@northwind.test' } };
+    await renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Email: accounts@northwind.test' }));
+    expect((await screen.findByTestId('lead-email')).textContent).toBe('accounts@northwind.test');
+    // The Email button still writes to the lead's own address.
+    cleanup();
+    await renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Email' }));
+    expect((await screen.findByTestId('lead-email')).textContent).toBe('priya@northwind.test');
+  });
+
   it('shows a link in a custom field as something to press', async () => {
     state.lead = { ...makeLead('lead', 'connected'), customFields: { linkedin: 'https://www.linkedin.com/in/priya-shah', industry: 'Retail' } };
     await renderPage();

@@ -331,6 +331,9 @@ export const CrmContactDetailPage: React.FC = () => {
   const [writingEmail, setWritingEmail] = useState(false);
   /** Email or Call was pressed on a lead that has no address or number: asked for here, then it goes on. */
   const [asking, setAsking] = useState<ReachKind | null>(null);
+  /** Another address or number of this lead (kept in a custom field) that the email or the call goes to; null for the lead's own. */
+  const [emailTo, setEmailTo] = useState<string | null>(null);
+  const [callTo, setCallTo] = useState<string | null>(null);
   const [logBody, setLogBody] = useState('');
   /** When it happened (it is often logged afterwards), how a call went, and the deal it was about. */
   const [logWhen, setLogWhen] = useState('');
@@ -1060,7 +1063,14 @@ export const CrmContactDetailPage: React.FC = () => {
                   {customFields.map(([k, v]) => (
                     <div key={k} className="flex items-start justify-between gap-3 text-sm">
                       <span className="text-muted-foreground">{customFieldLabel(k)}</span>
-                      <SmartFieldValue name={customFieldLabel(k)} value={String(v ?? '')} className="text-right font-medium" />
+                      <SmartFieldValue
+                        name={customFieldLabel(k)}
+                        value={String(v ?? '')}
+                        className="text-right font-medium"
+                        // Another address or number of the lead is written to, or rung, from here like the lead's own.
+                        onEmail={can.email && contact.workspaceId ? (address) => { setEmailTo(address); setWritingEmail(true); } : undefined}
+                        onPhone={can.call && calling.inApp ? (number) => { setCallTo(number); setShowCall(true); } : undefined}
+                      />
                     </div>
                   ))}
                 </div>
@@ -1109,22 +1119,24 @@ export const CrmContactDetailPage: React.FC = () => {
         onCreated={refresh}
       />
 
-      {contact.phone && (
+      {(callTo ?? contact.phone) && (
         <CallDialog
           open={showCall}
-          onOpenChange={setShowCall}
+          onOpenChange={(open) => { setShowCall(open); if (!open) setCallTo(null); }}
           name={fullName}
-          phone={contact.phone}
+          phone={callTo ?? contact.phone ?? ''}
           target={{ contactId: contact.id }}
           setup={calling.setup}
           onLogged={() => void refresh()}
         />
       )}
 
-      {contact.email && contact.workspaceId && (
+      {(emailTo ?? contact.email) && contact.workspaceId && (
         <LeadEmailDialog
-          open={writingEmail} onOpenChange={setWritingEmail} workspaceId={contact.workspaceId}
-          lead={{ id: contact.id, name: fullName, email: contact.email }} onSent={() => void refresh()}
+          open={writingEmail}
+          onOpenChange={(open) => { setWritingEmail(open); if (!open) setEmailTo(null); }}
+          workspaceId={contact.workspaceId}
+          lead={{ id: contact.id, name: fullName, email: emailTo ?? contact.email ?? '' }} onSent={() => void refresh()}
         />
       )}
 

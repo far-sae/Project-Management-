@@ -68,7 +68,75 @@ describe('custom fields: what is put in is recognised', () => {
   });
 });
 
+describe('custom fields: the kinds that are one press away', () => {
+  it('adds an email field, with a box for an email address', () => {
+    render(<Form />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add an email field' }));
+    expect(nameBox().value).toBe('Other email');
+    expect(valueBox().type).toBe('email');
+    expect(document.activeElement).toBe(valueBox());
+    fireEvent.change(valueBox(), { target: { value: 'elena at northwind' } });
+    expect(screen.getByText('This does not look like an email address.')).toBeTruthy();
+    fireEvent.change(valueBox(), { target: { value: 'elena@northwind.test' } });
+    expect(screen.queryByText('This does not look like an email address.')).toBeNull();
+    expect(screen.getByText('Email address')).toBeTruthy();
+    // The name was chosen with the button: what is typed in the value does not change it.
+    expect(nameBox().value).toBe('Other email');
+  });
+
+  it('adds a phone field, with a box for a phone number', () => {
+    render(<Form />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add a phone field' }));
+    expect(nameBox().value).toBe('Other phone');
+    expect(valueBox().type).toBe('tel');
+    fireEvent.change(valueBox(), { target: { value: '07700 900123' } });
+    expect(screen.getByText('Phone number')).toBeTruthy();
+    fireEvent.change(valueBox(), { target: { value: 'ask Dana' } });
+    expect(screen.getByText('This does not look like a phone number.')).toBeTruthy();
+  });
+
+  it('adds a second one under the next name', () => {
+    render(<Form />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add an email field' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add an email field' }));
+    expect(nameBox(1).value).toBe('Other email');
+    expect(nameBox(2).value).toBe('Other email 2');
+  });
+
+  it('offers a website and the social media pages too', () => {
+    render(<Form />);
+    for (const name of ['Add a website field', 'Add a LinkedIn field', 'Add an Instagram field', 'Add a Facebook field', 'Add a WhatsApp field']) {
+      expect(screen.getByRole('button', { name })).toBeTruthy();
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Add an Instagram field' }));
+    expect(nameBox().value).toBe('Instagram');
+    fireEvent.change(valueBox(), { target: { value: '@northwind.studio' } });
+    expect(screen.getByText('Instagram link')).toBeTruthy();
+  });
+
+  it('says nothing while the box is empty', () => {
+    render(<Form />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add a phone field' }));
+    expect(screen.queryByText(/does not look like/)).toBeNull();
+  });
+});
+
 describe('a custom field on the page', () => {
+  it('writes to another email address of the lead from the app, when the page can', () => {
+    const asked: string[] = [];
+    render(<SmartFieldValue name="Other email" value="elena@northwind.test" onEmail={(to) => asked.push(to)} />);
+    expect(screen.queryByRole('link')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Email: elena@northwind.test' }));
+    expect(asked).toEqual(['elena@northwind.test']);
+  });
+
+  it('rings another number of the lead from the app, when the page can', () => {
+    const asked: string[] = [];
+    render(<SmartFieldValue name="Other phone" value="020 7946 0958" onPhone={(to) => asked.push(to)} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Phone: 020 7946 0958' }));
+    expect(asked).toEqual(['020 7946 0958']);
+  });
+
   it('shows a link as something to press, opened in a new tab', () => {
     render(<SmartFieldValue name="LinkedIn" value="https://www.linkedin.com/in/elena-rossi" />);
     const link = screen.getByRole('link', { name: 'LinkedIn: in/elena-rossi' }) as HTMLAnchorElement;
