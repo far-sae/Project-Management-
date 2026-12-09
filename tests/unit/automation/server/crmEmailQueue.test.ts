@@ -141,6 +141,20 @@ describe("a meeting invite outside the sending hours", () => {
     expect(s.w.resend.calls[0].body.subject).toMatch(/^Invitation: Website review/);
   });
 
+  it("goes with the subject and the words that were written, when it waited", async () => {
+    const s = setup();
+    await s.w.mailStore.saveCrmEmailSettings(WS, HOURS);
+    const meeting = s.w.store.seedMeeting({ workspaceId: WS, contactId: s.lead.id, title: "Website review", startsAt: "2026-11-20T15:00:00.000Z", durationMinutes: 30, joinUrl: JOIN, shortCode: "abc-defg-hij" });
+    const out = await s.w.call(OWNER, "POST", `meetings/${meeting.id}/invite`, { timeZone: "Europe/London", subject: "Our call on Friday", body: "Hello Elena,\n\nHere is the link." });
+    expect(out.json).toMatchObject({ queued: true });
+    s.w.setNow("2026-11-18T11:00:00.000Z");
+    await s.w.cron();
+    expect(s.w.resend.calls).toHaveLength(1);
+    expect(s.w.resend.calls[0].body.subject).toBe("Our call on Friday");
+    expect(String(s.w.resend.calls[0].body.text).startsWith("Hello Elena,\n\nHere is the link.")).toBe(true);
+    expect(String(s.w.resend.calls[0].body.text)).toContain("Join the meeting: https://taskcalendar.co.uk/m/abc-defg-hij");
+  });
+
   it("is not held past the start of the meeting", async () => {
     const s = setup();
     await s.w.mailStore.saveCrmEmailSettings(WS, HOURS);

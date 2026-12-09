@@ -4,6 +4,7 @@
 import React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { setInternalsVisible } from '@/lib/publicError';
 import { defaultStart, meetingState, startOf, whenLabel } from '@/lib/crmMeetings';
 import type { CrmMeeting } from '@/services/supabase/crmHub/meetings';
@@ -22,6 +23,16 @@ vi.mock('@/services/supabase/crmHub/meetings', () => ({
   listLeadMeetings: h.listLeadMeetings, createMeeting: h.createMeeting, cancelMeeting: h.cancelMeeting, emailMeetingInvite: h.emailMeetingInvite,
 }));
 vi.mock('@/services/automation/client', () => ({ errorSentence: (e: unknown) => (e instanceof Error ? e.message : 'The request could not be completed. Please try again.') }));
+// The invite is written in the CRM's email writer: it reads our company's name and the saved templates.
+vi.mock('@/services/signroom/client', () => ({
+  signroomClient: () => ({
+    call: async (path: string) => {
+      if (path === 'session') return { workspace: { name: 'Northwind Studio' } };
+      throw new Error('not here');
+    },
+  }),
+}));
+vi.mock('@/services/supabase/crmHub/emailTemplates', () => ({ listEmailTemplates: async () => [], createEmailTemplate: vi.fn() }));
 
 import { LeadMeetings } from '@/components/crmHub/LeadMeetings';
 
@@ -43,8 +54,20 @@ const Harness: React.FC<{ email?: string | null; startOpen?: boolean; onChanged?
   );
 };
 const show = async (props: React.ComponentProps<typeof Harness> = {}) => {
-  render(<Harness {...props} />);
+  render(<MemoryRouter><Harness {...props} /></MemoryRouter>);
   await waitFor(() => expect(screen.queryByLabelText('Loading meetings')).toBeNull());
+};
+
+/** The usual words of an invite, as the writer starts with them. */
+const usualSubject = (title: string, at: Date) => `Invitation: ${title}, ${whenLabel(at)}`;
+const USUAL_BODY = 'Hello Elena,\n\nI would like to invite you to a video meeting. The time and the link to join are below.\n\nKind regards,\nNorthwind Studio';
+
+/** Presses the writer's send button once the email is ready, and says yes to the question. */
+const sendFrom = async (dialog: HTMLElement, send: string, yes: string) => {
+  const button = within(dialog).getByRole('button', { name: send }) as HTMLButtonElement;
+  await waitFor(() => expect(button.disabled).toBe(false));
+  fireEvent.click(button);
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: yes }));
 };
 
 beforeAll(() => {
@@ -106,22 +129,56 @@ describe('the meetings of a lead', () => {
     expect((screen.getByRole('button', { name: 'Join Website review' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('emails the invite from the list, and says who got it', async () => {
+  it('opens the email to write before the invite goes: a subject and a message, with the meeting and its link added', async () => {
+    await show();
+    fireEvent.click(screen.getByRole('button', { name: 'Email the invite for Website review' }));
+    const writer = await screen.findByRole('dialog', { name: 'Email the invite' });
+    // Nothing is sent by opening it.
+    expect(h.emailMeetingInvite).not.toHaveBeenCalled();
+    expect((within(writer).getByLabelText('Subject') as HTMLInputElement).value).toBe(usualSubject('Website review', new Date(2026, 11, 2, 15, 0, 0)));
+    await waitFor(() => expect((within(writer).getByLabelText('Message') as HTMLTextAreaElement).value).toBe(USUAL_BODY));
+    const added = within(writer).getByRole('group', { name: 'Added under your words' });
+    expect(added.textContent).toContain('Website review');
+    expect(added.textContent).toContain('Join meeting');
+  });
+
+  it('emails the invite from the list with the subject and the words that were written, and says who got it', async () => {
     const onChanged = vi.fn();
     await show({ onChanged });
     fireEvent.click(screen.getByRole('button', { name: 'Email the invite for Website review' }));
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, send it' }));
-    await waitFor(() => expect(h.emailMeetingInvite).toHaveBeenCalledWith('ws-1', 'm1', { timeZone: expect.any(String) }));
+    const writer = await screen.findByRole('dialog', { name: 'Email the invite' });
+    fireEvent.change(within(writer).getByLabelText('Subject'), { target: { value: '  Our call on Wednesday ' } });
+    fireEvent.change(within(writer).getByLabelText('Message'), { target: { value: 'Hello Elena,\n\nHere is the link for our call.' } });
+    await sendFrom(writer, 'Send the invite', 'Yes, send it');
+    await waitFor(() => expect(h.emailMeetingInvite).toHaveBeenCalledWith('ws-1', 'm1', {
+      timeZone: expect.any(String), subject: 'Our call on Wednesday', body: 'Hello Elena,\n\nHere is the link for our call.',
+    }));
     await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('The invite was emailed to elena@northwind.example.'));
     expect(onChanged).toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Email the invite' })).toBeNull());
+  });
+
+  it('will not send an invite without a subject or without a message', async () => {
+    await show();
+    fireEvent.click(screen.getByRole('button', { name: 'Email the invite for Website review' }));
+    const writer = await screen.findByRole('dialog', { name: 'Email the invite' });
+    const send = within(writer).getByRole('button', { name: 'Send the invite' }) as HTMLButtonElement;
+    await waitFor(() => expect(send.disabled).toBe(false));
+    fireEvent.change(within(writer).getByLabelText('Subject'), { target: { value: '   ' } });
+    expect(send.disabled).toBe(true);
+    fireEvent.change(within(writer).getByLabelText('Subject'), { target: { value: 'Our call' } });
+    fireEvent.change(within(writer).getByLabelText('Message'), { target: { value: '' } });
+    expect(send.disabled).toBe(true);
   });
 
   it('says in plain words why an invite did not go out', async () => {
     h.emailMeetingInvite.mockRejectedValue(new Error('This person asked not to get emails from you, so the invite was not emailed. You can copy the link and send it another way.'));
     await show();
     fireEvent.click(screen.getByRole('button', { name: 'Email the invite for Website review' }));
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, send it' }));
+    await sendFrom(await screen.findByRole('dialog', { name: 'Email the invite' }), 'Send the invite', 'Yes, send it');
     await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith(expect.stringMatching(/asked not to get emails/)));
+    // The writer stays open, so what was written is not lost.
+    expect(screen.getByRole('dialog', { name: 'Email the invite' })).toBeTruthy();
   });
 
   it('cancels a meeting only after it is confirmed, and says the lead is not told', async () => {
@@ -172,7 +229,8 @@ describe('planning a meeting', () => {
     expect((within(dialog).getByLabelText('Day and time') as HTMLInputElement).value).toBe('2026-11-29T10:00');
     expect((within(dialog).getByLabelText('How long') as HTMLSelectElement).value).toBe('30');
     expect((within(dialog).getByRole('checkbox') as HTMLInputElement).checked).toBe(true);
-    expect(within(dialog).getByRole('button', { name: 'Plan and email the link' })).toBeTruthy();
+    // With the link emailed, the email is written next.
+    expect(within(dialog).getByRole('button', { name: 'Next: write the email' })).toBeTruthy();
   });
 
   it('makes the link, writes the meeting down and emails the link, in that order', async () => {
@@ -181,16 +239,21 @@ describe('planning a meeting', () => {
     fireEvent.change(within(dialog).getByLabelText('What it is about'), { target: { value: ' Website review ' } });
     fireEvent.change(within(dialog).getByLabelText('Day and time'), { target: { value: '2026-12-02T15:00' } });
     fireEvent.change(within(dialog).getByLabelText('How long'), { target: { value: '45' } });
-    fireEvent.change(within(dialog).getByLabelText('A note for the invite (optional)'), { target: { value: 'Bring the login details.' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Plan and email the link' }));
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, plan and email' }));
     const startsAt = new Date(2026, 11, 2, 15, 0, 0);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Next: write the email' }));
+    // Step 2: the email, started from this meeting. Nothing is made or sent yet.
+    expect((within(dialog).getByLabelText('Subject') as HTMLInputElement).value).toBe(usualSubject('Website review', startsAt));
+    expect(h.createMeetingInvite).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByLabelText('Message'), { target: { value: 'Hello Elena,\n\nBring the login details.' } });
+    await sendFrom(dialog, 'Plan and email the link', 'Yes, plan and email');
     await waitFor(() => expect(h.emailMeetingInvite).toHaveBeenCalledTimes(1));
     expect(h.createMeetingInvite).toHaveBeenCalledWith({ workspaceId: 'ws-1', startsAt: startsAt.toISOString(), label: 'Website review' });
     expect(h.createMeeting).toHaveBeenCalledWith({
       organizationId: 'org-1', workspaceId: 'ws-1', contactId: 'lead-1', title: 'Website review', startsAt, durationMinutes: 45, roomName: ROOM, joinUrl: LINK,
     });
-    expect(h.emailMeetingInvite).toHaveBeenCalledWith('ws-1', 'm-new', { timeZone: expect.any(String), message: 'Bring the login details.' });
+    expect(h.emailMeetingInvite).toHaveBeenCalledWith('ws-1', 'm-new', {
+      timeZone: expect.any(String), subject: usualSubject('Website review', startsAt), body: 'Hello Elena,\n\nBring the login details.',
+    });
     expect(h.createMeetingInvite.mock.invocationCallOrder[0]).toBeLessThan(h.createMeeting.mock.invocationCallOrder[0]);
     expect(h.createMeeting.mock.invocationCallOrder[0]).toBeLessThan(h.emailMeetingInvite.mock.invocationCallOrder[0]);
     await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Meeting planned. The link was emailed to elena@northwind.example.'));
@@ -219,8 +282,8 @@ describe('planning a meeting', () => {
   it('keeps the meeting when the email does not go out, and says both', async () => {
     h.emailMeetingInvite.mockRejectedValue(new Error('The invite could not be emailed from here. Copy the link and send it yourself.'));
     const dialog = await openPlanner();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Plan and email the link' }));
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, plan and email' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Next: write the email' }));
+    await sendFrom(dialog, 'Plan and email the link', 'Yes, plan and email');
     await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith('The meeting is planned, but the invite was not emailed. The invite could not be emailed from here. Copy the link and send it yourself.'));
     expect(h.createMeeting).toHaveBeenCalledTimes(1);
     expect(h.listLeadMeetings).toHaveBeenCalledTimes(2);
@@ -230,8 +293,8 @@ describe('planning a meeting', () => {
     h.createMeetingInvite.mockRejectedValue(new Error('call-guest is not configured. Set CALL_INVITE_SECRET'));
     setInternalsVisible(false);
     const dialog = await openPlanner();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Plan and email the link' }));
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, plan and email' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Next: write the email' }));
+    await sendFrom(dialog, 'Plan and email the link', 'Yes, plan and email');
     await waitFor(() => expect(h.toast.error).toHaveBeenCalled());
     expect(String(h.toast.error.mock.calls[0][0])).not.toMatch(/CALL_INVITE_SECRET|call-guest/);
     expect(h.createMeeting).not.toHaveBeenCalled();
@@ -244,7 +307,18 @@ describe('planning a meeting', () => {
     const dialog = await openPlanner();
     fireEvent.change(within(dialog).getByLabelText('Day and time'), { target: { value: '2026-11-27T09:00' } });
     expect(within(dialog).getByRole('alert').textContent).toBe('This time has passed. Choose a later one.');
-    expect((within(dialog).getByRole('button', { name: 'Plan and email the link' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(dialog).getByRole('button', { name: 'Next: write the email' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('goes back from the email to the meeting, and the email follows what was changed', async () => {
+    const dialog = await openPlanner();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Next: write the email' }));
+    expect((within(dialog).getByLabelText('Subject') as HTMLInputElement).value).toContain('Meeting with Elena Rossi');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Back' }));
+    fireEvent.change(within(dialog).getByLabelText('What it is about'), { target: { value: 'Website review' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Next: write the email' }));
+    expect((within(dialog).getByLabelText('Subject') as HTMLInputElement).value).toContain('Website review');
+    expect(h.createMeeting).not.toHaveBeenCalled();
   });
 
   it('can be opened from elsewhere on the page', async () => {

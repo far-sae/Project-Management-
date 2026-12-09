@@ -11,6 +11,7 @@ import type { AutoDeps } from "./deps.js";
 import { sendEmailToLead } from "./leadEmail.js";
 import { crmSendPlan, sendDueCrmEmails } from "./crmQueue.js";
 import { sendMeetingInvite } from "./meetings.js";
+import { sendEmailToCompany } from "./companyEmail.js";
 import { FAILED_MESSAGE, NOT_FOUND_MESSAGE, setupSentence, TABLES_MISSING_MESSAGE } from "./messages.js";
 import { getOverview, setUp } from "./overview.js";
 import { aiTurn } from "./aiChat.js";
@@ -103,6 +104,12 @@ async function userRoute(deps: AutoDeps, r: RouteRequest, user: SignedInUser): P
   // One email from a person to one lead, written on the lead's page.
   if (head === "leads") {
     if (n === 3 && post && third === "email") return ok(await sendEmailToLead(deps, user, second, body));
+    return notFound();
+  }
+
+  // One email from a person to a company, written on the company's page.
+  if (head === "companies") {
+    if (n === 3 && post && third === "email") return ok(await sendEmailToCompany(deps, user, second, body));
     return notFound();
   }
 

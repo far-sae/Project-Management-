@@ -36,6 +36,7 @@ import { StatusPill } from '@/components/common/StatusPill';
 import { CompanyFormDialog } from '@/components/crmHub/CompanyFormDialog';
 import { Button } from '@/components/ui/button';
 import { CallDialog } from '@/components/crmHub/CallDialog';
+import { LeadEmailDialog } from '@/components/crmHub/LeadEmailDialog';
 import { CallRecording, recordedCallId } from '@/components/crmHub/CallRecording';
 import { useCalling } from '@/hooks/useCalling';
 import { usePartOpen } from '@/hooks/usePartOpen';
@@ -134,6 +135,8 @@ export const CrmCompanyDetailPage: React.FC = () => {
   // Ringing the company from the browser: owners and admins, once a phone provider is set up.
   const calling = useCalling();
   const [showCall, setShowCall] = useState(false);
+  /** The window that writes an email to the company's own address, sent from the app. */
+  const [writingEmail, setWritingEmail] = useState(false);
   const [showDelete, setShowDelete] = useState(false);
   const [noteBody, setNoteBody] = useState('');
   const [followUpTitle, setFollowUpTitle] = useState('');
@@ -345,11 +348,14 @@ export const CrmCompanyDetailPage: React.FC = () => {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {can.notes && <Button variant="outline" onClick={writeNote}><StickyNote aria-hidden />Note</Button>}
-              {can.email && company.email && (
+              {/* Written and sent here, from the CRM's own mailbox. Without a workspace it is handed to the device's mail program. */}
+              {can.email && company.email && (company.workspaceId ? (
+                <Button variant="outline" onClick={() => setWritingEmail(true)}><Mail aria-hidden />Email</Button>
+              ) : (
                 <Button variant="outline" asChild>
                   <a href={`mailto:${company.email}`}><Mail aria-hidden />Email</a>
                 </Button>
-              )}
+              ))}
               {can.call && company.phone && (calling.inApp ? (
                 <Button variant="outline" onClick={() => setShowCall(true)}><Phone aria-hidden />Call</Button>
               ) : (
@@ -396,7 +402,9 @@ export const CrmCompanyDetailPage: React.FC = () => {
               </EditableFact>
               <EditableFact label="Email" kind="email" value={company.email ?? ''} onSave={(v) => saveFact({ email: v })}>
                 {company.email
-                  ? <a href={`mailto:${company.email}`} className="hover:underline">{company.email}</a>
+                  ? (can.email && company.workspaceId
+                    ? <button type="button" onClick={() => setWritingEmail(true)} className="break-all text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title="Write an email to this address">{company.email}</button>
+                    : <a href={`mailto:${company.email}`} className="hover:underline">{company.email}</a>)
                   : NOT_SET}
               </EditableFact>
               <EditableFact label="LinkedIn" kind="url" value={company.linkedinUrl ?? ''} placeholder="linkedin.com/company/…" onSave={(v) => saveFact({ linkedinUrl: v })}>
@@ -693,6 +701,13 @@ export const CrmCompanyDetailPage: React.FC = () => {
           target={{ companyId: company.id }}
           setup={calling.setup}
           onLogged={() => void refresh()}
+        />
+      )}
+
+      {company.email && company.workspaceId && (
+        <LeadEmailDialog
+          open={writingEmail} onOpenChange={setWritingEmail} workspaceId={company.workspaceId} to="company"
+          lead={{ id: company.id, name: company.name, email: company.email }} onSent={() => void refresh()}
         />
       )}
 

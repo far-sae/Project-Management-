@@ -122,8 +122,21 @@ export async function cancelMeeting(id: string): Promise<void> {
 /** Who it went to; `queued` with `when` when it waits for the company's sending hours or for tomorrow's limit. */
 export type InviteSent = { sentTo: string; queued?: boolean; when?: string };
 
-export async function emailMeetingInvite(workspaceId: string, meetingId: string, input: { timeZone: string; message?: string }): Promise<InviteSent> {
+/**
+ * Emails the meeting's link to its lead. `subject` and `body` are the person's
+ * own words; the server adds the meeting, its time and the link under them.
+ * Without them the usual invite goes out. `fromMailbox`: the CRM mailbox chosen in From.
+ */
+export async function emailMeetingInvite(
+  workspaceId: string,
+  meetingId: string,
+  input: { timeZone: string; message?: string; subject?: string; body?: string; fromMailbox?: string },
+): Promise<InviteSent> {
   return automationClient(workspaceId).call<InviteSent>(`meetings/${encodeURIComponent(meetingId)}/invite`, {
-    timeZone: input.timeZone, message: input.message ?? '',
+    timeZone: input.timeZone,
+    message: input.message ?? '',
+    ...(input.subject ? { subject: input.subject } : {}),
+    ...(input.body ? { body: input.body } : {}),
+    ...(input.fromMailbox ? { fromMailbox: input.fromMailbox } : {}),
   });
 }

@@ -255,7 +255,7 @@ function leadFrom(r: Row): Lead {
 }
 
 function companyFrom(r: Row): Company {
-  return { id: r.id, name: str(r.name), website: str(r.website), industry: str(r.industry), city: str(r.city), country: str(r.country), companySize: str(r.company_size), notes: str(r.notes) };
+  return { id: r.id, name: str(r.name), website: str(r.website), industry: str(r.industry), city: str(r.city), country: str(r.country), companySize: str(r.company_size), notes: str(r.notes), email: str(r.email) };
 }
 
 function dealFrom(r: Row): Deal {

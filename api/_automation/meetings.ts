@@ -18,6 +18,12 @@ import type { Lead } from "./store.js";
  * meeting of this workspace, and the lead's own address from the CRM. So it
  * cannot be used to write to anybody else, or to send any other link.
  *
+ * The person may write the subject and the words themselves (`subject`,
+ * `body`). Their words open the email in place of the usual greeting; the
+ * meeting, its time and the Join link are always added under them by this
+ * server, so whatever is written, the only link the email carries as a link
+ * is the meeting's own.
+ *
  * It goes out through the documents server's sendMail: the workspace's own
  * mailbox when one is connected, else the app's sender, with the same limits
  * and the same delivery log as every other email of the workspace.
@@ -86,7 +92,15 @@ export function timeRange(startsAt: string, minutes: number, timeZone: unknown):
   return words("UTC");
 }
 
-export type InviteWords = { firstName: string; from: string; title: string; when: string; joinUrl: string; message: string };
+export type InviteWords = {
+  firstName: string; from: string; title: string; when: string; joinUrl: string; message: string;
+  /** The person's own words. When there are any they open the email, in place of the greeting and "has invited you". */
+  body?: string;
+};
+
+/** The longest subject and words of an invite somebody wrote themselves: the same as an email to a lead. */
+export const INVITE_SUBJECT_MAX = 200;
+export const INVITE_BODY_MAX = 20000;
 
 /** "elena" → "Elena": a greeting starts with a capital. */
 const greetName = (name: string): string => (name ? name.charAt(0).toUpperCase() + name.slice(1) : "");
@@ -94,10 +108,9 @@ const greetName = (name: string): string => (name ? name.charAt(0).toUpperCase()
 /** The email, as plain text. */
 export function inviteText(p: InviteWords): string {
   const name = greetName(p.firstName);
+  const opening = p.body ? [p.body] : [name ? `Hi ${name},` : "Hi,", "", `${p.from} has invited you to a video meeting.`];
   const lines = [
-    name ? `Hi ${name},` : "Hi,",
-    "",
-    `${p.from} has invited you to a video meeting.`,
+    ...opening,
     "",
     p.title,
     p.when,
@@ -119,13 +132,16 @@ export function inviteHtml(p: InviteWords): string {
   const message = p.message
     ? `<p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#1f2937">${esc(p.message).replace(/\r\n|\r|\n/g, "<br>")}</p>`
     : "";
+  const opening = p.body
+    ? `<p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#1f2937">${esc(p.body).replace(/\r\n|\r|\n/g, "<br>")}</p>`
+    : `<p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#1f2937">${name ? `Hi ${esc(name)},` : "Hi,"}</p>
+<p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#1f2937">${esc(p.from)} has invited you to a video meeting.</p>`;
   return `<!doctype html><html><body style="margin:0;padding:0;background:#f3f4f6">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f6;padding:24px 12px">
 <tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;font-family:Arial,Helvetica,sans-serif">
 <tr><td style="padding:28px 28px 8px">
-<p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#1f2937">${name ? `Hi ${esc(name)},` : "Hi,"}</p>
-<p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#1f2937">${esc(p.from)} has invited you to a video meeting.</p>
+${opening}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e5e7eb;border-radius:10px;background:#f9fafb">
 <tr><td style="padding:16px 18px">
 <p style="margin:0 0 6px;font-size:17px;font-weight:bold;color:#111827">${esc(p.title)}</p>
@@ -164,6 +180,10 @@ export async function sendMeetingInvite(deps: AutoDeps, user: SignedInUser, id: 
   if (blocked) throw new AppError(`${notEmailedSentence(blocked, "the invite was not emailed")} You can also copy the link and send it another way.`);
   if (!deps.mail) throw new AppError(INVITE_NOT_SENT_MESSAGE, 503);
 
+  // The person's own subject (one line: a line break could start a header of its own) and words.
+  const subject = typeof body.subject === "string" ? oneLine(body.subject, INVITE_SUBJECT_MAX) : "";
+  const words = typeof body.body === "string" ? body.body.replace(/\r\n/g, "\n").trim() : "";
+  if (words.length > INVITE_BODY_MAX) throw new AppError(`Keep the email to ${INVITE_BODY_MAX.toLocaleString("en-GB")} characters.`);
   const details = {
     timeZone: typeof body.timeZone === "string" ? body.timeZone.slice(0, 64) : "",
     message: typeof body.message === "string" ? body.message.replace(/\r\n/g, "\n").trim().slice(0, 2000) : "",
@@ -175,11 +195,11 @@ export async function sendMeetingInvite(deps: AutoDeps, user: SignedInUser, id: 
     if (Date.parse(plan.at) >= Date.parse(meeting.startsAt)) throw new AppError(MEETING_TOO_SOON_MESSAGE);
     await deps.store.queueCrmEmail({
       organizationId: ctx.organizationId, workspaceId: ctx.workspaceId, contactId: lead.id, userId: user.id,
-      kind: "meeting-invite", meetingId: meeting.id, subject: "", body: "", details, fromMailbox: fromMailbox ?? null, dueAt: plan.at,
+      kind: "meeting-invite", meetingId: meeting.id, subject, body: words, details, fromMailbox: fromMailbox ?? null, dueAt: plan.at,
     });
     return { sentTo: to, queued: true, at: plan.at, when: planSentence(plan) };
   }
-  return deliverMeetingInvite(deps, ctx, meeting, lead, user.id, { ...details, fromMailbox });
+  return deliverMeetingInvite(deps, ctx, meeting, lead, user.id, { ...details, subject, body: words, fromMailbox });
 }
 
 /** Emails one meeting's invite now and records it: the steps of "send now" and of a queued invite whose time has come. */
@@ -189,7 +209,7 @@ export async function deliverMeetingInvite(
   meeting: NonNullable<Awaited<ReturnType<AutoDeps["store"]["getMeeting"]>>>,
   lead: Lead,
   userId: string,
-  opts: { timeZone: unknown; message: string; fromMailbox?: string },
+  opts: { timeZone: unknown; message: string; subject?: string; body?: string; fromMailbox?: string },
 ): Promise<InviteResult> {
   const to = leadAddress(lead);
   if (!to) throw new AppError(NO_ADDRESS_MESSAGE);
@@ -199,14 +219,16 @@ export async function deliverMeetingInvite(
   const range = timeRange(meeting.startsAt, meeting.durationMinutes, opts.timeZone);
   const link = meetingLink(meeting);
   const message = opts.message;
+  const ownWords = (opts.body ?? "").trim();
+  const ownSubject = oneLine(opts.subject ?? "", INVITE_SUBJECT_MAX);
   try {
     // The documents server's own row for this workspace (same id): its sender name and mailboxes.
     const sender = await deps.mail.store.ensureWorkspace(ctx.workspaceId, ctx.name, userId);
     await sendMail(deps.mail, sender, {
       to,
-      subject: `Invitation: ${title}, ${when}`,
+      subject: ownSubject || `Invitation: ${title}, ${when}`,
       ...(() => {
-        const words: InviteWords = { firstName: oneLine(lead.firstName ?? "", 80), from: oneLine(sender.senderName || sender.name || ctx.name, 120), title, when: range, joinUrl: link, message };
+        const words: InviteWords = { firstName: oneLine(lead.firstName ?? "", 80), from: oneLine(sender.senderName || sender.name || ctx.name, 120), title, when: range, joinUrl: link, message, body: ownWords };
         return { text: inviteText(words), html: inviteHtml(words) };
       })(),
       purpose: MEETING_INVITE_PURPOSE,
@@ -223,7 +245,7 @@ export async function deliverMeetingInvite(
   try {
     await deps.store.markMeetingInvited(ctx.workspaceId, meeting.id, to, nowOf(deps).toISOString());
     await deps.store.logActivity(lead, {
-      type: "meeting", description: `Meeting invite sent: “${title}”, ${when}`, contactId: lead.id, companyId: lead.companyId, dealId: null,
+      type: "meeting", description: `Meeting invite sent: “${title}”, ${when}${ownWords ? `\n\n${ownWords.slice(0, 4000)}` : ""}`, contactId: lead.id, companyId: lead.companyId, dealId: null,
       metadata: { source: "meeting-invite", meetingId: meeting.id, startsAt: meeting.startsAt }, userId,
     });
   } catch (e) {

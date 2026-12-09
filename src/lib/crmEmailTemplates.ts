@@ -71,7 +71,11 @@ export const DEFAULT_EMAIL: Record<EmailTemplateKind, { subject: string; body: s
     body: 'Hello {{name}},\n\nPlease review and sign {{title}}.\n\nThank you,\n{{company}}',
   },
   lead: { subject: '', body: 'Hello {{first_name}},\n\n\n\nKind regards,\n{{company}}' },
-  meeting: { subject: '', body: '' },
+  // The meeting, its time and the Join link are added under these words by the server.
+  meeting: {
+    subject: 'Invitation: {{title}}, {{when}}',
+    body: 'Hello {{first_name}},\n\nI would like to invite you to a video meeting. The time and the link to join are below.\n\nKind regards,\n{{company}}',
+  },
 };
 
 /**

@@ -156,3 +156,55 @@ describe("sending the invite", () => {
     expect((await s.w.call(OWNER, "GET", `meetings/${s.meeting.id}/invite`)).status).toBe(404);
   });
 });
+
+describe("an invite somebody wrote themselves", () => {
+  const OWN = { timeZone: "Europe/London", subject: "  Our call on\nWednesday ", body: "Hello Elena,\r\n\r\nHere is the link for our call.\n\nSam" };
+
+  it("goes out with their subject and their words, and the meeting and its link under them", async () => {
+    const s = setup();
+    const out = await s.invite(OWNER, s.meeting.id, OWN);
+    expect(out.status).toBe(200);
+    const sent = s.w.resend.calls[0].body;
+    // A subject is one line.
+    expect(sent.subject).toBe("Our call on Wednesday");
+    const text = String(sent.text);
+    expect(text.startsWith("Hello Elena,\n\nHere is the link for our call.\n\nSam")).toBe(true);
+    expect(text).not.toContain("has invited you to a video meeting");
+    expect(text).toContain("Website review\nWednesday 2 December 2026 · 15:00 – 15:30 (Europe/London)");
+    expect(text).toContain("Join the meeting: https://taskcalendar.co.uk/m/abc-defg-hij");
+    expect(text).toMatch(/No app or account needed/);
+    const html = String(sent.html);
+    expect(html).toContain("Hello Elena,<br><br>Here is the link for our call.<br><br>Sam");
+    expect(html).not.toContain("has invited you to a video meeting");
+    expect(html).toContain(">Join meeting<");
+    // The words that were sent are on the lead's timeline.
+    const line = s.w.store.activities().find((a) => a.contactId === s.lead.id && a.type === "meeting");
+    expect(line?.description).toContain("Meeting invite sent: “Website review”");
+    expect(line?.description).toContain("Here is the link for our call.");
+  });
+
+  it("uses the usual subject when only the words were written", async () => {
+    const s = setup();
+    await s.invite(OWNER, s.meeting.id, { timeZone: "Europe/London", body: "See you there." });
+    const sent = s.w.resend.calls[0].body;
+    expect(sent.subject).toBe("Invitation: Website review, Wednesday 2 December 2026, 15:00 (Europe/London)");
+    expect(String(sent.text).startsWith("See you there.")).toBe(true);
+  });
+
+  it("still sends only the meeting's own link, whatever is written", async () => {
+    const s = setup();
+    await s.invite(OWNER, s.meeting.id, { timeZone: "Europe/London", subject: "Join", body: 'Click <a href="https://elsewhere.example">here</a>' });
+    const html = String(s.w.resend.calls[0].body.html);
+    expect(html).toContain("&lt;a href=&quot;https://elsewhere.example&quot;&gt;here&lt;/a&gt;");
+    expect(html).not.toContain('href="https://elsewhere.example"');
+    expect(html).toContain('href="https://taskcalendar.co.uk/m/abc-defg-hij"');
+  });
+
+  it("does not take words that are too long for one email", async () => {
+    const s = setup();
+    const out = await s.invite(OWNER, s.meeting.id, { timeZone: "Europe/London", body: "a".repeat(20001) });
+    expect(out.status).toBe(400);
+    expect(errorOf(out)).toBe("Keep the email to 20,000 characters.");
+    expect(s.w.resend.calls).toHaveLength(0);
+  });
+});

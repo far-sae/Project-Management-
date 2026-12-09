@@ -69,6 +69,8 @@ async function sendOne(deps: AutoDeps, q: QueuedCrmEmail): Promise<"sent" | "lat
       await deliverMeetingInvite(deps, ctx, meeting, lead, userId, {
         timeZone: q.details.timeZone,
         message: typeof q.details.message === "string" ? q.details.message : "",
+        // The subject and the words somebody wrote for it, kept with the waiting email.
+        subject: q.subject, body: q.body,
         ...(q.fromMailbox ? { fromMailbox: q.fromMailbox } : {}),
       });
     } else {

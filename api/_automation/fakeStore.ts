@@ -228,7 +228,7 @@ export function fakeStore(): FakeAutoStore {
       return row;
     },
     seedCompany(c) {
-      const row = { id: c.id ?? randomUUID(), workspaceId: c.workspaceId, name: c.name, website: c.website ?? "", industry: c.industry ?? "", city: c.city ?? "", country: c.country ?? "", companySize: c.companySize ?? "", notes: c.notes ?? "" };
+      const row = { id: c.id ?? randomUUID(), workspaceId: c.workspaceId, name: c.name, website: c.website ?? "", industry: c.industry ?? "", city: c.city ?? "", country: c.country ?? "", companySize: c.companySize ?? "", notes: c.notes ?? "", email: c.email ?? "" };
       companies.set(row.id, row);
       const { workspaceId: _w, ...company } = row;
       return company;

@@ -217,7 +217,7 @@ export type Lead = {
   isProspect?: boolean;
 };
 
-export type Company = { id: string; name: string; website: string; industry: string; city: string; country: string; companySize: string; notes: string };
+export type Company = { id: string; name: string; website: string; industry: string; city: string; country: string; companySize: string; notes: string; /** The company's own address ("" when it has none). */ email: string };
 
 export type Stage = { id: string; name: string; sortOrder: number; probability: number; status: "open" | "won" | "lost" };
 
@@ -484,7 +484,8 @@ export interface AutoStore {
   /** A note on the lead (crm_notes) written as the app writes one. */
   addNote(lead: Lead, body: string): Promise<void>;
   /** One crm_activities row. The caller sets metadata.automation. */
-  logActivity(lead: Lead, a: NewActivity): Promise<void>;
+  /** `lead` gives the organisation and the workspace the line belongs to: a lead, or just those two for a line on a company. */
+  logActivity(lead: Pick<Lead, "organizationId" | "workspaceId">, a: NewActivity): Promise<void>;
   /** A meeting of this workspace, or null. */
   getMeeting(workspaceId: string, id: string): Promise<StoredMeeting | null>;
   /** Writes down that the invite went out, and to which address. */

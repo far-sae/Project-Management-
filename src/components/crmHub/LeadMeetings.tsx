@@ -1,8 +1,9 @@
 // Video meetings with one lead: the meetings that are planned, and the window
 // that plans one. Planning makes a room and a link (the call server), writes
-// the meeting down, and emails the link to the lead. The host joins the same
-// room from here; the lead opens the link in a browser, with no account.
-import { ConfirmSend } from '@/components/common/ConfirmSend';
+// the meeting down, and emails the link to the lead. The email is written
+// here first: its subject and its words are the person's own, and the
+// meeting, its time and the link are added under them. The host joins the
+// same room from here; the lead opens the link in a browser, with no account.
 import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { CalendarClock, Copy, Loader2, Mail, Plus, Video, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -16,7 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
+import { MeetingInviteWriter, type InviteEmail } from './MeetingInviteWriter';
 import { MEETING_LENGTHS, defaultStart, meetingState, startOf, toLocalInput, whenLabel } from '@/lib/crmMeetings';
 import { publicMessage } from '@/lib/publicError';
 import { MeetingNotesPdfButton } from '@/components/calling/MeetingNotesCard';
@@ -49,7 +50,7 @@ export const LeadMeetings: React.FC<Props> = ({ organizationId, workspaceId, lea
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<CrmMeeting | null>(null);
-  /** "Email the invite" asks once more before it goes. */
+  /** The meeting whose invite is being written ("Email the invite"). */
   const [emailing, setEmailing] = useState<CrmMeeting | null>(null);
 
   const load = useCallback(async () => {
@@ -88,11 +89,12 @@ export const LeadMeetings: React.FC<Props> = ({ organizationId, workspaceId, lea
     }
   };
 
-  const email = async (meeting: CrmMeeting) => {
+  const email = async (meeting: CrmMeeting, words: InviteEmail) => {
     setBusyId(meeting.id);
     try {
-      const sent = await emailMeetingInvite(workspaceId, meeting.id, { timeZone: timeZone() });
+      const sent = await emailMeetingInvite(workspaceId, meeting.id, { timeZone: timeZone(), ...words });
       toast.success(sent.queued ? `The invite to ${sent.sentTo} waits. ${sent.when ?? ''}`.trim() : `The invite was emailed to ${sent.sentTo}.`);
+      setEmailing(null);
       await load();
       onChanged?.();
     } catch (error) {
@@ -209,19 +211,39 @@ export const LeadMeetings: React.FC<Props> = ({ organizationId, workspaceId, lea
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <ConfirmSend
-        open={emailing !== null}
-        onOpenChange={(open) => { if (!open) setEmailing(null); }}
-        title="Email the invite?"
-        to={lead.email ?? ''}
-        what={emailing?.title}
-        onYes={() => { const chosen = emailing; setEmailing(null); if (chosen) void email(chosen); }}
-      />
+      <Dialog open={emailing !== null} onOpenChange={(open) => { if (!open && busyId === null) setEmailing(null); }}>
+        <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Email the invite</DialogTitle>
+            <DialogDescription>
+              Write the subject and the message. The meeting and its link go under your words.
+            </DialogDescription>
+          </DialogHeader>
+          {emailing && lead.email && (
+            <MeetingInviteWriter
+              workspaceId={workspaceId}
+              lead={{ name: lead.name, email: lead.email }}
+              meeting={emailing}
+              active
+              busy={busyId !== null}
+              backLabel="Cancel"
+              onBack={() => setEmailing(null)}
+              sendLabel="Send the invite"
+              confirmTitle="Email the invite?"
+              confirmYes="Yes, send it"
+              onSend={(words) => { const chosen = emailing; if (chosen) void email(chosen, words); }}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
     </section>
   );
 };
 
-/** The planner: what it is about, when, how long, and whether the link is emailed. */
+/**
+ * The planner, in two steps: first what it is about, when and how long; then,
+ * when the link is to be emailed, the email itself (subject and message).
+ */
 const PlanMeetingDialog: React.FC<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -236,9 +258,8 @@ const PlanMeetingDialog: React.FC<{
   const [when, setWhen] = useState('');
   const [minutes, setMinutes] = useState(30);
   const [sendEmail, setSendEmail] = useState(true);
-  /** Planning with the email asks once more before the invite goes. */
-  const [askEmail, setAskEmail] = useState(false);
-  const [message, setMessage] = useState('');
+  /** The second step: writing the email that carries the link. */
+  const [writing, setWriting] = useState(false);
   const [busy, setBusy] = useState(false);
 
   // Each time it opens: a fresh meeting, tomorrow at ten.
@@ -248,7 +269,7 @@ const PlanMeetingDialog: React.FC<{
     setWhen(defaultStart(now()));
     setMinutes(30);
     setSendEmail(Boolean(lead.email));
-    setMessage('');
+    setWriting(false);
   }, [open]);
 
   const start = startOf(when);
@@ -256,7 +277,7 @@ const PlanMeetingDialog: React.FC<{
   const past = start !== null && start.getTime() < now().getTime() - 5 * 60_000;
   const ready = Boolean(title.trim() && start && !past);
 
-  const save = async () => {
+  const save = async (words?: InviteEmail) => {
     if (!ready || !start) return;
     setBusy(true);
     try {
@@ -281,9 +302,9 @@ const PlanMeetingDialog: React.FC<{
       }
       onOpenChange(false);
       // 3. The email. A meeting that is planned stays planned when the email does not go out.
-      if (sendEmail && lead.email) {
+      if (words && lead.email) {
         try {
-          const sent = await emailMeetingInvite(workspaceId, meeting.id, { timeZone: timeZone(), message: message.trim() });
+          const sent = await emailMeetingInvite(workspaceId, meeting.id, { timeZone: timeZone(), ...words });
           toast.success(sent.queued ? `Meeting planned. The invite to ${sent.sentTo} waits. ${sent.when ?? ''}`.trim() : `Meeting planned. The link was emailed to ${sent.sentTo}.`);
         } catch (error) {
           toast.error(`The meeting is planned, but the invite was not emailed. ${errorSentence(error)}`);
@@ -299,13 +320,31 @@ const PlanMeetingDialog: React.FC<{
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next && !busy) onOpenChange(false); }}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Plan a meeting</DialogTitle>
           <DialogDescription>
-            A video meeting in TaskCalendar. {lead.name} gets a link that opens in a browser, and waits a moment until you let them in.
+            {writing
+              ? 'Step 2 of 2: write the email. The meeting and its link go under your words.'
+              : `A video meeting in TaskCalendar. ${lead.name} gets a link that opens in a browser, and waits a moment until you let them in.`}
           </DialogDescription>
         </DialogHeader>
+        {writing && lead.email && start ? (
+          <MeetingInviteWriter
+            workspaceId={workspaceId}
+            lead={{ name: lead.name, email: lead.email }}
+            meeting={{ title: title.trim(), startsAt: start, durationMinutes: minutes }}
+            active={writing}
+            busy={busy}
+            backLabel="Back"
+            onBack={() => setWriting(false)}
+            sendLabel="Plan and email the link"
+            confirmTitle="Plan the meeting and email the link?"
+            confirmYes="Yes, plan and email"
+            onSend={(words) => void save(words)}
+          />
+        ) : (
+        <>
         <div className="space-y-3">
           <div className="space-y-1.5">
             <Label htmlFor={`${id}-title`}>What it is about</Label>
@@ -338,27 +377,17 @@ const PlanMeetingDialog: React.FC<{
             </span>
           </label>
           {sendEmail && lead.email && (
-            <div className="space-y-1.5">
-              <Label htmlFor={`${id}-message`}>A note for the invite (optional)</Label>
-              <Textarea id={`${id}-message`} maxLength={2000} rows={3} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Anything they should bring or read first" />
-            </div>
+            <p className="text-xs text-muted-foreground">Next you write the email: its subject and its message.</p>
           )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>Cancel</Button>
-          <Button disabled={busy || !ready} onClick={() => (sendEmail && lead.email ? setAskEmail(true) : void save())}>
-            {busy && <Loader2 className="animate-spin" aria-hidden />}{sendEmail && lead.email ? 'Plan and email the link' : 'Plan the meeting'}
+          <Button disabled={busy || !ready} onClick={() => (sendEmail && lead.email ? setWriting(true) : void save())}>
+            {busy && <Loader2 className="animate-spin" aria-hidden />}{sendEmail && lead.email ? 'Next: write the email' : 'Plan the meeting'}
           </Button>
         </DialogFooter>
-        <ConfirmSend
-          open={askEmail}
-          onOpenChange={setAskEmail}
-          title="Plan the meeting and email the link?"
-          to={lead.email ?? ''}
-          what={title.trim()}
-          yesLabel="Yes, plan and email"
-          onYes={() => { setAskEmail(false); void save(); }}
-        />
+        </>
+        )}
       </DialogContent>
     </Dialog>
   );

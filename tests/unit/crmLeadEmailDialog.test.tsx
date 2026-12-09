@@ -178,3 +178,50 @@ describe('when it goes, and from which mailbox', () => {
     expect(screen.queryByLabelText('From')).toBeNull();
   });
 });
+
+describe('an email to a company, from the same window', () => {
+  const showCompany = () => render(
+    <MemoryRouter>
+      <LeadEmailDialog
+        open onOpenChange={onOpenChange} workspaceId="ws-1" to="company"
+        lead={{ id: 'co-1', name: 'Northwind Studio', email: 'hello@northwind.example' }} onSent={onSent}
+      />
+    </MemoryRouter>,
+  );
+
+  it('says who it goes to, and that it shows on the company, not on a lead', () => {
+    showCompany();
+    const dialog = screen.getByRole('dialog', { name: 'Email Northwind Studio' });
+    expect(dialog.textContent).toContain('To hello@northwind.example');
+    expect(dialog.textContent).toContain('shows on this company’s timeline');
+    expect(dialog.textContent).toContain('Their answer goes to the mailbox it is sent from.');
+    expect(dialog.textContent).not.toContain('this lead');
+  });
+
+  it('sends the subject and the words for this company, and nothing else', async () => {
+    h.call.mockResolvedValue({ sentTo: 'hello@northwind.example', tracked: false });
+    showCompany();
+    type('Subject', '  Our proposal ');
+    type('Message', 'Hello,\n\nHere is the proposal.\n');
+    fireEvent.click(screen.getByRole('button', { name: 'Send email' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, send it' }));
+    await waitFor(() => expect(h.call).toHaveBeenCalledTimes(1));
+    // The company is named by its id: the address is the server's to read.
+    expect(h.call).toHaveBeenCalledWith('companies/co-1/email', { subject: 'Our proposal', body: 'Hello,\n\nHere is the proposal.' });
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Email sent to hello@northwind.example.'));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(onSent).toHaveBeenCalled();
+  });
+
+  it('says before sending when it cannot go now, because an email to a company does not wait', async () => {
+    h.plan = { now: false, at: '2026-12-07T09:00:00.000Z', sentence: 'It goes on Monday at 09:00 (Europe/London).' };
+    showCompany();
+    type('Subject', 'Our proposal');
+    type('Message', 'Hello.');
+    fireEvent.click(screen.getByRole('button', { name: 'Send email' }));
+    const check = screen.getByRole('alertdialog');
+    await waitFor(() => expect(check.textContent).toContain('It cannot be sent now: it is outside your sending hours or over today’s limit, and an email to a company does not wait.'));
+    expect((screen.getByRole('button', { name: 'Yes, send it' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(h.call).not.toHaveBeenCalled();
+  });
+});
