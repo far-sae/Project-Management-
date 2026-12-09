@@ -85,6 +85,15 @@ describe('the clock in the top bar', () => {
     await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Clocked in'));
   });
 
+  it('says what the time is of, and "just now" straight after clocking in: never a bare "0m"', () => {
+    // Clocked in at the very moment the tests' clock stands at.
+    h.time.openEntry = { entryId: 'e1', clockedInAt: new Date() };
+    header();
+    const button = within(pill()!).getByRole('button', { name: 'On the clock · just now' });
+    expect(button.textContent).toBe('On the clock · just now');
+    expect(button.textContent).not.toContain('0m');
+  });
+
   it('shows a green dot and "2h 14m" while the person works, and Clock out behind it', async () => {
     onTheClock();
     header();

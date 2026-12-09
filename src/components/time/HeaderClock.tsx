@@ -9,7 +9,7 @@ import { useProjectChrome } from '@/context/ProjectChromeContext';
 import { useOwnClock } from '@/hooks/useOwnClock';
 import { ForgotClockOutForm } from '@/components/time/ForgotClockOutForm';
 import { usePartOpen } from '@/hooks/usePartOpen';
-import { alreadyOnClockMessage, clockStatusLabel, shortDuration } from '@/lib/hrClock';
+import { alreadyOnClockMessage, clockStatusLabel, timeOnClock } from '@/lib/hrClock';
 import { publicMessage } from '@/lib/publicError';
 import { cn } from '@/lib/utils';
 
@@ -155,7 +155,7 @@ const HeaderClockInner: React.FC<{ variant: ClockVariant }> = ({ variant }) => {
   };
   const label = leftOpen ? FORGOT_LABEL : clockStatusLabel(openEntry);
   const panelClass = leftOpen ? 'w-80 max-w-[calc(100vw-1.5rem)] p-3' : 'w-60 p-2';
-  const elapsed = openEntry ? shortDuration((Date.now() - openEntry.clockedInAt.getTime()) / 1000) : '';
+  const elapsed = openEntry ? timeOnClock(openEntry.clockedInAt) : '';
 
   return (
     <>
@@ -178,7 +178,10 @@ const HeaderClockInner: React.FC<{ variant: ClockVariant }> = ({ variant }) => {
                 )}
               >
                 {leftOpen ? <AlertTriangle className="h-4 w-4 text-warning" aria-hidden /> : <Dot on />}
-                {leftOpen ? 'Did not clock out' : elapsed}
+                {leftOpen ? 'Did not clock out' : (
+                  // The words say what the time is of; on a narrow bar the green dot and the time are enough.
+                  <span><span className="hidden lg:inline">On the clock · </span>{elapsed}</span>
+                )}
               </button>
             </PopoverTrigger>
             <PopoverContent align="end" className={panelClass}>

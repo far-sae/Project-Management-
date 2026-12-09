@@ -27,13 +27,23 @@ export function shortDuration(seconds: number): string {
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
 
+/**
+ * How long somebody has been on the clock, for the clock itself: "just now"
+ * in the first minute (a bare "0m" reads like nothing happened), then "14m",
+ * "2h 14m".
+ */
+export function timeOnClock(clockedInAt: Date, now: Date = new Date()): string {
+  const seconds = (now.getTime() - clockedInAt.getTime()) / 1000;
+  return seconds < 60 ? 'just now' : shortDuration(seconds);
+}
+
 /** What the clock in the menu says: "On the clock · 2h 14m", or "Clock in". */
 export function clockStatusLabel(
   openEntry: { clockedInAt: Date } | null | undefined,
   now: Date = new Date(),
 ): string {
   if (!openEntry) return 'Clock in';
-  return `On the clock · ${shortDuration((now.getTime() - openEntry.clockedInAt.getTime()) / 1000)}`;
+  return `On the clock · ${timeOnClock(openEntry.clockedInAt, now)}`;
 }
 
 /** Said when Clock in finds a shift that is already open. */

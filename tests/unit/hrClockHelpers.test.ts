@@ -27,6 +27,12 @@ describe('clockStatusLabel', () => {
     expect(clockStatusLabel({ clockedInAt: at(7, 9, 0) }, at(7, 11, 14))).toBe('On the clock · 2h 14m');
   });
 
+  it('says "just now" for the first minute, never a bare "0m"', () => {
+    expect(clockStatusLabel({ clockedInAt: at(7, 9, 0) }, at(7, 9, 0))).toBe('On the clock · just now');
+    expect(clockStatusLabel({ clockedInAt: at(7, 9, 0) }, new Date(at(7, 9, 0).getTime() + 59_000))).toBe('On the clock · just now');
+    expect(clockStatusLabel({ clockedInAt: at(7, 9, 0) }, at(7, 9, 1))).toBe('On the clock · 1m');
+  });
+
   it('says "Clock in" when the person is not on the clock', () => {
     expect(clockStatusLabel(null, at(7, 11))).toBe('Clock in');
   });
