@@ -10,6 +10,26 @@
 // server or the browser said is never passed on.
 import { supabase } from './config';
 
+// The sign-in library the app runs on today (supabase-js 2.98) does not have
+// passkeys yet; they come with 2.105 and later. A newer one was tried and
+// taken back on 2026-12-10: it raises an error where the app listens for live
+// changes (the same channel name asked for twice), which broke the CRM. Until
+// that is put right everywhere, this file asks for the passkey calls by shape:
+// with the older library they are not there, passkeysPossible() says no, and
+// nothing about passkeys is shown to anybody.
+type Result<T> = { data: T | null; error: { name?: unknown; code?: unknown; message?: unknown } | null };
+type PasskeyRow = { id: string; friendly_name?: string; created_at: string; last_used_at?: string };
+type PasskeyAuth = {
+  signInWithPasskey(): Promise<Result<{ session: unknown; user: unknown }>>;
+  registerPasskey(): Promise<Result<PasskeyRow>>;
+  passkey: {
+    list(): Promise<Result<PasskeyRow[]>>;
+    update(params: { passkeyId: string; friendlyName: string }): Promise<Result<PasskeyRow>>;
+    delete(params: { passkeyId: string }): Promise<Result<null>>;
+  };
+};
+const auth = (): PasskeyAuth => supabase.auth as unknown as PasskeyAuth;
+
 export const PASSKEY_FAILED = 'The passkey did not work. Try again, or log in with your password.';
 export const PASSKEY_OFF = 'Passkeys are not switched on yet. Log in with your password.';
 export const PASSKEYS_NOT_LOADED = 'Your passkeys could not be loaded. Please try again.';
@@ -78,7 +98,7 @@ const passkeyFrom = (p: { id: string; friendly_name?: string; created_at: string
  * sentences when it did not work.
  */
 export async function signInWithPasskey(): Promise<'in' | 'cancelled'> {
-  const { data, error } = await supabase.auth.signInWithPasskey();
+  const { data, error } = await auth().signInWithPasskey();
   if (error) {
     if (wasCancelled(error)) return 'cancelled';
     throw new Error(codeOf(error) === 'passkey_disabled' ? PASSKEY_OFF : PASSKEY_FAILED);
@@ -89,14 +109,14 @@ export async function signInWithPasskey(): Promise<'in' | 'cancelled'> {
 
 /** The signed-in person's passkeys. */
 export async function listPasskeys(): Promise<Passkey[]> {
-  const { data, error } = await supabase.auth.passkey.list();
+  const { data, error } = await auth().passkey.list();
   if (error) throw new Error(PASSKEYS_NOT_LOADED);
   return (data ?? []).map(passkeyFrom);
 }
 
 /** Adds a passkey for the signed-in person on this device. Null when they closed the passkey window. */
 export async function addPasskey(): Promise<Passkey | null> {
-  const { data, error } = await supabase.auth.registerPasskey();
+  const { data, error } = await auth().registerPasskey();
   if (error) {
     if (wasCancelled(error)) return null;
     const code = codeOf(error);
@@ -110,12 +130,12 @@ export async function addPasskey(): Promise<Passkey | null> {
 export async function renamePasskey(id: string, name: string): Promise<void> {
   const friendlyName = name.trim().slice(0, 120);
   if (!friendlyName) throw new Error(PASSKEY_NAME_NEEDED);
-  const { error } = await supabase.auth.passkey.update({ passkeyId: id, friendlyName });
+  const { error } = await auth().passkey.update({ passkeyId: id, friendlyName });
   if (error) throw new Error(PASSKEY_NOT_SAVED);
 }
 
 /** Removes a passkey: that device can no longer log in with it. */
 export async function removePasskey(id: string): Promise<void> {
-  const { error } = await supabase.auth.passkey.delete({ passkeyId: id });
+  const { error } = await auth().passkey.delete({ passkeyId: id });
   if (error) throw new Error(PASSKEY_NOT_SAVED);
 }
