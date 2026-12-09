@@ -41,6 +41,49 @@ export const TOPUP_PACKS: Array<{ id: PackId; credits: number; price: Record<Cur
   { id: "pack_20000", credits: 20000, price: { gbp: 18000, usd: 23500, eur: 21500, inr: 1999900 } },
 ];
 
+/**
+ * Credits in an amount the buyer chooses: a whole number of hundreds, between
+ * these two. The slider stops at CREDIT_STOPS; the box takes any amount.
+ */
+export const CUSTOM_CREDITS = { min: 500, max: 100000, step: 100 } as const;
+
+/** Where the slider stops: far enough apart that a small move of the hand does not jump, with every pack among them. */
+export const CREDIT_STOPS: readonly number[] = [
+  500, 1000, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000, 15000, 20000, 30000, 50000, 75000, 100000,
+];
+
+/** An amount of credits that can be bought, or null. A number only: never text. */
+export function creditsOf(v: unknown): number | null {
+  if (typeof v !== "number" || !Number.isInteger(v)) return null;
+  if (v < CUSTOM_CREDITS.min || v > CUSTOM_CREDITS.max || v % CUSTOM_CREDITS.step !== 0) return null;
+  return v;
+}
+
+/**
+ * What any number of credits costs, in the smallest unit of the currency.
+ *
+ * The packs are the fixed points: the amount of a pack costs exactly the pack.
+ * An amount between two packs lies on the straight line between them. Below
+ * the smallest pack each credit costs what it costs in that pack, and above
+ * the biggest pack what it costs in that one. So more credits never cost
+ * less, and each credit never costs more as the amount grows.
+ */
+export function creditsPrice(credits: number, currency: Currency): number {
+  const first = TOPUP_PACKS[0];
+  const last = TOPUP_PACKS[TOPUP_PACKS.length - 1];
+  if (credits <= first.credits) return Math.round((credits * first.price[currency]) / first.credits);
+  if (credits >= last.credits) return Math.round((credits * last.price[currency]) / last.credits);
+  for (let i = 1; i < TOPUP_PACKS.length; i += 1) {
+    const low = TOPUP_PACKS[i - 1];
+    const high = TOPUP_PACKS[i];
+    if (credits <= high.credits) {
+      const share = (credits - low.credits) / (high.credits - low.credits);
+      return Math.round(low.price[currency] + share * (high.price[currency] - low.price[currency]));
+    }
+  }
+  return Math.round((credits * last.price[currency]) / last.credits);
+}
+
 /** What the page says of each plan. The numbers that are enforced are in the database (plan_limits, credit_plan_amounts). */
 export const PLAN_SEATS: Record<Plan, number> = { starter: 2, basic: 3, advanced: 10, premium: 25 };
 export const PLAN_CREDITS: Record<Plan, number> = { starter: 50, basic: 1000, advanced: 5000, premium: 15000 };
@@ -122,11 +165,28 @@ export function seatCheckout(userId: string, asked: Asked): CheckoutParams | nul
   };
 }
 
-/** A pack of credits, paid once. */
+/**
+ * Credits, paid once: a pack, or (when no pack is named) an amount the buyer
+ * chose. Either way the price is worked out here, from the price list.
+ */
 export function topupCheckout(userId: string, asked: Asked): CheckoutParams | null {
   const currency = currencyOf(asked.currency);
+  if (!userId || !currency) return null;
+  if (asked.pack === undefined || asked.pack === null || asked.pack === "") {
+    const credits = creditsOf(asked.credits);
+    if (credits === null) return null;
+    return {
+      mode: "payment",
+      line_items: [{
+        quantity: 1,
+        price_data: { currency, unit_amount: creditsPrice(credits, currency), product_data: { name: `TaskCalendar ${credits.toLocaleString("en-GB")} credits` } },
+      }],
+      // "custom": the webhook reads the amount from `credits`, and checks it against what was paid.
+      metadata: { kind: "topup", userId, pack: "custom", credits: String(credits) },
+    };
+  }
   const pack = TOPUP_PACKS.find((p) => p.id === asked.pack);
-  if (!userId || !currency || !pack) return null;
+  if (!pack) return null;
   return {
     mode: "payment",
     line_items: [{

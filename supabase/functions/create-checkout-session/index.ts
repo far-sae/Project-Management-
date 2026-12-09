@@ -32,7 +32,7 @@ serve(async (req) => {
     // A page that does not say the currency (the page before this one) pays in pounds.
     const currency = body.currency ?? "gbp";
     const asked: CheckoutParams | null = topup
-      ? topupCheckout(user.id, { pack: body.pack, currency })
+      ? topupCheckout(user.id, { pack: body.pack, credits: body.credits, currency })
       : planCheckout(user.id, { plan: body.plan ?? body.tier, cycle: body.billingCycle ?? body.cycle ?? "monthly", currency });
     if (!asked) return refuse(NOT_SOLD);
 

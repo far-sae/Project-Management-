@@ -60,6 +60,17 @@ export const startTopupCheckout = (pack: PackId, currency: Currency): Promise<st
     cancelUrl: `${here()}/settings?tab=subscription`,
   });
 
+/**
+ * The address of the payment page for credits in an amount the buyer chose.
+ * Only the number of credits is sent: the price is the server's to work out.
+ */
+export const startCreditsCheckout = (credits: number, currency: Currency): Promise<string> =>
+  paymentPage('create-checkout-session', {
+    kind: 'topup', credits, currency,
+    successUrl: `${here()}/settings?tab=subscription&topup=done`,
+    cancelUrl: `${here()}/settings?tab=subscription`,
+  });
+
 /** The address of the payment page for extra seats. The person comes back to the Team page. */
 export const startSeatCheckout = (count: number, currency: Currency): Promise<string> =>
   paymentPage('create-checkout-extra-seat', {

@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useCredits } from '@/hooks/useCredits';
 import { wholeCredits } from '@/services/credits';
-import { startTopupCheckout } from '@/services/billing';
+import { startCreditsCheckout, startTopupCheckout } from '@/services/billing';
+import { CustomCredits } from './CustomCredits';
 import { publicMessage } from '@/lib/publicError';
 import { priceText, topupPacksIn } from '@/types/subscription';
 import type { Currency, PackId } from '../../../supabase/functions/_shared/plans';
@@ -36,7 +37,8 @@ export const CreditsCard: React.FC<{
   thanks?: boolean;
 }> = ({ topUp, thanks = false }) => {
   const { credits, refresh } = useCredits();
-  const [buying, setBuying] = useState<PackId | null>(null);
+  /** What is being paid for now: a pack, or 'custom' for an amount of one's own. */
+  const [buying, setBuying] = useState<PackId | 'custom' | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
   // The payment is told to us a moment after the person is back: the balance is read again a few times.
@@ -54,6 +56,20 @@ export const CreditsCard: React.FC<{
     setProblem(null);
     try {
       const url = await startTopupCheckout(pack, topUp.currency);
+      (topUp.go ?? ((to: string) => { window.location.href = to; }))(url);
+    } catch (e) {
+      setProblem(publicMessage(e, 'The payment page could not be opened. Please try again.'));
+    } finally {
+      setBuying(null);
+    }
+  };
+
+  const buyAmount = async (amount: number) => {
+    if (!topUp || buying) return;
+    setBuying('custom');
+    setProblem(null);
+    try {
+      const url = await startCreditsCheckout(amount, topUp.currency);
       (topUp.go ?? ((to: string) => { window.location.href = to; }))(url);
     } catch (e) {
       setProblem(publicMessage(e, 'The payment page could not be opened. Please try again.'));
@@ -122,6 +138,9 @@ export const CreditsCard: React.FC<{
                   </button>
                 );
               })}
+            </div>
+            <div className="pt-3">
+              <CustomCredits currency={topUp.currency} symbol={topUp.symbol} busy={buying !== null} onBuy={(amount) => void buyAmount(amount)} />
             </div>
             {problem
               ? <p role="alert" className="pt-2 text-xs text-destructive">{problem}</p>

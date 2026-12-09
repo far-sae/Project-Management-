@@ -7,7 +7,7 @@
 //
 // Plain TypeScript, imports only the price list, so it runs in tests as it is.
 
-import { SEATS_MAX, TOPUP_PACKS, cycleOf, planOf, type Cycle, type PaidPlan } from "./plans.ts";
+import { SEATS_MAX, TOPUP_PACKS, creditsOf, creditsPrice, currencyOf, cycleOf, planOf, type Cycle, type PaidPlan } from "./plans.ts";
 
 export type BillingAction =
   /** Bought credits, for the buyer's team. `ref` names the payment, so it counts once. */
@@ -30,6 +30,8 @@ export type Meta = Record<string, string | undefined> | null | undefined;
 export type SessionLike = {
   id: string; mode?: string | null; payment_status?: string | null; client_reference_id?: string | null;
   customer?: unknown; subscription?: unknown; metadata?: Meta;
+  /** What was paid, in the smallest unit of `currency`: read for credits in a chosen amount. */
+  amount_total?: number | null; currency?: string | null;
 };
 /** The parts of a Subscription that are read. */
 export type SubscriptionLike = {
@@ -70,8 +72,17 @@ export function checkoutAction(session: SessionLike, subscription?: Subscription
   const kind = text(meta.kind);
 
   if (kind === "topup") {
+    if (session.payment_status !== "paid") return NONE;
+    if (text(meta.pack) === "custom") {
+      // An amount the buyer chose. It is believed only when it is an amount that is sold
+      // and what was paid is the price of exactly that many credits, in that currency.
+      const credits = /^\d{1,6}$/.test(text(meta.credits)) ? creditsOf(Number(text(meta.credits))) : null;
+      const currency = currencyOf(session.currency);
+      if (credits === null || !currency || session.amount_total !== creditsPrice(credits, currency)) return NONE;
+      return { kind: "topup", userId, credits, ref: `topup:${session.id}` };
+    }
     const pack = TOPUP_PACKS.find((p) => p.id === text(meta.pack));
-    if (!pack || session.payment_status !== "paid") return NONE;
+    if (!pack) return NONE;
     return { kind: "topup", userId, credits: pack.credits, ref: `topup:${session.id}` };
   }
 
