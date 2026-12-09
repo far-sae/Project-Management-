@@ -210,6 +210,71 @@ describe("when the reply is not usable", () => {
     expect(aiAppError(new AiError("failed"))).toMatchObject({ status: 503, message: "The AI could not answer just now. Please try again in a moment." });
   });
 
+  describe("the API refuses the request itself (400), as it does for a shape too big for it", () => {
+    const refusal = () => new Anthropic.APIError(400, { error: "Schema is too complex secret" }, "Schema is too complex secret", new Headers());
+    const text = (t: string) => reply({ content: [{ type: "text", text: t }] });
+
+    it("the same question is asked once more without the fixed shape, the shape written into the rules, and the answer is still checked", async () => {
+      const w = world();
+      w.ai.next(refusal());
+      w.ai.web(text("```json\n" + JSON.stringify(answer({ decided: "Plain answer." })) + "\n```"));
+      const out = await askStructured(deps(w), request);
+      expect(out).toEqual(answer({ decided: "Plain answer." }));
+      expect(w.ai.calls.map((c) => c.kind)).toEqual(["parse", "create"]);
+      const [first, second] = w.ai.calls.map((c) => c.params);
+      expect(second.output_config).toEqual({ effort: "low" });
+      expect(second.model).toBe(first.model);
+      expect(second.thinking).toEqual({ type: "adaptive" });
+      expect(second.betas).toEqual(first.betas);
+      expect(second.fallbacks).toBe("default");
+      expect(second.max_tokens).toBe(first.max_tokens);
+      expect(second.messages).toEqual(first.messages);
+      expect("tools" in second).toBe(false);
+      expect(second.system.startsWith("s\n\n")).toBe(true);
+      expect(second.system).toContain(JSON.stringify(first.output_config.format.schema));
+      // One deadline for both tries.
+      expect(w.ai.calls[1].options?.signal).toBe(w.ai.calls[0].options?.signal);
+      expect(w.store.usage()).toHaveLength(1);
+      expect(logged.mock.calls).toEqual([["[automation] ai call failed", 400]]);
+    });
+
+    it("text around the answer is fine; an answer that is not the shape is `incomplete`", async () => {
+      const w = world();
+      w.ai.next(refusal());
+      w.ai.web(text(`Here it is:\n${JSON.stringify(answer())}\nDone.`));
+      expect(await askStructured(deps(w), request)).toEqual(answer());
+      for (const bad of ["I cannot say.", "{ not json }", JSON.stringify({ decided: "x" }), ""]) {
+        w.ai.next(refusal());
+        w.ai.web(text(bad));
+        expect((await failure(askStructured(deps(w), request)))?.kind, bad).toBe("incomplete");
+      }
+    });
+
+    it("the second try failing too is `failed`; a declined or cut-off second answer is judged as always", async () => {
+      const w = world();
+      w.ai.next(refusal());
+      w.ai.web(refusal());
+      expect((await failure(askStructured(deps(w), request)))?.kind).toBe("failed");
+      expect(logged.mock.calls).toEqual([["[automation] ai call failed", 400], ["[automation] ai call without the shape failed", 400]]);
+      expect(JSON.stringify(logged.mock.calls)).not.toContain("secret");
+      w.ai.next(refusal());
+      w.ai.web(reply({ stop_reason: "refusal", content: [] }));
+      expect((await failure(askStructured(deps(w), request)))?.kind).toBe("refused");
+      w.ai.next(refusal());
+      w.ai.web(reply({ stop_reason: "max_tokens", content: [{ type: "text", text: "{" }] }));
+      expect((await failure(askStructured(deps(w), request)))?.kind).toBe("incomplete");
+    });
+
+    it("any other failure is not tried again", async () => {
+      const w = world();
+      for (const status of [401, 429, 500, 529]) {
+        w.ai.next(new Anthropic.APIError(status, { error: "x" }, "x", new Headers()));
+        expect((await failure(askStructured(deps(w), request)))?.kind, String(status)).toBe("failed");
+      }
+      expect(w.ai.calls.map((c) => c.kind)).toEqual(["parse", "parse", "parse", "parse"]);
+    });
+  });
+
   it("a refusal and a cut-off reply are judged by stop_reason before anything is read, and are still recorded", async () => {
     const w = world();
     w.ai.next(reply({ stop_reason: "refusal", parsed_output: answer() }));

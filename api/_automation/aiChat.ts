@@ -396,21 +396,61 @@ const KIND_SCHEMAS: Record<AiActionKind, z.ZodObject> = {
   }),
 };
 
-/** The shape the AI must answer in, for one agent. */
-export function outputSchemaOf(agent: AgentId) {
+/**
+ * A text or a choice that may be missing. The API takes at most 16 fields
+ * that are "this or nothing" in one shape and refuses the whole request above
+ * that, so such a field is asked for as "" and made null again once the
+ * reply is here. A number that may be missing keeps its null: there are few.
+ */
+function blankable(field: z.ZodType): z.ZodString | z.ZodEnum | null {
+  if (!(field instanceof z.ZodNullable)) return null;
+  const inner = field.unwrap();
+  return inner instanceof z.ZodString || inner instanceof z.ZodEnum ? inner : null;
+}
+
+/** The same field as it is asked of the AI. */
+function sentField(field: z.ZodType): z.ZodType {
+  const inner = blankable(field);
+  if (!inner) return field;
+  const note = field.description?.replace(/\bnull\b/g, '""');
+  if (inner instanceof z.ZodString) return z.string().describe(note ?? 'Or "" when there is none.');
+  return z.enum([...inner.options.map(String), ""]).describe(note ?? 'One of these, or "" for none.');
+}
+
+const SENT_KINDS = Object.fromEntries(
+  Object.entries(KIND_SCHEMAS).map(([kind, schema]) => [kind, z.object(Object.fromEntries(Object.entries(schema.shape).map(([name, field]) => [name, sentField(field as z.ZodType)])))]),
+) as Record<AiActionKind, z.ZodObject>;
+
+/** One change as it came back: "" is null again where the field may be missing. */
+function blanksToNull(item: unknown, schema: z.ZodObject): unknown {
+  if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+  const out: Record<string, unknown> = { ...(item as Record<string, unknown>) };
+  for (const [name, field] of Object.entries(schema.shape)) {
+    const value = out[name];
+    if (typeof value === "string" && !value.trim() && blankable(field as z.ZodType)) out[name] = null;
+  }
+  return out;
+}
+
+function shapeOf(agent: AgentId, kindOf: Record<AiActionKind, z.ZodObject>) {
   const kinds = agentOf(agent).kinds;
   const actions =
     kinds.length === 0
       ? z.array(z.object({ type: z.literal("none") })).describe("Always empty: this agent plans no changes.")
       : kinds.length === 1
-        ? z.array(KIND_SCHEMAS[kinds[0]])
-        : z.array(z.discriminatedUnion("type", kinds.map((k) => KIND_SCHEMAS[k]) as unknown as [z.ZodObject, z.ZodObject, ...z.ZodObject[]]));
+        ? z.array(kindOf[kinds[0]])
+        : z.array(z.discriminatedUnion("type", kinds.map((k) => kindOf[k]) as unknown as [z.ZodObject, z.ZodObject, ...z.ZodObject[]]));
   return z.object({
     reply: z.string().describe("The answer to the person: short sentences in simple English."),
     question: z.string().nullable().describe("One short question when it is not clear what to do; otherwise null."),
     actions,
   });
 }
+
+/** A reply as the rest of the app knows it, for one agent: null for what is missing. */
+export const outputSchemaOf = (agent: AgentId) => shapeOf(agent, KIND_SCHEMAS);
+/** The shape the AI is asked to answer in: the same, with "" for a missing text or choice. */
+export const sentShapeOf = (agent: AgentId) => shapeOf(agent, SENT_KINDS);
 
 /** The reply as the server takes it: each change is checked on its own, so one bad change does not lose the rest. */
 const ReplySchema = z.object({ reply: z.string(), question: z.string().nullable(), actions: z.array(z.unknown()) });
@@ -424,6 +464,7 @@ How you answer:
 - When you plan changes, reply says in one or two sentences what the plan does. Never say a change was made: the person sees the plan as a list and decides. Nothing changes until they press "Yes, do it".
 - question: one short question when you cannot tell what to do (for example which of two projects). Then plan no changes.
 - When something cannot be done with your changes, say so plainly and say which page of the app it is on. Never talk about set-up, settings of the server, databases or code.
+- In a change, write "" (an empty text) where these rules say null for a text or a choice. Only an amount or another number can be null.
 - Use only refs that are in the data (P1, T3, U2, L1…). To use something an earlier change of this same plan makes, write A and its number: A1 is the first change of the plan.
 - Dates: today and the next days are listed with their weekday names. "next Friday" is the first Friday after today; "tomorrow", "in two weeks" count from today. Write every date as YYYY-MM-DD.
 - At most ${AI_CHAT_MAX_ACTIONS} changes.`;
@@ -537,7 +578,7 @@ export function checkedReply(raw: z.infer<typeof ReplySchema>, agent: AgentId, v
   for (const item of raw.actions) {
     const type = item && typeof item === "object" ? (item as { type?: unknown }).type : null;
     const schema = typeof type === "string" && (kinds as readonly string[]).includes(type) ? KIND_SCHEMAS[type as AiActionKind] : null;
-    const parsed = schema?.safeParse(item);
+    const parsed = schema?.safeParse(blanksToNull(item, schema));
     if (!parsed?.success) {
       dropped++;
       continue;
@@ -589,7 +630,7 @@ export async function aiTurn(deps: AutoDeps, user: SignedInUser, body: Record<st
         tag: { workspaceId: workspaceId ?? "", feature: AI_CHAT_FEATURE, userId: user.id },
         system: systemOf(input.agent, viewer),
         messages: [{ role: "user", content: promptOf(input, today) }],
-        schema: outputSchemaOf(input.agent),
+        schema: sentShapeOf(input.agent),
         accept: ReplySchema,
         effort: "medium",
         maxTokens: AI_CHAT_MAX_TOKENS,

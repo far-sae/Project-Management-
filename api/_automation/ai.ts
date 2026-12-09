@@ -12,6 +12,11 @@ import type { AutoStore, UsageFeature } from "./store.js";
  * fixed shape) and a web look-up (plain text, a separate call because web
  * citations cannot be combined with a fixed shape).
  *
+ * The API compiles a fixed shape and refuses the request (400) when the
+ * shape is too big for it. Nothing here can tell in advance, so a refused
+ * structured call is asked once more with the shape written into the rules
+ * as text. The answer is checked against the shape in both cases.
+ *
  * The rules are the same for both: one model, adaptive thinking, an explicit
  * effort, the server-side fallback switched on, one attempt, a deadline, and
  * a usage row for every reply. A log line carries a status or an error name
@@ -109,6 +114,22 @@ function logFailure(what: string, e: unknown): void {
   console.error(`[automation] ${what} failed`, e instanceof Anthropic.APIError ? (e.status ?? e.name) : e instanceof Error ? e.name : "unknown");
 }
 
+/** What a call without the fixed shape is told, followed by the shape as JSON Schema. */
+export const PLAIN_SHAPE_RULE = "Answer with one JSON object and nothing else: no text before or after it, no code fence. It must match this JSON Schema exactly:";
+
+/** The JSON object in a plain answer, or undefined when there is none. Text around it is ignored. */
+function jsonIn(message: Reply): unknown {
+  const text = message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
+  const from = text.indexOf("{");
+  const to = text.lastIndexOf("}");
+  if (from < 0 || to < from) return undefined;
+  try {
+    return JSON.parse(text.slice(from, to + 1));
+  } catch {
+    return undefined;
+  }
+}
+
 export type StructuredRequest<S extends z.ZodType> = {
   tag: AiTag;
   system: string;
@@ -130,23 +151,25 @@ export async function askStructured<S extends z.ZodType>(deps: AiDeps, req: Stru
   const claude = deps.claude;
   if (!claude) throw new AiError("off");
   let message: Reply & { parsed_output?: unknown };
+  const format = betaZodOutputFormat(req.schema);
+  const fixed = { model: AI_MODEL, max_tokens: req.maxTokens, thinking: { type: "adaptive" as const }, betas: [FALLBACK_BETA], fallbacks: "default" as const, messages: req.messages };
+  // One deadline for the call and, when it comes to that, the second try.
+  const options = { signal: AbortSignal.timeout(req.deadlineMs) };
   try {
-    message = await claude.beta.messages.parse(
-      {
-        model: AI_MODEL,
-        max_tokens: req.maxTokens,
-        thinking: { type: "adaptive" },
-        output_config: { effort: req.effort, format: betaZodOutputFormat(req.schema) },
-        betas: [FALLBACK_BETA],
-        fallbacks: "default",
-        system: req.system,
-        messages: req.messages,
-      },
-      { signal: AbortSignal.timeout(req.deadlineMs) },
-    );
+    message = await claude.beta.messages.parse({ ...fixed, output_config: { effort: req.effort, format }, system: req.system }, options);
   } catch (e) {
     logFailure("ai call", e);
-    throw new AiError("failed");
+    if (!(e instanceof Anthropic.APIError) || e.status !== 400) throw new AiError("failed");
+    try {
+      const plain = await claude.beta.messages.create(
+        { ...fixed, output_config: { effort: req.effort }, system: `${req.system}\n\n${PLAIN_SHAPE_RULE}\n${JSON.stringify(format.schema)}` },
+        options,
+      );
+      message = { ...plain, parsed_output: jsonIn(plain) };
+    } catch (again) {
+      logFailure("ai call without the shape", again);
+      throw new AiError("failed");
+    }
   }
   await recordUsage(deps.store, req.tag, message);
   if (message.stop_reason === "refusal") throw new AiError("refused");
