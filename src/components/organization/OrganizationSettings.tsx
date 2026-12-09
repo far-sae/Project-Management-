@@ -18,9 +18,12 @@ import { updateOrganization } from '@/services/supabase/organizations';
 import { toast } from 'sonner';
 import { COUNTRIES, currencyForCountry } from '@/lib/countries';
 import { CurrencySelect } from '@/components/ui/currency-select';
+import { useOrgCurrency } from '@/hooks/useOrgCurrency';
 
 export const OrganizationSettings: React.FC = () => {
   const { organization, loading, refreshOrganization, canManageSettings } = useOrganization();
+  // A company with no currency of its own shows the one it follows (its country's, or the owner's sign-up choice).
+  const companyCurrency = useOrgCurrency();
   const [isEditing, setIsEditing] = useState(false);
   const [formData, setFormData] = useState({
     name: '',
@@ -42,7 +45,7 @@ export const OrganizationSettings: React.FC = () => {
         name: organization.name,
         country: organization.country || '',
         timezone: organization.settings.timezone,
-        currency: organization.settings.currency,
+        currency: organization.settings.currency || companyCurrency,
         locale: organization.settings.locale,
         primaryColor: organization.settings.branding.primaryColor || '',
         secondaryColor: organization.settings.branding.secondaryColor || '',
@@ -326,7 +329,7 @@ export const OrganizationSettings: React.FC = () => {
                         name: organization.name,
                         country: organization.country || '',
                         timezone: organization.settings.timezone,
-                        currency: organization.settings.currency,
+                        currency: organization.settings.currency || companyCurrency,
                         locale: organization.settings.locale,
                         primaryColor: organization.settings.branding.primaryColor || '',
                         secondaryColor: organization.settings.branding.secondaryColor || '',

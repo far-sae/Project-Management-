@@ -9,6 +9,7 @@ import { resolvePagePermissions, type BuiltinRole } from "@/lib/pagePermissions"
 import { type PageKey, type PageAccessLevel } from "@/lib/pageCatalog";
 import { givenIn, partOpenFor, type AccessArea, type AreaAccess, type MemberAccess } from '@/lib/memberAccess';
 import { loadMyAccess } from '@/services/supabase/memberAccess';
+import { chosenCurrency, currencyToSave } from '@/lib/preferredCurrency';
 
 interface OrganizationContextType {
   organization: Organization | null;
@@ -313,6 +314,28 @@ export const OrganizationProvider: React.FC<{ children: ReactNode; }> = ({ child
       supabase.removeChannel(channel).catch(() => { });
     };
   }, [organization?.organizationId]);
+
+  // A company made before the sign-up currency was kept: its owner's choice is
+  // saved on it now, once, so the whole system is in that currency for everybody.
+  useEffect(() => {
+    const orgId = organization?.organizationId;
+    if (!orgId || !isOwner) return;
+    let alive = true;
+    void (async () => {
+      try {
+        const { data } = await supabase.auth.getSession();
+        const currency = currencyToSave(organization, { isOwner, chosen: chosenCurrency(data.session?.user?.user_metadata) });
+        if (!currency || !alive) return;
+        const { updateOrganization } = await import('@/services/supabase/organizations');
+        await updateOrganization(orgId, { settings: { ...organization.settings, currency } });
+        if (alive) void fetchOrganization({ silent: true });
+      } catch {
+        // Not saved this time: the page still shows the chosen currency in this browser.
+      }
+    })();
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [organization?.organizationId, organization?.settings?.currency, organization?.country, isOwner]);
 
   // Initial fetch
   useEffect(() => {

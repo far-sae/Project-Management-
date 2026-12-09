@@ -15,6 +15,7 @@ import { FcGoogle } from 'react-icons/fc';
 import { toast } from 'sonner';
 import { CurrencySelect } from '@/components/ui/currency-select';
 import { FREE_PLAN_SUMMARY } from '@/types/subscription';
+import { chosenCurrency, localeCurrency } from '@/lib/preferredCurrency';
 
 export const SignupForm: React.FC = () => {
   const navigate = useNavigate();
@@ -27,16 +28,9 @@ export const SignupForm: React.FC = () => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  // Default to the user's locale currency when the browser knows it,
-  // falling back to USD. Reps can change it from Settings later.
-  const [currency, setCurrency] = useState<string>(() => {
-    try {
-      const stored = localStorage.getItem('pm_preferred_currency');
-      if (stored) return stored;
-      const parts = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' }).resolvedOptions();
-      return parts.currency ?? 'USD';
-    } catch { return 'USD'; }
-  });
+  // Starts on the currency of the country the browser is set to (USD when it
+  // names none). It becomes the company's currency; it can be changed in Settings.
+  const [currency, setCurrency] = useState<string>(() => chosenCurrency(undefined) ?? localeCurrency());
   const [agreedToTerms, setAgreedToTerms] = useState(false);
 
   const redirectParam = new URLSearchParams(location.search).get('redirect');
@@ -100,7 +94,7 @@ export const SignupForm: React.FC = () => {
 
     const toastId = toast.loading('Creating your account...');
     try {
-      await signUp(trimmedEmail, password, trimmedName);
+      await signUp(trimmedEmail, password, trimmedName, currency);
       const { data: { session } } = await supabase.auth.getSession();
 
       if (session) {

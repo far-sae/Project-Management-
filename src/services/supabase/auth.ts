@@ -2,6 +2,7 @@ import { googleClientId, startGoogleSignIn } from "./googleSignIn";
 import { supabase } from "./config";
 import { User, UserSubscription, starterSubscription } from "@/types";
 import { logger } from "@/lib/logger";
+import { signUpMetadata } from "@/lib/preferredCurrency";
 
 export const getUserCountry = async (): Promise<string> => {
   try {
@@ -167,15 +168,15 @@ export const signUpWithEmail = async (
   email: string,
   password: string,
   displayName: string,
+  /** The currency chosen on the sign-up form: it goes with the account and becomes the company's currency. */
+  currency?: string,
 ): Promise<User> => {
   try {
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
-        data: {
-          display_name: displayName,
-        },
+        data: signUpMetadata(displayName, currency),
       },
     });
 

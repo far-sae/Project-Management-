@@ -1,5 +1,6 @@
 import { supabase } from "./config";
 import { logger } from "@/lib/logger";
+import { readOrgSettings } from "@/lib/orgSettings";
 import {
   Organization,
   OrganizationMember,
@@ -364,17 +365,9 @@ const formatOrganization = (data: any): Organization => {
       status: "active",
       autoRenew: true,
     },
-    settings: data.settings || {
-      timezone: "UTC",
-      currency: "USD",
-      locale: "en",
-      branding: {},
-      features: {
-        aiEnabled: false,
-        fileUploadsEnabled: true,
-        advancedAnalytics: false,
-      },
-    },
+    // What is saved, with the rest filled in. No currency is invented: a
+    // company without one follows its country, or its owner's sign-up choice.
+    settings: readOrgSettings(data.settings),
     members: (data.members || []).map((m: any) => ({
       ...m,
       joinedAt: new Date(m.addedAt || m.joinedAt || new Date()),

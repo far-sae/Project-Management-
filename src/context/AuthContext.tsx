@@ -14,12 +14,14 @@ import {
 import { useLastSeenHeartbeat } from '@/hooks/useLastSeenHeartbeat';
 import { recordAuditEvent } from '@/services/supabase/auditLog';
 import { User, starterSubscription } from '@/types';
+import { chosenCurrency } from '@/lib/preferredCurrency';
 
 interface AuthContextType {
   user: User | null;
   loading: boolean;
   error: string | null;
-  signUp: (email: string, password: string, displayName: string) => Promise<void>;
+  /** `currency`: the one chosen on the sign-up form; it becomes the new company's currency. */
+  signUp: (email: string, password: string, displayName: string, currency?: string) => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
   signInGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
@@ -42,6 +44,8 @@ const ensureOrganizationExists = async (
   displayName: string,
   email: string,
   photoURL: string,
+  /** The currency chosen at sign-up: a company made here starts in it. */
+  currency: string | null = null,
 ): Promise<string | null> => {
   try {
     // 1. Check if profile already has a real org owned by this user
@@ -205,6 +209,8 @@ const ensureOrganizationExists = async (
           addedAt: now,
           status: 'active',
         }],
+        // The whole system reads the company's currency from here (deals, invoices, expenses, pay).
+        ...(currency ? { settings: { currency } } : {}),
         created_at: now,
         updated_at: now,
       });
@@ -341,6 +347,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; }> = ({ childre
                   displayName,
                   userEmail,
                   photoURL,
+                  chosenCurrency(session?.user?.user_metadata),
                 );
 
                 if (!isMounted) return;
@@ -454,11 +461,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; }> = ({ childre
   // nobody clocked out of is closed by the database after 24 hours
   // (migration 218).
 
-  const signUp = useCallback(async (email: string, password: string, displayName: string) => {
+  const signUp = useCallback(async (email: string, password: string, displayName: string, currency?: string) => {
     setError(null);
     setAuthActionLoading(true);
     try {
-      const newUser = await signUpWithEmail(email, password, displayName);
+      const newUser = await signUpWithEmail(email, password, displayName, currency);
       setUser(newUser);
     } catch (err) {
       setError(publicMessage(err, 'Failed to sign up'));
