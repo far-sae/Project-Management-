@@ -56,6 +56,7 @@ import { AppearanceSettings } from "@/components/settings/AppearanceSettings";
 import { CapacitySettings } from "@/components/settings/CapacitySettings";
 import { AuditLogSettingsTab } from "@/components/settings/AuditLogSettingsTab";
 import { MfaSettingsTab } from "@/components/settings/MfaSettingsTab";
+import { PasskeysCard } from "@/components/settings/PasskeysCard";
 import { ConnectorsTab } from "@/components/settings/connectors/ConnectorsTab";
 import { SupportTab } from "@/components/settings/SupportTab";
 import { OrganizationSettings } from "@/components/organization/OrganizationSettings";
@@ -585,6 +586,8 @@ export const Settings: React.FC = () => {
           {/* MFA TAB */}
           {tabOpen('mfa') && <TabsContent value="mfa">
             <MfaSettingsTab />
+            {/* Logging in with a fingerprint, a face or a screen lock: shown once passkeys are on for the site. */}
+            <PasskeysCard />
           </TabsContent>}
 
           {/* ORGANIZATION TAB — owner/admin only */}

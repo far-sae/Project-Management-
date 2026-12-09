@@ -17,6 +17,13 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('sonner', () => ({ toast: h.toast }));
+// Passkeys: off unless a test switches them on (the site's own switch, and the browser's own window).
+const pk = vi.hoisted(() => ({ on: false, signIn: vi.fn() }));
+vi.mock('@/services/supabase/passkeys', () => ({
+  PASSKEY_FAILED: 'The passkey did not work. Try again, or log in with your password.',
+  passkeysOn: async () => pk.on,
+  signInWithPasskey: pk.signIn,
+}));
 vi.mock('react-router-dom', async (original) => ({ ...(await original<typeof import('react-router-dom')>()), useNavigate: () => h.navigate }));
 vi.mock('@/context/AuthContext', () => ({
   useAuth: () => ({ signUp: h.signUp, signIn: h.signIn, signInGoogle: h.signInGoogle, loading: false, error: null, clearError: vi.fn(), user: h.user }),
@@ -142,6 +149,34 @@ describe('logging in', () => {
     type('Password', password);
     fireEvent.click(screen.getByRole('button', { name: 'Log in' }));
   };
+
+  it('offers a passkey only where passkeys are switched on, and logs in with it', async () => {
+    pk.on = false;
+    page(<LoginForm />);
+    await screen.findByRole('button', { name: 'Log in' });
+    expect(screen.queryByRole('button', { name: 'Log in with a passkey' })).toBeNull();
+    cleanup();
+
+    pk.on = true;
+    pk.signIn.mockReset().mockResolvedValue('in');
+    page(<LoginForm />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Log in with a passkey' }));
+    await waitFor(() => expect(h.navigate).toHaveBeenCalled());
+    expect(h.toast.success).toHaveBeenCalledWith('Welcome back!');
+  });
+
+  it('says nothing when the passkey window is closed, and says plainly when the passkey did not work', async () => {
+    pk.on = true;
+    pk.signIn.mockReset().mockResolvedValue('cancelled');
+    page(<LoginForm />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Log in with a passkey' }));
+    await waitFor(() => expect(pk.signIn).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('alert')).toBeNull();
+    pk.signIn.mockRejectedValue(new Error('The passkey did not work. Try again, or log in with your password.'));
+    fireEvent.click(screen.getByRole('button', { name: 'Log in with a passkey' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('The passkey did not work');
+    pk.on = false;
+  });
 
   it('logs in with the email, without the spaces around it', async () => {
     page(<LoginForm />);

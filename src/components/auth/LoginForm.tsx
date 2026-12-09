@@ -5,12 +5,13 @@ import { useAuth } from '@/context/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Loader2, Mail } from 'lucide-react';
+import { Fingerprint, Loader2, Mail } from 'lucide-react';
 import { FcGoogle } from 'react-icons/fc';
 import { toast } from 'sonner';
 import { loginWaitSeconds, noteLoginFailure, noteLoginSuccess } from '@/lib/loginGuard';
 import { AUTH_BUTTON, AUTH_INPUT, AuthShell, FormError, OrLine } from './AuthShell';
 import { PasswordField } from './PasswordField';
+import { PASSKEY_FAILED, passkeysOn, signInWithPasskey } from '@/services/supabase/passkeys';
 
 /** One sentence for a wrong email and for a wrong password: which of the two it was is nobody's business. */
 export const WRONG_LOGIN_MESSAGE = 'The email or the password is not right.';
@@ -87,6 +88,32 @@ export const LoginForm: React.FC = () => {
     }
   };
 
+  // Logging in with a passkey is offered only where it can work: the browser knows passkeys and the site has them on.
+  const [passkeys, setPasskeys] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void passkeysOn().then((yes) => { if (alive) setPasskeys(yes); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
+
+  const handlePasskey = async () => {
+    clearError();
+    setProblem(null);
+    setPasskeyBusy(true);
+    try {
+      // Closing the passkey window is not a mistake: nothing is said about it.
+      if ((await signInWithPasskey()) === 'in') {
+        toast.success('Welcome back!');
+        navigate(getPostAuthRedirect());
+      }
+    } catch (err) {
+      setProblem(publicMessage(err, PASSKEY_FAILED));
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
+
   const handleGoogleSignIn = async () => {
     const toastId = toast.loading('Signing in with Google...');
     try {
@@ -131,6 +158,13 @@ export const LoginForm: React.FC = () => {
         </Button>
 
         <OrLine />
+
+        {passkeys && (
+          <Button type="button" variant="outline" size="lg" className={AUTH_BUTTON} onClick={() => void handlePasskey()} disabled={loading || passkeyBusy}>
+            {passkeyBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Fingerprint className="h-5 w-5" aria-hidden />}
+            Log in with a passkey
+          </Button>
+        )}
 
         <Button type="button" variant="outline" size="lg" className={AUTH_BUTTON} onClick={handleGoogleSignIn} disabled={loading}>
           <FcGoogle className="h-5 w-5" aria-hidden />
