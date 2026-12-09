@@ -82,7 +82,7 @@ export const MfaSettingsTab: React.FC = () => {
       toast.success('Two-factor is on. From now on you are asked for a code after your password.');
       await load();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'The code could not be checked. Please try again.');
+      toast.error(publicMessage(err, 'The code could not be checked. Please try again.'));
     } finally {
       setBusy(false);
     }

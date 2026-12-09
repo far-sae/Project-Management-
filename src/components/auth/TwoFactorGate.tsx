@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useAuth } from '@/context/AuthContext';
+import { publicMessage } from '@/lib/publicError';
 import { supabase } from '@/services/supabase/config';
 import { answerCode, codeNeeded, codeNeededKnown, forgetCodeAnswer } from '@/services/supabase/twoFactor';
 import { AUTH_BUTTON, AuthShell, FormError } from './AuthShell';
@@ -67,7 +68,7 @@ export const TwoFactorGate: React.FC<{ userId: string; children: React.ReactNode
       setCode('');
       setNeeded(false);
     } catch (err) {
-      setProblem(err instanceof Error ? err.message : 'The code could not be checked. Please try again.');
+      setProblem(publicMessage(err, 'The code could not be checked. Please try again.'));
       box.current?.select();
     } finally {
       setBusy(false);
