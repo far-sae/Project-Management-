@@ -15,6 +15,16 @@ import { useLastSeenHeartbeat } from '@/hooks/useLastSeenHeartbeat';
 import { recordAuditEvent } from '@/services/supabase/auditLog';
 import { User, starterSubscription } from '@/types';
 import { chosenCurrency } from '@/lib/preferredCurrency';
+import { codeNeeded } from '@/services/supabase/twoFactor';
+
+/** True while this log-in still waits for its two-factor code. Not knowing is "no": the app must still start. */
+const codeStillNeeded = async (): Promise<boolean> => {
+  try {
+    return await codeNeeded();
+  } catch {
+    return false;
+  }
+};
 
 interface AuthContextType {
   user: User | null;
@@ -332,6 +342,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; }> = ({ childre
             if (!isMounted) return;
             void (async () => {
               try {
+                // Two-factor: until the code is given, the database answers nothing to this person
+                // (269_two_factor_in_database.sql), so nothing is read or made yet: a company that
+                // cannot be seen must never be made a second time. Giving the code brings the app
+                // here again (the event MFA_CHALLENGE_VERIFIED), and everything loads then.
+                if (await codeStillNeeded()) return;
                 if (event === 'SIGNED_IN') {
                   await createUserProfile(
                     userId,
