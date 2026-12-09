@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import { FREE_PLAN_SUMMARY } from "@/types/subscription";
 import { TOUR, TourTiles, TourWindow, useTour } from "@/components/landing/ProductTour";
-import { HUE, PILL, WRAP } from "@/components/landing/palette";
+import { HUE, PILL } from "@/components/landing/palette";
 
 // The first screen, and it fills the screen: on the left what the product is
 // and the tiles to pick an area; on the right that area as the app shows it,
@@ -15,9 +15,16 @@ const HeroSection = () => {
 
   return (
     <section className="relative flex min-h-[calc(100svh-4.5rem)] items-center overflow-hidden">
-      <div className={cn(WRAP, "relative grid items-center gap-12 py-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:items-stretch lg:gap-10 lg:py-8")}>
+      {/* The words start where the rest of the page starts; the box with the window runs on to just before the edge of the screen. */}
+      <div
+        className={cn(
+          "relative grid w-full items-center gap-12 px-5 py-10 sm:px-8",
+          "lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:items-stretch lg:gap-10 lg:py-8 lg:pr-8",
+          "lg:pl-[max(3rem,calc((100vw_-_90rem)/2_+_3rem))] 2xl:grid-cols-[minmax(0,40rem)_minmax(0,1fr)]",
+        )}
+      >
         <div className="min-w-0 lg:self-center lg:py-6">
-          <h1 className="text-[2.6rem] font-semibold leading-[1.04] tracking-[-0.035em] text-foreground sm:text-6xl lg:text-[3.25rem] xl:text-7xl">
+          <h1 className="text-[2.6rem] font-semibold leading-[1.04] tracking-[-0.035em] text-foreground sm:text-6xl lg:text-[3.25rem] xl:text-6xl 2xl:text-7xl">
             Win the client.
             <br />
             Do the work.
@@ -51,12 +58,12 @@ const HeroSection = () => {
         </div>
 
         {/* The coloured box, and the window inside it. From its left edge the box runs to the edge of the screen. */}
-        <div className="relative min-w-0 lg:flex lg:items-center lg:py-12 lg:pl-12">
+        <div className="relative min-w-0 lg:flex lg:items-center lg:py-10 lg:pl-10">
           <div
             aria-hidden="true"
             className={cn(
               "pointer-events-none absolute -inset-x-5 -inset-y-6 rounded-[2rem] transition-colors duration-500",
-              "lg:inset-y-0 lg:left-0 lg:right-[-50vw] lg:rounded-l-[3rem] lg:rounded-r-none",
+              "lg:inset-y-0 lg:left-0 lg:-right-8 lg:rounded-l-[3rem] lg:rounded-r-none",
               hue.wash,
             )}
           />

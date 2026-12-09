@@ -597,7 +597,7 @@ export const TourWindow: React.FC<{ tour: Tour; className?: string }> = ({ tour,
         role="tabpanel"
         id="tour-panel"
         aria-labelledby={`tour-tab-${area.id}`}
-        className={cn("min-h-[388px] min-w-0 p-4 sm:p-5", tour.fade && "animate-in fade-in duration-200 ease-out")}
+        className={cn("min-h-[388px] min-w-0 p-4 sm:p-5 lg:min-h-[27rem] 2xl:min-h-[31rem] 2xl:p-6", tour.fade && "animate-in fade-in duration-200 ease-out")}
       >
         <Screen />
       </div>
