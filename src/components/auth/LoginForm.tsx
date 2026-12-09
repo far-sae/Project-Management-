@@ -1,17 +1,22 @@
 import { publicMessage } from '@/lib/publicError';
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Card, CardContent, CardDescription,
-  CardFooter, CardHeader, CardTitle,
-} from '@/components/ui/card';
-import { Loader2, Mail, Lock } from 'lucide-react';
+import { Loader2, Mail } from 'lucide-react';
 import { FcGoogle } from 'react-icons/fc';
 import { toast } from 'sonner';
+import { loginWaitSeconds, noteLoginFailure, noteLoginSuccess } from '@/lib/loginGuard';
+import { AUTH_BUTTON, AUTH_INPUT, AuthShell, FormError, OrLine } from './AuthShell';
+import { PasswordField } from './PasswordField';
+
+/** One sentence for a wrong email and for a wrong password: which of the two it was is nobody's business. */
+export const WRONG_LOGIN_MESSAGE = 'The email or the password is not right.';
+
+const isWrongLogin = (err: unknown): boolean =>
+  /invalid login credentials|invalid.*(email|password)|user not found/i.test(err instanceof Error ? err.message : String(err ?? ''));
 
 export const LoginForm: React.FC = () => {
   const navigate = useNavigate();
@@ -20,6 +25,9 @@ export const LoginForm: React.FC = () => {
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  /** Seconds still to wait after too many wrong tries in this browser; 0: a try may be made. */
+  const [wait, setWait] = useState(() => loginWaitSeconds());
 
   const redirectParam = new URLSearchParams(location.search).get('redirect');
 
@@ -39,35 +47,43 @@ export const LoginForm: React.FC = () => {
   // Redirect if already logged in
   useEffect(() => {
     if (user) navigate(getPostAuthRedirect(), { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, navigate, location.search]);
 
   // Show auth context errors
   useEffect(() => {
-    if (error) {
-      toast.error(error);
-      clearError();
-    }
+    if (error) clearError();
   }, [error, clearError]);
+
+  // The wait counts down by itself.
+  useEffect(() => {
+    if (wait <= 0) return;
+    const timer = window.setInterval(() => setWait(loginWaitSeconds()), 1000);
+    return () => window.clearInterval(timer);
+  }, [wait]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     clearError();
+    setProblem(null);
+    if (loginWaitSeconds() > 0) return setWait(loginWaitSeconds());
 
-    if (!email || !password) {
-      toast.error('Please fill in all fields');
-      return;
-    }
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !password) return setProblem('Please fill in all fields.');
 
-    const toastId = toast.loading('Signing in...');
     try {
-      await signIn(email, password);
-      toast.success('Welcome back!', { id: toastId });
+      await signIn(trimmedEmail, password);
+      noteLoginSuccess();
+      toast.success('Welcome back!');
       navigate(getPostAuthRedirect());
     } catch (err) {
-      toast.error(
-        publicMessage(err, 'Sign in failed'),
-        { id: toastId }
-      );
+      if (isWrongLogin(err)) {
+        noteLoginFailure();
+        setWait(loginWaitSeconds());
+        setProblem(WRONG_LOGIN_MESSAGE);
+      } else {
+        setProblem(publicMessage(err, 'You could not be logged in. Please try again.'));
+      }
     }
   };
 
@@ -75,105 +91,53 @@ export const LoginForm: React.FC = () => {
     const toastId = toast.loading('Signing in with Google...');
     try {
       await signInGoogle();
-      // toast.success('Signed in with Google!', { id: toastId });
+      toast.dismiss(toastId);
     } catch (err) {
-      toast.error(
-        publicMessage(err, 'Google sign-in failed'),
-        { id: toastId }
-      );
+      toast.error(publicMessage(err, 'Google sign-in failed'), { id: toastId });
     }
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background p-4">
-      <Card className="w-full max-w-md rounded-xl border border-border bg-card">
-        <CardHeader className="space-y-1">
-          <CardTitle className="text-2xl font-semibold text-center">Welcome back</CardTitle>
-          <CardDescription className="text-center">
-            Sign in to your account to continue
-          </CardDescription>
-        </CardHeader>
-
-        <CardContent className="space-y-4">
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="email">Email</Label>
-              <div className="relative">
-                <Mail className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                <Input
-                  id="email"
-                  type="email"
-                  placeholder="name@example.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="pl-10 md:h-10"
-                  disabled={loading}
-                  autoComplete="email"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="password">Password</Label>
-              <div className="relative">
-                <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                <Input
-                  id="password"
-                  type="password"
-                  placeholder="Enter your password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="pl-10 md:h-10"
-                  disabled={loading}
-                  autoComplete="current-password"
-                />
-              </div>
-            </div>
-
-            <Button
-              type="submit"
-              size="lg" className="w-full"
-              disabled={loading}
-            >
-              {loading ? (
-                <><Loader2 className="h-4 w-4 animate-spin" />Signing in...</>
-              ) : (
-                'Sign in'
-              )}
-            </Button>
-          </form>
-
+    <AuthShell
+      title="Welcome back"
+      subtitle="Log in to go on where you left off."
+      footer={<>New here? <Link to={signupLink} className="font-medium text-primary hover:underline">Create an account</Link></>}
+    >
+      <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+        <div className="space-y-2">
+          <Label htmlFor="email">Email</Label>
           <div className="relative">
-            <div className="absolute inset-0 flex items-center">
-              <span className="w-full border-t" />
-            </div>
-            <div className="relative flex justify-center text-xs">
-              <span className="bg-card px-2 text-muted-foreground">Or continue with</span>
-            </div>
+            <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <Input
+              id="email" type="email" inputMode="email" placeholder="name@company.com" value={email}
+              onChange={(e) => setEmail(e.target.value)} className={AUTH_INPUT} disabled={loading} autoComplete="email" maxLength={254}
+            />
           </div>
+        </div>
 
-          <Button
-            type="button"
-            variant="outline"
-            size="lg" className="w-full"
-            onClick={handleGoogleSignIn}
-            disabled={loading}
-          >
-            <FcGoogle className="h-4 w-4" />
-            Google
-          </Button>
-        </CardContent>
+        <div className="space-y-2">
+          <PasswordField label="Password" value={password} onChange={setPassword} autoComplete="current-password" placeholder="Your password" disabled={loading} />
+          <p className="text-right text-sm">
+            <Link to="/forgot-password" className="font-medium text-primary hover:underline">Forgot password?</Link>
+          </p>
+        </div>
 
-        <CardFooter className="flex flex-col space-y-2">
-          <div className="text-sm text-center text-muted-foreground">
-            Don't have an account?{' '}
-            <Link to={signupLink} className="text-primary font-medium hover:underline">
-              Sign up
-            </Link>
-          </div>
-        </CardFooter>
-      </Card>
-    </div>
+        {wait > 0
+          ? <FormError>Too many wrong tries. Try again in {wait} seconds.</FormError>
+          : problem && <FormError>{problem}</FormError>}
+
+        <Button type="submit" size="lg" className={AUTH_BUTTON} disabled={loading || wait > 0}>
+          {loading ? <><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Logging in...</> : 'Log in'}
+        </Button>
+
+        <OrLine />
+
+        <Button type="button" variant="outline" size="lg" className={AUTH_BUTTON} onClick={handleGoogleSignIn} disabled={loading}>
+          <FcGoogle className="h-5 w-5" aria-hidden />
+          Continue with Google
+        </Button>
+      </form>
+    </AuthShell>
   );
 };
 

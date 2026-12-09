@@ -1,4 +1,7 @@
 import { PLAN_CHANGE_FAILED, endPlanNow, setAutoRenew } from "@/services/billing";
+import { checkPassword } from '@/lib/passwordRules';
+import { LEAKED_PASSWORD_MESSAGE, passwordLeakCount } from '@/lib/leakedPassword';
+import { weakPasswordSentence } from '@/components/auth/PasswordField';
 import { CreditsCard } from "@/components/credits/CreditsCard";
 import { CreditsUsage } from "@/components/credits/CreditsUsage";
 import { publicMessage } from '@/lib/publicError';
@@ -374,7 +377,7 @@ export const Settings: React.FC = () => {
 
   // ── Password ──────────────────────────────────────────────
   const handleUpdatePassword = async () => {
-    if (!newPassword || !confirmPassword) {
+    if (!currentPassword || !newPassword || !confirmPassword) {
       toast.error("Please fill in all fields");
       return;
     }
@@ -386,18 +389,25 @@ export const Settings: React.FC = () => {
       toast.error("Passwords do not match");
       return;
     }
-    if (newPassword.length < 8) {
-      toast.error("Password must be at least 8 characters");
+    // The same rules as at sign-up, against this person's own name and address.
+    const weak = weakPasswordSentence(checkPassword(newPassword, { email: user?.email ?? "", name: user?.displayName ?? "" }));
+    if (weak) {
+      toast.error(weak);
       return;
     }
     setPasswordLoading(true);
     const toastId = toast.loading("Updating password...");
     try {
-      await changePassword(newPassword);
+      const leaked = await passwordLeakCount(newPassword);
+      if (leaked && leaked > 0) {
+        toast.error(LEAKED_PASSWORD_MESSAGE, { id: toastId });
+        return;
+      }
+      await changePassword(newPassword, currentPassword);
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
-      toast.success("Password updated successfully", { id: toastId });
+      toast.success("Password updated. Your other devices were logged out.", { id: toastId });
     } catch (err) {
       toast.error(
         publicMessage(err, "Failed to update password"),

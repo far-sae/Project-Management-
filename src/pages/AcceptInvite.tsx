@@ -1,4 +1,7 @@
 import { publicMessage } from '@/lib/publicError';
+import { checkPassword } from '@/lib/passwordRules';
+import { LEAKED_PASSWORD_MESSAGE, passwordLeakCount } from '@/lib/leakedPassword';
+import { weakPasswordSentence } from '@/components/auth/PasswordField';
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -196,9 +199,21 @@ export const AcceptInvite: React.FC = () => {
       return;
     }
 
+    // The same rules as at sign-up, and the same check against leaked passwords.
+    const weak = weakPasswordSentence(checkPassword(signupPassword, { email: signupEmail, name: signupName }));
+    if (weak) {
+      setError(weak);
+      return;
+    }
+
     setSigningUp(true);
     setError(null);
     try {
+      const leaked = await passwordLeakCount(signupPassword);
+      if (leaked && leaked > 0) {
+        setError(LEAKED_PASSWORD_MESSAGE);
+        return;
+      }
       const { data, error } = await supabase.auth.signUp({
         email: signupEmail,
         password: signupPassword,

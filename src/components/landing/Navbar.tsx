@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { TaskCalendarLogo } from "@/components/brand/TaskCalendarLogo";
-import { Menu, Moon, Sun, X } from "lucide-react";
+import { Menu, X } from "lucide-react";
 import { Link } from "react-router-dom";
-import { useTheme } from "@/context/ThemeContext";
+import { ThemeSwitch } from "@/components/landing/ThemeSwitch";
 
 // The parts of the homepage. "/#part" so the links also work from the other
 // public pages (About, Privacy…) that carry this menu.
@@ -13,23 +13,6 @@ const navLinks = [
   { label: "Pricing", href: "/#pricing" },
   { label: "Questions", href: "/#faq" },
 ];
-
-/** Light or night, one press. What it is set to is kept for the next visit, and for the app after logging in. */
-const ThemeSwitch = () => {
-  const { resolvedMode, setMode } = useTheme();
-  const night = resolvedMode === "dark";
-  return (
-    <button
-      type="button"
-      onClick={() => setMode(night ? "light" : "dark")}
-      aria-label={night ? "Switch to light mode" : "Switch to night mode"}
-      title={night ? "Light mode" : "Night mode"}
-      className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-border text-foreground transition-[background-color,transform] duration-150 ease-out hover:bg-secondary active:scale-[0.94] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    >
-      {night ? <Sun className="h-[18px] w-[18px]" aria-hidden="true" /> : <Moon className="h-[18px] w-[18px]" aria-hidden="true" />}
-    </button>
-  );
-};
 
 const Navbar = () => {
   const [mobileOpen, setMobileOpen] = useState(false);

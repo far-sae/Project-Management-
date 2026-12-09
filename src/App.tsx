@@ -15,6 +15,8 @@ import { TeamAccessGate } from '@/components/auth/TeamAccessGate';
 // bundle to the app shell and loads page code only when a route needs it.
 const Login = React.lazy(() => import('@/pages/auth/Login').then((m) => ({ default: m.Login })));
 const Signup = React.lazy(() => import('@/pages/auth/Signup').then((m) => ({ default: m.Signup })));
+const ForgotPassword = React.lazy(() => import('@/pages/auth/ForgotPassword'));
+const ResetPassword = React.lazy(() => import('@/pages/auth/ResetPassword'));
 const LandingPage = React.lazy(() => import('@/pages/landing/LandingPage'));
 const Dashboard = React.lazy(() => import('@/pages/kanban/Dashboard').then((m) => ({ default: m.Dashboard })));
 const ProjectView = React.lazy(() => import('@/pages/kanban/ProjectView').then((m) => ({ default: m.ProjectView })));
@@ -94,6 +96,7 @@ import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Loader2Icon } from 'lucide-react';
 import { Toaster } from './components/ui/sonner';
 import { AuthReturnErrorNotice } from '@/components/auth/AuthReturnErrorNotice';
+import { PasswordRecoveryWatcher } from '@/components/auth/PasswordRecoveryWatcher';
 import CookieBanner from '@/components/landing/CookieBanner';
 import { CallProvider } from '@/components/calling/CallProvider';
 import { ChatDockProvider } from '@/components/messaging/ChatDock';
@@ -195,6 +198,9 @@ const router = createBrowserRouter(
         // first so they match before any catch-alls.
         { path: '/login', element: lazyRoute(<Login />) },
         { path: '/signup', element: lazyRoute(<Signup />) },
+        // A forgotten password: ask for the link, then set the new one on the page the link opens.
+        { path: '/forgot-password', element: lazyRoute(<ForgotPassword />) },
+        { path: '/reset-password', element: lazyRoute(<ResetPassword />) },
         { path: '/pricing', element: lazyRoute(<Pricing />) },
         { path: '/about', element: lazyRoute(<AboutPage />) },
         { path: '/contracts-info', element: lazyRoute(<ContractsInfoPage />) },
@@ -531,6 +537,7 @@ export default function App() {
                 </Suspense>
                 <Toaster position='bottom-right' />
                 <AuthReturnErrorNotice />
+                <PasswordRecoveryWatcher />
                 <CookieBanner />
               </CallProvider>
             </SubscriptionProvider>

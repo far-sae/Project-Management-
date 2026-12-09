@@ -14,7 +14,7 @@ const navigate = vi.hoisted(() => vi.fn());
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => auth }));
 // The theme of the app: the header's switch reads it and changes it.
 const theme = vi.hoisted(() => ({ resolvedMode: 'light' as 'light' | 'dark', setMode: vi.fn() }));
-vi.mock('@/context/ThemeContext', () => ({ useTheme: () => theme }));
+vi.mock('@/context/ThemeContext', () => ({ useTheme: () => theme, useOptionalTheme: () => theme }));
 vi.mock('react-router-dom', async (original) => ({
   ...(await original<typeof import('react-router-dom')>()),
   useNavigate: () => navigate,

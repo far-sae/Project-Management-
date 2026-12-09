@@ -197,6 +197,9 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
   );
 };
 
+/** The theme, or null where a page is shown without the app's theme around it (a test, a bare preview). */
+export const useOptionalTheme = (): ThemeContextValue | null => useContext(ThemeContext);
+
 export const useTheme = (): ThemeContextValue => {
   const ctx = useContext(ThemeContext);
   if (!ctx) {

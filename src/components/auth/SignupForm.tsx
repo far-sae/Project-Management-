@@ -1,21 +1,23 @@
 import { publicMessage } from '@/lib/publicError';
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { supabase } from '@/services/supabase/config';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Card, CardContent, CardDescription,
-  CardFooter, CardHeader, CardTitle,
-} from '@/components/ui/card';
-import { Loader2, Mail, Lock, User, Check, Eye, EyeOff, Coins } from 'lucide-react';
+import { Coins, Loader2, Mail, User } from 'lucide-react';
 import { FcGoogle } from 'react-icons/fc';
 import { toast } from 'sonner';
 import { CurrencySelect } from '@/components/ui/currency-select';
 import { FREE_PLAN_SUMMARY } from '@/types/subscription';
-import { chosenCurrency, localeCurrency } from '@/lib/preferredCurrency';
+import { PREFERRED_CURRENCY_KEY, chosenCurrency, localeCurrency } from '@/lib/preferredCurrency';
+import { checkPassword } from '@/lib/passwordRules';
+import { LEAKED_PASSWORD_MESSAGE, passwordLeakCount } from '@/lib/leakedPassword';
+import { AUTH_BUTTON, AUTH_INPUT, AuthShell, FormError, OrLine } from './AuthShell';
+import { PasswordField, weakPasswordSentence } from './PasswordField';
+
+const TERMS_MESSAGE = 'Please accept the Terms of Service and Privacy Policy to continue';
 
 export const SignupForm: React.FC = () => {
   const navigate = useNavigate();
@@ -26,12 +28,14 @@ export const SignupForm: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   // Starts on the currency of the country the browser is set to (USD when it
   // names none). It becomes the company's currency; it can be changed in Settings.
   const [currency, setCurrency] = useState<string>(() => chosenCurrency(undefined) ?? localeCurrency());
   const [agreedToTerms, setAgreedToTerms] = useState(false);
+  /** The one sentence that says why the form did not go on. */
+  const [problem, setProblem] = useState<string | null>(null);
+  /** The password is being looked up in the list of leaked ones. */
+  const [checking, setChecking] = useState(false);
 
   const redirectParam = new URLSearchParams(location.search).get('redirect');
 
@@ -56,47 +60,42 @@ export const SignupForm: React.FC = () => {
     }
   }, [error, clearError]);
 
+  // The rules, checked as the password is typed, against this person's own name and address.
+  const check = useMemo(() => checkPassword(password, { email, name: displayName }), [password, email, displayName]);
+  const busy = loading || checking;
+
+  /** What is kept in the browser before the account is made: the consent, and the currency for a Google sign-up. */
+  const keepChoices = () => {
+    try { localStorage.setItem('pm_terms_accepted_at', new Date().toISOString()); } catch { /* ignore */ }
+    try { localStorage.setItem(PREFERRED_CURRENCY_KEY, currency); } catch { /* ignore */ }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     clearError();
+    setProblem(null);
 
     const trimmedName = displayName.trim();
     const trimmedEmail = email.trim();
 
-    if (!trimmedName || !trimmedEmail || !password || !confirmPassword) {
-      toast.error('Please fill in all fields');
-      return;
-    }
+    if (!trimmedName || !trimmedEmail || !password || !confirmPassword) return setProblem('Please fill in all fields.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmedEmail)) return setProblem('This does not look like an email address.');
+    const weak = weakPasswordSentence(check);
+    if (weak) return setProblem(weak);
+    if (password !== confirmPassword) return setProblem('The two passwords are not the same.');
+    if (!agreedToTerms) return setProblem(`${TERMS_MESSAGE}.`);
 
-    if (password !== confirmPassword) {
-      toast.error('Passwords do not match');
-      return;
-    }
+    // Was this password in a data leak? Only the start of its hash is asked about; not knowing does not stop the sign-up.
+    setChecking(true);
+    const leaked = await passwordLeakCount(password);
+    setChecking(false);
+    if (leaked && leaked > 0) return setProblem(LEAKED_PASSWORD_MESSAGE);
 
-    if (password.length < 8) {
-      toast.error('Password must be at least 8 characters');
-      return;
-    }
-
-    if (!agreedToTerms) {
-      toast.error('Please accept the Terms of Service and Privacy Policy to continue');
-      return;
-    }
-
-    // Persist consent so it survives the email-confirm redirect + later audit.
-    try {
-      localStorage.setItem('pm_terms_accepted_at', new Date().toISOString());
-    } catch { /* ignore */ }
-
-    // Persist the chosen currency BEFORE signup so OrganizationContext can
-    // apply it as the org-level default the first time the org loads.
-    try { localStorage.setItem('pm_preferred_currency', currency); } catch { /* ignore */ }
-
+    keepChoices();
     const toastId = toast.loading('Creating your account...');
     try {
       await signUp(trimmedEmail, password, trimmedName, currency);
       const { data: { session } } = await supabase.auth.getSession();
-
       if (session) {
         toast.success('Welcome! You are on the free plan.', { id: toastId });
         navigate(getPostAuthRedirect());
@@ -108,264 +107,101 @@ export const SignupForm: React.FC = () => {
         navigate(loginLink);
       }
     } catch (err) {
-      toast.error(
-        publicMessage(err, 'Sign up failed'),
-        { id: toastId }
-      );
+      toast.dismiss(toastId);
+      setProblem(publicMessage(err, 'The account could not be created. Please try again.'));
     }
   };
 
   const handleGoogleSignIn = async () => {
     clearError();
-    if (!agreedToTerms) {
-      toast.error('Please accept the Terms of Service and Privacy Policy to continue');
-      return;
-    }
-    try {
-      localStorage.setItem('pm_terms_accepted_at', new Date().toISOString());
-    } catch { /* ignore */ }
-    // Same currency persist for Google sign-up — the rep won't see the
-    // form again, so we lock in their choice now.
-    try { localStorage.setItem('pm_preferred_currency', currency); } catch { /* ignore */ }
+    setProblem(null);
+    if (!agreedToTerms) return setProblem(`${TERMS_MESSAGE}.`);
+    keepChoices();
     const toastId = toast.loading('Signing up with Google...');
     try {
       await signInGoogle();
       toast.success('Welcome! You are on the free plan.', { id: toastId });
       navigate(getPostAuthRedirect());
     } catch (err) {
-      toast.error(
-        publicMessage(err, 'Google sign-up failed'),
-        { id: toastId }
-      );
-    }
-  };
-
-  // Blur validation for confirm password
-  const handleConfirmPasswordBlur = () => {
-    if (confirmPassword && password !== confirmPassword) {
-      toast.error('Passwords do not match');
+      toast.error(publicMessage(err, 'Google sign-up failed'), { id: toastId });
     }
   };
 
   const isFormEmpty = !displayName || !email || !password || !confirmPassword;
 
-  const freePlanPoints = [
-    FREE_PLAN_SUMMARY,
-    'No card needed',
-    'Move to a bigger plan when you need more people',
-  ];
-
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background p-4">
-      <Card className="w-full max-w-md rounded-xl border border-border bg-card">
-        <CardHeader className="space-y-1">
-          <CardTitle className="text-2xl font-semibold text-center">Create an account</CardTitle>
-          <CardDescription className="text-center">
-            Start free. Pay only when your team grows.
-          </CardDescription>
-        </CardHeader>
-
-        <CardContent className="space-y-4">
-          <div className="rounded-lg border border-border bg-primary/10 p-3">
-            <ul className="space-y-1">
-              {freePlanPoints.map((feature, index) => (
-                <li key={index} className="flex items-center text-sm text-muted-foreground">
-                  <Check className="mr-2 h-4 w-4 shrink-0 text-primary" />
-                  {feature}
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="displayName">Full Name</Label>
-              <div className="relative">
-                <User className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                <Input
-                  id="displayName"
-                  type="text"
-                  placeholder="John Doe"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  className="pl-10 md:h-10"
-                  disabled={loading}
-                  autoComplete="name"
-                  aria-required="true"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="email">Email</Label>
-              <div className="relative">
-                <Mail className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                <Input
-                  id="email"
-                  type="email"
-                  placeholder="name@example.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="pl-10 md:h-10"
-                  disabled={loading}
-                  autoComplete="email"
-                  aria-required="true"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="password">Password</Label>
-              <div className="relative">
-                <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                <Input
-                  id="password"
-                  type={showPassword ? 'text' : 'password'}
-                  placeholder="Create a password (min 8 chars)"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="pl-10 pr-10 md:h-10"
-                  disabled={loading}
-                  autoComplete="new-password"
-                  aria-required="true"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-3 text-muted-foreground hover:text-foreground focus:outline-none"
-                  disabled={loading}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                >
-                  {showPassword ? (
-                    <EyeOff className="h-4 w-4" />
-                  ) : (
-                    <Eye className="h-4 w-4" />
-                  )}
-                </button>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="confirmPassword">Confirm Password</Label>
-              <div className="relative">
-                <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                <Input
-                  id="confirmPassword"
-                  type={showConfirmPassword ? 'text' : 'password'}
-                  placeholder="Confirm your password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  onBlur={handleConfirmPasswordBlur}
-                  className="pl-10 pr-10 md:h-10"
-                  disabled={loading}
-                  autoComplete="new-password"
-                  aria-required="true"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                  className="absolute right-3 top-3 text-muted-foreground hover:text-foreground focus:outline-none"
-                  disabled={loading}
-                  aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
-                >
-                  {showConfirmPassword ? (
-                    <EyeOff className="h-4 w-4" />
-                  ) : (
-                    <Eye className="h-4 w-4" />
-                  )}
-                </button>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="currency">Preferred currency</Label>
-              <div className="relative">
-                <Coins className="absolute left-3 top-3 h-4 w-4 text-muted-foreground z-10" />
-                <CurrencySelect
-                  value={currency}
-                  onValueChange={setCurrency}
-                  disabled={loading}
-                  showLabels
-                  className="pl-10 md:h-10"
-                />
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Used as the default for deals, invoices, expenses. Change anytime in Settings → Organization.
-              </p>
-            </div>
-
-            {/* Terms + Privacy consent — required for both password + Google signup */}
-            <label className="flex items-start gap-2 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={agreedToTerms}
-                onChange={(e) => setAgreedToTerms(e.target.checked)}
-                disabled={loading}
-                className="mt-0.5 h-4 w-4 rounded border-border text-primary focus:ring-2 focus:ring-primary/40 shrink-0"
-                aria-required="true"
-              />
-              <span className="text-xs text-muted-foreground leading-relaxed">
-                I agree to the{' '}
-                <Link to="/terms" target="_blank" className="text-primary hover:underline">
-                  Terms of Service
-                </Link>
-                {' '}and{' '}
-                <Link to="/privacy" target="_blank" className="text-primary hover:underline">
-                  Privacy Policy
-                </Link>.
-              </span>
-            </label>
-
-            <Button
-              type="submit"
-              size="lg" className="w-full"
-              disabled={loading || isFormEmpty || !agreedToTerms}
-            >
-              {loading ? (
-                <><Loader2 className="h-4 w-4 animate-spin" />Creating account...</>
-              ) : (
-                'Start free'
-              )}
-            </Button>
-          </form>
-
+    <AuthShell
+      title="Create your account"
+      subtitle={<>{FREE_PLAN_SUMMARY}. No card needed.</>}
+      footer={<>Already have an account? <Link to={loginLink} className="font-medium text-primary hover:underline">Log in</Link></>}
+    >
+      <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+        <div className="space-y-2">
+          <Label htmlFor="displayName">Full name</Label>
           <div className="relative">
-            <div className="absolute inset-0 flex items-center">
-              <span className="w-full border-t" />
-            </div>
-            <div className="relative flex justify-center text-xs">
-              <span className="bg-white px-2 text-muted-foreground">Or continue with</span>
-            </div>
+            <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <Input
+              id="displayName" type="text" placeholder="Your name" value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)} className={AUTH_INPUT} disabled={busy} autoComplete="name" maxLength={120}
+            />
           </div>
+        </div>
 
-          <Button
-            type="button"
-            variant="outline"
-            size="lg" className="w-full"
-            onClick={handleGoogleSignIn}
-            disabled={loading || !agreedToTerms}
-            title={!agreedToTerms ? 'Accept the Terms and Privacy Policy first' : undefined}
-          >
-            <FcGoogle className="h-4 w-4" />
-            Google
-          </Button>
-          {!agreedToTerms && (
-            <p className="text-xs text-muted-foreground text-center">
-              Tick the box above to enable Google sign-up.
-            </p>
-          )}
-        </CardContent>
-
-        <CardFooter className="flex flex-col space-y-2">
-          <div className="text-sm text-center text-muted-foreground">
-            Already have an account?{' '}
-            <Link to={loginLink} className="font-medium text-primary hover:underline">
-              Sign in
-            </Link>
+        <div className="space-y-2">
+          <Label htmlFor="email">Email</Label>
+          <div className="relative">
+            <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <Input
+              id="email" type="email" inputMode="email" placeholder="name@company.com" value={email}
+              onChange={(e) => setEmail(e.target.value)} className={AUTH_INPUT} disabled={busy} autoComplete="email" maxLength={254}
+            />
           </div>
-        </CardFooter>
-      </Card>
-    </div>
+        </div>
+
+        <PasswordField label="Password" value={password} onChange={setPassword} autoComplete="new-password" placeholder="At least 10 characters" disabled={busy} check={check} />
+        <PasswordField label="Confirm password" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" placeholder="The same password again" disabled={busy} />
+
+        <div className="space-y-2">
+          <Label htmlFor="currency">Your currency</Label>
+          <div className="relative">
+            <Coins className="pointer-events-none absolute left-3.5 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <CurrencySelect id="currency" value={currency} onValueChange={setCurrency} disabled={busy} className="h-12 rounded-xl pl-10 text-base md:h-11" showLabels />
+          </div>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Your whole account starts in it: deals, invoices, expenses and pay. You can change it later in Settings.
+          </p>
+        </div>
+
+        <label className="flex items-start gap-3 text-sm text-muted-foreground" htmlFor="agreedToTerms">
+          <input
+            id="agreedToTerms" type="checkbox" checked={agreedToTerms} onChange={(e) => setAgreedToTerms(e.target.checked)}
+            disabled={busy} className="mt-0.5 h-5 w-5 shrink-0 rounded border-input accent-primary"
+          />
+          <span>
+            I agree to the{' '}
+            <Link to="/terms" className="text-primary underline-offset-4 hover:underline" target="_blank" rel="noopener noreferrer">Terms of Service</Link>
+            {' '}and{' '}
+            <Link to="/privacy" className="text-primary underline-offset-4 hover:underline" target="_blank" rel="noopener noreferrer">Privacy Policy</Link>.
+          </span>
+        </label>
+
+        {problem && <FormError>{problem}</FormError>}
+
+        <Button type="submit" size="lg" className={AUTH_BUTTON} disabled={busy || isFormEmpty || !agreedToTerms}>
+          {busy ? <><Loader2 className="h-4 w-4 animate-spin" aria-hidden />{checking ? 'Checking the password...' : 'Creating account...'}</> : 'Start free'}
+        </Button>
+
+        <OrLine />
+
+        <Button type="button" variant="outline" size="lg" className={AUTH_BUTTON} onClick={handleGoogleSignIn} disabled={busy || !agreedToTerms}>
+          <FcGoogle className="h-5 w-5" aria-hidden />
+          Continue with Google
+        </Button>
+        {!agreedToTerms && (
+          <p className="text-center text-xs text-muted-foreground">Tick the box above to sign up with Google.</p>
+        )}
+      </form>
+    </AuthShell>
   );
 };
 

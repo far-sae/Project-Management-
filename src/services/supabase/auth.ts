@@ -409,12 +409,27 @@ export const updateProfilePhoto = async (
     .eq("id", userId);
 };
 
-export const changePassword = async (newPassword: string): Promise<void> => {
-  const { error } = await supabase.auth.updateUser({
-    password: newPassword,
-  });
+export const WRONG_CURRENT_PASSWORD_MESSAGE = "The current password is not right.";
 
+/**
+ * Changes the password of the person who is logged in. Being logged in is not
+ * enough: the current password is checked first (it is asked of the login
+ * server, not compared here), so somebody at an unlocked computer cannot lock
+ * the owner out. After the change, the person's other devices are logged out.
+ */
+export const changePassword = async (newPassword: string, currentPassword: string): Promise<void> => {
+  const { data } = await supabase.auth.getUser();
+  const email = data.user?.email;
+  if (!email) throw new Error("Log in again to change your password.");
+
+  const { error: wrong } = await supabase.auth.signInWithPassword({ email, password: currentPassword });
+  if (wrong) throw new Error(WRONG_CURRENT_PASSWORD_MESSAGE);
+
+  const { error } = await supabase.auth.updateUser({ password: newPassword });
   if (error) throw error;
+
+  // Whoever was logged in elsewhere with the old password is out. A failure here does not undo the change.
+  await supabase.auth.signOut({ scope: "others" }).catch(() => undefined);
 };
 
 export const deleteUserAccount = async (): Promise<void> => {
