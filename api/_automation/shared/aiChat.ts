@@ -225,8 +225,9 @@ const WORDS: Record<Exclude<AgentId, "reports">, RegExp> = {
   projects: /\b(projects?|tasks?|boards?|columns?|deadlines?|milestones?|sprints?|workspaces?|kanban|to-?dos?|assign(ed|ee)?|overdue tasks?)\b/,
   sales: /\b(leads?|deals?|crm|clients?|customers?|prospects?|follow[- ]?ups?|pipeline|sales|compan(y|ies)|contacts?|call ?backs?)\b/,
   email: /\b(e-?mails?|campaigns?|templates?|newsletters?|sequences?|subject lines?|mail ?outs?)\b/,
-  hr: /\b(leave|holidays?|vacations?|days? off|time off|sick|hours|timesheets?|clock(ed)? (in|out)|attendance|worked|annual leave)\b/,
-  money: /\b(invoices?|invoiced|quotes?|payments?|paid|unpaid|money|revenue|income|currenc(y|ies)|bills?|billing|receipts?)\b/,
+  // Pay is asked for in many words: every one of them is HR's (a pay run, and the payslips made from it).
+  hr: /\b(leave|holidays?|vacations?|days? off|time off|sick|hours|timesheets?|clock(ed)? (in|out)|attendance|worked|annual leave|pay ?slips?|payroll|pay ?runs?|pay periods?|salar(y|ies)|wages?|overtime|employees?|staff)\b/,
+  money: /\b(invoices?|invoiced|quotes?|payments?|paid|unpaid|money|revenue|income|currenc(y|ies)|bills?|billing|receipts?|agreements?|contracts?|ndas?|statements? of work|engagement letters?|expenses?|proposals?)\b/,
 };
 const REPORT_WORDS = /\b(how many|how much|reports?|totals?|summary|summari[sz]e|numbers|stats|statistics|average|count|compare|trend)\b/;
 const ACTION_WORDS = /\b(create|make|add|new|move|assign|change|update|rename|delete|remove|draft|write|set|mark|schedule|book|plan|put|prepare|request|ask for|log|close)\b/;

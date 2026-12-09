@@ -48,6 +48,20 @@ describe('routeAgents', () => {
     expect(four).toHaveLength(3);
   });
 
+  it('sends pay, payslips and payroll to HR, in the words people really type', () => {
+    for (const message of [
+      'make payslip for this person', 'make a payslip for Dana for November', 'make the payslips', 'run payroll for last month',
+      'create a pay run for 1 to 30 November', 'pay slip for Sam', 'do the salaries for December', 'prepare the wages for this week',
+    ]) expect(routeAgents(message, ALL), message).toEqual(['hr']);
+  });
+
+  it('sends agreements, contracts and expenses to Money', () => {
+    for (const message of [
+      'make an agreement for Priya Nair', 'draft an NDA for Elena Rossi at elena@northwind.example', 'write a contract for Kestrel Gym',
+      'make a service agreement', 'add an expense of 48.50 for the train', 'make a statement of work for Northwind Studio',
+    ]) expect(routeAgents(message, ALL), message).toEqual(['money']);
+  });
+
   it('a request that names nothing goes to Projects; a question that names nothing goes to Reports', () => {
     expect(routeAgents('do the usual for next week', ALL)).toEqual(['projects']);
     expect(routeAgents('what is going on?', ALL)).toEqual(['reports']);
