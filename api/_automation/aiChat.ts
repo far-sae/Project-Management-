@@ -274,6 +274,7 @@ const KIND_SCHEMAS: Record<AiActionKind, z.ZodObject> = {
     subject: z.string(),
     body: z.string().describe("The whole email as plain text, ready to send: greeting, message, sign-off. No blanks to fill in."),
   }),
+  complete_follow_up: z.object({ type: z.literal("complete_follow_up"), follow_up: ref("A follow-up ref (F1) that is open.") }),
   delete_lead: z.object({ type: z.literal("delete_lead"), lead: ref("A lead ref (L1).") }),
   draft_template: z.object({ type: z.literal("draft_template"), name: z.string(), subject: z.string(), body: z.string() }),
   draft_campaign: z.object({ type: z.literal("draft_campaign"), name: z.string(), subject: z.string(), body: z.string() }),
@@ -284,6 +285,31 @@ const KIND_SCHEMAS: Record<AiActionKind, z.ZodObject> = {
     end_date: ref("YYYY-MM-DD, the same as start_date for one day."),
     half_day: z.boolean(),
     reason: opt("Or null."),
+  }),
+  decide_leave: z.object({
+    type: z.literal("decide_leave"),
+    leave: ref("A leave request ref (V1) that is pending."),
+    decision: z.enum(["approved", "rejected"]),
+    note: opt("A short note for the person, or null."),
+  }),
+  add_expense: z.object({
+    type: z.literal("add_expense"),
+    title: z.string().describe("What was bought, in a few words."),
+    amount: z.number().describe("The amount in money (48.50), not in pence."),
+    currency: opt("A three-letter code (GBP), or null for the team's own."),
+    date: opt("The day it was paid, YYYY-MM-DD, or null for today."),
+    category: opt("Such as Travel, Software, Office; or null."),
+    vendor: opt("Who was paid, or null."),
+  }),
+  add_income: z.object({
+    type: z.literal("add_income"),
+    title: z.string().describe("What the money was for, in a few words."),
+    payer: z.string().describe("Who paid."),
+    amount: z.number().describe("The amount in money (2400), not in pence."),
+    currency: opt("A three-letter code (GBP), or null for the team's own."),
+    date: opt("The day it came in, YYYY-MM-DD, or null for today."),
+    method: opt("How it was paid (Bank transfer, Card, Cash), or null."),
+    reference: opt("A reference, or null."),
   }),
   draft_invoice: z.object({
     type: z.literal("draft_invoice"),
@@ -349,6 +375,7 @@ The changes you may plan:
 - update_deal: a change to one listed deal (deal: D1): name, value and/or close_date (the day it should close). Give only what changes and null for the rest.
 - plan_meeting: a video meeting with one listed lead. lead: L1; title; date (YYYY-MM-DD); time (HH:MM, 24-hour clock, where the person is); minutes or null for 30. It makes the meeting and its link. It does not email the link: say the person can send the invite from the lead's page.
 - email_lead: an email to one listed lead who has an email address, only when the data says the person may email leads. lead: L1; subject; body: the whole email in plain text, ready to send, with a greeting and signed with the person's own name from the data. Write it honest and short. Never leave a blank such as [name] or {{first_name}}: write the real words. It goes out only if the person ticks it in the plan and says yes; in reply, say that it is in the plan to check and is not sent yet.
+- complete_follow_up: marks one listed follow-up that is open as done (follow_up: F1).
 - delete_lead: only when the person clearly asks to delete a lead, and only when the data says they may delete.
 You cannot make phone calls: say the person can ring from the lead's page.`,
   email: `You know the email marketing of this person's team: templates and campaigns.
@@ -361,9 +388,12 @@ Write honest emails: say who is writing and why.`,
   hr: `You know leave and hours: the person's own, and the team's when the data has them.
 The change you may plan:
 - leave_request: a request for leave for the person themself. leave_type: annual, sick, unpaid or other. start_date, end_date (the same day for one day). half_day: true only for half a day. reason or null.
-Answer questions about hours and leave from the data. Add hours up carefully.`,
+- decide_leave: approves or declines one listed leave request that is pending (leave: V1). decision: approved or rejected. note: a short note for the person, or null. Only when the data says the person may decide leave, and never the person's own request.
+Answer questions about hours and leave from the data. Add hours up carefully. You never clock anybody in or out.`,
   money: `You know the invoices of this person's team.
-The change you may plan:
+The changes you may plan:
+- add_expense: an expense of the person themself. title; amount (in money, such as 48.50); currency (three letters) or null for the team's own; date (YYYY-MM-DD) or null for today; category or null; vendor (who was paid) or null.
+- add_income: money that came in, only when the data says the person may write down income. title; payer; amount; currency or null; date or null for today; method or null; reference or null.
 - draft_invoice: a new invoice saved as a draft. customer: a lead (L1) who has an email. currency (three letters) or null for the usual one. notes or null. lines: description, quantity and price of one (in money, such as 120.50).
 You never send invoices: the person checks the draft and sends it on the Invoices page.
 Totals: add up each currency on its own, never mix currencies. An invoice is overdue when its due date is before today and it is not paid.`,

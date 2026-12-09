@@ -34,11 +34,15 @@ export const AI_ACTION_KINDS = [
   "update_deal",
   "plan_meeting",
   "email_lead",
+  "complete_follow_up",
   "delete_lead",
   "draft_template",
   "draft_campaign",
   "leave_request",
+  "decide_leave",
   "draft_invoice",
+  "add_expense",
+  "add_income",
 ] as const;
 export type AiActionKind = (typeof AI_ACTION_KINDS)[number];
 
@@ -76,7 +80,7 @@ export const AGENTS: readonly AgentDef[] = [
   {
     id: "sales", name: "Sales", color: "#16a34a", icon: "handshake",
     line: "Leads, deals, follow-ups, notes, meetings and emails to a lead.", reading: "Checking the CRM…", area: "crm",
-    kinds: ["create_lead", "update_lead", "add_note", "add_follow_up", "create_deal", "move_deal", "update_deal", "plan_meeting", "email_lead", "delete_lead"],
+    kinds: ["create_lead", "update_lead", "add_note", "add_follow_up", "create_deal", "move_deal", "update_deal", "plan_meeting", "email_lead", "complete_follow_up", "delete_lead"],
   },
   {
     id: "email", name: "Email", color: "#9333ea", icon: "mail",
@@ -85,13 +89,13 @@ export const AGENTS: readonly AgentDef[] = [
   },
   {
     id: "hr", name: "HR", color: "#ea580c", icon: "user-check",
-    line: "Leave, hours and people.", reading: "Reading leave and hours…", area: null,
-    kinds: ["leave_request"],
+    line: "Leave, hours and people. It can decide the team's leave.", reading: "Reading leave and hours…", area: null,
+    kinds: ["leave_request", "decide_leave"],
   },
   {
     id: "money", name: "Money", color: "#0d9488", icon: "wallet",
-    line: "Invoice drafts and totals by currency. It never sends.", reading: "Reading your invoices…", area: "crm",
-    kinds: ["draft_invoice"],
+    line: "Invoice drafts, expenses, money in and totals. It never sends.", reading: "Reading your invoices…", area: "crm",
+    kinds: ["draft_invoice", "add_expense", "add_income"],
   },
   {
     id: "reports", name: "Reports", color: "#db2777", icon: "bar-chart",
@@ -186,6 +190,10 @@ export type RawAction =
   | { type: "update_deal"; deal: string; name: string | null; value: number | null; close_date: string | null }
   | { type: "plan_meeting"; lead: string; title: string; date: string; time: string; minutes: number | null }
   | { type: "email_lead"; lead: string; subject: string; body: string }
+  | { type: "complete_follow_up"; follow_up: string }
+  | { type: "decide_leave"; leave: string; decision: "approved" | "rejected"; note: string | null }
+  | { type: "add_expense"; title: string; amount: number; currency: string | null; date: string | null; category: string | null; vendor: string | null }
+  | { type: "add_income"; title: string; payer: string; amount: number; currency: string | null; date: string | null; method: string | null; reference: string | null }
   | { type: "delete_lead"; lead: string }
   | { type: "draft_template"; name: string; subject: string; body: string }
   | { type: "draft_campaign"; name: string; subject: string; body: string }

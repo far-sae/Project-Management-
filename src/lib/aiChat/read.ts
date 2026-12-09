@@ -19,8 +19,8 @@ export type RTask = { taskId: string; projectId: string; title: string; status: 
 export type RLead = { id: string; firstName: string; lastName: string | null; email: string | null; phone: string | null; jobTitle: string | null; companyId: string | null; leadStatus: string; workspaceId: string | null; updatedAt: Date };
 export type RStage = { id: string; name: string; status: 'open' | 'won' | 'lost'; workspaceId: string; sortOrder: number };
 export type RDeal = { id: string; name: string; value: number; currency: string | null; stageId: string; status: string; contactId: string | null; workspaceId: string | null; updatedAt: Date };
-export type RFollowUp = { title: string; dueDate: Date | null; contactId: string | null; status: string };
-export type RLeave = { userId: string; leaveType: string; startDate: string; endDate: string; days: number; status: string };
+export type RFollowUp = { id?: string; title: string; dueDate: Date | null; contactId: string | null; status: string };
+export type RLeave = { id?: string; userId: string; leaveType: string; startDate: string; endDate: string; days: number; status: string };
 export type RTime = { userId: string; userName?: string; clockedInAt: Date; clockedOutAt: Date | null; durationSeconds: number | null };
 export type RInvoice = { number: string; customer?: { name: string }; clientId: string; status: string; currency: string; totalMinor: number; payments: Array<{ amountMinor: number }>; issueDate: string; dueDate: string };
 
@@ -199,7 +199,11 @@ export async function readFor(agent: AgentId, env: ReadEnv, step: (text: string)
     ctx.deals = [...(deals ?? [])].sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime()).map((d, i) => ({
       ref: `D${i + 1}`, id: d.id, name: d.name, value: Number(d.value) || 0, currency: d.currency, stageId: d.stageId, status: d.status, contactId: d.contactId, workspaceId: d.workspaceId,
     }));
-    ctx.followUps = (followUps ?? []).map((f) => ({ title: f.title, dueDay: f.dueDate ? dayIn(f.dueDate, env.timeZone) : null, contactId: f.contactId, done: f.status === 'completed' }));
+    // One that has an id can be pointed at (F1), to be marked done.
+    ctx.followUps = (followUps ?? []).map((f, i) => ({
+      ...(f.id ? { ref: `F${i + 1}`, id: f.id } : {}),
+      title: f.title, dueDay: f.dueDate ? dayIn(f.dueDate, env.timeZone) : null, contactId: f.contactId, done: f.status === 'completed',
+    }));
     if (deals !== null) step(count(ctx.deals.length, 'deal', 'deals'));
     if (followUps !== null) step(count(ctx.followUps.length, 'follow-up', 'follow-ups'));
   }
@@ -221,7 +225,11 @@ export async function readFor(agent: AgentId, env: ReadEnv, step: (text: string)
     const mine = (id: string) => team || id === env.me.userId;
     const [leave, hours] = await Promise.all([attempt('leave', () => r.leave(env.organizationId)), attempt('hours', () => r.hours(env.organizationId))]);
     const nameOf = (id: string, fallback = '') => people.get(id)?.name || fallback || 'Someone';
-    ctx.leave = (leave ?? []).filter((l) => mine(l.userId)).map((l) => ({ userId: l.userId, name: nameOf(l.userId), leaveType: l.leaveType, startDate: l.startDate, endDate: l.endDate, days: Number(l.days) || 0, status: l.status }));
+    // One that has an id can be pointed at (V1), to be approved or declined.
+    ctx.leave = (leave ?? []).filter((l) => mine(l.userId)).map((l, i) => ({
+      ...(l.id ? { ref: `V${i + 1}`, id: l.id } : {}),
+      userId: l.userId, name: nameOf(l.userId), leaveType: l.leaveType, startDate: l.startDate, endDate: l.endDate, days: Number(l.days) || 0, status: l.status,
+    }));
     const since = env.now.getTime() - HOURS_DAYS * 86_400_000;
     ctx.hours = (hours ?? [])
       .filter((h) => mine(h.userId) && h.clockedInAt.getTime() >= since)

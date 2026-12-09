@@ -48,10 +48,12 @@ export type CtxLead = {
 };
 export type CtxStage = { ref: string; id: string; name: string; status: 'open' | 'won' | 'lost'; workspaceId: string };
 export type CtxDeal = { ref: string; id: string; name: string; value: number; currency: string | null; stageId: string; status: string; contactId: string | null; workspaceId: string | null };
-export type CtxFollowUp = { title: string; dueDay: string | null; contactId: string | null; done: boolean };
+/** `ref` (F1) and `id` are there when the follow-up can be pointed at (to mark it done). */
+export type CtxFollowUp = { ref?: string; id?: string; title: string; dueDay: string | null; contactId: string | null; done: boolean };
 export type CtxTemplate = { name: string; subject: string };
 export type CtxCampaign = { name: string; status: string; sent: number; day: string };
-export type CtxLeave = { userId: string; name: string; leaveType: string; startDate: string; endDate: string; days: number; status: string };
+/** `ref` (V1) and `id` are there when the request can be pointed at (to approve or decline it). */
+export type CtxLeave = { ref?: string; id?: string; userId: string; name: string; leaveType: string; startDate: string; endDate: string; days: number; status: string };
 /** Hours worked by one person on one day. */
 export type CtxHours = { userId: string; name: string; day: string; seconds: number; open: boolean };
 export type CtxInvoice = { number: string; customer: string; status: string; currency: string; totalMinor: number; paidMinor: number; issueDate: string; dueDate: string };
@@ -69,6 +71,8 @@ export type CtxRights = {
   canEmailLeads?: boolean;
   /** Meetings with a lead are open for the person (part crm_lead_meetings). */
   canPlanMeetings?: boolean;
+  /** May write down money that came in (the owner, and somebody with all of HR). */
+  canAddIncome?: boolean;
 };
 
 /** What an agent read. Each agent fills its own parts; the rest stay empty. */
@@ -135,6 +139,10 @@ export type PlanPayload =
   | { kind: 'update_deal'; dealId: string; dealName: string; changes: { name?: string; value?: number; expectedCloseDate?: string } }
   | { kind: 'plan_meeting'; leadId: string; leadName: string; workspaceId: string; title: string; day: string; time: string; minutes: number }
   | { kind: 'email_lead'; leadId: string; leadName: string; leadEmail: string; workspaceId: string; subject: string; body: string }
+  | { kind: 'complete_follow_up'; followUpId: string; title: string }
+  | { kind: 'decide_leave'; leaveId: string; personName: string; decision: 'approved' | 'rejected'; note: string }
+  | { kind: 'add_expense'; title: string; amount: number; currency: string; day: string; category: string; vendor: string }
+  | { kind: 'add_income'; workspaceId: string; title: string; payer: string; amount: number; currency: string; day: string; method: string; reference: string }
   | { kind: 'delete_lead'; leadId: string; leadName: string }
   | { kind: 'draft_template'; workspaceId: string | null; name: string; subject: string; body: string }
   | { kind: 'draft_campaign'; workspaceId: string | null; name: string; subject: string; body: string }

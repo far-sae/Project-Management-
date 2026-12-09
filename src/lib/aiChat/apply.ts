@@ -33,6 +33,11 @@ export type AiServices = {
   updateDeal(id: string, input: { name?: string; value?: number; expectedCloseDate?: string }): Promise<unknown>;
   /** A video meeting with a lead: the room and its link are made and the meeting is written down. Nothing is emailed. */
   planMeeting(input: { organizationId: string; workspaceId: string; contactId: string; title: string; startsAt: Date; durationMinutes: number }): Promise<{ id: string }>;
+  /** Marks one CRM follow-up as done. */
+  completeFollowUp(id: string): Promise<unknown>;
+  decideLeave(id: string, decision: 'approved' | 'rejected', decidedBy: string, note: string | null): Promise<unknown>;
+  createExpense(organizationId: string, userId: string, userName: string, input: { title: string; amount: number; currency: string; category?: string; vendor?: string; incurredOn: Date }): Promise<unknown>;
+  createIncome(input: { organizationId: string; workspaceId: string; title: string; payer: string; amount: number; currency: string; receivedOn: string; method: string | null; reference: string | null; notes: string | null }): Promise<unknown>;
   /** One email to one lead, from the CRM mailbox. The server reads the lead's address itself. */
   emailLead(workspaceId: string, leadId: string, email: { subject: string; body: string }): Promise<{ sentTo: string; queued?: boolean; when?: string }>;
   saveTemplate(input: { organizationId: string; workspaceId: string | null; createdBy: string | null; name: string; subject: string; bodyHtml: string }): Promise<{ id: string }>;
@@ -59,7 +64,7 @@ export function textToEmailHtml(text: string): string {
 
 /** The real services, loaded on the first "Yes, do it" (pages that never use them never load them). */
 export async function realServices(): Promise<AiServices> {
-  const [db, ws, contacts, companies, notes, followUps, deals, audience, email, leave, signroom, signroomClients, billing, meetings, guest, automation] = await Promise.all([
+  const [db, ws, contacts, companies, notes, followUps, deals, audience, email, leave, signroom, signroomClients, billing, meetings, guest, automation, expenses, income] = await Promise.all([
     import('@/services/supabase/database'),
     import('@/services/supabase/workspaces'),
     import('@/services/supabase/crmHub/contacts'),
@@ -76,6 +81,8 @@ export async function realServices(): Promise<AiServices> {
     import('@/services/supabase/crmHub/meetings'),
     import('@/services/livekit/guestApi'),
     import('@/services/automation/client'),
+    import('@/services/supabase/expenses'),
+    import('@/services/supabase/income'),
   ]);
   type Invoice = { id: string; number: string; revision: number; currency: string; issueDate: string; dueDate: string };
   return {
@@ -103,6 +110,10 @@ export async function realServices(): Promise<AiServices> {
       const meeting = await meetings.createMeeting({ ...input, roomName: invite.roomName, joinUrl: invite.url });
       return { id: meeting.id };
     },
+    completeFollowUp: (id) => followUps.updateTask(id, { status: 'completed' }),
+    decideLeave: (id, decision, by, note) => leave.decideLeaveRequest(id, decision, by, note),
+    createExpense: (org, userId, userName, input) => expenses.createExpense(org, userId, userName, input),
+    createIncome: (input) => income.createIncomeEntry(input),
     emailLead: (workspaceId, leadId, mail) =>
       automation.automationClient(workspaceId).call<{ sentTo: string; queued?: boolean; when?: string }>(`leads/${encodeURIComponent(leadId)}/email`, mail),
     saveTemplate: (input) => audience.saveTemplate(input),
@@ -249,6 +260,29 @@ async function applyOne(item: PlanItem, actor: AiActor, s: AiServices, made: Map
         link: { to: `/crm/contacts/${item.leadId}`, label: 'Open the lead' },
       };
     }
+
+    case 'complete_follow_up':
+      await s.completeFollowUp(item.followUpId);
+      return { message: 'Done.', link: { to: '/crm/tasks', label: 'Open follow-ups' } };
+    case 'decide_leave':
+      await s.decideLeave(item.leaveId, item.decision, actor.userId, item.note || null);
+      return { message: item.decision === 'approved' ? 'Approved.' : 'Declined.', link: actor.hr ? { to: '/hr?tab=leave', label: 'Open leave' } : null };
+    case 'add_expense': {
+      const [y, m, d] = item.day.split('-').map(Number);
+      await s.createExpense(org, actor.userId, actor.displayName, {
+        title: item.title, amount: item.amount, currency: item.currency,
+        ...(item.category ? { category: item.category } : {}), ...(item.vendor ? { vendor: item.vendor } : {}),
+        // Noon of that day where the person is, so the day is the same in every time zone nearby.
+        incurredOn: new Date(y, m - 1, d, 12, 0, 0),
+      });
+      return { message: MADE, link: { to: '/expenses', label: 'Open expenses' } };
+    }
+    case 'add_income':
+      await s.createIncome({
+        organizationId: org, workspaceId: item.workspaceId, title: item.title, payer: item.payer, amount: item.amount, currency: item.currency,
+        receivedOn: item.day, method: item.method || null, reference: item.reference || null, notes: null,
+      });
+      return { message: MADE, link: { to: '/income', label: 'Open income' } };
 
     case 'draft_template':
       await s.saveTemplate({ organizationId: org, workspaceId: item.workspaceId, createdBy: actor.userId, name: item.name, subject: item.subject, bodyHtml: textToEmailHtml(item.body) });

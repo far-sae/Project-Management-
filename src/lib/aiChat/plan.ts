@@ -585,6 +585,87 @@ export function resolvePlan(agent: AgentId, raw: RawAction[], ctx: AiCtx, firstN
         });
       }
 
+      case 'complete_follow_up': {
+        const followUp = byRef(ctx.followUps.filter((f): f is typeof f & { ref: string; id: string } => Boolean(f.ref && f.id)), a.follow_up);
+        if (!followUp) {
+          notes.add('A change was left out: its follow-up could not be found.');
+          return null;
+        }
+        if (followUp.done) return null;
+        return push({ kind: 'complete_follow_up', followUpId: followUp.id, title: followUp.title, head: `Follow-up done: “${followUp.title}”`, details: [], needs: null });
+      }
+
+      case 'decide_leave': {
+        const request = byRef(ctx.leave.filter((l): l is typeof l & { ref: string; id: string } => Boolean(l.ref && l.id)), a.leave);
+        if (!request) {
+          notes.add('A change was left out: its leave request could not be found.');
+          return null;
+        }
+        if (!ctx.rights.seesTeamTime) {
+          notes.add('Only the people who look after leave can approve or decline it, so that was left out.');
+          return null;
+        }
+        if (request.userId === ctx.me.userId && !ctx.rights.owner) {
+          notes.add('You cannot decide your own leave, so that was left out.');
+          return null;
+        }
+        if (request.status !== 'pending') {
+          notes.add(`The leave of ${request.name} is ${statusWords(request.status)} already, so that was left out.`);
+          return null;
+        }
+        const decision = a.decision === 'rejected' ? 'rejected' : 'approved';
+        const note = oneLine(a.note, 300);
+        const type = LEAVE_TYPE_LABEL[request.leaveType as keyof typeof LEAVE_TYPE_LABEL] ?? 'Leave';
+        const days = request.startDate === request.endDate ? dayText(request.startDate) : `${dayText(request.startDate)} to ${dayText(request.endDate)}`;
+        return push({
+          kind: 'decide_leave', leaveId: request.id, personName: request.name, decision, note,
+          head: `${decision === 'approved' ? 'Approve' : 'Decline'} leave: ${request.name}`,
+          details: [`${type}, ${days} (${plural(request.days, 'day', 'days')})`, note ? `Note: ${note}` : ''].filter(Boolean),
+          needs: null,
+        });
+      }
+
+      case 'add_expense':
+      case 'add_income': {
+        const title = oneLine(a.title, TITLE_MAX);
+        if (!title) return null;
+        if (typeof a.amount !== 'number' || !Number.isFinite(a.amount) || a.amount <= 0) {
+          notes.add(`“${title}” was left out: it needs an amount above nothing.`);
+          return null;
+        }
+        const amount = Math.round(a.amount * 100) / 100;
+        const currency = typeof a.currency === 'string' && /^[a-z]{3}$/i.test(a.currency.trim()) ? a.currency.trim().toUpperCase() : ctx.currency;
+        const day = dayOf(a.date) ?? ctx.today;
+        if (a.type === 'add_expense') {
+          const category = oneLine(a.category, 60);
+          const vendor = oneLine(a.vendor, 120);
+          return push({
+            kind: 'add_expense', title, amount, currency, day, category, vendor,
+            head: `New expense: “${title}”`,
+            details: [`${money(amount)} ${currency}`, dayText(day), category, vendor].filter(Boolean),
+            needs: null,
+          });
+        }
+        if (!ctx.rights.canAddIncome) {
+          notes.add(`Income is not open for you, so “${title}” was left out.`);
+          return null;
+        }
+        const workspaceId = ctx.workspaceId ?? ctx.workspaces[0]?.id ?? null;
+        if (!workspaceId) {
+          notes.add(`“${title}” was left out: money that came in is kept in a workspace, and there is none yet.`);
+          return null;
+        }
+        const payer = oneLine(a.payer, 120);
+        const method = oneLine(a.method, 60);
+        const reference = oneLine(a.reference, 120);
+        return push({
+          kind: 'add_income', workspaceId, title, payer, amount, currency, day, method, reference,
+          head: `Money in: “${title}”`,
+          details: [`${money(amount)} ${currency}`, payer ? `From ${payer}` : '', dayText(day), method].filter(Boolean),
+          needs: null,
+        });
+      }
+
       case 'draft_template':
       case 'draft_campaign': {
         const name = oneLine(a.name, NAME_MAX);

@@ -93,7 +93,7 @@ function crm(ctx: AiCtx): AiDataSection[] {
     },
     {
       name: 'follow_ups',
-      lines: orNone(ctx.followUps.slice(0, DATA_LIMITS.followUps).map((f) => bits(f.title, `due ${f.dueDay ?? 'none'}`, f.contactId && leadRef.get(f.contactId) ? `lead ${leadRef.get(f.contactId)}` : null, f.done ? 'done' : 'open'))),
+      lines: orNone(ctx.followUps.slice(0, DATA_LIMITS.followUps).map((f) => bits(f.ref ? `${f.ref} ${f.title}` : f.title, `due ${f.dueDay ?? 'none'}`, f.contactId && leadRef.get(f.contactId) ? `lead ${leadRef.get(f.contactId)}` : null, f.done ? 'done' : 'open'))),
     },
   ];
 }
@@ -113,7 +113,7 @@ function hr(ctx: AiCtx): AiDataSection[] {
     days.set(key, { ...was, seconds: was.seconds + Math.max(0, h.seconds), open: was.open || h.open });
   }
   return [
-    { name: 'leave', lines: orNone(ctx.leave.slice(0, DATA_LIMITS.leave).map((l) => bits(l.name, l.leaveType, l.startDate === l.endDate ? l.startDate : `${l.startDate} to ${l.endDate}`, `${l.days} ${l.days === 1 ? 'day' : 'days'}`, l.status))) },
+    { name: 'leave', lines: orNone(ctx.leave.slice(0, DATA_LIMITS.leave).map((l) => bits(l.ref ? `${l.ref} ${l.name}` : l.name, l.leaveType, l.startDate === l.endDate ? l.startDate : `${l.startDate} to ${l.endDate}`, `${l.days} ${l.days === 1 ? 'day' : 'days'}`, l.status))) },
     { name: 'hours', lines: orNone([...days.values()].slice(0, DATA_LIMITS.hours).map((d) => bits(d.name, d.day, `${hm(d.seconds)}${d.open ? ' (still clocked in)' : ''}`))) },
   ];
 }
@@ -140,9 +140,19 @@ export function dataFor(agent: AgentId, ctx: AiCtx): AiDataSection[] {
     case 'email':
       return [you(ctx), ...email(ctx)];
     case 'hr':
-      return [you(ctx), ...hr(ctx)];
+      return [
+        you(ctx),
+        { name: 'you_may', lines: [ctx.rights.seesTeamTime ? 'You may approve or decline the leave of the team.' : 'You may not decide leave: you see only your own.'] },
+        ...hr(ctx),
+      ];
     case 'money':
-      return [you(ctx), { name: 'currency', lines: [`The team's own currency: ${ctx.currency}.`] }, leads(ctx, true), invoices(ctx)];
+      return [
+        you(ctx),
+        { name: 'you_may', lines: [ctx.rights.canAddIncome ? 'You may write down money that came in.' : 'You may not write down money that came in.'] },
+        { name: 'currency', lines: [`The team's own currency: ${ctx.currency}.`] },
+        leads(ctx, true),
+        invoices(ctx),
+      ];
     case 'reports': {
       const out = [you(ctx)];
       if (!closed.has('projects')) out.push(...projects(ctx));
