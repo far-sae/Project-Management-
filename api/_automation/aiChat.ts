@@ -311,9 +311,26 @@ const KIND_SCHEMAS: Record<AiActionKind, z.ZodObject> = {
     method: opt("How it was paid (Bank transfer, Card, Cash), or null."),
     reference: opt("A reference, or null."),
   }),
+  create_pay_run: z.object({
+    type: z.literal("create_pay_run"),
+    period_start: z.string().describe("The first day of the pay period, YYYY-MM-DD."),
+    period_end: z.string().describe("The last day of the pay period, YYYY-MM-DD."),
+    pay_date: opt("The day people are paid, YYYY-MM-DD, or null."),
+    notes: opt("A short note for the run, or null."),
+  }),
+  draft_agreement: z.object({
+    type: z.literal("draft_agreement"),
+    customer: opt("A lead ref (L1) who has an email, or null when the customer is not a lead."),
+    customer_name: opt("The customer's name when they are not a lead, or null."),
+    customer_email: opt("The customer's email when they are not a lead, or null."),
+    agreement_type: z.string().describe("One of: NDA, Quote, Statement of work, Service agreement, Engagement letter, Contract, Agreement."),
+    title: opt("A short title, or null."),
+  }),
   draft_invoice: z.object({
     type: z.literal("draft_invoice"),
-    customer: ref("A lead ref (L1) who has an email."),
+    customer: opt("A lead ref (L1) who has an email, or null when the customer is not a lead."),
+    customer_name: opt("The customer's name when they are not a lead, or null."),
+    customer_email: opt("The customer's email when they are not a lead, or null."),
     currency: opt("A three-letter code (GBP), or null for the usual one."),
     notes: opt("Or null."),
     lines: z.array(z.object({ description: z.string(), quantity: z.number(), price: z.number().describe("The price of one, in money (120.50), not in pence.") })),
@@ -386,16 +403,19 @@ You never send email, and nothing you plan sends anything. When the person asks 
 In a subject or body you may greet with {{first_name}}; other fields: {{last_name}}, {{full_name}}, {{job_title}}.
 Write honest emails: say who is writing and why.`,
   hr: `You know leave and hours: the person's own, and the team's when the data has them.
-The change you may plan:
+The changes you may plan:
 - leave_request: a request for leave for the person themself. leave_type: annual, sick, unpaid or other. start_date, end_date (the same day for one day). half_day: true only for half a day. reason or null.
 - decide_leave: approves or declines one listed leave request that is pending (leave: V1). decision: approved or rejected. note: a short note for the person, or null. Only when the data says the person may decide leave, and never the person's own request.
-Answer questions about hours and leave from the data. Add hours up carefully. You never clock anybody in or out.`,
+- create_pay_run: a new pay run saved as a draft (the payslips are made from it on the Payroll page), only when the data says the person may make a pay run. period_start and period_end (YYYY-MM-DD; "November" is the first to the last day of that month; "last month" is counted from today). pay_date or null. notes or null. When the person asks for payslips or to run payroll and gives no period, ask which period.
+Answer questions about hours and leave from the data. Add hours up carefully. You never clock anybody in or out, and you never pay anybody: a pay run is a draft the person checks and finishes.`,
   money: `You know the invoices of this person's team.
 The changes you may plan:
 - add_expense: an expense of the person themself. title; amount (in money, such as 48.50); currency (three letters) or null for the team's own; date (YYYY-MM-DD) or null for today; category or null; vendor (who was paid) or null.
 - add_income: money that came in, only when the data says the person may write down income. title; payer; amount; currency or null; date or null for today; method or null; reference or null.
-- draft_invoice: a new invoice saved as a draft. customer: a lead (L1) who has an email. currency (three letters) or null for the usual one. notes or null. lines: description, quantity and price of one (in money, such as 120.50).
-You never send invoices: the person checks the draft and sends it on the Invoices page.
+- draft_invoice: a new invoice saved as a draft. customer: a lead (L1) who has an email; or null with customer_name and customer_email when the customer is not a lead. currency (three letters) or null for the usual one. notes or null. lines: description, quantity and price of one (in money, such as 120.50).
+- draft_agreement: a new agreement saved as a draft, to be written and sent for signing by the person. customer, customer_name and customer_email as for an invoice. agreement_type: NDA, Quote, Statement of work, Service agreement, Engagement letter, Contract or Agreement. title or null. You do not write the text of the agreement: the person writes it, or uses "Draft with AI" on the agreement's own page.
+When a customer is not a lead and no email was given, ask for the email. Never invent an email address.
+You never send invoices or agreements: the person checks the draft and sends it themself.
 Totals: add up each currency on its own, never mix currencies. An invoice is overdue when its due date is before today and it is not paid.`,
   reports: `You answer questions with numbers from the data: tasks, projects, leads, deals, hours and invoices, whatever is there.
 Count carefully and say what you counted. When the data does not have what is needed, say so. You plan no changes: actions is always empty.`,

@@ -19,6 +19,8 @@ export const NEW_PROJECT_COLUMNS: CtxColumn[] = [
 ];
 
 const TITLE_MAX = 200;
+/** The kinds of document an agreement can be (the documents server's own list, without "Other agreement"). */
+const AGREEMENT_TYPES = ['NDA', 'Quote', 'Statement of work', 'Service agreement', 'Engagement letter', 'Contract', 'Agreement'] as const;
 const NAME_MAX = 120;
 const TEXT_MAX = 4000;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -98,6 +100,22 @@ export function resolvePlan(agent: AgentId, raw: RawAction[], ctx: AiCtx, firstN
   const person = (userId: string): ProjectAiPerson | null => {
     const p = ctx.people.find((x) => x.userId === userId);
     return p ? { userId: p.userId, name: p.name, email: p.email, photoURL: p.photoURL } : null;
+  };
+  /**
+   * Who a document is for: a lead that was pointed at (L1), or somebody who is
+   * not a lead yet, by a name and an email that looks like one. Null when
+   * there is nobody to make it for. A lead without an email comes back with
+   * an empty email, so the plan can say whose email is missing.
+   */
+  const customerOf = (leadRef: string | null | undefined, name: string | null | undefined, email: string | null | undefined): { name: string; email: string } | null => {
+    if (typeof leadRef === 'string' && leadRef.trim()) {
+      const lead = byRef(ctx.leads, leadRef);
+      return lead ? { name: leadName(lead), email: lead.email ?? '' } : null;
+    }
+    const typedName = oneLine(name, 120);
+    const typedEmail = oneLine(email, 254).toLowerCase();
+    if (!typedName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(typedEmail)) return null;
+    return { name: typedName, email: typedEmail };
   };
   const dayOf = (value: string | null): string | null | undefined => {
     if (value === null || value.trim() === '') return undefined;
@@ -713,17 +731,74 @@ export function resolvePlan(agent: AgentId, raw: RawAction[], ctx: AiCtx, firstN
         });
       }
 
+      case 'create_pay_run': {
+        if (!ctx.rights.canRunPayroll) {
+          notes.add('Only the people who run the payroll can make a pay run, so that was left out.');
+          return null;
+        }
+        const start = realDay(a.period_start, ctx.today);
+        const end = realDay(a.period_end, ctx.today);
+        if (!start || !end) {
+          notes.add('A pay run was left out: its period needs a first and a last day.');
+          return null;
+        }
+        const length = Math.round((Date.parse(`${end}T12:00:00Z`) - Date.parse(`${start}T12:00:00Z`)) / 86_400_000) + 1;
+        if (length < 1) {
+          notes.add('A pay run was left out: its period must end on or after the day it starts.');
+          return null;
+        }
+        if (length > 62) {
+          notes.add('A pay run was left out: a pay period can be 62 days at most.');
+          return null;
+        }
+        const payDay = dayOf(a.pay_date) ?? null;
+        const note = oneLine(a.notes, 300);
+        return push({
+          kind: 'create_pay_run', periodStart: start, periodEnd: end, payDay, notes: note, timeZone: ctx.timeZone, currency: ctx.currency,
+          head: `New pay run (draft): ${dayText(start)} to ${dayText(end)}`,
+          details: [
+            payDay ? `Pay day: ${dayText(payDay)}` : '',
+            'The hours of everybody on the payroll are added up. Nobody is paid until you check it and finish it on the Payroll page.',
+            note ? `Note: ${note}` : '',
+          ].filter(Boolean),
+          needs: null,
+        });
+      }
+
+      case 'draft_agreement': {
+        const who = customerOf(a.customer, a.customer_name, a.customer_email);
+        if (!who) {
+          notes.add('An agreement was left out: its customer could not be found.');
+          return null;
+        }
+        if (!who.email) {
+          notes.add(`${who.name} has no email, so no agreement was drafted for them.`);
+          return null;
+        }
+        const asked = oneLine(a.agreement_type, 60).toLowerCase();
+        const agreementType = AGREEMENT_TYPES.find((t) => t.toLowerCase() === asked) ?? 'Agreement';
+        const title = oneLine(a.title, TITLE_MAX);
+        return push({
+          kind: 'draft_agreement', workspaceId: ctx.workspaceId ?? ctx.workspaces[0]?.id ?? null, customerName: who.name, customerEmail: who.email,
+          agreementType, title,
+          head: `New agreement draft for “${who.name}” (not sent)`,
+          details: [title ? `${agreementType}: ${title}` : agreementType, 'Saved as a draft. You write or check the text, then send it for signing yourself.'],
+          needs: null,
+        });
+      }
+
       case 'draft_invoice': {
-        const lead = byRef(ctx.leads, a.customer);
-        if (!lead) {
+        const who = customerOf(a.customer, a.customer_name, a.customer_email);
+        if (!who) {
           notes.add('An invoice was left out: its customer could not be found.');
           return null;
         }
-        const name = leadName(lead);
-        if (!lead.email) {
+        const name = who.name;
+        if (!who.email) {
           notes.add(`${name} has no email, so no invoice was drafted for them.`);
           return null;
         }
+        const lead = { email: who.email };
         const lines: InvoiceLine[] = (Array.isArray(a.lines) ? a.lines : [])
           .map((l) => ({ description: oneLine(l?.description, 300), quantity: Number(l?.quantity), price: Number(l?.price) }))
           .filter((l) => l.description && Number.isFinite(l.quantity) && l.quantity > 0 && l.quantity <= 100_000 && Number.isFinite(l.price) && l.price >= 0 && l.price <= 10_000_000)

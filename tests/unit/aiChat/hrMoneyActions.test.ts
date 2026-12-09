@@ -46,8 +46,8 @@ describe('what the AI is told', () => {
   it('names each open follow-up and each leave request, so it can point at one', () => {
     expect(section(dataFor('sales', ctx()), 'follow_ups')).toEqual(['F1 Call back | due 2026-12-08 | lead L1 | open', 'F2 Send the quote | due none | done']);
     expect(section(dataFor('hr', ctx()), 'leave')).toEqual(['V1 Dana | annual | 2026-12-21 to 2026-12-24 | 4 days | pending', 'V2 Sam | sick | 2026-12-01 | 1 day | approved']);
-    expect(section(dataFor('hr', ctx()), 'you_may')).toEqual(['You may approve or decline the leave of the team.']);
-    expect(section(dataFor('hr', ctx({ rights: { ...RIGHTS, owner: false, seesTeamTime: false } })), 'you_may')).toEqual(['You may not decide leave: you see only your own.']);
+    expect(section(dataFor('hr', ctx()), 'you_may')).toEqual(['You may approve or decline the leave of the team.', 'You may not make a pay run.']);
+    expect(section(dataFor('hr', ctx({ rights: { ...RIGHTS, owner: false, seesTeamTime: false } })), 'you_may')).toEqual(['You may not decide leave: you see only your own.', 'You may not make a pay run.']);
     expect(section(dataFor('money', ctx()), 'you_may')).toEqual(['You may write down money that came in.']);
   });
 });

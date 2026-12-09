@@ -142,7 +142,13 @@ export function dataFor(agent: AgentId, ctx: AiCtx): AiDataSection[] {
     case 'hr':
       return [
         you(ctx),
-        { name: 'you_may', lines: [ctx.rights.seesTeamTime ? 'You may approve or decline the leave of the team.' : 'You may not decide leave: you see only your own.'] },
+        {
+          name: 'you_may',
+          lines: [
+            ctx.rights.seesTeamTime ? 'You may approve or decline the leave of the team.' : 'You may not decide leave: you see only your own.',
+            ctx.rights.canRunPayroll ? 'You may make a pay run (the payslips are made from it).' : 'You may not make a pay run.',
+          ],
+        },
         ...hr(ctx),
       ];
     case 'money':

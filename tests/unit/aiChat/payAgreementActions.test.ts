@@ -1,0 +1,127 @@
+// Pay, agreements and invoices through the AI page: a pay run for a period
+// (the payslips are made from it), an agreement draft, and an invoice draft
+// for somebody who is not a lead yet. Each is a plan the person confirms, and
+// each is offered only to somebody who may do it by hand.
+import { describe, expect, it, vi } from 'vitest';
+import { applyItems, type AiServices } from '@/lib/aiChat/apply';
+import { dataFor } from '@/lib/aiChat/data';
+import { resolvePlan } from '@/lib/aiChat/plan';
+import { AGENTS } from '../../../api/_automation/shared/aiChat';
+import { outputSchemaOf } from '../../../api/_automation/aiChat';
+import { ORG, SAM, teamCtx, WS } from './fixtures';
+
+const ACTOR = { userId: SAM.userId, displayName: 'Sam', email: SAM.email, photoURL: '', organizationId: ORG, hr: true };
+const RIGHTS = { viewer: false, canDelete: true, owner: true, seesTeamTime: true, canAddIncome: true, canRunPayroll: true };
+const ctx = (over: Parameters<typeof teamCtx>[0] = {}) => teamCtx({ rights: RIGHTS, ...over });
+const section = (data: ReturnType<typeof dataFor>, name: string) => data.find((s) => s.name === name)?.lines ?? [];
+
+const payRun = { type: 'create_pay_run' as const, period_start: '2026-11-01', period_end: '2026-11-30', pay_date: '2026-12-05', notes: ' November ' };
+const agreement = { type: 'draft_agreement' as const, customer: 'L1', customer_name: null, customer_email: null, agreement_type: 'NDA', title: ' NDA with Acme ' };
+const invoiceLines = [{ description: 'Website design', quantity: 1, price: 1200 }];
+
+describe('the kinds of change', () => {
+  it('belong to the agent of their part of the app, in the shape the AI must answer in', () => {
+    const kinds = (id: string) => AGENTS.find((a) => a.id === id)?.kinds ?? [];
+    expect(kinds('hr')).toContain('create_pay_run');
+    expect(kinds('money')).toEqual(expect.arrayContaining(['draft_invoice', 'draft_agreement']));
+    for (const agent of AGENTS) expect(agent.line.length).toBeLessThanOrEqual(70);
+    expect(outputSchemaOf('hr').safeParse({ reply: 'x', question: null, actions: [payRun] }).success).toBe(true);
+    expect(outputSchemaOf('hr').safeParse({ reply: 'x', question: null, actions: [{ ...payRun, period_end: undefined }] }).success).toBe(false);
+    expect(outputSchemaOf('money').safeParse({ reply: 'x', question: null, actions: [
+      agreement,
+      { type: 'draft_invoice', customer: null, customer_name: 'Elena Rossi', customer_email: 'elena@northwind.example', currency: null, notes: null, lines: invoiceLines },
+    ] }).success).toBe(true);
+  });
+});
+
+describe('what the AI is told', () => {
+  it('whether the person may make a pay run', () => {
+    expect(section(dataFor('hr', ctx()), 'you_may')).toContain('You may make a pay run (the payslips are made from it).');
+    expect(section(dataFor('hr', ctx({ rights: { ...RIGHTS, owner: false, canRunPayroll: false } })), 'you_may')).toContain('You may not make a pay run.');
+  });
+});
+
+describe('HR: a pay run', () => {
+  it('is made as a draft for a period, with the pay day and a note', async () => {
+    const plan = resolvePlan('hr', [payRun], ctx());
+    expect(plan.notes).toEqual([]);
+    expect(plan.items[0]).toMatchObject({ kind: 'create_pay_run', periodStart: '2026-11-01', periodEnd: '2026-11-30', payDay: '2026-12-05', notes: 'November', timeZone: 'Europe/London', currency: 'GBP' });
+    expect(plan.items[0].head).toBe('New pay run (draft): Sun 1 Nov to Mon 30 Nov');
+    expect(plan.items[0].details).toEqual(['Pay day: Sat 5 Dec', 'The hours of everybody on the payroll are added up. Nobody is paid until you check it and finish it on the Payroll page.', 'Note: November']);
+    const createPayRun = vi.fn(async () => ({ runId: 'run-1', people: 4 }));
+    const [result] = await applyItems(plan.items, ACTOR, { createPayRun } as unknown as AiServices);
+    expect(createPayRun).toHaveBeenCalledWith(ORG, SAM.userId, 'Sam', {
+      periodStart: new Date('2026-11-01'), periodEnd: new Date('2026-11-30'), payDate: new Date('2026-12-05'), notes: 'November', timeZone: 'Europe/London', currency: 'GBP',
+    });
+    expect(result).toMatchObject({ ok: true, message: 'Pay run saved as a draft for 4 people. Check it on the Payroll page, then finish it to make the payslips.', link: { to: '/payroll', label: 'Open payroll' } });
+  });
+
+  it('is only for somebody who runs the payroll', () => {
+    const member = resolvePlan('hr', [payRun], ctx({ rights: { ...RIGHTS, owner: false, canRunPayroll: false } }));
+    expect(member.items).toEqual([]);
+    expect(member.notes).toEqual(['Only the people who run the payroll can make a pay run, so that was left out.']);
+  });
+
+  it('needs a period that is real: the end not before the start, and not longer than 62 days', () => {
+    expect(resolvePlan('hr', [{ ...payRun, period_end: '2026-10-31' }], ctx()).notes).toEqual(['A pay run was left out: its period must end on or after the day it starts.']);
+    expect(resolvePlan('hr', [{ ...payRun, period_end: '2027-02-01' }], ctx()).notes).toEqual(['A pay run was left out: a pay period can be 62 days at most.']);
+    expect(resolvePlan('hr', [{ ...payRun, period_start: 'soon' }], ctx()).items).toEqual([]);
+    // No pay day and no note are fine.
+    const bare = resolvePlan('hr', [{ ...payRun, pay_date: null, notes: null }], ctx());
+    expect(bare.items[0]).toMatchObject({ payDay: null, notes: '' });
+    expect(bare.items[0].details[0]).toBe('The hours of everybody on the payroll are added up. Nobody is paid until you check it and finish it on the Payroll page.');
+  });
+
+  it('says so in plain words when nobody is on the payroll yet', async () => {
+    const plan = resolvePlan('hr', [payRun], ctx());
+    const createPayRun = vi.fn(async () => { throw new Error('NO_EMPLOYEES'); });
+    const [result] = await applyItems(plan.items, ACTOR, { createPayRun } as unknown as AiServices);
+    expect(result.ok).toBe(false);
+  });
+});
+
+describe('money: an agreement draft', () => {
+  it('is made for a lead, with its kind and title, and never sent', async () => {
+    const plan = resolvePlan('money', [agreement], ctx());
+    expect(plan.notes).toEqual([]);
+    expect(plan.items[0]).toMatchObject({ kind: 'draft_agreement', workspaceId: WS, customerName: 'Priya Nair', customerEmail: 'priya@acme.example', agreementType: 'NDA', title: 'NDA with Acme' });
+    expect(plan.items[0].head).toBe('New agreement draft for “Priya Nair” (not sent)');
+    expect(plan.items[0].details).toEqual(['NDA: NDA with Acme', 'Saved as a draft. You write or check the text, then send it for signing yourself.']);
+    const draftAgreement = vi.fn(async () => ({ id: 'ag-1' }));
+    const [result] = await applyItems(plan.items, ACTOR, { draftAgreement } as unknown as AiServices);
+    expect(draftAgreement).toHaveBeenCalledWith(WS, { name: 'Priya Nair', email: 'priya@acme.example' }, { type: 'NDA', title: 'NDA with Acme' });
+    expect(result).toMatchObject({ ok: true, message: 'Agreement saved as a draft. It was not sent. Open it to write the text, by hand or with “Draft with AI”.', link: { to: '/crm/agreements/ag-1/edit', label: 'Open the agreement' } });
+  });
+
+  it('is made for somebody who is not a lead, from a name and an email', () => {
+    const plan = resolvePlan('money', [{ ...agreement, customer: null, customer_name: 'Elena Rossi', customer_email: ' Elena@Northwind.example ', agreement_type: 'made up', title: null }], ctx());
+    expect(plan.items[0]).toMatchObject({ customerName: 'Elena Rossi', customerEmail: 'elena@northwind.example', agreementType: 'Agreement', title: '' });
+    expect(plan.items[0].details[0]).toBe('Agreement');
+  });
+
+  it('is left out without somebody to make it for', () => {
+    expect(resolvePlan('money', [{ ...agreement, customer: 'L2' }], ctx()).notes).toEqual(['Tom Okafor has no email, so no agreement was drafted for them.']);
+    expect(resolvePlan('money', [{ ...agreement, customer: 'L9' }], ctx()).notes).toEqual(['An agreement was left out: its customer could not be found.']);
+    expect(resolvePlan('money', [{ ...agreement, customer: null, customer_name: 'Elena Rossi', customer_email: 'not an email' }], ctx()).notes).toEqual(['An agreement was left out: its customer could not be found.']);
+  });
+});
+
+describe('money: an invoice draft for somebody who is not a lead', () => {
+  const invoice = { type: 'draft_invoice' as const, customer: null, customer_name: 'Elena Rossi', customer_email: 'elena@northwind.example', currency: null, notes: null, lines: invoiceLines };
+
+  it('is made from a name and an email', () => {
+    const plan = resolvePlan('money', [invoice], ctx());
+    expect(plan.notes).toEqual([]);
+    expect(plan.items[0]).toMatchObject({ kind: 'draft_invoice', customerName: 'Elena Rossi', customerEmail: 'elena@northwind.example' });
+    expect(plan.items[0].head).toBe('New invoice draft for “Elena Rossi” (not sent)');
+  });
+
+  it('still goes by the lead when one is named', () => {
+    const plan = resolvePlan('money', [{ ...invoice, customer: 'L1' }], ctx());
+    expect(plan.items[0]).toMatchObject({ customerName: 'Priya Nair', customerEmail: 'priya@acme.example' });
+  });
+
+  it('is left out when there is no lead and no email to send it to', () => {
+    expect(resolvePlan('money', [{ ...invoice, customer_email: null }], ctx()).notes).toEqual(['An invoice was left out: its customer could not be found.']);
+  });
+});

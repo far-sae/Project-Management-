@@ -43,6 +43,8 @@ export const AI_ACTION_KINDS = [
   "draft_invoice",
   "add_expense",
   "add_income",
+  "create_pay_run",
+  "draft_agreement",
 ] as const;
 export type AiActionKind = (typeof AI_ACTION_KINDS)[number];
 
@@ -89,13 +91,13 @@ export const AGENTS: readonly AgentDef[] = [
   },
   {
     id: "hr", name: "HR", color: "#ea580c", icon: "user-check",
-    line: "Leave, hours and people. It can decide the team's leave.", reading: "Reading leave and hours…", area: null,
-    kinds: ["leave_request", "decide_leave"],
+    line: "Leave, hours and pay runs. It can decide the team's leave.", reading: "Reading leave and hours…", area: null,
+    kinds: ["leave_request", "decide_leave", "create_pay_run"],
   },
   {
     id: "money", name: "Money", color: "#0d9488", icon: "wallet",
-    line: "Invoice drafts, expenses, money in and totals. It never sends.", reading: "Reading your invoices…", area: "crm",
-    kinds: ["draft_invoice", "add_expense", "add_income"],
+    line: "Invoices, agreements, expenses, money in. It never sends.", reading: "Reading your invoices…", area: "crm",
+    kinds: ["draft_invoice", "draft_agreement", "add_expense", "add_income"],
   },
   {
     id: "reports", name: "Reports", color: "#db2777", icon: "bar-chart",
@@ -198,7 +200,14 @@ export type RawAction =
   | { type: "draft_template"; name: string; subject: string; body: string }
   | { type: "draft_campaign"; name: string; subject: string; body: string }
   | { type: "leave_request"; leave_type: "annual" | "sick" | "unpaid" | "other"; start_date: string; end_date: string; half_day: boolean; reason: string | null }
-  | { type: "draft_invoice"; customer: string; currency: string | null; notes: string | null; lines: Array<{ description: string; quantity: number; price: number }> };
+  | { type: "create_pay_run"; period_start: string; period_end: string; pay_date: string | null; notes: string | null }
+  | { type: "draft_agreement"; customer: string | null; customer_name: string | null; customer_email: string | null; agreement_type: string; title: string | null }
+  | {
+      type: "draft_invoice";
+      /** A lead (L1), or null with a name and an email for somebody who is not a lead. */
+      customer: string | null; customer_name?: string | null; customer_email?: string | null;
+      currency: string | null; notes: string | null; lines: Array<{ description: string; quantity: number; price: number }>;
+    };
 
 export type AiTurnReply = {
   /** The answer to the person, in short plain words. */

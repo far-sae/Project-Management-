@@ -38,6 +38,13 @@ export type AiServices = {
   decideLeave(id: string, decision: 'approved' | 'rejected', decidedBy: string, note: string | null): Promise<unknown>;
   createExpense(organizationId: string, userId: string, userName: string, input: { title: string; amount: number; currency: string; category?: string; vendor?: string; incurredOn: Date }): Promise<unknown>;
   createIncome(input: { organizationId: string; workspaceId: string; title: string; payer: string; amount: number; currency: string; receivedOn: string; method: string | null; reference: string | null; notes: string | null }): Promise<unknown>;
+  /** A pay run saved as a draft, with the hours of everybody on the payroll. `people`: how many are in it. */
+  createPayRun(
+    organizationId: string, userId: string, userName: string,
+    input: { periodStart: Date; periodEnd: Date; payDate: Date | null; notes: string | null; timeZone: string; currency: string },
+  ): Promise<{ runId: string; people: number }>;
+  /** An agreement saved as a draft for this person. Nothing is sent. */
+  draftAgreement(workspaceId: string, person: { name: string; email: string }, draft: { type: string; title: string }): Promise<{ id: string }>;
   /** One email to one lead, from the CRM mailbox. The server reads the lead's address itself. */
   emailLead(workspaceId: string, leadId: string, email: { subject: string; body: string }): Promise<{ sentTo: string; queued?: boolean; when?: string }>;
   saveTemplate(input: { organizationId: string; workspaceId: string | null; createdBy: string | null; name: string; subject: string; bodyHtml: string }): Promise<{ id: string }>;
@@ -84,6 +91,7 @@ export async function realServices(): Promise<AiServices> {
     import('@/services/supabase/expenses'),
     import('@/services/supabase/income'),
   ]);
+  const [payroll, employees] = await Promise.all([import('@/services/supabase/payroll'), import('@/services/supabase/employees')]);
   type Invoice = { id: string; number: string; revision: number; currency: string; issueDate: string; dueDate: string };
   return {
     createWorkspace: (input) => ws.createWorkspace(input),
@@ -114,6 +122,18 @@ export async function realServices(): Promise<AiServices> {
     decideLeave: (id, decision, by, note) => leave.decideLeaveRequest(id, decision, by, note),
     createExpense: (org, userId, userName, input) => expenses.createExpense(org, userId, userName, input),
     createIncome: (input) => income.createIncomeEntry(input),
+    async createPayRun(organizationId, userId, userName, input) {
+      const people = await employees.getOrganizationEmployees(organizationId);
+      if (people.length === 0) throw new PlainError('Nobody is on the payroll yet. Set up the people in HR first, then try again.');
+      const { run, items } = await payroll.createPayrollRun(organizationId, userId, userName, { ...input, employees: people });
+      return { runId: run.runId, people: items.length };
+    },
+    async draftAgreement(workspaceId, person, draft) {
+      const client = signroom.signroomClient(workspaceId);
+      const customer = await signroomClients.clientForPerson(client, person);
+      const agreement = await client.call<{ id: string }>('agreements', { clientId: customer.id, type: draft.type, title: draft.title || undefined });
+      return { id: agreement.id };
+    },
     emailLead: (workspaceId, leadId, mail) =>
       automation.automationClient(workspaceId).call<{ sentTo: string; queued?: boolean; when?: string }>(`leads/${encodeURIComponent(leadId)}/email`, mail),
     saveTemplate: (input) => audience.saveTemplate(input),
@@ -300,6 +320,26 @@ async function applyOne(item: PlanItem, actor: AiActor, s: AiServices, made: Map
         userId: actor.userId, leaveType: item.leaveType, startDate: item.startDate, endDate: item.endDate, days: item.days, halfDay: item.halfDay, reason: item.reason || null,
       });
       return { message: 'Asked for.', link: actor.hr ? { to: '/hr?tab=leave', label: 'Open leave' } : null };
+
+    case 'create_pay_run': {
+      const made = await s.createPayRun(org, actor.userId, actor.displayName, {
+        periodStart: new Date(item.periodStart), periodEnd: new Date(item.periodEnd), payDate: item.payDay ? new Date(item.payDay) : null,
+        notes: item.notes || null, timeZone: item.timeZone, currency: item.currency,
+      });
+      return {
+        message: `Pay run saved as a draft for ${made.people} ${made.people === 1 ? 'person' : 'people'}. Check it on the Payroll page, then finish it to make the payslips.`,
+        link: { to: '/payroll', label: 'Open payroll' },
+      };
+    }
+
+    case 'draft_agreement': {
+      if (!item.workspaceId) throw new PlainError('Choose a workspace first, then try again.');
+      const agreement = await s.draftAgreement(item.workspaceId, { name: item.customerName, email: item.customerEmail }, { type: item.agreementType, title: item.title });
+      return {
+        message: 'Agreement saved as a draft. It was not sent. Open it to write the text, by hand or with “Draft with AI”.',
+        link: { to: `/crm/agreements/${agreement.id}/edit`, label: 'Open the agreement' },
+      };
+    }
 
     case 'draft_invoice': {
       if (!item.workspaceId) throw new PlainError('Choose a workspace first, then try again.');

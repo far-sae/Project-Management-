@@ -73,6 +73,8 @@ export type CtxRights = {
   canPlanMeetings?: boolean;
   /** May write down money that came in (the owner, and somebody with all of HR). */
   canAddIncome?: boolean;
+  /** May make a pay run (the owner, and somebody with all of HR). */
+  canRunPayroll?: boolean;
 };
 
 /** What an agent read. Each agent fills its own parts; the rest stay empty. */
@@ -147,7 +149,10 @@ export type PlanPayload =
   | { kind: 'draft_template'; workspaceId: string | null; name: string; subject: string; body: string }
   | { kind: 'draft_campaign'; workspaceId: string | null; name: string; subject: string; body: string }
   | { kind: 'leave_request'; leaveType: 'annual' | 'sick' | 'unpaid' | 'other'; startDate: string; endDate: string; days: number; halfDay: boolean; reason: string }
-  | { kind: 'draft_invoice'; workspaceId: string | null; customerName: string; customerEmail: string; currency: string | null; notes: string; lines: InvoiceLine[] };
+  | { kind: 'draft_invoice'; workspaceId: string | null; customerName: string; customerEmail: string; currency: string | null; notes: string; lines: InvoiceLine[] }
+  /** Days as YYYY-MM-DD. The run is a draft: nobody is paid by it. */
+  | { kind: 'create_pay_run'; periodStart: string; periodEnd: string; payDay: string | null; notes: string; timeZone: string; currency: string }
+  | { kind: 'draft_agreement'; workspaceId: string | null; customerName: string; customerEmail: string; agreementType: string; title: string };
 
 export type PlanItem = PlanPayload & {
   /** a1, a2…: unique in one chat answer. */
