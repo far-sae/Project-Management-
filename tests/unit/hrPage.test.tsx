@@ -90,6 +90,9 @@ vi.mock('@/hooks/useEmployeeDocuments', () => ({
 vi.mock('@/hooks/useOrgCurrency', () => ({ useOrgCurrency: () => 'USD' }));
 vi.mock('@/hooks/useFormatMoney', () => ({ useFormatMoney: () => (n: number) => `$${n}` }));
 vi.mock('@/components/hr/TimeFixRequestsBox', () => ({ TimeFixRequestsBox: () => null }));
+vi.mock('@/components/hr/ClockOutRequestsBox', () => ({
+  ClockOutRequestsBox: (p: { organizationId: string; timeZone: string }) => <p>clock-out-requests of {p.organizationId}</p>,
+}));
 vi.mock('@/pages/TimeTracking', () => ({ TimeTracking: () => <p>time-tracking-screen</p> }));
 vi.mock('@/pages/Payroll', () => ({ Payroll: () => <p>payroll-screen</p> }));
 vi.mock('@/pages/Expenses', () => ({ Expenses: () => <p>expenses-screen</p> }));
@@ -159,6 +162,14 @@ describe('HR page', () => {
     renderAt('/hr?tab=attendance');
     expect(screen.getByRole('heading', { level: 1, name: 'Attendance' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Previous day' })).toBeTruthy();
+  });
+
+  it('shows the clock-outs people sent for approval above the attendance list', () => {
+    renderAt('/hr?tab=attendance');
+    expect(screen.getByText('clock-out-requests of o1')).toBeTruthy();
+    cleanup();
+    renderAt('/hr?tab=people');
+    expect(screen.queryByText('clock-out-requests of o1')).toBeNull();
   });
 
   it('shows the existing time, payroll and expenses screens as tabs', () => {

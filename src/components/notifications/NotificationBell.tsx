@@ -16,6 +16,7 @@ import { formatDistanceToNow } from "date-fns";
 import type { AppNotification } from "@/types/notification";
 import { useSelectedWorkspace } from "@/hooks/useSelectedWorkspace";
 import { notificationsInScope } from "@/lib/workspaceScope";
+import { notificationTarget } from "@/lib/notificationLink";
 
 export const NotificationBell: React.FC = () => {
   const { user } = useAuth();
@@ -39,13 +40,8 @@ export const NotificationBell: React.FC = () => {
 
   const handleClick = (n: AppNotification) => {
     if (!n.read) markAsRead(n.notificationId);
-    if (n.taskId && n.projectId) {
-      navigate(`/project/${n.projectId}?taskId=${encodeURIComponent(n.taskId)}`);
-    } else if (n.projectId) {
-      navigate(`/project/${n.projectId}`);
-    } else {
-      navigate("/inbox");
-    }
+    // Its task or project, the page it is about (HR, say), or the inbox.
+    navigate(notificationTarget(n) ?? "/inbox");
     setOpen(false);
   };
 

@@ -6,6 +6,8 @@ import type { OpenShift } from '@/services/supabase/payroll';
 
 /** Where a shift is fixed: the time entry, open for editing, on the HR Time tracking tab. */
 export const fixShiftHref = (entryId: string) => `/hr?tab=time-tracking&fix=${encodeURIComponent(entryId)}`;
+/** Where a clock-out that waits for approval is decided: the requests on the HR Attendance tab. */
+export const REVIEW_CLOCK_OUTS_HREF = '/hr?tab=attendance';
 
 const FixLink: React.FC<{ to: string; children: React.ReactNode }> = ({ to, children }) => {
   const inRouter = useInRouterContext();
@@ -22,8 +24,9 @@ const FixLink: React.FC<{ to: string; children: React.ReactNode }> = ({ to, chil
 };
 
 /**
- * Before a payroll run: the shifts nobody clocked out of. Their hours are not
- * paid, so each one says who and which day, with a link to fix it.
+ * Before a payroll run: the shifts nobody clocked out of, and the ones whose
+ * end the person gave themselves and nobody approved yet. Their hours are not
+ * paid, so each one says who and which day, with a link to put it right.
  */
 export const OpenShiftsWarning: React.FC<{ shifts: OpenShift[]; timeZone: string }> = ({ shifts, timeZone }) => {
   if (shifts.length === 0) return null;
@@ -36,8 +39,8 @@ export const OpenShiftsWarning: React.FC<{ shifts: OpenShift[]; timeZone: string
         {shifts.map((s) => (
           <li key={s.entryId} className="flex items-start gap-2 px-4 py-2">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
-            <span className="min-w-0 flex-1">{openShiftText(s.userName?.trim() || 'Someone', s.clockedInAt, timeZone)}</span>
-            <FixLink to={fixShiftHref(s.entryId)}>Fix it</FixLink>
+            <span className="min-w-0 flex-1">{openShiftText(s.userName?.trim() || 'Someone', s.clockedInAt, timeZone, s.waiting)}</span>
+            {s.waiting ? <FixLink to={REVIEW_CLOCK_OUTS_HREF}>Review</FixLink> : <FixLink to={fixShiftHref(s.entryId)}>Fix it</FixLink>}
           </li>
         ))}
       </ul>

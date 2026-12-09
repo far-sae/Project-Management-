@@ -30,4 +30,17 @@ describe('the clock never stops by itself', () => {
     });
     expect(callers.sort()).toEqual(['src/hooks/useOwnClock.ts', 'src/hooks/useTimeTracking.ts']);
   });
+
+  it('a shift that was left open is ended only by the person sending "when I stopped, and why"', () => {
+    // The one other way a shift gets an end from the app: the person's own request (265), sent from one hook.
+    const callers = sourceFiles('src').filter((file) => {
+      const imports = [...read(file).matchAll(/import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*['"]@\/services\/supabase\/clockOutRequests['"]/g)];
+      return imports.some((m) => /\bsendClockOutRequest\b/.test(m[1]));
+    });
+    expect(callers).toEqual(['src/hooks/useForgottenClockOut.ts']);
+    // And that hook sends only when it is called: no timer, no effect that sends by itself.
+    const hook = read('src/hooks/useForgottenClockOut.ts');
+    expect(hook).not.toMatch(/setTimeout|setInterval/);
+    expect(hook.match(/sendClockOutRequest\(/g)).toHaveLength(1);
+  });
 });

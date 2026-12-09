@@ -26,6 +26,7 @@ import {
 } from "@/lib/notificationPreferences";
 import { isAppOwner } from "@/lib/app-owner";
 import { dispatchNotificationsRefresh } from "@/lib/notificationEvents";
+import { appLinkOf } from "@/lib/notificationLink";
 import { describeTaskChanges } from "@/lib/taskChangeSummary";
 import { INDIA_PRICING } from "@/types/subscription";
 
@@ -2189,6 +2190,7 @@ export const fetchUserNotifications = async (
     projectId: n.project_id,
     actorUserId: n.actor_user_id,
     actorDisplayName: n.actor_display_name,
+    link: appLinkOf(n.link),
     read: n.read,
     createdAt: new Date(n.created_at),
   }));
@@ -2619,6 +2621,7 @@ export const subscribeToUserNotifications = (
               projectId: n.project_id,
               actorUserId: n.actor_user_id,
               actorDisplayName: n.actor_display_name,
+              link: appLinkOf(n.link),
               read: n.read,
               createdAt: new Date(n.created_at),
             })),

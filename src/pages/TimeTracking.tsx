@@ -3,6 +3,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { StatusPill } from '@/components/common/StatusPill';
+import { ForgotClockOutForm } from '@/components/time/ForgotClockOutForm';
+import { useHeldShifts } from '@/hooks/useHeldShifts';
+import { REQUEST_MARK } from '@/lib/clockOutRequest';
 import { AppHeader } from '@/components/layout/AppHeader';
 import { PageHeader } from '@/components/common/PageHeader';
 import { Input } from '@/components/ui/input';
@@ -69,8 +72,12 @@ export const TimeTracking: React.FC<{
   const {
     loading, entries, ownEntries, openEntry,
     clockIn, clockOut, fixEntry, entryChanges, deleteEntry,
-    canViewAll, isOwner, canEditEntries,
+    canViewAll, isOwner, canEditEntries, forgot, sendForgotten,
   } = useTimeTracking();
+  // A shift that was left open is not ended with Clock out: the person says when they stopped and why.
+  const forgotOut = Boolean(openEntry && forgot && sendForgotten);
+  // Shifts whose end the person gave themselves and that wait for approval (or were declined).
+  const held = useHeldShifts(organization?.organizationId, entries);
   // Who may change and delete entries: the owner, and a member the owner gave all of HR to.
   const mayEdit = canEditEntries ?? isOwner;
 
@@ -336,6 +343,11 @@ export const TimeTracking: React.FC<{
           {formatInZone(e.clockedInAt, timeZone)}
         </td>
         <td className="px-4 py-2">
+          {e.clockedOutAt && held.has(e.entryId) && (
+            <StatusPill className="mr-1.5" tone={REQUEST_MARK[held.get(e.entryId)!].tone} title={REQUEST_MARK[held.get(e.entryId)!].hint}>
+              {REQUEST_MARK[held.get(e.entryId)!].label}
+            </StatusPill>
+          )}
           {e.clockedOutAt ? formatInZone(e.clockedOutAt, timeZone) : leftStillOpen ? (
             <span className="text-xs text-muted-foreground">{LEFT_OPEN_NOTE}</span>
           ) : (
@@ -413,7 +425,9 @@ export const TimeTracking: React.FC<{
             <CardHeader className="pb-3">
               <CardTitle className="text-sm font-semibold flex items-center justify-between">
                 <span>Your status</span>
-                {openEntry ? (
+                {forgotOut ? (
+                  <StatusPill tone="warning">Did not clock out</StatusPill>
+                ) : openEntry ? (
                   <StatusPill tone="success" dot={false}>
                     <Timer className="h-3 w-3" /> On the clock
                   </StatusPill>
@@ -422,6 +436,16 @@ export const TimeTracking: React.FC<{
                 )}
               </CardTitle>
             </CardHeader>
+            {forgotOut && openEntry ? (
+            <CardContent>
+              <ForgotClockOutForm
+                entry={openEntry}
+                timeZone={timeZone}
+                onSend={(stoppedAt, reason) => sendForgotten(stoppedAt, reason)}
+                className="flex max-w-xl flex-col gap-3"
+              />
+            </CardContent>
+            ) : (
             <CardContent className="space-y-3">
               {openEntry && (
                 <div className="rounded-lg border border-success/30 bg-success-soft p-3 text-sm">
@@ -466,6 +490,7 @@ export const TimeTracking: React.FC<{
                 )}
               </div>
             </CardContent>
+            )}
           </Card>
 
           {/* Tabs: Me / Team */}

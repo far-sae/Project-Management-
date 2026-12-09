@@ -17,6 +17,7 @@ import {
   subscribeToTimeEntries,
 } from "@/services/supabase/timeEntries";
 import { resolveMemberDisplayName } from "@/lib/memberIdentity";
+import { useForgottenClockOut } from "@/hooks/useForgottenClockOut";
 
 const effectiveOrgId = (
   orgIdFromCtx: string | null,
@@ -150,6 +151,10 @@ export const useTimeTracking = () => {
     [orgId, canEditEntries],
   );
 
+  // A shift that was left open: the person says when they stopped and why (never ended for them).
+  const sent = useCallback(() => setOpenEntry(null), []);
+  const { forgot, sendForgotten } = useForgottenClockOut(orgId, openEntry, sent);
+
   const ownEntries = useMemo(
     () => entries.filter((e) => e.userId === user?.userId),
     [entries, user?.userId],
@@ -163,6 +168,9 @@ export const useTimeTracking = () => {
     openEntry,
     clockIn,
     clockOut,
+    /** True when the person's open shift was left open: they say when they stopped and why. */
+    forgot,
+    sendForgotten,
     fixEntry,
     entryChanges,
     deleteEntry,

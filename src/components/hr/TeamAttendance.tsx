@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/common/PageHeader';
 import { StatStrip } from '@/components/common/StatStrip';
 import { StatusPill, type StatusTone } from '@/components/common/StatusPill';
+import { useHeldShifts } from '@/hooks/useHeldShifts';
+import { REQUEST_MARK, type HeldStatus } from '@/lib/clockOutRequest';
 import { cn } from '@/lib/utils';
 import { useOrganization } from '@/context/OrganizationContext';
 import {
@@ -115,6 +117,21 @@ export const TeamAttendance: React.FC<{
     [allRows, isOwner],
   );
   const summary = useMemo(() => summarizeAttendance(rows), [rows]);
+  // "Forgot to clock out": the person gave the end of the shift themselves and it
+  // waits for approval (or was declined). Marked on the day the shift is part of.
+  const held = useHeldShifts(orgId || null, entries);
+  const heldByPerson = useMemo(() => {
+    const out = new Map<string, HeldStatus>();
+    if (held.size === 0) return out;
+    for (const e of scopedEntries ?? []) {
+      const state = held.get(e.entryId);
+      if (!state || !e.clockedOutAt) continue;
+      if (ymdInZone(e.clockedInAt, timeZone) > day || ymdInZone(e.clockedOutAt, timeZone) < day) continue;
+      // Waiting comes first: it is the one somebody still has to look at.
+      if (state === 'pending' || !out.has(e.userId)) out.set(e.userId, state);
+    }
+    return out;
+  }, [held, scopedEntries, day, timeZone]);
   /** The open shift (the latest) of a person, for "Fix time". */
   const openShiftOf = (userId: string): TimeEntry | undefined =>
     (scopedEntries ?? [])
@@ -279,6 +296,15 @@ export const TeamAttendance: React.FC<{
                       <td className="px-4 tabular-nums">{time(r.firstIn, day, timeZone)}</td>
                       <td className="px-4 tabular-nums">
                         {r.status === 'on_clock' || leftOpen ? <span className="text-muted-foreground">—</span> : time(r.lastOut, day, timeZone)}
+                        {heldByPerson.has(r.userId) && (
+                          <StatusPill
+                            className="ml-1.5"
+                            tone={REQUEST_MARK[heldByPerson.get(r.userId)!].tone}
+                            title={REQUEST_MARK[heldByPerson.get(r.userId)!].hint}
+                          >
+                            {REQUEST_MARK[heldByPerson.get(r.userId)!].label}
+                          </StatusPill>
+                        )}
                         {r.sessions > 1 && (
                           <span className="ml-1.5 text-xs text-muted-foreground">({r.sessions} sessions)</span>
                         )}

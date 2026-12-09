@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Loader2, PlayCircle, Timer } from 'lucide-react';
+import { AlertTriangle, Loader2, PlayCircle, Timer } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -7,6 +7,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
 import { useProjectChrome } from '@/context/ProjectChromeContext';
 import { useOwnClock } from '@/hooks/useOwnClock';
+import { ForgotClockOutForm } from '@/components/time/ForgotClockOutForm';
 import { usePartOpen } from '@/hooks/usePartOpen';
 import { alreadyOnClockMessage, clockStatusLabel, shortDuration } from '@/lib/hrClock';
 import { publicMessage } from '@/lib/publicError';
@@ -50,16 +51,24 @@ const Dot: React.FC<{ on: boolean }> = ({ on }) => (
   />
 );
 
+/** What the clock says for a shift that was left open, to a screen reader and on hover. */
+export const FORGOT_LABEL = 'You did not clock out. Say when you stopped.';
+
 type Clock = {
   openEntry: { clockedInAt: Date } | null;
   busy: boolean;
   start: () => Promise<void>;
   stop: () => Promise<void>;
+  /** Set when the open shift was left open: the person says when they stopped and why. */
+  forgot: { timeZone: string; send: (stoppedAt: Date, reason: string) => Promise<void> } | null;
 };
 
-/** What the popover shows: since when, and Clock out; or Clock in. */
+/** What the popover shows: since when, and Clock out; or Clock in; or, for a shift that was left open, when and why. */
 const ClockPanel: React.FC<{ clock: Clock }> = ({ clock }) => {
-  const { openEntry, busy, start, stop } = clock;
+  const { openEntry, busy, start, stop, forgot } = clock;
+  if (openEntry && forgot) {
+    return <ForgotClockOutForm entry={openEntry} timeZone={forgot.timeZone} onSend={forgot.send} />;
+  }
   if (!openEntry) {
     return (
       <Button type="button" variant="outline" size="sm" onClick={() => void start()} disabled={busy} className="h-9 w-full justify-start gap-2">
@@ -96,7 +105,7 @@ export const PILL_CLASS = 'hidden md:flex';
 export const ICON_CLASS = 'flex md:hidden';
 
 const HeaderClockInner: React.FC<{ variant: ClockVariant }> = ({ variant }) => {
-  const { openEntry, clockIn, clockOut, loading } = useOwnClock();
+  const { openEntry, clockIn, clockOut, loading, forgot, sendForgotten, timeZone } = useOwnClock();
   const { project } = useProjectChrome();
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
@@ -130,8 +139,22 @@ const HeaderClockInner: React.FC<{ variant: ClockVariant }> = ({ variant }) => {
     }
   };
 
-  const clock: Clock = { openEntry, busy: busy || loading, start, stop };
-  const label = clockStatusLabel(openEntry);
+  // A shift that was left open is not ended with Clock out (that would count the hours up to now).
+  const leftOpen = Boolean(openEntry && forgot && sendForgotten);
+  const clock: Clock = {
+    openEntry, busy: busy || loading, start, stop,
+    forgot: leftOpen
+      ? {
+          timeZone: timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+          send: async (stoppedAt, reason) => {
+            await sendForgotten(stoppedAt, reason);
+            setOpen(false);
+          },
+        }
+      : null,
+  };
+  const label = leftOpen ? FORGOT_LABEL : clockStatusLabel(openEntry);
+  const panelClass = leftOpen ? 'w-80 max-w-[calc(100vw-1.5rem)] p-3' : 'w-60 p-2';
   const elapsed = openEntry ? shortDuration((Date.now() - openEntry.clockedInAt.getTime()) / 1000) : '';
 
   return (
@@ -149,13 +172,16 @@ const HeaderClockInner: React.FC<{ variant: ClockVariant }> = ({ variant }) => {
             <PopoverTrigger asChild>
               <button
                 type="button" aria-label={label} title={label}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-success/30 bg-success/10 px-3 text-sm font-medium tabular-nums text-foreground transition-colors hover:bg-success/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className={cn(
+                  'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm font-medium tabular-nums text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  leftOpen ? 'border-warning/50 bg-warning-soft hover:bg-warning-soft/70' : 'border-success/30 bg-success/10 hover:bg-success/15',
+                )}
               >
-                <Dot on />
-                {elapsed}
+                {leftOpen ? <AlertTriangle className="h-4 w-4 text-warning" aria-hidden /> : <Dot on />}
+                {leftOpen ? 'Did not clock out' : elapsed}
               </button>
             </PopoverTrigger>
-            <PopoverContent align="end" className="w-60 p-2">
+            <PopoverContent align="end" className={panelClass}>
               <ClockPanel clock={clock} />
             </PopoverContent>
           </Popover>
@@ -172,15 +198,15 @@ const HeaderClockInner: React.FC<{ variant: ClockVariant }> = ({ variant }) => {
               type="button" aria-label={label} title={label}
               className="relative inline-flex h-9 w-9 items-center justify-center rounded-md text-foreground hover:bg-secondary"
             >
-              <Timer className={cn('h-5 w-5', openEntry && 'text-success')} aria-hidden />
+              <Timer className={cn('h-5 w-5', openEntry && (leftOpen ? 'text-warning' : 'text-success'))} aria-hidden />
               {openEntry && (
                 <span className="absolute right-1.5 top-1.5">
-                  <Dot on />
+                  {leftOpen ? <span aria-hidden data-clock-dot="forgot" className="block h-2 w-2 rounded-full bg-warning" /> : <Dot on />}
                 </span>
               )}
             </button>
           </PopoverTrigger>
-          <PopoverContent align="end" className="w-60 p-2">
+          <PopoverContent align="end" className={panelClass}>
             <ClockPanel clock={clock} />
           </PopoverContent>
         </Popover>
@@ -195,7 +221,9 @@ const HeaderClockInner: React.FC<{ variant: ClockVariant }> = ({ variant }) => {
  * (AppHeader, PageHeader with `clock`, the CRM's top row and a few pages of
  * their own), and the icon in the phone bar (Sidebar). Starting
  * and ending a shift take the server's time; nothing here ends a shift but
- * the person's own Clock out. A viewer has no shifts. On a project page the
+ * the person's own Clock out. A shift that was left open (the person went
+ * home without clocking out) asks when they stopped and why, and sends that
+ * to the owner and HR for approval. A viewer has no shifts. On a project page the
  * owner's switch "Clock in and out" (Team page, "Pages") still decides.
  */
 export const HeaderClock: React.FC<{ variant?: ClockVariant }> = ({ variant = 'pill' }) => {
