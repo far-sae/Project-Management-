@@ -63,13 +63,23 @@ describe('an amount that can be bought', () => {
     }
   });
 
-  it('has stops for the slider that are far enough apart, with every pack among them', () => {
+  it('has many stops for the slider, in round numbers, with every pack among them', () => {
     expect(CREDIT_STOPS[0]).toBe(CUSTOM_CREDITS.min);
     expect(CREDIT_STOPS[CREDIT_STOPS.length - 1]).toBe(CUSTOM_CREDITS.max);
-    expect(CREDIT_STOPS.length).toBeLessThanOrEqual(20);
+    // Enough stops that the handle follows the hand (no stop is more than 1% of the line),
+    // and not so many that the number flickers.
+    expect(CREDIT_STOPS.length).toBeGreaterThanOrEqual(101);
+    expect(CREDIT_STOPS.length).toBeLessThanOrEqual(160);
     for (const pack of TOPUP_PACKS) expect(CREDIT_STOPS).toContain(pack.credits);
-    for (let i = 1; i < CREDIT_STOPS.length; i += 1) expect(CREDIT_STOPS[i]).toBeGreaterThan(CREDIT_STOPS[i - 1]);
     for (const stop of CREDIT_STOPS) expect(creditsOf(stop)).toBe(stop);
+    // Hundreds at first, then bigger round steps: a step is never smaller than the one before it.
+    const steps = CREDIT_STOPS.slice(1).map((stop, i) => stop - CREDIT_STOPS[i]);
+    expect(steps[0]).toBe(CUSTOM_CREDITS.step);
+    for (let i = 0; i < steps.length; i += 1) {
+      expect(steps[i]).toBeGreaterThan(0);
+      if (i > 0) expect(steps[i]).toBeGreaterThanOrEqual(steps[i - 1]);
+    }
+    expect(new Set(steps).size).toBeLessThanOrEqual(4);
   });
 });
 

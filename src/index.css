@@ -745,6 +745,85 @@ html.app-shell body {
   --lp-indigo: 235 90% 76%;
 }
 
+/* The slider for an amount of credits. The line is filled up to the handle
+   (--fill is set on the input as the handle moves), and the handle is big
+   enough to take with a finger. It grows a little while it is held; for
+   somebody who asked for less motion it does not. */
+.credit-range {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  height: 1.75rem;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.credit-range:focus {
+  outline: none;
+}
+.credit-range::-webkit-slider-runnable-track {
+  height: 0.5rem;
+  border-radius: 9999px;
+  background: linear-gradient(to right, hsl(var(--primary)) var(--fill, 0%), hsl(var(--foreground) / 0.12) var(--fill, 0%));
+}
+.credit-range::-moz-range-track {
+  height: 0.5rem;
+  border-radius: 9999px;
+  background: linear-gradient(to right, hsl(var(--primary)) var(--fill, 0%), hsl(var(--foreground) / 0.12) var(--fill, 0%));
+}
+.credit-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  margin-top: -6px;
+  border-radius: 9999px;
+  border: 3px solid hsl(var(--background));
+  background: hsl(var(--primary));
+  box-shadow: 0 0 0 1px hsl(var(--primary)), 0 1px 3px hsl(0 0% 0% / 0.3);
+  transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.credit-range::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  border: 3px solid hsl(var(--background));
+  background: hsl(var(--primary));
+  box-shadow: 0 0 0 1px hsl(var(--primary)), 0 1px 3px hsl(0 0% 0% / 0.3);
+  transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.credit-range:active::-webkit-slider-thumb {
+  transform: scale(1.15);
+}
+.credit-range:active::-moz-range-thumb {
+  transform: scale(1.15);
+}
+.credit-range:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 1px hsl(var(--primary)), 0 0 0 4px hsl(var(--ring) / 0.45);
+}
+.credit-range:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 1px hsl(var(--primary)), 0 0 0 4px hsl(var(--ring) / 0.45);
+}
+.credit-range:disabled {
+  opacity: 0.6;
+}
+@media (prefers-reduced-motion: reduce) {
+  .credit-range::-webkit-slider-thumb {
+    transition: none;
+  }
+  .credit-range::-moz-range-thumb {
+    transition: none;
+  }
+  .credit-range:active::-webkit-slider-thumb {
+    transform: none;
+  }
+  .credit-range:active::-moz-range-thumb {
+    transform: none;
+  }
+}
+
 /* Homepage: the product window hangs in the air and moves a little, slowly.
    Somebody who asked for less motion gets a still window (the rule above). */
 /* Homepage: the soft circles of the last part drift slowly, back and forth.

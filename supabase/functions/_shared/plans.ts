@@ -43,14 +43,28 @@ export const TOPUP_PACKS: Array<{ id: PackId; credits: number; price: Record<Cur
 
 /**
  * Credits in an amount the buyer chooses: a whole number of hundreds, between
- * these two. The slider stops at CREDIT_STOPS; the box takes any amount.
+ * these two. The slider stops at CREDIT_STOPS (below); the box takes any amount.
  */
 export const CUSTOM_CREDITS = { min: 500, max: 100000, step: 100 } as const;
 
-/** Where the slider stops: far enough apart that a small move of the hand does not jump, with every pack among them. */
-export const CREDIT_STOPS: readonly number[] = [
-  500, 1000, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000, 15000, 20000, 30000, 50000, 75000, 100000,
+/**
+ * Where the slider stops. Enough stops that the handle follows the hand, in
+ * round numbers that grow with the amount: hundreds up to the middle pack,
+ * five hundreds up to the biggest pack, two thousands after it. Every pack is
+ * among them.
+ */
+const CREDIT_STEPS: ReadonlyArray<{ upTo: number; step: number }> = [
+  { upTo: 5000, step: 100 },
+  { upTo: 20000, step: 500 },
+  { upTo: CUSTOM_CREDITS.max, step: 2000 },
 ];
+export const CREDIT_STOPS: readonly number[] = (() => {
+  const stops: number[] = [CUSTOM_CREDITS.min];
+  for (const { upTo, step } of CREDIT_STEPS) {
+    while (stops[stops.length - 1] < upTo) stops.push(Math.min(upTo, stops[stops.length - 1] + step));
+  }
+  return stops;
+})();
 
 /** An amount of credits that can be bought, or null. A number only: never text. */
 export function creditsOf(v: unknown): number | null {

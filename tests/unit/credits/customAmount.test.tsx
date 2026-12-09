@@ -1,6 +1,7 @@
-// Buying credits in an amount of one's own choosing: a slider with stops that
-// are far apart (so a small move does not jump), a box for any amount, the
-// price worked out as it changes, and one button that opens the payment page.
+// Buying credits in an amount of one's own choosing: a slider that follows
+// the hand in small round steps, with the numbers under it standing where
+// those amounts really are, a box for any amount, the price worked out as it
+// changes, and one button that opens the payment page.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -46,11 +47,35 @@ describe('choosing how many credits to buy', () => {
     expect(own.textContent).toContain('£1.05 for 100 credits');
   });
 
-  it('moves in big steps with the slider, and works the price out again', async () => {
+  it('the numbers under the line stand where those amounts are on it', async () => {
     const own = await show();
-    // A handful of stops over the whole line: a small move of the hand does not jump.
+    const marks = [...own.querySelectorAll('[data-mark]')] as HTMLElement[];
+    expect(marks.map((m) => m.textContent)).toEqual(['500', '5,000', '20,000', '100,000']);
+    const last = CREDIT_STOPS.length - 1;
+    for (const mark of marks) {
+      const credits = Number(mark.getAttribute('data-mark'));
+      // The share of the line the handle has gone when it stands on this amount.
+      expect(Number(mark.getAttribute('data-at'))).toBeCloseTo(CREDIT_STOPS.indexOf(credits) / last, 3);
+      fireEvent.change(slider(own), { target: { value: stop(credits) } });
+      expect(slider(own).getAttribute('aria-valuetext')).toBe(`${mark.textContent} credits`);
+      expect(Number(slider(own).value) / last).toBeCloseTo(Number(mark.getAttribute('data-at')), 3);
+    }
+    // 15,000 is to the left of the 20,000 mark, not on it.
+    fireEvent.change(slider(own), { target: { value: stop(15000) } });
+    const at20 = Number(marks[2].getAttribute('data-at'));
+    expect(Number(slider(own).value) / last).toBeLessThan(at20 - 0.03);
+    // The line is filled up to the handle.
+    expect(slider(own).style.getPropertyValue('--fill')).toContain(String(Math.round((CREDIT_STOPS.indexOf(15000) / last) * 10000) / 10000));
+  });
+
+  it('follows the hand in small steps with the slider, and works the price out again', async () => {
+    const own = await show();
+    // More than a hundred stops over the whole line: the handle stays under the hand.
     expect(slider(own).max).toBe(String(CREDIT_STOPS.length - 1));
+    expect(Number(slider(own).max)).toBeGreaterThanOrEqual(100);
     expect(slider(own).step).toBe('1');
+    fireEvent.change(slider(own), { target: { value: String(Number(stop(2500)) + 1) } });
+    expect(box(own).value).toBe('2,600');
     fireEvent.change(slider(own), { target: { value: stop(10000) } });
     expect(slider(own).getAttribute('aria-valuetext')).toBe('10,000 credits');
     expect(box(own).value).toBe('10,000');

@@ -19,11 +19,24 @@ const tidy = (typed: number): number => {
   return Math.min(CUSTOM_CREDITS.max, Math.max(CUSTOM_CREDITS.min, rounded));
 };
 
+/** The amounts written under the line. Each stands where that amount is on the line. */
+const MARKS = [CUSTOM_CREDITS.min, 5000, 20000, CUSTOM_CREDITS.max].filter((credits) => CREDIT_STOPS.includes(credits));
+const LAST = CREDIT_STOPS.length - 1;
+/** How far along the line a stop is, from 0 to 1. */
+const along = (stop: number): number => Math.round((stop / LAST) * 10000) / 10000;
 /**
- * Credits in an amount of one's own choosing. The slider moves in a few big
- * steps, so a small move of the hand does not jump; the box takes any amount
- * in hundreds. The price shown is worked out from the same price list the
- * server uses; only the number of credits is sent, never a price.
+ * The same place as a length. The handle is 20px wide and its middle never
+ * reaches the two ends of the line, so the place is counted the same way:
+ * half a handle in, then the share of what is left.
+ */
+const place = (share: number): string => `calc(10px + ${share} * (100% - 20px))`;
+
+/**
+ * Credits in an amount of one's own choosing. The slider has many stops in
+ * round numbers, so the handle stays under the hand; the box takes any amount
+ * in hundreds. The line is filled up to the handle, and the numbers under it
+ * stand where those amounts are. The price shown is worked out from the same
+ * price list the server uses; only the number of credits is sent, never a price.
  */
 export const CustomCredits: React.FC<{
   currency: Currency;
@@ -65,18 +78,30 @@ export const CustomCredits: React.FC<{
           aria-label="How many credits"
           aria-valuetext={`${words(credits ?? CREDIT_STOPS[stop])} credits`}
           min={0}
-          max={CREDIT_STOPS.length - 1}
+          max={LAST}
           step={1}
           value={stop}
           disabled={busy}
           onChange={(e) => choose(CREDIT_STOPS[Number(e.target.value)] ?? CREDIT_STOPS[0])}
-          className="h-2 w-full cursor-pointer appearance-none rounded-full bg-foreground/10 accent-primary disabled:cursor-progress"
+          style={{ '--fill': place(along(stop)) } as React.CSSProperties}
+          className="credit-range w-full disabled:cursor-progress"
         />
-        <div className="mt-1.5 flex justify-between text-xs tabular-nums text-muted-foreground" aria-hidden="true">
-          <span>{words(CUSTOM_CREDITS.min)}</span>
-          <span>{words(5000)}</span>
-          <span>{words(20000)}</span>
-          <span>{words(CUSTOM_CREDITS.max)}</span>
+        <div className="relative mt-1 h-5 text-xs tabular-nums text-muted-foreground" aria-hidden="true">
+          {MARKS.map((credits, i) => {
+            const share = along(CREDIT_STOPS.indexOf(credits));
+            const edge = i === 0 ? 'left-0' : i === MARKS.length - 1 ? 'right-0' : '-translate-x-1/2';
+            return (
+              <span
+                key={credits}
+                data-mark={credits}
+                data-at={share}
+                className={`absolute top-0 whitespace-nowrap ${edge}`}
+                style={i === 0 || i === MARKS.length - 1 ? undefined : { left: place(share) }}
+              >
+                {words(credits)}
+              </span>
+            );
+          })}
         </div>
       </div>
 
