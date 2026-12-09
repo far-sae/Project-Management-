@@ -2,14 +2,14 @@ import { OUT_OF_CREDITS_MESSAGE } from '../../api/_credits/shared/actions';
 
 /**
  * A paid action refused because the team is out of credits: the screen says
- * the one plain sentence (OUT_OF_CREDITS_MESSAGE), and the owner and admins
- * are offered a way to top up. Everybody else reads the sentence only.
+ * the one plain sentence (OUT_OF_CREDITS_MESSAGE), and the owner is offered
+ * a way to top up. Everybody else reads the sentence only.
  */
 
 /** Where credits are bought: the plan in Settings. */
 export const TOP_UP_PATH = '/settings?tab=subscription';
 
-// Told by the side menu, which knows whether the person is the owner or an admin of the team.
+// Told by the side menu, which knows whether the person is the owner of the team.
 let mayTopUp = false;
 
 export function setCanTopUp(value: boolean): void {

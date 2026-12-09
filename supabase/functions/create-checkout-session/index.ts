@@ -11,11 +11,11 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import Stripe from "https://esm.sh/stripe@14.10.0?target=deno";
 import { planCheckout, topupCheckout, type CheckoutParams } from "../_shared/plans.ts";
-import { PAYMENT_FAILED, caller, mayManagePlan, safeRedirect, teamOwner } from "../_shared/payHttp.ts";
+import { PAYMENT_FAILED, caller, safeRedirect, teamOwner } from "../_shared/payHttp.ts";
 
 const NOT_SOLD = "That plan is not available.";
 const OWNER_ONLY_PLAN = "Only the owner of your team can change the plan.";
-const OWNER_ONLY_CREDITS = "Only the owner or an admin can buy credits.";
+const OWNER_ONLY_CREDITS = "Only the owner of your team can buy credits.";
 
 serve(async (req) => {
   const who = await caller(req);
@@ -36,13 +36,10 @@ serve(async (req) => {
       : planCheckout(user.id, { plan: body.plan ?? body.tier, cycle: body.billingCycle ?? body.cycle ?? "monthly", currency });
     if (!asked) return refuse(NOT_SOLD);
 
-    // Whose plan this person is on. A plan is the owner's to buy; credits can be bought by an admin too
-    // (they go to the team's wallet). When it cannot be told, the person pays for themselves, as before.
+    // Whose plan this person is on. The plan and the credits are the owner's alone to buy (the Subscription
+    // page is the owner's). When it cannot be told, the person pays for themselves, as before.
     const owner = await teamOwner(supabase, user.id);
-    if (owner && owner !== user.id) {
-      if (!topup) return refuse(OWNER_ONLY_PLAN);
-      if (!(await mayManagePlan(supabase, user.id, owner))) return refuse(OWNER_ONLY_CREDITS);
-    }
+    if (owner && owner !== user.id) return refuse(topup ? OWNER_ONLY_CREDITS : OWNER_ONLY_PLAN);
 
     // The same customer as before when there is one, so one person is one customer.
     const { data: row } = await supabase.from("subscriptions").select("stripe_customer_id").eq("user_id", user.id).maybeSingle();

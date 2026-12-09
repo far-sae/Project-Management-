@@ -1,7 +1,8 @@
 // An Org admin runs every project from the home page: edit, move to another
-// workspace and delete a project somebody else made. The lock and PIN stay
-// with the person who made the project, and "Delete with everything in it" of
-// a workspace stays the owner's. The owner can close Delete for one person.
+// workspace and delete a project somebody else made, and set or reset its PIN.
+// A project admin can put a PIN on their project, and nothing more.
+// "Delete with everything in it" of a workspace stays the owner's. The owner
+// can close Delete for one person.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -12,6 +13,9 @@ const state = vi.hoisted(() => ({
   closed: new Set<string>(),
   editProject: vi.fn(),
   navigate: vi.fn(),
+  /** The people on the one project, and whether it has a PIN. */
+  members: [] as Array<{ userId: string; role: string }>,
+  hasLockPin: false,
 }));
 
 vi.mock('react-router-dom', async (orig) => ({
@@ -38,6 +42,7 @@ vi.mock('@/hooks/useProjects', () => ({
     projects: [{
       projectId: 'p2', name: 'Client onboarding', description: '', coverColor: '#2563eb', ownerId: 'tom',
       workspaceId: 'ws-a', stats: { totalTasks: 0, completedTasks: 0 },
+      members: state.members, hasLockPin: state.hasLockPin, isLocked: state.hasLockPin, lockPinVersion: 0,
     }],
     loading: false,
     addProject: vi.fn(),
@@ -78,6 +83,10 @@ vi.mock('@/services/supabase/projectMove', () => ({ moveProjectToWorkspace: vi.f
 
 import { Dashboard } from '@/pages/kanban/Dashboard';
 
+// The switch of the lock measures itself; the test page has nothing to measure with.
+class NoResize { observe() {} unobserve() {} disconnect() {} }
+(globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver ??= NoResize;
+
 const renderPage = () =>
   render(
     <MemoryRouter initialEntries={['/dashboard']}>
@@ -97,6 +106,8 @@ beforeEach(() => {
   state.isOwner = false;
   state.isAdmin = true;
   state.closed = new Set();
+  state.members = [];
+  state.hasLockPin = false;
   state.editProject.mockReset().mockResolvedValue(true);
 });
 afterEach(cleanup);
@@ -113,26 +124,75 @@ describe('an Org admin on a project somebody else made', () => {
     expect(items(openProjectMenu())).toEqual(['Open', 'Edit', 'Move to workspace']);
   });
 
-  it('edits the name without the lock and PIN, which stay with the person who made the project', async () => {
+  it('edits the name and puts a PIN on it', async () => {
     renderPage();
     fireEvent.click(within(openProjectMenu()).getByRole('menuitem', { name: 'Edit' }));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByRole('heading', { name: 'Edit Project' })).toBeTruthy();
-    expect(within(dialog).queryByText('Lock with PIN')).toBeNull();
     fireEvent.change(within(dialog).getByDisplayValue('Client onboarding'), { target: { value: 'Client onboarding 2' } });
+    fireEvent.click(within(dialog).getByRole('switch'));
+    fireEvent.change(within(dialog).getByLabelText(/^PIN/), { target: { value: '4821' } });
+    fireEvent.change(within(dialog).getByLabelText('Confirm PIN'), { target: { value: '4821' } });
     fireEvent.submit(within(dialog).getByDisplayValue('Client onboarding 2').closest('form') as HTMLFormElement);
     await vi.waitFor(() => expect(state.editProject).toHaveBeenCalledTimes(1));
     const [id, input] = state.editProject.mock.calls[0];
     expect(id).toBe('p2');
     expect(input.name).toBe('Client onboarding 2');
-    expect('isLocked' in input).toBe(false);
-    expect('lockPinHash' in input).toBe(false);
+    expect(input.isLocked).toBe(true);
+    expect(typeof input.lockPinHash).toBe('string');
+    expect(input.lockPinHash).not.toContain('4821');
+  });
+
+  it('resets a PIN somebody else set, without knowing the old one', async () => {
+    state.hasLockPin = true;
+    renderPage();
+    fireEvent.click(within(openProjectMenu()).getByRole('menuitem', { name: 'Edit' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText(/^PIN/), { target: { value: '7730' } });
+    fireEvent.change(within(dialog).getByLabelText('Confirm PIN'), { target: { value: '7730' } });
+    fireEvent.submit(within(dialog).getByDisplayValue('Client onboarding').closest('form') as HTMLFormElement);
+    await vi.waitFor(() => expect(state.editProject).toHaveBeenCalledTimes(1));
+    expect(typeof state.editProject.mock.calls[0][1].lockPinHash).toBe('string');
   });
 
   it('a plain member sees only Open on it', () => {
     state.isAdmin = false;
     renderPage();
     expect(items(openProjectMenu())).toEqual(['Open']);
+    expect(screen.queryByRole('button', { name: /set lock and PIN/i })).toBeNull();
+  });
+});
+
+describe('a project admin on their project', () => {
+  beforeEach(() => {
+    state.isAdmin = false;
+    state.members = [{ userId: 'priya', role: 'admin' }];
+  });
+
+  it('puts a PIN on it, and changes nothing else', async () => {
+    renderPage();
+    expect(items(openProjectMenu())).toEqual(['Open']);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    fireEvent.click(screen.getAllByRole('button', { name: /set lock and PIN/i })[0]);
+    const dialog = screen.getByRole('dialog');
+    expect((within(dialog).getByDisplayValue('Client onboarding') as HTMLInputElement).disabled).toBe(true);
+    fireEvent.click(within(dialog).getByRole('switch'));
+    fireEvent.change(within(dialog).getByLabelText(/^PIN/), { target: { value: '4821' } });
+    fireEvent.change(within(dialog).getByLabelText('Confirm PIN'), { target: { value: '4821' } });
+    fireEvent.submit(within(dialog).getByDisplayValue('Client onboarding').closest('form') as HTMLFormElement);
+    await vi.waitFor(() => expect(state.editProject).toHaveBeenCalledTimes(1));
+    const input = state.editProject.mock.calls[0][1];
+    expect(input.isLocked).toBe(true);
+    expect(typeof input.lockPinHash).toBe('string');
+    expect('name' in input).toBe(false);
+    expect('description' in input).toBe(false);
+  });
+
+  it('cannot change or take off a PIN that is set', () => {
+    state.hasLockPin = true;
+    renderPage();
+    expect(items(openProjectMenu())).toEqual(['Open']);
+    expect(screen.queryByRole('button', { name: /set lock and PIN/i })).toBeNull();
   });
 });
 

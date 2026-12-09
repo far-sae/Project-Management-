@@ -771,11 +771,10 @@ export const updateProject = async (
     if (!row) {
       throw new Error("Project not found");
     }
-    if (String(row.owner_id) !== String(authUser.id)) {
-      throw new Error(
-        "Only the project owner can change lock or PIN settings.",
-      );
-    }
+    // Who may change the lock is decided by the page (src/lib/adminPowers.ts)
+    // and, for certain, by the database (266_project_lock_admins.sql): the
+    // person who made the project, the owner and Org admins, and a project
+    // admin for a project that has no PIN yet.
   }
 
   const updateData: any = { updated_at: new Date().toISOString() };

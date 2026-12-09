@@ -29,8 +29,8 @@ function useRecentDrop(drop: CreditsDrop | null): CreditsDrop | null {
  * How many credits the team has left: in the side menu, and at the top of the
  * pages where credits are used (Email, Calls, CRM, Find leads, Social, projects).
  * It goes down straight after something is used, and shows how much went.
- * For the people who can open the plan in Settings (the owner and admins) it
- * leads there, where the price list is; for everybody else it is words only.
+ * For the person who can open the plan in Settings (the owner) it leads
+ * there, where the price list is; for everybody else it is words only.
  * Nothing is shown until credits exist.
  */
 export const CreditsChip: React.FC<{ className?: string; canManage?: boolean; variant?: 'menu' | 'page' }> = ({
@@ -38,7 +38,7 @@ export const CreditsChip: React.FC<{ className?: string; canManage?: boolean; va
 }) => {
   const { credits, drop } = useCredits();
   const recent = useRecentDrop(drop);
-  // The side menu knows whether this person is the owner or an admin: they are offered a Top up when out of credits.
+  // The side menu knows whether this person is the owner: the owner is offered a Top up when out of credits.
   useEffect(() => {
     if (variant === 'menu') setCanTopUp(canManage);
   }, [variant, canManage]);

@@ -77,14 +77,3 @@ export async function teamOwner(supabase: SupabaseClient, userId: string): Promi
   if (error || typeof data !== "string" || !data) return null;
   return data;
 }
-
-/** True for the owner, and for an admin of one of the owner's organisations. */
-export async function mayManagePlan(supabase: SupabaseClient, userId: string, ownerId: string): Promise<boolean> {
-  if (userId === ownerId) return true;
-  const { data } = await supabase.from("organizations").select("members").eq("owner_id", ownerId);
-  for (const row of (data ?? []) as Array<{ members?: unknown }>) {
-    const members = Array.isArray(row.members) ? (row.members as Array<Record<string, unknown>>) : [];
-    if (members.some((m) => m?.userId === userId && m?.role === "admin" && m?.status !== "removed" && m?.status !== "invited")) return true;
-  }
-  return false;
-}

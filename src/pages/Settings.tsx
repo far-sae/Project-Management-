@@ -9,6 +9,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
 import { useSubscription } from "@/context/SubscriptionContext";
+import { canOpenPlan } from "@/lib/adminPowers";
 import {
   Card,
   CardContent,
@@ -90,7 +91,9 @@ export const Settings: React.FC = () => {
   } = useSubscription();
   // Organization tab is owner/admin-only — regular members don't see workspace
   // settings like country, currency, branding, or feature toggles.
-  const { canManageSettings, organization } = useOrganization();
+  const { canManageSettings, organization, isOwner } = useOrganization();
+  /** The Subscription page is the owner's alone. */
+  const ownsPlan = canOpenPlan({ isOwner: Boolean(isOwner) });
 
   const [cancelLoading, setCancelLoading] = useState(false);
   const [cancelNowLoading, setCancelNowLoading] = useState(false);
@@ -505,7 +508,7 @@ export const Settings: React.FC = () => {
 
               {/* ───── Billing ───── (admin/owner only — members
                   shouldn't see plan / payment details) */}
-              {canManageSettings && tabOpen('subscription') && (
+              {ownsPlan && tabOpen('subscription') && (
                 <>
                   <SettingsSectionLabel>Billing</SettingsSectionLabel>
                   <SettingsTab value="subscription" icon={CreditCard}>Subscription</SettingsTab>
@@ -818,7 +821,7 @@ export const Settings: React.FC = () => {
               (not just the tab trigger) so deep-links like
               /settings?tab=subscription show nothing for members
               instead of leaking plan + payment details. */}
-          {tabOpen('subscription') && <>
+          {ownsPlan && tabOpen('subscription') && <>
           {canManageSettings && (
           <TabsContent value="subscription" className="space-y-3">
             {/* What the team has left to spend, and what things cost. Not shown until credits exist. */}

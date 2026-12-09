@@ -415,7 +415,8 @@ export const Dashboard: React.FC = () => {
   };
 
   const openEditProject = (project: Project) => {
-    if (!canEditProject(runner, project)) {
+    // A project admin opens the same form for the PIN alone: the other boxes are closed to them.
+    if (!canEditProject(runner, project) && !canChangeProjectLock(runner, project)) {
       toast.error('Only the project owner or an Org admin can edit this project.');
       return;
     }
@@ -481,12 +482,13 @@ export const Dashboard: React.FC = () => {
   const handleEditProject = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingProject || !editName.trim()) return;
-    if (!canEditProject(runner, editingProject)) {
+    const mayEdit = canEditProject(runner, editingProject);
+    // A project admin can put a PIN on; a PIN that is set is changed by the person who made the project, the owner and Org admins.
+    const mayLock = canChangeProjectLock(runner, editingProject);
+    if (!mayEdit && !mayLock) {
       toast.error('Only the project owner or an Org admin can edit this project.');
       return;
     }
-    // The lock and PIN stay with the person who made the project: an Org admin changes the rest.
-    const mayLock = canChangeProjectLock(runner, editingProject);
 
     let lockPinHashPayload: string | null | undefined = undefined;
     if (!mayLock) {
@@ -513,10 +515,12 @@ export const Dashboard: React.FC = () => {
     const toastId = toast.loading('Updating project...');
     try {
       const success = await editProject(editingProject.projectId, {
-        name: editName.trim(),
-        description: editDescription,
-        startDate: editStartDate || null,
-        endDate: editEndDate || null,
+        ...(mayEdit ? {
+          name: editName.trim(),
+          description: editDescription,
+          startDate: editStartDate || null,
+          endDate: editEndDate || null,
+        } : {}),
         ...(mayLock ? { isLocked: editProjectLocked } : {}),
         ...(mayLock && lockPinHashPayload !== undefined ? { lockPinHash: lockPinHashPayload } : {}),
       });
@@ -750,7 +754,8 @@ export const Dashboard: React.FC = () => {
   /** One project card with its lock control and options menu. */
   const renderProjectCard = (project: Project, note?: string) => {
     void lockSessionNonce;
-    const isOwner = project.ownerId === user?.userId;
+    // "Set PIN" for everybody who may put one on: the person who made it, its project admins, the owner and Org admins.
+    const isOwner = canChangeProjectLock(runner, project);
     const lockState = projectLockState({
       pinLocked: projectPinLocked(project),
       unlockedInSession: isProjectLockUnlockedInSession(
@@ -1556,6 +1561,7 @@ export const Dashboard: React.FC = () => {
                 onChange={(e) => setEditName(e.target.value)}
                 placeholder="Project name"
                 required
+                disabled={!!editingProject && !canEditProject(runner, editingProject)}
               />
             </div>
             <div className="space-y-2">
@@ -1565,6 +1571,7 @@ export const Dashboard: React.FC = () => {
                 value={editDescription}
                 onChange={(e) => setEditDescription(e.target.value)}
                 placeholder="Optional description"
+                disabled={!!editingProject && !canEditProject(runner, editingProject)}
               />
             </div>
 
@@ -1573,6 +1580,7 @@ export const Dashboard: React.FC = () => {
                 <Label htmlFor="editStartDate" className={FIELD_LABEL}>Start Date</Label>
                 <Input
                   id="editStartDate"
+                  disabled={!!editingProject && !canEditProject(runner, editingProject)}
                   type="date"
                   value={editStartDate}
                   onChange={(e) => setEditStartDate(e.target.value)}
@@ -1582,6 +1590,7 @@ export const Dashboard: React.FC = () => {
                 <Label htmlFor="editEndDate" className={FIELD_LABEL}>End Date</Label>
                 <Input
                   id="editEndDate"
+                  disabled={!!editingProject && !canEditProject(runner, editingProject)}
                   type="date"
                   value={editEndDate}
                   onChange={(e) => setEditEndDate(e.target.value)}
@@ -1598,8 +1607,9 @@ export const Dashboard: React.FC = () => {
                     Lock with PIN
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    Only you (the project owner) can set or change this PIN. Everyone with access—including
-                    you—must enter it to open the project in each browser session.
+                    Everyone with access, you too, must enter the PIN to open the project, once in each browser
+                    session. A project admin can set a PIN. Changing or removing a PIN that is set, also a
+                    forgotten one, is for the person who made the project, the owner and Org admins.
                   </p>
                 </div>
                 <Switch
