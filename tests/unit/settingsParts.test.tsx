@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
-const h = vi.hoisted(() => ({ closed: new Set<string>() }));
+const h = vi.hoisted(() => ({ closed: new Set<string>(), owner: true }));
 
 vi.mock('@/context/AuthContext', () => ({
   useAuth: () => ({ user: { userId: 'u-dana', displayName: 'Dana', email: 'dana@example.com', timezone: 'UTC' }, refreshUser: vi.fn() }),
@@ -20,6 +20,7 @@ vi.mock('@/context/SubscriptionContext', () => ({
 vi.mock('@/context/OrganizationContext', () => ({
   useOrganization: () => ({
     canManageSettings: true,
+    isOwner: h.owner,
     organization: { organizationId: 'org-1', members: [] },
     partOpen: (key: string) => !h.closed.has(key),
   }),
@@ -44,7 +45,7 @@ import { Settings } from '@/pages/Settings';
 
 const show = (path = '/settings') => render(<MemoryRouter initialEntries={[path]}><Settings /></MemoryRouter>);
 
-beforeEach(() => { h.closed = new Set(); });
+beforeEach(() => { h.closed = new Set(); h.owner = true; });
 afterEach(cleanup);
 
 describe('Settings tabs the owner switched off', () => {
@@ -66,6 +67,19 @@ describe('Settings tabs the owner switched off', () => {
     show('/settings?tab=subscription');
     for (const name of ['Profile', 'Subscription', 'Organization', 'Audit log', 'Two-factor', 'Connectors', 'Contact us']) expect(screen.getByRole('tab', { name })).toBeTruthy();
     expect(screen.getByText('credits card')).toBeTruthy();
+  });
+
+  it('keep Subscription for the owner alone: an Org admin has "Credits used" in its place, with nothing to buy', () => {
+    h.owner = false;
+    show('/settings?tab=subscription');
+    expect(screen.queryByRole('tab', { name: 'Subscription' })).toBeNull();
+    expect(screen.queryByText('credits card')).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Credits used' })).toBeTruthy();
+    for (const name of ['Profile', 'Organization', 'Audit log', 'Two-factor']) expect(screen.getByRole('tab', { name })).toBeTruthy();
+    cleanup();
+    h.owner = true;
+    show();
+    expect(screen.queryByRole('tab', { name: 'Credits used' })).toBeNull();
   });
 
   it('say so when every tab is closed', () => {

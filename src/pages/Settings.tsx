@@ -76,7 +76,8 @@ export const Settings: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   // The tabs the owner closed for this person (Team page, "Pages") are not shown, nor opened by their address.
   const partOpen = usePartOpen();
-  const tabOpen = (tab: string) => partOpen(partForTab('settings', tab));
+  // "Credits used" (an Org admin's view of the credits) follows the switch of the Subscription tab.
+  const tabOpen = (tab: string) => partOpen(partForTab('settings', tab === 'credits-used' ? 'subscription' : tab));
   const SETTINGS_TABS = ['profile', 'appearance', 'notifications', 'security', 'subscription', 'credits-used', 'capacity', 'organization', 'audit-log', 'mfa', 'connectors', 'support'];
   const asked = searchParams.get('tab') || 'profile';
   const initialTab = tabOpen(asked) ? asked : SETTINGS_TABS.find(tabOpen) ?? asked;
@@ -481,7 +482,8 @@ export const Settings: React.FC = () => {
         <PageHeader title="Settings" description="Manage your account and preferences" />
 
         <Tabs
-          defaultValue={initialTab}
+          // The Subscription tab is the owner's: an Org admin who asks for it lands on "Credits used".
+          defaultValue={initialTab === 'subscription' && !ownsPlan ? (seesCreditUse ? 'credits-used' : SETTINGS_TABS.find((t) => t !== 'subscription' && t !== 'credits-used' && tabOpen(t)) ?? initialTab) : initialTab === 'credits-used' && !seesCreditUse ? (ownsPlan ? 'subscription' : 'profile') : initialTab}
           onValueChange={(v) => {
             const next = new URLSearchParams(searchParams);
             next.set('tab', v);
@@ -516,7 +518,7 @@ export const Settings: React.FC = () => {
                   <SettingsTab value="subscription" icon={CreditCard}>Subscription</SettingsTab>
                 </>
               )}
-              {seesCreditUse && (
+              {seesCreditUse && tabOpen('credits-used') && (
                 <>
                   <SettingsSectionLabel>Credits</SettingsSectionLabel>
                   <SettingsTab value="credits-used" icon={CreditCard}>Credits used</SettingsTab>
@@ -829,7 +831,7 @@ export const Settings: React.FC = () => {
               (not just the tab trigger) so deep-links like
               /settings?tab=subscription show nothing for members
               instead of leaking plan + payment details. */}
-          {seesCreditUse && (
+          {seesCreditUse && tabOpen('credits-used') && (
             <TabsContent value="credits-used" className="space-y-3">
               <CreditsUsage people={organization?.members ?? []} />
             </TabsContent>
