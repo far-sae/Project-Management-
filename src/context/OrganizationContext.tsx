@@ -292,7 +292,8 @@ export const OrganizationProvider: React.FC<{ children: ReactNode; }> = ({ child
     } catch {
       /* not known: the database still holds the fence */
     }
-    return () => stop?.();
+    // Stopping must never break the page that is closing.
+    return () => { try { stop?.(); } catch { /* nothing to stop */ } };
   }, [organizationId, fencedId]);
   // A part of a page (a tab, a window or an action) the owner closed for this person.
   const partOpen = (key: string): boolean => {

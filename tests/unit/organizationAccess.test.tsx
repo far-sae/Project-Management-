@@ -9,11 +9,20 @@ const h = vi.hoisted(() => ({
   user: { userId: 'u-junaid', organizationId: 'org-1' } as { userId: string; organizationId: string } | null,
   org: null as Record<string, unknown> | null,
   loadMyAccess: vi.fn(),
+  /** Who is in which workspace (the Team page), as the database has it. */
+  placed: [] as Array<{ userId: string; workspaceId: string }>,
+  placedKnown: true,
 }));
 
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: h.user, loading: false }) }));
 vi.mock('@/services/supabase/organizations', () => ({ getOrganization: async () => h.org }));
 vi.mock('@/services/supabase/memberAccess', () => ({ loadMyAccess: h.loadMyAccess }));
+vi.mock('@/services/supabase/hrWorkspaces', () => ({
+  subscribeToPersonWorkspaces: (_org: string, tell: (r: { available: boolean; assignments: Array<{ userId: string; workspaceId: string }> }) => void) => {
+    tell({ available: h.placedKnown, assignments: h.placed });
+    return () => {};
+  },
+}));
 vi.mock('@/services/supabase/config', () => {
   const channel = { on: () => channel, subscribe: () => channel };
   const query = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: { organization_id: 'org-1' } }) };
@@ -54,8 +63,42 @@ beforeEach(() => {
   h.user = { userId: 'u-junaid', organizationId: 'org-1' };
   h.org = { organizationId: 'org-1', ownerId: 'u-owner', members };
   h.loadMyAccess.mockReset().mockResolvedValue({});
+  h.placed = [];
+  h.placedKnown = true;
 });
 afterEach(cleanup);
+
+describe('the one workspace an Org admin runs', () => {
+  const HomeProbe: React.FC = () => <p data-testid="home">{String(useOrganization().homeWorkspaceId)}</p>;
+  const home = async (expected: string) => {
+    render(<OrganizationProvider><HomeProbe /></OrganizationProvider>);
+    await waitFor(() => expect(screen.getByTestId('home').textContent).toBe(expected));
+  };
+
+  it('is the one the owner put them in on the Team page', async () => {
+    h.user = { userId: 'u-admin', organizationId: 'org-1' };
+    h.placed = [{ userId: 'u-admin', workspaceId: 'ws-a' }, { userId: 'u-junaid', workspaceId: 'ws-b' }];
+    await home('ws-a');
+  });
+
+  it('is nothing for an Org admin who is not placed yet, or while the list cannot be read', async () => {
+    h.user = { userId: 'u-admin', organizationId: 'org-1' };
+    h.placed = [{ userId: 'u-junaid', workspaceId: 'ws-b' }];
+    await home('null');
+    cleanup();
+    h.placed = [{ userId: 'u-admin', workspaceId: 'ws-a' }];
+    h.placedKnown = false;
+    await home('null');
+  });
+
+  it('is nothing for the owner and for a member, wherever they were placed', async () => {
+    h.placed = [{ userId: 'u-junaid', workspaceId: 'ws-b' }, { userId: 'u-owner', workspaceId: 'ws-a' }];
+    await home('null');
+    cleanup();
+    h.user = { userId: 'u-owner', organizationId: 'org-1' };
+    await home('null');
+  });
+});
 
 describe('a member', () => {
   it('has no Social media until it was given', async () => {
