@@ -8,6 +8,9 @@ import { useCrmCurrency } from '@/context/CrmCurrencyContext';
 import { useWorkspaceForCreate } from '@/hooks/useCrmHub';
 import { createCompany, updateCompany } from '@/services/supabase/crmHub/companies';
 import { COMPANY_TYPES } from '@/lib/crmCompany';
+import { checkSummary, paidChecksWanted } from '@/lib/crmChecks';
+import { checkAll } from '@/services/prospects/recordChecks';
+import { CheckChoice } from '@/components/crmHub/RecordChecks';
 import type { CrmCompany } from '@/types/crmHub';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -73,13 +76,15 @@ interface Props {
 export const CompanyFormDialog: React.FC<Props> = ({ open, onOpenChange, company, onSaved, workspaceId: givenWorkspaceId }) => {
   const id = useId();
   const { user } = useAuth();
-  const { organization } = useOrganization();
+  const { organization, isAdmin } = useOrganization();
   const { def: currency } = useCrmCurrency();
   const sidebarWorkspaceId = useWorkspaceForCreate();
   const workspaceId = givenWorkspaceId ?? sidebarWorkspaceId;
   const meId = user?.userId ?? null;
   const [form, setForm] = useState<Form>(() => formFor(company, meId));
   const [busy, setBusy] = useState(false);
+  /** The owner's and admins' choice about the checks that use credits. */
+  const [paidChecks, setPaidChecks] = useState(paidChecksWanted);
   const editing = Boolean(company);
 
   useEffect(() => {
@@ -135,6 +140,14 @@ export const CompanyFormDialog: React.FC<Props> = ({ open, onOpenChange, company
       toast.success(company ? 'Company updated' : 'Company added');
       onOpenChange(false);
       await onSaved(saved);
+      // A new company's email and phone are checked by themselves; its page shows what was found.
+      if (!company && saved.workspaceId && (saved.email || saved.phone)) {
+        void checkAll(saved.workspaceId, { companyIds: [saved.id] }, { paid: Boolean(isAdmin) && paidChecks }).then((run) => {
+          const words = checkSummary(run.results, 'company');
+          if (words) toast.success(words);
+          if (run.problem) toast.message(run.problem);
+        });
+      }
     } catch (err) {
       toast.error(publicMessage(err, 'Could not save the company'));
     } finally {
@@ -225,6 +238,12 @@ export const CompanyFormDialog: React.FC<Props> = ({ open, onOpenChange, company
                 {text('email', { type: 'email' })}
               </div>
             </div>
+            {!editing && (form.email.trim() || form.phone.trim()) && (
+              <CheckChoice
+                workspaceId={workspaceId} value={paidChecks} onChange={setPaidChecks} disabled={busy}
+                emails={form.email.trim() ? 1 : 0} phones={form.phone.trim() ? 1 : 0}
+              />
+            )}
             <div className={field}>
               <Label htmlFor={`${id}-linkedinUrl`}>LinkedIn page</Label>
               {text('linkedinUrl', { placeholder: 'linkedin.com/company/…', inputMode: 'url' })}

@@ -9,9 +9,11 @@ import { PdlError, pdlSearch } from "./pdl.js";
 import { VerifyError, checkEmails } from "./verify.js";
 import { LookupRefused, checkPhones } from "./phoneLookup.js";
 import type { PhoneCheckStore } from "./phoneStore.js";
+import type { CheckRecord, RecordCheckStore, RecordPatch } from "./recordStore.js";
+import { currentEmailCheck, isFreshEmailCheck } from "./shared/emailCheck.js";
 import { PHONE_CHECK_MAX, PHONE_RECHECK_DAYS, currentPhoneCheck, isFreshCheck, type CheckedPhone } from "./shared/phone.js";
 import type { ProviderAccount } from "../_voice/numbersProvider.js";
-import type { ProspectAssist, ProspectPhoneCheck, ProspectSearch, ProspectSetup, ProspectVerify } from "./shared/types.js";
+import type { CheckedEmail, ProspectAssist, ProspectPhoneCheck, ProspectRecordCheck, ProspectSearch, ProspectSetup, ProspectVerify, RecordCheck } from "./shared/types.js";
 
 /**
  * Finding leads with People Data Labs, reached as /api/voice/prospects/<path>
@@ -24,11 +26,15 @@ import type { ProspectAssist, ProspectPhoneCheck, ProspectSearch, ProspectSetup,
  *   POST prospects/verify               check emails: our own check, then MillionVerifier when it is set up
  *   POST prospects/phone-check          check phone numbers with the phone company's look-up (1 credit each):
  *                                       `phones` (Find leads), or `contactId` (a lead's page: the result is kept on the lead)
+ *   POST prospects/check                check the email and the phone of leads and companies that are in the CRM
+ *                                       (`contactIds`, `companyIds`), and keep what was found on each of them
  *
  * Only the owner and admins of the workspace's organisation, and only an
  * organisation named in LEADS_ALLOWED_ORGS. The server never writes a lead:
  * it hands the people back, and the page adds them under the person's own
- * permissions, as an import does.
+ * permissions, as an import does. The one thing open to everybody on the
+ * team is our own free email check of prospects/check: it costs nothing and
+ * keeps only what the check found.
  */
 
 export type ProspectStore = {
@@ -58,6 +64,8 @@ export type ProspectDeps = {
   leadOrgs?: () => string[];
   /** Where phone checks are kept on the leads. Nothing is reused or kept when left out. */
   phoneStore?: PhoneCheckStore;
+  /** The leads and companies of prospects/check, and where their checks are kept. Nothing is checked when left out. */
+  recordStore?: RecordCheckStore;
 };
 
 /** Who pays for a request: the workspace's organisation, with the person who asked. */
@@ -94,6 +102,10 @@ export const PHONE_UNREACHABLE_MESSAGE = "The phone numbers could not be checked
 export const PHONE_COUNT_MESSAGE = `Check between 1 and ${PHONE_CHECK_MAX} phone numbers at a time.`;
 export const LEAD_NOT_FOUND_MESSAGE = "This lead could not be found.";
 export const NO_PHONE_MESSAGE = "This lead has no phone number to check.";
+export const TEAM_ONLY_MESSAGE = "Only people of this team can check leads and companies.";
+/** The most leads and companies one request may check. */
+export const RECORD_CHECK_MAX = 50;
+export const RECORD_COUNT_MESSAGE = `Check between 1 and ${RECORD_CHECK_MAX} leads and companies at a time.`;
 /** How many people one search may return (each costs a credit). */
 export const PDL_SIZES = [10, 25, 50, 100] as const;
 /** How many lead emails a search may leave out. */
@@ -233,6 +245,50 @@ async function verify(d: ProspectDeps, r: RouteRequest): Promise<RouteResult> {
 const UUID = /^[0-9a-fA-F-]{36}$/;
 
 /**
+ * The phone company's look-up of these numbers, paid for by the team: charged
+ * for the numbers that are sent, before the first is; given back for the ones
+ * it could not check. A number checked in the workspace in the last 30 days
+ * (or `own`, a lead's own fresh check) is used again, for free.
+ */
+async function lookUp(
+  d: ProspectDeps, ready: { account: ProviderAccount; credits: Credits }, payer: ReturnType<typeof payerOf> & { workspaceId: string | null },
+  numbers: string[], own: CheckedPhone | null, now: Date,
+): Promise<Awaited<ReturnType<typeof checkPhones>>> {
+  const { account, credits } = ready;
+  const since = new Date(now.getTime() - PHONE_RECHECK_DAYS * 86_400_000).toISOString();
+  const known = async (e164s: string[]): Promise<Map<string, CheckedPhone>> => {
+    const out = new Map<string, CheckedPhone>();
+    if (own?.e164) out.set(own.e164, own);
+    if (d.phoneStore && payer.workspaceId) {
+      try {
+        for (const c of await d.phoneStore.recent(payer.organizationId, payer.workspaceId, e164s.filter((e) => !out.has(e)), since)) if (c.e164 && !out.has(c.e164)) out.set(c.e164, c);
+      } catch {
+        /* not knowing only means checking again */
+      }
+    }
+    return out;
+  };
+  const bill = billOf(credits, "phone-check");
+  let run: Awaited<ReturnType<typeof checkPhones>>;
+  try {
+    run = await checkPhones(account, numbers, { now, known, pay: (count) => bill.take({ ...payer, action: "phone_check", units: count }) });
+  } catch (e) {
+    await bill.undo();
+    if (e instanceof LookupRefused) {
+      console.error("[prospect] the phone number check was refused", e.status);
+      throw new AppError(PHONE_KEY_REFUSED_MESSAGE, 502);
+    }
+    throw e;
+  }
+  if (run.answered < run.asked) {
+    await bill.undo();
+    if (run.answered > 0) await credits.settle({ ...payer, action: "phone_check", units: run.answered, ref: newRef("phone-check") });
+    else throw new AppError(PHONE_UNREACHABLE_MESSAGE, 502);
+  }
+  return run;
+}
+
+/**
  * Whether phone numbers are real, and what kind of line each is (1 credit for
  * each different number sent to the phone company). A number checked in the
  * workspace in the last 30 days is used again, for free. With `contactId`
@@ -265,44 +321,146 @@ async function phones(d: ProspectDeps, r: RouteRequest, now: Date): Promise<Rout
     numbers = raw as string[];
   }
 
-  const since = new Date(now.getTime() - PHONE_RECHECK_DAYS * 86_400_000).toISOString();
-  const known = async (e164s: string[]): Promise<Map<string, CheckedPhone>> => {
-    const out = new Map<string, CheckedPhone>();
-    if (own?.e164) out.set(own.e164, own);
-    if (d.phoneStore) {
-      try {
-        for (const c of await d.phoneStore.recent(organizationId, workspaceId, e164s.filter((e) => !out.has(e)), since)) if (c.e164 && !out.has(c.e164)) out.set(c.e164, c);
-      } catch {
-        /* not knowing only means checking again */
-      }
-    }
-    return out;
-  };
-  // Charged for the numbers sent to the phone company, before the first is sent; given back for the ones it could not check.
-  const payer = payerOf(organizationId, r);
-  const bill = billOf(credits, "phone-check");
-  let run: Awaited<ReturnType<typeof checkPhones>>;
-  try {
-    run = await checkPhones(account, numbers, { now, known, pay: (count) => bill.take({ ...payer, action: "phone_check", units: count }) });
-  } catch (e) {
-    await bill.undo();
-    if (e instanceof LookupRefused) {
-      console.error("[prospect] the phone number check was refused", e.status);
-      throw new AppError(PHONE_KEY_REFUSED_MESSAGE, 502);
-    }
-    throw e;
-  }
-  if (run.answered < run.asked) {
-    await bill.undo();
-    if (run.answered > 0) await credits.settle({ ...payer, action: "phone_check", units: run.answered, ref: newRef("phone-check") });
-    else throw new AppError(PHONE_UNREACHABLE_MESSAGE, 502);
-  }
+  const run = await lookUp(d, { account, credits }, payerOf(organizationId, r), numbers, own, now);
   const out: ProspectPhoneCheck = { results: run.results };
   if (contactId) {
     const result = run.results[0];
     // A check the lead had already is not written again.
     out.saved = own ? true : result?.checkedAt && d.phoneStore ? await d.phoneStore.save(contactId, result) : false;
   }
+  return { status: 200, json: out };
+}
+
+/** Ids as a list with each one once; null when it is not a list of ids. Left out: an empty list. */
+const idList = (v: unknown): string[] | null => {
+  if (v === undefined) return [];
+  return Array.isArray(v) && v.every((x) => typeof x === "string" && UUID.test(x)) ? [...new Set(v as string[])] : null;
+};
+
+/**
+ * The email and the phone of leads and companies that are in the CRM, checked
+ * and kept on each of them (when one is added or imported, and from its page).
+ *
+ *   - Our own email check (written right, the domain takes mail, not a
+ *     throw-away address) is free and runs for everybody on the team.
+ *   - With `paid`, for the owner and admins: the mailbox itself is asked
+ *     (1 credit an address) and the phone company is asked what kind of line
+ *     the number is (1 credit a number).
+ *
+ * `only` ("email" or "phone") does one of the two and leaves the other alone.
+ *
+ * What was checked in the last 30 days for the same address or number is not
+ * checked again. When the paid part cannot be done (no credits), the free
+ * part still is, and `problem` says why. A lead of another workspace is left
+ * out as if it were not there.
+ */
+async function records(d: ProspectDeps, r: RouteRequest, now: Date): Promise<RouteResult> {
+  const workspaceId = typeof r.body.workspaceId === "string" && UUID.test(r.body.workspaceId) ? r.body.workspaceId : "";
+  const organizationId = workspaceId ? await d.store.workspaceOrg(workspaceId) : null;
+  const role = organizationId ? await d.store.orgRole(organizationId, r.user.id) : null;
+  if (!organizationId || !role) throw new AppError(TEAM_ONLY_MESSAGE, 403);
+  const leadIds = idList(r.body.contactIds);
+  const companyIds = idList(r.body.companyIds);
+  const count = (leadIds?.length ?? 0) + (companyIds?.length ?? 0);
+  if (!leadIds || !companyIds || count === 0 || count > RECORD_CHECK_MAX) throw new AppError(RECORD_COUNT_MESSAGE, 400);
+  const store = d.recordStore;
+  const none: ProspectRecordCheck = { results: [], saved: false, deepEmail: false, phones: false, problem: null };
+  if (!store) return { status: 200, json: none };
+
+  const mine = (rec: CheckRecord) => rec.organizationId === organizationId && rec.workspaceId === workspaceId;
+  const read = [...(await store.records("lead", leadIds)), ...(await store.records("company", companyIds))].filter(mine);
+  // In the order they were asked for.
+  const byKey = new Map(read.map((rec) => [`${rec.kind}:${rec.id}`, rec]));
+  const found = [...leadIds.map((id) => byKey.get(`lead:${id}`)), ...companyIds.map((id) => byKey.get(`company:${id}`))].filter((rec): rec is CheckRecord => Boolean(rec));
+
+  const paid = r.body.paid === true && (role === "owner" || role === "admin");
+  // `only`: one of the two checks (the "Check email" and "Check number" buttons), so a press never pays for the other one.
+  const only = r.body.only === "email" || r.body.only === "phone" ? r.body.only : null;
+  const payer = payerOf(organizationId, r);
+  let problem: string | null = null;
+
+  // ── emails ──
+  const config = d.config();
+  const emailWallet = paid && config?.verifyKey ? await prospectWallet(config, organizationId, d.credits, d.everyTeam) : null;
+  let deepKey = emailWallet ? config?.verifyKey ?? null : null;
+  const address = (rec: CheckRecord) => (rec.email ?? "").trim().toLowerCase();
+  const toCheck = new Set(found.filter((rec) => {
+    if (only === "phone" || !address(rec)) return false;
+    const current = currentEmailCheck(rec.email, rec.emailCheck);
+    // A free answer is asked again once the mailbox itself can be asked.
+    return !(current && isFreshEmailCheck(current.checkedAt, now) && (current.status !== "domain_ok" || !deepKey));
+  }));
+  const checkedEmails = new Map<string, CheckedEmail>();
+  if (toCheck.size > 0) {
+    const addresses = [...toCheck].map((rec) => rec.email as string);
+    const dns = d.dns ?? systemResolver;
+    let results: CheckedEmail[];
+    if (deepKey && emailWallet) {
+      const bill = billOf(emailWallet, "check");
+      try {
+        results = await checkEmails(d.fetch, dns, deepKey, addresses, (n) => bill.take({ ...payer, action: "email_check", units: n }));
+      } catch (e) {
+        // The mailbox could not be asked (no credits, or the checker is down): nobody pays, and the free check still runs.
+        await bill.undo();
+        if (e instanceof AppError) problem = e.message;
+        else if (e instanceof VerifyError) console.error("[prospect] the deep email check could not be made", e.kind);
+        else throw e;
+        deepKey = null;
+        results = await checkEmails(d.fetch, dns, null, addresses);
+      }
+    } else {
+      results = await checkEmails(d.fetch, dns, null, addresses);
+    }
+    for (const c of results) checkedEmails.set(c.email.trim().toLowerCase(), c);
+  }
+
+  // ── phone numbers ──
+  const checkedPhones = new Map<CheckRecord, CheckedPhone>();
+  let phonesRan = false;
+  if (paid && only !== "email") {
+    const ready = await phoneWallet(d, organizationId);
+    if ("account" in ready) {
+      const todo = found.filter((rec) => {
+        if (!rec.phone?.trim()) return false;
+        const stored = currentPhoneCheck(rec.phone, rec.phoneCheck);
+        return !(stored?.status && stored.e164 && stored.checkedAt && isFreshCheck(stored.checkedAt, now));
+      });
+      try {
+        if (todo.length > 0) {
+          const run = await lookUp(d, ready, payer, todo.map((rec) => rec.phone as string), null, now);
+          todo.forEach((rec, i) => {
+            const result = run.results[i];
+            if (result?.checkedAt) checkedPhones.set(rec, result);
+          });
+        }
+        phonesRan = true;
+      } catch (e) {
+        if (!(e instanceof AppError)) throw e;
+        // Out of credits is for the person to know; a set-up problem of ours is not theirs to read.
+        if (e.status === 402) problem = e.message;
+      }
+    }
+  }
+
+  // ── keep, and answer ──
+  const at = now.toISOString();
+  let saved = true;
+  const results: RecordCheck[] = [];
+  for (const rec of found) {
+    const patch: RecordPatch = {};
+    const e = toCheck.has(rec) ? checkedEmails.get(address(rec)) : undefined;
+    if (e) patch.email = { ...e, checkedAt: at };
+    const p = checkedPhones.get(rec);
+    if (p) patch.phone = p;
+    if (patch.email || patch.phone) saved = (await store.save(rec.kind, rec.id, patch)) && saved;
+    results.push({
+      kind: rec.kind,
+      id: rec.id,
+      email: e ? { status: e.status, checkedAt: at, address: address(rec) } : currentEmailCheck(rec.email, rec.emailCheck),
+      phone: p ? { status: p.status, lineType: p.lineType, carrier: p.carrier, checkedAt: p.checkedAt, e164: p.e164 } : currentPhoneCheck(rec.phone, rec.phoneCheck),
+    });
+  }
+  const out: ProspectRecordCheck = { results, saved, deepEmail: deepKey !== null, phones: phonesRan, problem };
   return { status: 200, json: out };
 }
 
@@ -315,6 +473,7 @@ export async function route(d: ProspectDeps, r: RouteRequest, now: Date = new Da
     if (r.path.length === 2 && a === "assist" && r.method === "POST") return await assist(d, r);
     if (r.path.length === 2 && a === "verify" && r.method === "POST") return await verify(d, r);
     if (r.path.length === 2 && a === "phone-check" && r.method === "POST") return await phones(d, r, now);
+    if (r.path.length === 2 && a === "check" && r.method === "POST") return await records(d, r, now);
     return { status: 404, json: { error: "not found" } };
   } catch (e) {
     if (e instanceof PdlError) e = pdlProblem(e);

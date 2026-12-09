@@ -15,6 +15,7 @@ import { supabase } from '@/services/supabase/config';
 import { getCompany, deleteCompany, updateCompany } from '@/services/supabase/crmHub/companies';
 import { EditableFact } from '@/components/crmHub/EditableFact';
 import { SmartFieldValue } from '@/components/crmHub/SmartFieldValue';
+import { RecordEmailCheck, RecordPhoneCheck } from '@/components/crmHub/RecordChecks';
 import type { UpdateCompanyInput } from '@/types/crmHub';
 import { listContacts } from '@/services/supabase/crmHub/contacts';
 import { listDeals } from '@/services/supabase/crmHub/deals';
@@ -409,6 +410,10 @@ export const CrmCompanyDetailPage: React.FC = () => {
                 {company.phone
                   ? <a href={`tel:${company.phone}`} className="tabular-nums hover:underline">{company.phone}</a>
                   : NOT_SET}
+                <RecordPhoneCheck
+                  kind="company" id={company.id} workspaceId={company.workspaceId} phone={company.phone} check={company.phoneCheck}
+                  onChecked={(r) => setCompany((c) => (c ? { ...c, phoneCheck: r.phone ?? c.phoneCheck } : c))}
+                />
               </EditableFact>
               <EditableFact label="Email" kind="email" value={company.email ?? ''} onSave={(v) => saveFact({ email: v })}>
                 {company.email
@@ -416,6 +421,10 @@ export const CrmCompanyDetailPage: React.FC = () => {
                     ? <button type="button" onClick={() => setWritingEmail(true)} className="break-all text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title="Write an email to this address">{company.email}</button>
                     : <a href={`mailto:${company.email}`} className="hover:underline">{company.email}</a>)
                   : NOT_SET}
+                <RecordEmailCheck
+                  kind="company" id={company.id} workspaceId={company.workspaceId} email={company.email} check={company.emailCheck} auto
+                  onChecked={(r) => setCompany((c) => (c ? { ...c, emailCheck: r.email ?? c.emailCheck } : c))}
+                />
               </EditableFact>
               <EditableFact label="LinkedIn" kind="url" value={company.linkedinUrl ?? ''} placeholder="linkedin.com/company/…" onSave={(v) => saveFact({ linkedinUrl: v })}>
                 {linkedinHref ? (

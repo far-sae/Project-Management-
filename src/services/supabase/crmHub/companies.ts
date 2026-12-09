@@ -4,6 +4,8 @@ import { tryLogActivity } from './activities';
 import { applyWorkspaceFilter } from './workspaceFilter';
 import { allRows } from './allRows';
 import { companyKey } from '@/lib/crmImport';
+import { storedEmailCheckOf } from '../../../../api/_prospect/shared/emailCheck';
+import { storedCheckOf } from '../../../../api/_prospect/shared/phone';
 
 interface CompanyRow {
   id: string;
@@ -51,6 +53,9 @@ const mapCompany = (r: CompanyRow): CrmCompany => ({
   annualRevenue: r.annual_revenue == null ? null : Number(r.annual_revenue),
   notes: r.notes,
   customFields: r.custom_fields ?? {},
+  // Migration 264: absent until it is run, and then there is simply no check to show.
+  emailCheck: storedEmailCheckOf(r as unknown as Record<string, unknown>),
+  phoneCheck: storedCheckOf(r as unknown as Record<string, unknown>),
   createdAt: new Date(r.created_at),
   updatedAt: new Date(r.updated_at),
 });

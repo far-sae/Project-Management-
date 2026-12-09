@@ -11,6 +11,7 @@ import { applyWorkspaceFilter } from './workspaceFilter';
 import { allRows } from './allRows';
 import { isProspectColumnMissing, onlyKind, withProspectColumn, type PersonKind } from '../prospectColumn';
 import { isPhoneCheckColumnMissing, phoneCheckColumns, storedCheckOf } from '../../../../api/_prospect/shared/phone';
+import { storedEmailCheckOf } from '../../../../api/_prospect/shared/emailCheck';
 
 interface ContactRow {
   id: string;
@@ -37,6 +38,10 @@ interface ContactRow {
   phone_carrier?: string | null;
   phone_checked_at?: string | null;
   phone_checked_e164?: string | null;
+  /** Migration 264: the last check of the email. Absent until it is run. */
+  email_status?: string | null;
+  email_checked_at?: string | null;
+  email_checked_address?: string | null;
   last_contacted_at: string | null;
   created_at: string;
   updated_at: string;
@@ -61,6 +66,7 @@ const mapContact = (r: ContactRow): CrmContact => ({
   customFields: r.custom_fields ?? {},
   isProspect: r.is_prospect === true,
   phoneCheck: storedCheckOf(r as unknown as Record<string, unknown>),
+  emailCheck: storedEmailCheckOf(r as unknown as Record<string, unknown>),
   lastContactedAt: r.last_contacted_at ? new Date(r.last_contacted_at) : null,
   createdAt: new Date(r.created_at),
   updatedAt: new Date(r.updated_at),

@@ -34,6 +34,10 @@ import { categoryCounts, categoryProblem, categorySpellings } from '@/lib/crmCat
 import { LeadViews } from '@/components/crmHub/LeadViews';
 import { viewsKey, type LeadViewState } from '@/lib/crmSavedViews';
 import { CsvImportWizard } from '@/components/crmHub/CsvImportWizard';
+import { CheckChoice, CheckMark, emailMarkOf, phoneMarkOf } from '@/components/crmHub/RecordChecks';
+import { checkSummary, paidChecksWanted } from '@/lib/crmChecks';
+import { emailCheckOf } from '@/lib/email/emailCheck';
+import { checkAll } from '@/services/prospects/recordChecks';
 import { CustomFieldsEditor } from '@/components/crmHub/CustomFieldsEditor';
 import { rowsProblem } from '@/lib/crmFieldTypes';
 import { useFieldDefs } from '@/services/supabase/crmHub/fieldDefs';
@@ -65,7 +69,7 @@ const CONVERTIBLE: LeadStep[] = ['new', 'contacted', 'qualified'];
 
 export const CrmContactsPage: React.FC = () => {
   const { user } = useAuth();
-  const { organization } = useOrganization();
+  const { organization, isAdmin } = useOrganization();
   const { items: contacts, loading, refresh } = useCrmContacts();
   const { items: companies } = useCrmCompanies();
   const { items: stages } = useCrmDealStages();
@@ -99,6 +103,10 @@ export const CrmContactsPage: React.FC = () => {
   const [email, setEmail] = useState('');
   /** True once the person has seen that this email is already in the CRM and chosen to add the lead anyway. */
   const [addAnyway, setAddAnyway] = useState(false);
+  /** The owner's and admins' choice about the checks that use credits (the mailbox itself, the phone line). */
+  const [paidChecks, setPaidChecks] = useState(paidChecksWanted);
+  /** The selected leads about to be checked: the box that says what it costs is open. */
+  const [confirmCheck, setConfirmCheck] = useState(false);
   /** The form adds an existing client (a customer from the start) instead of a new lead. */
   const [asClient, setAsClient] = useState(false);
   const [phone, setPhone] = useState('');
@@ -273,6 +281,31 @@ export const CrmContactsPage: React.FC = () => {
     }
   };
 
+  /**
+   * The email and phone of these leads are checked, and the list then shows
+   * what was found. It never fails the adding itself: a check that could not
+   * be made leaves "not checked".
+   */
+  const checkLeads = async (ids: string[]) => {
+    if (!workspaceId || ids.length === 0) return;
+    const run = await checkAll(workspaceId, { contactIds: ids }, { paid: Boolean(isAdmin) && paidChecks });
+    const words = checkSummary(run.results, 'lead');
+    if (words) toast.success(words);
+    if (run.problem) toast.message(run.problem);
+    else if (run.failed && !words) toast.error('The leads could not be checked just now. Please try again.');
+    await refresh();
+  };
+
+  const bulkCheck = async () => {
+    setConfirmCheck(false);
+    setBusy(true);
+    try {
+      await checkLeads(selectedInView);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const bulkDelete = async () => {
     const ids = selectedInView;
     setBusy(true);
@@ -358,7 +391,7 @@ export const CrmContactsPage: React.FC = () => {
         );
         companyId = ids.get(companyKey(typedCompany)) ?? null;
       }
-      await createContact(
+      const added = await createContact(
         {
           organizationId: organization.organizationId,
           workspaceId,
@@ -379,6 +412,8 @@ export const CrmContactsPage: React.FC = () => {
       toast.success(asClient ? 'Client added' : 'Lead added');
       setShowCreate(false);
       await refresh();
+      // Checked by itself, after the form has closed: the list then shows what was found.
+      if (added.email || added.phone) void checkLeads([added.id]);
     } catch (err) {
       toast.error(publicMessage(err, 'Could not add the lead'));
     } finally {
@@ -557,6 +592,7 @@ export const CrmContactsPage: React.FC = () => {
                 </SelectContent>
               </Select>
               <Button size="sm" variant="outline" onClick={() => setBulkCategoryName('')} disabled={busy}>Category</Button>
+              <Button size="sm" variant="outline" onClick={() => setConfirmCheck(true)} disabled={busy || !workspaceId}>Check email and phone</Button>
               {mayDelete && (
                 <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" onClick={() => setConfirmBulkDelete(true)} disabled={busy}>
                   Delete
@@ -633,8 +669,14 @@ export const CrmContactsPage: React.FC = () => {
                           </Link>
                         ) : '—'}
                       </td>
-                      <td className="px-3 py-2 text-muted-foreground">{c.email ?? '—'}</td>
-                      <td className="px-3 py-2 tabular-nums text-muted-foreground">{c.phone ?? '—'}</td>
+                      <td className="px-3 py-2 text-muted-foreground">
+                        {c.email ?? '—'}
+                        <CheckMark what="Email" badge={emailMarkOf(c.email, c.emailCheck, emailCheckOf(c.customFields))} />
+                      </td>
+                      <td className="px-3 py-2 tabular-nums text-muted-foreground">
+                        {c.phone ?? '—'}
+                        <CheckMark what="Phone" badge={phoneMarkOf(c.phone, c.phoneCheck)} />
+                      </td>
                       <td className="px-3 py-2">
                         <StatusPill tone={LEAD_STEPS[step].tone} title={LEAD_STEPS[step].hint}>{LEAD_STEPS[step].label}</StatusPill>
                       </td>
@@ -722,6 +764,12 @@ export const CrmContactsPage: React.FC = () => {
                 <Input id="ph" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} disabled={busy} />
               </div>
             </div>
+            {(email.trim() || phone.trim()) && (
+              <CheckChoice
+                workspaceId={workspaceId} value={paidChecks} onChange={setPaidChecks} disabled={busy}
+                emails={email.trim() ? 1 : 0} phones={phone.trim() ? 1 : 0}
+              />
+            )}
             <div className="grid grid-cols-2 gap-3">
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="jt">Job title</Label>
@@ -840,6 +888,26 @@ export const CrmContactsPage: React.FC = () => {
       {organizationId && workspaceId && (
         <LeadFormsDialog open={showForms} onOpenChange={setShowForms} organizationId={organizationId} workspaceId={workspaceId} />
       )}
+
+      <Dialog open={confirmCheck} onOpenChange={(o) => { if (!o) setConfirmCheck(false); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Check {selectedInView.length === 1 ? '1 lead' : `${selectedInView.length} leads`}</DialogTitle>
+            <DialogDescription>
+              Each email address and phone number is checked, and the list shows what was found. What was checked in the last 30 days is not checked again.
+            </DialogDescription>
+          </DialogHeader>
+          <CheckChoice
+            workspaceId={workspaceId} value={paidChecks} onChange={setPaidChecks}
+            emails={rows.filter((c) => selected.has(c.id) && c.email).length}
+            phones={rows.filter((c) => selected.has(c.id) && c.phone).length}
+          />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmCheck(false)}>Cancel</Button>
+            <Button onClick={() => void bulkCheck()}>Check now</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={bulkCategoryName !== null} onOpenChange={(o) => { if (!o && !busy) setBulkCategoryName(null); }}>
         <DialogContent className="sm:max-w-md">

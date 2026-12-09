@@ -77,6 +77,8 @@ vi.mock('@/hooks/useCrmHub', () => ({
 }));
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: { userId: 'u1', email: 'sam@example.com', displayName: 'Sam' } }) }));
 vi.mock('@/context/OrganizationContext', () => ({ useOrganization: () => ({ organization: { organizationId: 'o' } }) }));
+const checks = vi.hoisted(() => ({ checkAll: vi.fn() }));
+vi.mock('@/services/prospects/recordChecks', () => ({ checkAll: checks.checkAll }));
 vi.mock('@/context/CrmCurrencyContext', () => ({
   useCrmCurrency: () => ({
     code: 'GBP', def: { code: 'GBP', symbol: '£', label: 'British pound' }, loading: false,
@@ -207,6 +209,26 @@ describe('New lead', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     fireEvent.click(screen.getByRole('button', { name: 'New lead' }));
     expect(screen.getByRole('radio', { name: 'A new lead' }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('checks the email and phone of the new lead by itself, once it is added', async () => {
+    checks.checkAll.mockReset().mockResolvedValue({ results: [], problem: null, saved: true, failed: false });
+    await addLead('');
+    svc.createContact.mockResolvedValue({ id: 'new-lead', email: 'noor@brightside.example', phone: null });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'noor@brightside.example' } });
+    expect(screen.getByRole('dialog').textContent).toContain('checked for you');
+    fireEvent.click(screen.getByRole('button', { name: 'Add lead' }));
+    // A member gets the free check: nothing that uses credits is asked for.
+    await waitFor(() => expect(checks.checkAll).toHaveBeenCalledWith('w', { contactIds: ['new-lead'] }, { paid: false }));
+  });
+
+  it('checks nothing for a lead with no email and no phone', async () => {
+    checks.checkAll.mockReset();
+    await addLead('');
+    svc.createContact.mockResolvedValue({ id: 'new-lead', email: null, phone: null });
+    fireEvent.click(screen.getByRole('button', { name: 'Add lead' }));
+    await waitFor(() => expect(svc.createContact).toHaveBeenCalled());
+    expect(checks.checkAll).not.toHaveBeenCalled();
   });
 
   it('adds a lead without a company when none is typed', async () => {

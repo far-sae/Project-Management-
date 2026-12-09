@@ -19,6 +19,7 @@ import { runAutoSearches } from "./_prospect/auto.js";
 import { supabaseAutoStore } from "./_prospect/autoStore.js";
 import { readLeadOrgs, readProspectConfig, type EveryTeam } from "./_prospect/config.js";
 import { supabasePhoneCheckStore } from "./_prospect/phoneStore.js";
+import { supabaseRecordCheckStore } from "./_prospect/recordStore.js";
 import { route as prospectRoute } from "./_prospect/router.js";
 import { route as realRoute, webhook as realWebhook, WEBHOOKS, type RouteRequest, type RouteResult, type VoiceDeps, type Webhook, type WebhookRequest } from "./_voice/router.js";
 import { supabaseStore } from "./_voice/store.js";
@@ -389,6 +390,7 @@ export default voiceHandler({
     return prospectRoute({
       store: deps.store, fetch: deps.fetch, config: () => readProspectConfig(), ai: prospectAi(), credits: deps.credits, everyTeam: everyTeamPays(),
       leadOrgs: () => readLeadOrgs(), phoneAccount: phoneLookupAccount, phoneStore: sb ? supabasePhoneCheckStore(sb) : undefined,
+      recordStore: sb ? supabaseRecordCheckStore(sb) : undefined,
     }, r);
   },
   numbers: async (_deps, r) => {

@@ -8,15 +8,27 @@ const h = vi.hoisted(() => ({
   ensure: vi.fn(),
   onImported: vi.fn(),
   listLeadEmails: vi.fn(),
+  check: vi.fn(),
+  toast: { success: vi.fn(), error: vi.fn(), message: vi.fn() },
+  /** True: the database lets the person add rows but not read them back. */
+  noReadBack: false,
 }));
 
 vi.mock('@/services/supabase/config', () => ({
   supabase: {
     from: (table: string) => ({
-      insert: async (rows: Array<Record<string, unknown>>) => {
-        h.inserted.push({ table, rows });
-        return { error: null };
-      },
+      // Awaited as it is, the rows go in; with .select() their new ids come back too.
+      insert: (rows: Array<Record<string, unknown>>) => ({
+        then: (done: (out: { error: null }) => unknown) => {
+          h.inserted.push({ table, rows });
+          return Promise.resolve({ error: null }).then(done);
+        },
+        select: async () => {
+          if (h.noReadBack) return { data: null, error: { code: '42501', message: 'new row violates row-level security policy' } };
+          h.inserted.push({ table, rows });
+          return { data: rows.map((r, i) => ({ id: `new-${i}`, email: r.email ?? null, phone: r.phone ?? null })), error: null };
+        },
+      }),
     }),
   },
 }));
@@ -40,7 +52,11 @@ vi.mock('@/context/OrganizationContext', () => ({
     },
   }),
 }));
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: h.toast }));
+vi.mock('@/services/prospects/client', () => ({
+  checkRecords: h.check, prospectSetup: async () => ({ configured: false, ready: false, problem: null }),
+  errorSentence: () => 'The request could not be completed. Please try again.',
+}));
 
 import { CsvImportWizard } from '@/components/crmHub/CsvImportWizard';
 
@@ -64,10 +80,43 @@ beforeEach(() => {
   h.ensure.mockResolvedValue(new Map([['northwind studio', 'c1'], ['harbour dental', 'c-new']]));
   h.onImported.mockReset();
   h.listLeadEmails.mockReset().mockResolvedValue([]);
+  h.noReadBack = false;
+  for (const f of [h.toast.success, h.toast.error, h.toast.message]) f.mockReset();
+  h.check.mockReset().mockImplementation(async (_ws: string, body: { contactIds?: string[] }) => ({
+    results: (body.contactIds ?? []).map((id) => ({ kind: 'lead', id, email: { status: 'domain_ok', checkedAt: '2026-12-09T09:00:00.000Z', address: 'x@y.example' }, phone: null })),
+    saved: true, deepEmail: false, phones: false, problem: null,
+  }));
 });
 afterEach(cleanup);
 
 describe('Lead import', () => {
+  const importTheFile = async () => {
+    render(<CsvImportWizard open onOpenChange={() => {}} resource="contacts" onImported={h.onImported} />);
+    upload(FILE);
+    await screen.findByText('leads.csv');
+    fireEvent.click(screen.getByRole('button', { name: /next/i }));
+    fireEvent.click(screen.getByRole('button', { name: /next/i }));
+    expect(screen.getByText(/checked for you/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /import 2 leads/i }));
+  };
+
+  it('checks the email and phone of the new leads by itself, and says what it found', async () => {
+    await importTheFile();
+    await waitFor(() => expect(h.check).toHaveBeenCalledWith('w', { contactIds: ['new-0', 'new-1'], paid: false }));
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Checked 2 leads. Emails: 2 good.'));
+    // Once for the new leads, once more to show what the checks found.
+    await waitFor(() => expect(h.onImported).toHaveBeenCalledTimes(2));
+  });
+
+  it('still imports where the new rows cannot be read back, and leaves them not checked', async () => {
+    h.noReadBack = true;
+    await importTheFile();
+    await waitFor(() => expect(h.onImported).toHaveBeenCalled());
+    expect(h.inserted).toHaveLength(1);
+    expect(h.check).not.toHaveBeenCalled();
+    expect(h.toast.error).not.toHaveBeenCalled();
+  });
+
   it('matches the columns without help and says what will happen', async () => {
     render(<CsvImportWizard open onOpenChange={() => {}} resource="contacts" onImported={h.onImported} />);
     upload(FILE);

@@ -29,6 +29,9 @@ import {
 } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
+import { checkSummary, paidChecksWanted } from '@/lib/crmChecks';
+import { checkAll } from '@/services/prospects/recordChecks';
+import { CheckChoice } from '@/components/crmHub/RecordChecks';
 
 export type FieldDef = ImportField;
 export type ImportResource = 'contacts' | 'companies';
@@ -109,10 +112,15 @@ export const CsvImportWizard: React.FC<Props> = ({ open, onOpenChange, resource,
   const totalSteps = isLeads ? 4 : 3;
   const label = RESOURCE_LABEL[resource];
   const { user } = useAuth();
-  const { organization } = useOrganization();
+  const { organization, isAdmin } = useOrganization();
   const orgId = organization?.organizationId ?? null;
   const workspaceId = useWorkspaceForCreate();
   const { items: companies } = useCrmCompanies();
+  /** The owner's and admins' choice about the checks that use credits. */
+  const [paidChecks, setPaidChecks] = useState(paidChecksWanted);
+  /** After the import: how many of the new emails and phone numbers are checked so far. */
+  const [checking, setChecking] = useState<{ done: number; total: number } | null>(null);
+  const stopChecking = useRef(false);
 
   const fileRef = useRef<HTMLInputElement>(null);
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
@@ -265,6 +273,11 @@ export const CsvImportWizard: React.FC<Props> = ({ open, onOpenChange, resource,
     [leadImport, deduped, skipExisting],
   );
   const readyCount = leadImport ? leadsToAdd.length : companyImport?.records.length ?? 0;
+  /** How many email addresses and phone numbers are about to be added: what the paid checks can cost at most. */
+  const importCounts = useMemo(() => {
+    const records: Array<Record<string, unknown>> = leadImport ? leadsToAdd.map((l) => l.record) : companyImport?.records ?? [];
+    return { emails: records.filter((r) => r.email).length, phones: records.filter((r) => r.phone).length };
+  }, [leadImport, leadsToAdd, companyImport]);
   const skippedCount = leadImport?.skipped ?? companyImport?.skipped ?? 0;
 
   /** How many leads get a company, and how many of those companies are new. */
@@ -287,17 +300,47 @@ export const CsvImportWizard: React.FC<Props> = ({ open, onOpenChange, resource,
     return team.find((m) => m.userId === ownerMode)?.displayName ?? 'one person';
   })();
 
-  const insertInBatches = async (records: Array<Record<string, unknown>>) => {
+  /** Adds the rows and gives back the ids of the ones that have an email or a phone number to check. */
+  const insertInBatches = async (records: Array<Record<string, unknown>>): Promise<string[]> => {
+    const ids: string[] = [];
     for (let i = 0; i < records.length; i += BATCH) {
-      const { error } = await supabase.from(TABLE[resource]).insert(records.slice(i, i + BATCH) as never);
+      const part = records.slice(i, i + BATCH) as never;
+      const read = await supabase.from(TABLE[resource]).insert(part).select('id, email, phone');
+      if (!read.error) {
+        for (const row of (read.data ?? []) as Array<{ id: string; email: string | null; phone: string | null }>) {
+          if (row.email || row.phone) ids.push(row.id);
+        }
+        continue;
+      }
+      // Somebody who may add leads but not read them back (leads given to other people): the rows go in without being read.
+      const { error } = await supabase.from(TABLE[resource]).insert(part);
       if (error) throw error;
     }
+    return ids;
+  };
+
+  /** The emails and phone numbers of what was just imported are checked, a few at a time; the list then shows what was found. */
+  const checkImported = async (ids: string[]) => {
+    if (!workspaceId || ids.length === 0) return;
+    stopChecking.current = false;
+    setChecking({ done: 0, total: ids.length });
+    const run = await checkAll(workspaceId, isLeads ? { contactIds: ids } : { companyIds: ids }, {
+      paid: Boolean(isAdmin) && paidChecks,
+      onProgress: (done, total) => setChecking({ done, total }),
+      stop: () => stopChecking.current,
+    });
+    setChecking(null);
+    const words = checkSummary(run.results, isLeads ? 'lead' : 'company');
+    if (words) toast.success(words);
+    if (run.problem) toast.message(run.problem);
+    await onImported?.();
   };
 
   const handleImport = async () => {
     if (!orgId) return;
     setBusy(true);
     try {
+      let newIds: string[] = [];
       if (leadImport) {
         if (!leadImport.leads.length) throw new Error('No rows have a name, email or company to call the lead by');
         const leads = leadsToAdd;
@@ -306,7 +349,7 @@ export const CsvImportWizard: React.FC<Props> = ({ open, onOpenChange, resource,
         const ids = wanted.length
           ? await ensureCompaniesByName(orgId, workspaceId, wanted, user?.userId ?? null)
           : new Map<string, string>();
-        await insertInBatches(leads.map((l) => ({
+        newIds = await insertInBatches(leads.map((l) => ({
           ...l.record,
           company_id: l.companyName ? ids.get(companyKey(l.companyName)) ?? null : null,
         })));
@@ -318,11 +361,13 @@ export const CsvImportWizard: React.FC<Props> = ({ open, onOpenChange, resource,
       } else if (companyImport) {
         if (!companyImport.records.length) throw new Error('No rows have a company name');
         for (let i = 0; i < companyImport.records.length; i += BATCH) {
-          await insertCompanyRows(companyImport.records.slice(i, i + BATCH));
+          const added = await insertCompanyRows(companyImport.records.slice(i, i + BATCH));
+          newIds.push(...added.map((c) => c.id));
         }
         toast.success(`Imported ${plural(companyImport.records.length, 'company', 'companies')}`);
       }
       await onImported?.();
+      await checkImported(newIds);
       onOpenChange(false);
       reset();
     } catch (err) {
@@ -641,6 +686,30 @@ export const CsvImportWizard: React.FC<Props> = ({ open, onOpenChange, resource,
               <p className="text-xs text-muted-foreground">
                 Duplicates are not checked: a {label.singular} that is already in the CRM is added again.
               </p>
+            )}
+            {checking ? (
+              <div role="status" className="flex flex-col gap-2 rounded-lg border border-border px-3 py-2.5 text-sm">
+                <p className="font-medium">
+                  Checking emails and phone numbers: <span className="tabular-nums">{checking.done} of {checking.total}</span>
+                </p>
+                <div className="h-1.5 overflow-hidden rounded-full bg-secondary" aria-hidden>
+                  <div
+                    className="h-full rounded-full bg-primary transition-[width] duration-300 ease-out motion-reduce:transition-none"
+                    style={{ width: `${checking.total ? Math.round((checking.done / checking.total) * 100) : 0}%` }}
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Your {label.plural} are in the CRM already. You can stop here: the rest can be checked later from the list.
+                </p>
+                <Button variant="outline" size="sm" className="self-start" onClick={() => { stopChecking.current = true; }}>
+                  Stop checking
+                </Button>
+              </div>
+            ) : (
+              <CheckChoice
+                workspaceId={workspaceId} value={paidChecks} onChange={setPaidChecks} disabled={busy}
+                emails={importCounts.emails} phones={importCounts.phones}
+              />
             )}
           </div>
         )}

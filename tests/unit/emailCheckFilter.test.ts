@@ -22,6 +22,22 @@ describe('the email check on a lead', () => {
     expect(emailCheckOf(undefined)).toBeNull();
   });
 
+  it('goes by the check kept on the lead itself, while it is for the address the lead has now', () => {
+    const checked = (email: string, status: string, address = email, legacy?: string) =>
+      ({ ...row(email, legacy), email_status: status, email_checked_at: '2026-12-09T09:00:00Z', email_checked_address: address });
+    const rows = [
+      checked('a@x.example', 'invalid'),
+      checked('b@x.example', 'valid', 'b@x.example', 'invalid'),
+      checked('c@x.example', 'invalid', 'old@x.example'),
+      checked('D@x.example', 'disposable', 'd@x.example'),
+      checked('e@x.example', 'invalid', 'old@x.example', 'invalid'),
+    ];
+    const { kept, leftOut } = withoutFailedChecks(rows);
+    // b: checked again and good now. c: the failed check was for an older address.
+    expect(kept.map((r) => r.email)).toEqual(['b@x.example', 'c@x.example']);
+    expect(leftOut).toBe(3);
+  });
+
   it('takes the failed ones out of a list, and counts them', () => {
     const rows = [row('a@x.example', 'valid'), row('b@x.example', 'invalid'), row('c@x.example'), row('d@x.example', 'disposable')];
     const { kept, leftOut } = withoutFailedChecks(rows);

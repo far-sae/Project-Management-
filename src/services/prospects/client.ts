@@ -9,7 +9,7 @@
 import { publicMessage } from '@/lib/publicError';
 import { creditsChanged } from '@/services/creditsSignal';
 import { supabase } from '@/services/supabase/config';
-import type { ProspectAssist, ProspectFilters, ProspectPhoneCheck, ProspectSearch, ProspectSetup, ProspectVerify } from '../../../api/_prospect/shared/types';
+import type { ProspectAssist, ProspectFilters, ProspectPhoneCheck, ProspectRecordCheck, ProspectSearch, ProspectSetup, ProspectVerify } from '../../../api/_prospect/shared/types';
 
 const BASE = '/api/voice/prospects/';
 
@@ -104,3 +104,15 @@ export const checkProspectPhones = (workspaceId: string, phones: string[]): Prom
 /** Checks a lead's own phone number and keeps the result on the lead (1 credit, unless it was checked in the last 30 days). */
 export const checkLeadPhone = (workspaceId: string, contactId: string): Promise<ProspectPhoneCheck> =>
   json<ProspectPhoneCheck>('phone-check', { workspaceId, contactId });
+
+/**
+ * Checks the email and the phone of leads and companies that are in the CRM
+ * already, and keeps what was found on each of them. Our own email check is
+ * free and for everybody on the team. With `paid` the owner and admins also
+ * get the mailbox itself asked and the phone line looked up (1 credit each);
+ * `only` does one of the two. At most 50 at a time.
+ */
+export const checkRecords = (
+  workspaceId: string,
+  what: { contactIds?: string[]; companyIds?: string[]; paid?: boolean; only?: 'email' | 'phone' },
+): Promise<ProspectRecordCheck> => json<ProspectRecordCheck>('check', { workspaceId, ...what });

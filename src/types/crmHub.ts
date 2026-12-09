@@ -1,6 +1,7 @@
 // CRM Hub types — mirror the SQL schema in migration 144.
 import type { FollowUpKind, FollowUpRepeat } from '@/lib/crmFollowUpKinds';
 import type { DealLine } from '@/lib/crmQuote';
+import type { StoredEmailCheck } from '../../api/_prospect/shared/emailCheck';
 import type { CheckedPhone, StoredPhoneCheck } from '../../api/_prospect/shared/phone';
 
 export type LifecycleStage =
@@ -83,6 +84,9 @@ export interface CrmCompany {
   notes: string | null;
   /** Arbitrary user-defined columns captured during CSV import. */
   customFields: Record<string, string>;
+  /** The last checks of the company's email and phone (migration 264), whatever address or number they were for. */
+  emailCheck?: StoredEmailCheck | null;
+  phoneCheck?: StoredPhoneCheck | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -118,6 +122,11 @@ export interface CrmContact {
    * older number says nothing about this one. Null when never checked.
    */
   phoneCheck?: StoredPhoneCheck | null;
+  /**
+   * What the last check of the email found (migration 264), and which address
+   * it was for. Read it through currentEmailCheck(). Null when never checked.
+   */
+  emailCheck?: StoredEmailCheck | null;
   lastContactedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;

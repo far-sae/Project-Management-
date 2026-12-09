@@ -1,4 +1,5 @@
-import type { CheckedPhone } from "./phone.js";
+import type { StoredEmailCheck } from "./emailCheck.js";
+import type { CheckedPhone, StoredPhoneCheck } from "./phone.js";
 
 /**
  * Finding leads in Apollo: what the server and the page say to each other.
@@ -40,6 +41,21 @@ export type ProspectPhoneCheck = {
   results: CheckedPhone[];
   /** A lead's page: whether the result was kept on the lead (false while the database is older). */
   saved?: boolean;
+};
+
+/** What the check of one lead or company found. A part is null when there is nothing to show for it. */
+export type RecordCheck = { kind: "lead" | "company"; id: string; email: StoredEmailCheck | null; phone: StoredPhoneCheck | null };
+
+/** The leads and companies that were checked, in the order they were asked for. */
+export type ProspectRecordCheck = {
+  results: RecordCheck[];
+  /** Whether the results were kept on the leads and companies (false while the database is older). */
+  saved: boolean;
+  /** Whether the mailbox itself was asked (the paid check), and whether phone numbers were looked up. */
+  deepEmail: boolean;
+  phones: boolean;
+  /** Why the paid part was not done when it was asked for (the team is out of credits), in plain words. */
+  problem: string | null;
 };
 
 /** What to search by. Every list is "any of these". */

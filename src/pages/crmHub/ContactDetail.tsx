@@ -73,6 +73,8 @@ import { localInputValue, loggedDescription, occurredAtFrom } from '@/lib/crmLog
 import { OUTCOME_LABEL, OUTCOMES, type CallOutcome } from '../../../api/_voice/shared/types';
 import { CallDialog } from '@/components/crmHub/CallDialog';
 import { LeadPhoneCheck } from '@/components/crmHub/PhoneCheck';
+import { RecordEmailCheck } from '@/components/crmHub/RecordChecks';
+import { emailCheckOf } from '@/lib/email/emailCheck';
 import { CallRecording, recordedCallId } from '@/components/crmHub/CallRecording';
 import { useCalling } from '@/hooks/useCalling';
 import { useActivityPages } from '@/hooks/useActivityPages';
@@ -1033,14 +1035,21 @@ export const CrmContactDetailPage: React.FC = () => {
               <dl className="grid grid-cols-2 gap-x-4 gap-y-3 px-4 py-3">
                 <Detail label="Email" wide>
                   {contact.email && (
-                    <span className="flex items-center gap-1">
-                      <a href={`mailto:${contact.email}`} className="min-w-0 break-all text-primary hover:underline">
-                        {contact.email}
-                      </a>
-                      <Button variant="ghost" size="icon" aria-label="Copy email" onClick={copyEmail}>
-                        <Copy aria-hidden />
-                      </Button>
-                    </span>
+                    <>
+                      <span className="flex items-center gap-1">
+                        <a href={`mailto:${contact.email}`} className="min-w-0 break-all text-primary hover:underline">
+                          {contact.email}
+                        </a>
+                        <Button variant="ghost" size="icon" aria-label="Copy email" onClick={copyEmail}>
+                          <Copy aria-hidden />
+                        </Button>
+                      </span>
+                      <RecordEmailCheck
+                        kind="lead" id={contact.id} workspaceId={contact.workspaceId} email={contact.email}
+                        check={contact.emailCheck} legacy={emailCheckOf(contact.customFields)} auto
+                        onChecked={(r) => setContact((c) => (c ? { ...c, emailCheck: r.email ?? c.emailCheck } : c))}
+                      />
+                    </>
                   )}
                 </Detail>
                 <Detail label="Phone">
