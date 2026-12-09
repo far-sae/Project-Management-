@@ -58,7 +58,7 @@ const FaqSection: React.FC = () => {
                     aria-expanded={isOpen}
                     aria-controls={`faq-a-${i}`}
                     onClick={() => setOpen(isOpen ? null : i)}
-                    className="flex w-full items-center justify-between gap-4 px-6 py-5 text-left text-base font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    className="flex w-full items-center justify-between gap-4 px-6 py-5 text-left text-lg font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   >
                     {item.q}
                     <span className={cn("grid h-7 w-7 shrink-0 place-items-center rounded-full transition-colors duration-150", isOpen ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground")}>
@@ -71,7 +71,7 @@ const FaqSection: React.FC = () => {
                   role="region"
                   aria-labelledby={`faq-q-${i}`}
                   hidden={!isOpen}
-                  className="px-6 pb-6 text-sm leading-relaxed text-muted-foreground"
+                  className="px-6 pb-6 text-base leading-relaxed text-muted-foreground"
                 >
                   {item.a}
                 </div>

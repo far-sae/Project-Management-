@@ -5,7 +5,7 @@ import React from 'react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 const auth = vi.hoisted(() => ({ user: null as null | { userId: string }, loading: false }));
@@ -21,12 +21,17 @@ vi.mock('react-router-dom', async (original) => ({
 }));
 
 import LandingPage from '@/pages/landing/LandingPage';
-import { DEFAULT_PRICING, FREE_PLAN_SUMMARY } from '@/types/subscription';
+import { DEFAULT_PRICING, EUR_PRICING, FREE_PLAN_SUMMARY, USA_PRICING, topupPacksIn } from '@/types/subscription';
 
 const show = () => render(<MemoryRouter><LandingPage /></MemoryRouter>);
 const page = () => document.body.textContent ?? '';
 
+/** Where the visitor's browser says they are: the prices start in that country's currency. */
+const visitorFrom = (locale: string) => Object.defineProperty(navigator, 'languages', { value: [locale], configurable: true });
+
 beforeEach(() => {
+  window.localStorage.clear();
+  visitorFrom('en-GB');
   theme.resolvedMode = 'light';
   theme.setMode.mockClear();
   auth.user = null;
@@ -99,6 +104,30 @@ describe('the homepage', () => {
     for (const tier of ['basic', 'advanced', 'premium'] as const) {
       expect(pricing.textContent).toContain(`${currencySymbol}${tiers[tier].monthly}`);
     }
+  });
+
+  it('shows the prices in the currency of the visitor, and in another one when they choose it', () => {
+    visitorFrom('en-US');
+    show();
+    const pricing = document.getElementById('pricing') as HTMLElement;
+    expect(pricing.textContent).toContain(`$${USA_PRICING.tiers.basic.monthly}`);
+    const choice = within(pricing).getByRole('radiogroup', { name: 'Currency' });
+    expect(within(choice).getByRole('radio', { name: /USD/ }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(within(choice).getByRole('radio', { name: /EUR/ }));
+    expect(pricing.textContent).toContain(`€${EUR_PRICING.tiers.basic.monthly}`);
+    expect(pricing.textContent).not.toContain(`$${USA_PRICING.tiers.basic.monthly}`);
+    // The choice goes with them to the sign-up form.
+    expect(window.localStorage.getItem('pm_preferred_currency')).toBe('EUR');
+  });
+
+  it('says what credits are for, and what more of them cost in the chosen currency', () => {
+    show();
+    const pricing = document.getElementById('pricing') as HTMLElement;
+    const [small] = topupPacksIn('gbp');
+    expect(pricing.textContent).toContain('1,000 credits');
+    expect(pricing.textContent).toContain(`£${small.price}`);
+    expect(pricing.textContent).toContain('Bought credits do not run out');
+    expect(pricing.textContent).toContain('choose your own amount');
   });
 
   it('says once what every plan includes, and on each plan only what differs', () => {
@@ -260,5 +289,38 @@ describe('the look of the homepage', () => {
     expect(cards.map((card) => card.getAttribute('data-hue'))).toEqual(
       ['Projects', 'CRM', 'Agreements', 'Email', 'Calls', 'Social', 'HR', 'AI'].map((label) => colours[tiles.findIndex((t) => t.textContent === label)]),
     );
+  });
+});
+
+describe('the last part of the homepage', () => {
+  const box = () => document.querySelector('#cta [data-visible]') as HTMLElement;
+
+  it('is there at once where the browser cannot watch the scrolling', () => {
+    show();
+    expect(box().getAttribute('data-visible')).toBe('true');
+    expect(box().textContent).toContain('Start on the free plan.');
+  });
+
+  it('comes in when the visitor scrolls to it, once', () => {
+    let seen: ((entries: Array<{ isIntersecting: boolean }>) => void) | null = null;
+    const stop = vi.fn();
+    class Watcher {
+      constructor(fn: (entries: Array<{ isIntersecting: boolean }>) => void) { seen = fn; }
+      observe() {}
+      disconnect() { stop(); }
+    }
+    vi.stubGlobal('IntersectionObserver', Watcher);
+    try {
+      show();
+      expect(box().getAttribute('data-visible')).toBe('false');
+      act(() => seen?.([{ isIntersecting: false }]));
+      expect(box().getAttribute('data-visible')).toBe('false');
+      act(() => seen?.([{ isIntersecting: true }]));
+      expect(box().getAttribute('data-visible')).toBe('true');
+      // It does not play again when the visitor scrolls past once more.
+      expect(stop).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -22,7 +22,7 @@ const Navbar = () => {
       <div className="mx-auto flex h-[4.5rem] w-full max-w-[90rem] items-center justify-between gap-6 px-5 sm:px-8 lg:px-12">
         <Link to="/" className="flex shrink-0 items-center gap-2">
           <TaskCalendarLogo sizeClass="h-9 w-9" />
-          <span className="text-xl font-semibold tracking-tight text-foreground">TaskCalendar</span>
+          <span className="text-2xl font-semibold tracking-tight text-foreground">TaskCalendar</span>
         </Link>
 
         <div className="hidden items-center gap-9 md:flex">
@@ -30,7 +30,7 @@ const Navbar = () => {
             <a
               key={link.label}
               href={link.href}
-              className="text-base text-muted-foreground transition-colors hover:text-foreground"
+              className="text-lg text-muted-foreground transition-colors hover:text-foreground"
             >
               {link.label}
             </a>
@@ -39,10 +39,10 @@ const Navbar = () => {
 
         <div className="flex items-center gap-2">
           <ThemeSwitch />
-          <Button size="lg" variant="ghost" className="hidden rounded-full px-5 text-base md:inline-flex" asChild>
+          <Button size="lg" variant="ghost" className="hidden rounded-full px-5 text-lg md:inline-flex" asChild>
             <Link to="/login">Log in</Link>
           </Button>
-          <Button size="lg" className="hidden rounded-full px-6 text-base md:inline-flex" asChild>
+          <Button size="lg" className="hidden rounded-full px-6 text-lg md:inline-flex" asChild>
             <Link to="/signup">Start free</Link>
           </Button>
           <button
@@ -64,7 +64,7 @@ const Navbar = () => {
               <a
                 key={link.label}
                 href={link.href}
-                className="border-b border-border/60 py-3 text-sm text-muted-foreground hover:text-foreground"
+                className="border-b border-border/60 py-3 text-base text-muted-foreground hover:text-foreground"
                 onClick={() => setMobileOpen(false)}
               >
                 {link.label}

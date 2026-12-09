@@ -45,7 +45,7 @@ const FlowSection: React.FC = () => (
         <h2 className="text-3xl font-semibold leading-[1.1] tracking-tight text-foreground sm:text-5xl">
           One client, one week.
         </h2>
-        <p className="mt-4 text-base leading-relaxed text-muted-foreground sm:text-lg">
+        <p className="mt-4 text-lg leading-relaxed text-muted-foreground sm:text-xl">
           This is how a job runs when everything is in the same app.
           Nobody types the client’s name twice.
         </p>
@@ -56,12 +56,12 @@ const FlowSection: React.FC = () => (
           const hue = HUE[step.hue];
           return (
             <li key={step.title} className="flex flex-col rounded-2xl border border-border bg-card p-5">
-              <p className={cn("self-start rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums", hue.soft, hue.ink)}>
+              <p className={cn("self-start rounded-full px-2.5 py-1 text-sm font-semibold tabular-nums", hue.soft, hue.ink)}>
                 {step.day} {step.time}
               </p>
-              <h3 className="mt-4 text-lg font-semibold leading-snug text-foreground">{step.title}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{step.text}</p>
-              <p className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1 pt-5 text-xs">
+              <h3 className="mt-4 text-xl font-semibold leading-snug text-foreground">{step.title}</h3>
+              <p className="mt-2 text-base leading-relaxed text-muted-foreground">{step.text}</p>
+              <p className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1 pt-5 text-sm">
                 <span className={cn("h-2 w-2 shrink-0 rounded-full", hue.solid)} aria-hidden="true" />
                 <span className="font-medium text-foreground">{step.what}</span>
                 <span className="text-muted-foreground">{step.state}</span>
@@ -71,7 +71,7 @@ const FlowSection: React.FC = () => (
         })}
       </ol>
 
-      <p className="mt-6 text-center text-xs text-muted-foreground">
+      <p className="mt-6 text-center text-sm text-muted-foreground">
         An example. The names are made up; every step is in the app today.
       </p>
     </div>

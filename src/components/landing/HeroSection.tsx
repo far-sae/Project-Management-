@@ -32,13 +32,13 @@ const HeroSection = () => {
             <span className={cn("transition-colors duration-500", hue.ink)}>Get paid.</span>
           </h1>
 
-          <p className="mt-5 max-w-xl text-base leading-relaxed text-muted-foreground sm:text-lg">
+          <p className="mt-5 max-w-xl text-lg leading-relaxed text-muted-foreground sm:text-xl">
             TaskCalendar is one app for the whole job: leads and deals,
             agreements and invoices, projects, email, calls, social media
             and HR. One login. One bill.
           </p>
 
-          <p id="tour-ask" className="mt-8 text-sm font-medium text-foreground">What do you want to run?</p>
+          <p id="tour-ask" className="mt-8 text-base font-medium text-foreground">What do you want to run?</p>
           <TourTiles tour={tour} className="mt-3 max-w-xl" />
 
           <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -52,7 +52,7 @@ const HeroSection = () => {
               <Link to="/login">Log in</Link>
             </Button>
           </div>
-          <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
+          <p className="mt-4 text-sm leading-relaxed text-muted-foreground">
             {FREE_PLAN_SUMMARY}. No card needed.
           </p>
         </div>

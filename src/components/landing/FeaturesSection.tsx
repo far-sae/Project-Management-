@@ -62,7 +62,7 @@ const FeaturesSection: React.FC = () => (
         <h2 className="text-3xl font-semibold leading-[1.1] tracking-tight text-foreground sm:text-5xl">
           Eight tools. One bill.
         </h2>
-        <p className="mt-4 text-base leading-relaxed text-muted-foreground sm:text-lg">
+        <p className="mt-4 text-lg leading-relaxed text-muted-foreground sm:text-xl">
           Each one is a full part of TaskCalendar and is on every plan. They
           share the same people and the same clients, so nothing is copied
           from one tool into the next.
@@ -86,10 +86,10 @@ const FeaturesSection: React.FC = () => (
               <span className={cn("grid h-11 w-11 place-items-center rounded-xl text-white", hue.solid)}>
                 <tile.icon className="h-5 w-5" aria-hidden="true" />
               </span>
-              <h3 className="mt-5 text-lg font-semibold tracking-tight text-foreground">{area.title}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{area.text}</p>
+              <h3 className="mt-5 text-xl font-semibold tracking-tight text-foreground">{area.title}</h3>
+              <p className="mt-2 text-base leading-relaxed text-muted-foreground">{area.text}</p>
               <p className="mt-auto pt-5">
-                <span className={cn("inline-flex flex-wrap rounded-lg px-2.5 py-1.5 text-xs leading-snug", hue.soft)}>
+                <span className={cn("inline-flex flex-wrap rounded-lg px-2.5 py-1.5 text-sm leading-snug", hue.soft)}>
                   <span className="mr-1 text-muted-foreground">In place of</span>
                   <span className="font-medium text-foreground">{area.inPlaceOf}</span>
                 </span>
@@ -100,9 +100,9 @@ const FeaturesSection: React.FC = () => (
       </ol>
 
       <div className="mt-8 flex flex-wrap items-center justify-center gap-2">
-        <span className="mr-1 text-sm text-muted-foreground">Also in the app:</span>
+        <span className="mr-1 text-base text-muted-foreground">Also in the app:</span>
         {alsoThere.map((item) => (
-          <span key={item} className="rounded-full border border-border bg-card px-3 py-1 text-xs text-foreground">
+          <span key={item} className="rounded-full border border-border bg-card px-3 py-1 text-sm text-foreground">
             {item}
           </span>
         ))}

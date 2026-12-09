@@ -10,16 +10,16 @@ const Footer = () => {
           <div>
             <div className="flex items-center gap-2 mb-4">
               <TaskCalendarLogo sizeClass="h-7 w-7" />
-              <span className="text-base font-semibold tracking-tight text-foreground">TaskCalendar</span>
+              <span className="text-lg font-semibold tracking-tight text-foreground">TaskCalendar</span>
             </div>
-            <p className="text-sm text-muted-foreground leading-relaxed">
+            <p className="text-base text-muted-foreground leading-relaxed">
               One place for projects, sales, agreements, invoices, email, calls, social media and HR.
             </p>
           </div>
 
           <div>
-            <h4 className="mb-4 text-sm font-semibold text-foreground">Product</h4>
-            <ul className="space-y-2 text-sm text-muted-foreground">
+            <h4 className="mb-4 text-base font-semibold text-foreground">Product</h4>
+            <ul className="space-y-2 text-base text-muted-foreground">
               <li><a href="/#product" className="hover:text-foreground transition-colors">Product</a></li>
               <li><a href="/#how" className="hover:text-foreground transition-colors">How it works</a></li>
               <li><a href="/#pricing" className="hover:text-foreground transition-colors">Pricing</a></li>
@@ -28,8 +28,8 @@ const Footer = () => {
           </div>
 
           <div>
-            <h4 className="mb-4 text-sm font-semibold text-foreground">Company</h4>
-            <ul className="space-y-2 text-sm text-muted-foreground">
+            <h4 className="mb-4 text-base font-semibold text-foreground">Company</h4>
+            <ul className="space-y-2 text-base text-muted-foreground">
               <li>
                 <Link to="/about" className="hover:text-foreground transition-colors">
                   About
@@ -52,8 +52,8 @@ const Footer = () => {
           </div>
 
           <div>
-            <h4 className="mb-4 text-sm font-semibold text-foreground">Legal</h4>
-            <ul className="space-y-2 text-sm text-muted-foreground">
+            <h4 className="mb-4 text-base font-semibold text-foreground">Legal</h4>
+            <ul className="space-y-2 text-base text-muted-foreground">
               <li>
                 <Link to="/privacy" className="hover:text-foreground transition-colors">
                   Privacy Policy
@@ -73,7 +73,7 @@ const Footer = () => {
           </div>
         </div>
 
-        <div className="border-t border-border pt-8 text-center text-sm text-muted-foreground">
+        <div className="border-t border-border pt-8 text-center text-base text-muted-foreground">
           © {new Date().getFullYear()} TaskCalendar. All rights reserved.
         </div>
       </div>

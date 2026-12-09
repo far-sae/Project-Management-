@@ -747,6 +747,18 @@ html.app-shell body {
 
 /* Homepage: the product window hangs in the air and moves a little, slowly.
    Somebody who asked for less motion gets a still window (the rule above). */
+/* Homepage: the soft circles of the last part drift slowly, back and forth.
+   Only transform, so it costs nothing; still for somebody who asked for less
+   motion (the rule above). */
+@keyframes landing-drift {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(48px, 28px, 0) scale(1.12);
+  }
+}
+
 @keyframes landing-float {
   0%,
   100% {

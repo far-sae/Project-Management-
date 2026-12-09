@@ -16,7 +16,7 @@ const PagesExample: React.FC = () => {
 
   return (
     <div role="group" aria-label="Example: the pages of one person" className="overflow-hidden rounded-xl border border-border bg-card">
-      <div className="flex h-10 items-center justify-between border-b border-border bg-surface-2 px-4 text-xs">
+      <div className="flex h-10 items-center justify-between border-b border-border bg-surface-2 px-4 text-sm">
         <span className="font-medium text-foreground">Pages for Dana</span>
         <span className="tabular-nums text-muted-foreground" aria-live="polite">{on.length} of {PAGES.length} on</span>
       </div>
@@ -58,7 +58,7 @@ const ControlSection: React.FC = () => (
         <h2 className="text-2xl font-semibold tracking-tight text-foreground sm:text-4xl">
           You decide who sees what
         </h2>
-        <p className="mt-4 max-w-lg text-base leading-relaxed text-muted-foreground">
+        <p className="mt-4 max-w-lg text-lg leading-relaxed text-muted-foreground">
           One app for everything does not mean everybody sees everything. The
           owner switches each page on or off for each person. Pay and payroll
           stay with the owner until the owner says otherwise, and each
@@ -66,7 +66,7 @@ const ControlSection: React.FC = () => (
         </p>
         <div className="mt-8 w-full max-w-md lg:mt-auto lg:pt-10">
           <PagesExample />
-          <p className="mt-3 text-xs text-muted-foreground">Try it: switch a page on or off.</p>
+          <p className="mt-3 text-sm text-muted-foreground">Try it: switch a page on or off.</p>
         </div>
       </article>
 
@@ -74,7 +74,7 @@ const ControlSection: React.FC = () => (
         <h2 className="text-2xl font-semibold tracking-tight text-foreground sm:text-4xl">
           AI does the writing. You say yes.
         </h2>
-        <p className="mt-4 max-w-lg text-base leading-relaxed text-muted-foreground">
+        <p className="mt-4 max-w-lg text-lg leading-relaxed text-muted-foreground">
           Ask for an agreement, a follow-up email or a summary of a lead. What
           it writes is a draft: you read it and change it before you send it.
           AI credits come with every plan each month, and AI is off for team
@@ -97,7 +97,7 @@ const ControlSection: React.FC = () => (
               <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px]">Enter</span>
             </div>
           </div>
-          <p className="mt-3 text-xs text-muted-foreground">An example of what you can ask.</p>
+          <p className="mt-3 text-sm text-muted-foreground">An example of what you can ask.</p>
         </div>
       </article>
     </div>
