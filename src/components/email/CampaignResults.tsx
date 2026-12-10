@@ -14,6 +14,8 @@ import {
 import type { EmailCampaign, EmailMessage, MessageStatus } from '@/lib/email/types';
 import { cn } from '@/lib/utils';
 import { countCampaignUnsubscribes } from '@/services/supabase/emailCampaignResults';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
+import { usePagedList } from '@/hooks/usePagedList';
 
 interface Props {
   campaign: EmailCampaign;
@@ -31,6 +33,9 @@ const TIME_SERIES = [
   { key: 'replied', name: 'Replied', color: '#3b82f6' },
   { key: 'bounced', name: 'Bounced', color: '#f59e0b' },
 ];
+
+/** The people of a campaign: pages only, like every list of people. */
+const PAGE_WORDS = { pagesLabel: 'Pages of people', nothingOn: () => '' };
 
 const Figure: React.FC<{ label: string; value: React.ReactNode; note?: string; tone?: string; title?: string }> = ({ label, value, note, tone, title }) => (
   <div className="min-w-0 rounded-md border border-border bg-background px-3 py-2" title={title}>
@@ -73,6 +78,8 @@ export const CampaignResults: React.FC<Props> = ({ campaign, messages, loading, 
   const [outcome, setOutcome] = useState<Outcome | 'all'>('all');
   const [search, setSearch] = useState('');
   const shown = useMemo(() => filterRecipients(messages, outcome, search), [messages, outcome, search]);
+  // A page at a time, after the chips and the search; the chips still count everybody.
+  const pages = usePagedList(shown, { key: `${campaign.id}|${outcome}|${search.trim().toLowerCase()}`, size: 25 });
 
   const [unsubscribed, setUnsubscribed] = useState<number | null>(null);
   useEffect(() => {
@@ -169,38 +176,40 @@ export const CampaignResults: React.FC<Props> = ({ campaign, messages, loading, 
             {shown.length === 0 ? (
               <p className="rounded-md border border-border bg-background px-4 py-6 text-center text-sm text-muted-foreground">Nobody matches.</p>
             ) : (
-              <ul aria-label="People of this campaign" className="max-h-80 divide-y divide-border overflow-y-auto rounded-md border border-border bg-background">
-                {shown.map((message) => (
-                  <li key={message.id} className="flex items-center justify-between gap-3 px-4 py-2">
-                    <div className="min-w-0">
-                      <p className="truncate text-sm">
-                        {message.toName ? <>{message.toName} <span className="text-muted-foreground">· {message.toEmail}</span></> : message.toEmail}
-                      </p>
-                      {message.status === 'failed' && message.lastError && (
-                        <p className="truncate text-xs text-red-600 dark:text-red-400">{publicNote(message.lastError, 'This email could not be sent.')}</p>
-                      )}
-                      {/* A bounce also puts the address on the "do not email" list, which is why it gets no later campaign either. */}
-                      {message.bouncedAt && (
-                        <p className="truncate text-xs text-muted-foreground">Added to the suppression list — won&apos;t be mailed again.</p>
-                      )}
-                      <p className="truncate text-xs text-muted-foreground">
-                        {message.sentAt ? `Sent ${format(message.sentAt, 'MMM d, HH:mm')}` : 'Not sent yet'}
-                        {message.repliedAt && ` · replied ${format(message.repliedAt, 'MMM d, HH:mm')}`}
-                        {/* In words, because the count is what people misread: fifty loads is one person's mail program, not fifty readers. */}
-                        {message.openedAt && (message.openWasPrefetch
-                          ? ' · opened automatically by a mail client or scanner, not counted as a read'
-                          : ` · opened ${format(message.openedAt, 'MMM d, HH:mm')}`)}
-                        {message.openedAt && message.openCount > 1 && ` · loaded ${message.openCount} times`}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      {inboxBadge(message)}
-                      {statusBadge(message.status)}
-                      <Button size="sm" variant="ghost" aria-label={`View the email to ${message.toEmail}`} onClick={() => onView(message.id)}>View</Button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+              <ActivityPaged pages={pages} what={PAGE_WORDS} dayPicker={false} inset={false}>
+                <ul aria-label="People of this campaign" className="divide-y divide-border rounded-md border border-border bg-background">
+                  {pages.shown.map((message) => (
+                    <li key={message.id} className="flex items-center justify-between gap-3 px-4 py-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm">
+                          {message.toName ? <>{message.toName} <span className="text-muted-foreground">· {message.toEmail}</span></> : message.toEmail}
+                        </p>
+                        {message.status === 'failed' && message.lastError && (
+                          <p className="truncate text-xs text-red-600 dark:text-red-400">{publicNote(message.lastError, 'This email could not be sent.')}</p>
+                        )}
+                        {/* A bounce also puts the address on the "do not email" list, which is why it gets no later campaign either. */}
+                        {message.bouncedAt && (
+                          <p className="truncate text-xs text-muted-foreground">Added to the suppression list — won&apos;t be mailed again.</p>
+                        )}
+                        <p className="truncate text-xs text-muted-foreground">
+                          {message.sentAt ? `Sent ${format(message.sentAt, 'MMM d, HH:mm')}` : 'Not sent yet'}
+                          {message.repliedAt && ` · replied ${format(message.repliedAt, 'MMM d, HH:mm')}`}
+                          {/* In words, because the count is what people misread: fifty loads is one person's mail program, not fifty readers. */}
+                          {message.openedAt && (message.openWasPrefetch
+                            ? ' · opened automatically by a mail client or scanner, not counted as a read'
+                            : ` · opened ${format(message.openedAt, 'MMM d, HH:mm')}`)}
+                          {message.openedAt && message.openCount > 1 && ` · loaded ${message.openCount} times`}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        {inboxBadge(message)}
+                        {statusBadge(message.status)}
+                        <Button size="sm" variant="ghost" aria-label={`View the email to ${message.toEmail}`} onClick={() => onView(message.id)}>View</Button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </ActivityPaged>
             )}
           </section>
         </>

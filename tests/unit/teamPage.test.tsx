@@ -660,6 +660,48 @@ describe('Team page', () => {
   });
 });
 
+describe('a long team is shown a page at a time', () => {
+  const MORE = Array.from({ length: 30 }, (_, i) => {
+    const n = String(i + 1).padStart(2, '0');
+    return { userId: `p${n}`, email: `person${n}@x.io`, displayName: `Person ${n}`, role: 'member' };
+  });
+  const memberRows = () => within(screen.getByRole('table', { name: 'Team members' })).getAllByRole('row').slice(1);
+
+  it('shows 25 people at a time, with no day to choose, and still counts everybody', async () => {
+    project.members.push(...MORE);
+    try {
+      renderTeam();
+      await screen.findByText('Alice');
+      // The owner, Alice, Tom, Dana and 30 more.
+      expect(screen.getByText('Total Members').nextElementSibling?.textContent).toBe('34');
+      expect(memberRows()).toHaveLength(25);
+      expect(screen.queryByLabelText('Show a day')).toBeNull();
+      const pages = screen.getByRole('navigation', { name: 'Pages of team members' });
+      expect(within(pages).getByText('Page 1 of 2')).toBeTruthy();
+      fireEvent.click(within(pages).getByRole('button', { name: /Next/ }));
+      expect(memberRows()).toHaveLength(9);
+      expect(screen.getByText('Person 30')).toBeTruthy();
+      expect(screen.queryByText('Alice')).toBeNull();
+    } finally {
+      project.members.splice(3);
+    }
+  });
+
+  it('shows ten pending invitations at a time, and still counts them all', async () => {
+    h.invitations = Array.from({ length: 12 }, (_, i) => ({
+      invitationId: `i${i}`, inviteeEmail: `new${String(i + 1).padStart(2, '0')}@x.io`, role: 'member', status: 'pending', token: `tok${i}`,
+      createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+    }));
+    renderTeam();
+    await screen.findByText('new01@x.io');
+    expect(screen.getByText('Pending Invites').nextElementSibling?.textContent).toBe('12');
+    const invites = () => screen.queryAllByText(/^new\d\d@x\.io$/).map((el) => el.textContent);
+    expect(invites()).toHaveLength(10);
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Pages of invitations' })).getByRole('button', { name: /Next/ }));
+    expect(invites()).toEqual(['new11@x.io', 'new12@x.io']);
+  });
+});
+
 describe('the invite window asks one Role, which stands for a role in the team and in this project', () => {
   const openInvite = async () => {
     renderTeam();

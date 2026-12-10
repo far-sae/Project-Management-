@@ -37,6 +37,40 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+describe('a long list of sequences', () => {
+  // Newest first, one a day at noon: 30 November down to 1 November.
+  const MANY = Array.from({ length: 30 }, (_, i) => ({
+    ...seq(`s${i}`, `Sequence ${String(30 - i).padStart(2, '0')}`, 'paused'),
+    createdAt: new Date(2026, 10, 30 - i, 12, 0),
+  }));
+  const rows = () => screen.getAllByRole('row').slice(1);
+
+  it('shows 25 at a time, with a day to choose', async () => {
+    svc.listSequences.mockResolvedValue(MANY);
+    render(<SequencesTab orgId="o1" workspaceId="w1" />);
+    await screen.findByText('Sequence 30');
+    expect(rows()).toHaveLength(25);
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Pages of sequences' })).getByRole('button', { name: /Next/ }));
+    expect(rows()).toHaveLength(5);
+    expect(rows()[4].textContent).toContain('Sequence 01');
+    fireEvent.change(screen.getByLabelText('Show a day'), { target: { value: '2026-11-03' } });
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].textContent).toContain('Sequence 03');
+  });
+
+  it('pages what the search finds, from its first page', async () => {
+    svc.listSequences.mockResolvedValue(MANY);
+    render(<SequencesTab orgId="o1" workspaceId="w1" />);
+    await screen.findByText('Sequence 30');
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Pages of sequences' })).getByRole('button', { name: /Next/ }));
+    fireEvent.change(screen.getByLabelText('Search sequences'), { target: { value: 'Sequence 1' } });
+    expect(rows().map((r) => within(r).getAllByRole('button')[0].textContent)).toEqual([
+      'Sequence 19', 'Sequence 18', 'Sequence 17', 'Sequence 16', 'Sequence 15', 'Sequence 14', 'Sequence 13', 'Sequence 12', 'Sequence 11', 'Sequence 10',
+    ]);
+    expect(screen.queryByRole('navigation', { name: 'Pages of sequences' })).toBeNull();
+  });
+});
+
 describe('the list of sequences', () => {
   it('shows one row per sequence with the columns Apollo has', async () => {
     render(<SequencesTab orgId="o1" workspaceId="w1" />);

@@ -186,10 +186,49 @@ describe('the results of one campaign', () => {
     expect(screen.getByTestId('full-email').textContent).toBe('tom');
   });
 
+  it('list 25 people at a time, with no day to choose', async () => {
+    const many = Array.from({ length: 30 }, (_, i) => person(`person${String(i + 1).padStart(2, '0')}`));
+    await show([campaign('c1', 'Spring news')], many);
+    const results = await openResults('Spring news');
+    const rows = () => within(within(results).getByRole('list', { name: 'People of this campaign' })).getAllByRole('listitem');
+    await waitFor(() => expect(rows()).toHaveLength(25));
+    expect(within(results).queryByLabelText('Show a day')).toBeNull();
+    // The chips still count everybody.
+    expect(within(within(results).getByRole('group', { name: 'Show' })).getAllByRole('button')[0].textContent).toBe('All 30');
+    fireEvent.click(within(within(results).getByRole('navigation', { name: 'Pages of people' })).getByRole('button', { name: /Next/ }));
+    expect(rows()).toHaveLength(5);
+    expect(rows()[0].textContent).toContain('person26@northwind.example');
+  });
+
   it('say so when the campaign has nobody in it', async () => {
     await show([campaign('c1', 'Empty one', { queuedCount: 0, sentCount: 0, failedCount: 0 })], []);
     const results = await openResults('Empty one');
     expect(await within(results).findByText('No recipients queued.')).toBeTruthy();
     expect(within(results).queryByRole('region', { name: 'Over time' })).toBeNull();
+  });
+});
+
+describe('the list of campaigns', () => {
+  // Newest first, one a day at noon: 12 December down to 1 December.
+  const MANY = Array.from({ length: 12 }, (_, i) => campaign(`c${i}`, `Campaign ${String(12 - i).padStart(2, '0')}`, {
+    createdAt: new Date(2026, 11, 12 - i, 12, 0),
+  }));
+  const shown = () => Array.from(document.querySelectorAll('[data-campaign]')).map((el) => el.getAttribute('data-campaign'));
+
+  it('shows ten campaigns at a time, and still adds up all of them', async () => {
+    await show(MANY);
+    expect(shown()).toHaveLength(10);
+    expect(figure(screen.getByLabelText('All campaigns together'), 'Campaigns')).toBe('Campaigns120 active · 12 paused');
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Pages of campaigns' })).getByRole('button', { name: /Next/ }));
+    expect(shown()).toEqual(['c10', 'c11']);
+  });
+
+  it('shows only the campaigns made on the day chosen', async () => {
+    await show(MANY);
+    fireEvent.change(screen.getByLabelText('Show a day'), { target: { value: '2026-12-03' } });
+    expect(shown()).toEqual(['c9']);
+    expect(screen.getByText('Campaign 03')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Show a day'), { target: { value: '2026-11-03' } });
+    expect(screen.getByText('No campaign was made on 3 Nov 2026.')).toBeTruthy();
   });
 });

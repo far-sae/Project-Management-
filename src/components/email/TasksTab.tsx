@@ -24,6 +24,8 @@ import {
   type SequenceTask, type TaskKind, type TaskOutcome, type UpcomingTask,
 } from '@/services/supabase/sequenceTasks';
 import { RichTextEditor } from './RichTextEditor';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
+import { usePagedList } from '@/hooks/usePagedList';
 
 interface TasksTabProps {
   orgId: string;
@@ -36,6 +38,25 @@ const KIND_ICON: Record<TaskKind, React.ReactNode> = {
   todo: <ListTodo className="h-4 w-4" aria-hidden />,
   linkedin: <Users className="h-4 w-4" aria-hidden />,
 };
+
+/**
+ * One part of the tasks (Overdue, Today, Later, Coming up), ten at a time.
+ * Pages only: a task is due on a day still to come as often as not, and the
+ * day box only goes up to today.
+ */
+function PagedPart<T>({ rows, label, resetKey, children }: {
+  rows: T[];
+  label: string;
+  resetKey: string;
+  children: (shown: T[]) => React.ReactNode;
+}) {
+  const pages = usePagedList(rows, { key: resetKey });
+  return (
+    <ActivityPaged pages={pages} what={{ pagesLabel: label, nothingOn: () => '' }} dayPicker={false} inset={false}>
+      {children(pages.shown)}
+    </ActivityPaged>
+  );
+}
 
 /**
  * What the sequences hand to people: calls to make, emails to write and
@@ -79,6 +100,8 @@ export const TasksTab: React.FC<TasksTabProps> = ({ orgId, workspaceId }) => {
   useEffect(() => { void load(); }, [load]);
 
   const buckets = useMemo(() => taskBuckets(tasks), [tasks]);
+  /** Another workspace, or Mine / Everyone's: every part starts again at its first page. */
+  const pagesKey = `${orgId}|${workspaceId ?? ''}|${everyone ? 'all' : 'mine'}`;
 
   const finish = async (task: SequenceTask, outcome: TaskOutcome, words: { subject?: string; bodyHtml?: string } = {}) => {
     setBusy(task.id);
@@ -170,12 +193,16 @@ export const TasksTab: React.FC<TasksTabProps> = ({ orgId, workspaceId }) => {
     </li>
   );
 
-  const section = (title: string, list: SequenceTask[], tone?: string) => (
+  const section = (title: string, list: SequenceTask[], pagesLabel: string, tone?: string) => (
     <section className="space-y-2">
       <h3 className={`text-sm font-semibold ${tone ?? ''}`}>{title} ({list.length})</h3>
       {list.length === 0
         ? <p className="text-sm text-muted-foreground">Nothing here.</p>
-        : <ul className="space-y-2">{list.map(row)}</ul>}
+        : (
+          <PagedPart rows={list} label={pagesLabel} resetKey={pagesKey}>
+            {(shown) => <ul className="space-y-2">{shown.map(row)}</ul>}
+          </PagedPart>
+        )}
     </section>
   );
 
@@ -205,22 +232,26 @@ export const TasksTab: React.FC<TasksTabProps> = ({ orgId, workspaceId }) => {
           <div className="py-12 text-center text-muted-foreground"><Loader2 className="mx-auto h-8 w-8 animate-spin" /></div>
         ) : (
           <>
-            {buckets.overdue.length > 0 && section('Overdue', buckets.overdue, 'text-destructive')}
-            {section('Today', buckets.today)}
-            {buckets.upcoming.length > 0 && section('Later', buckets.upcoming)}
+            {buckets.overdue.length > 0 && section('Overdue', buckets.overdue, 'Pages of overdue tasks', 'text-destructive')}
+            {section('Today', buckets.today, 'Pages of tasks for today')}
+            {buckets.upcoming.length > 0 && section('Later', buckets.upcoming, 'Pages of later tasks')}
             <section className="space-y-2">
               <h3 className="text-sm font-semibold">Coming up ({coming.length})</h3>
               {coming.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No tasks are coming up.</p>
               ) : (
-                <ul className="divide-y divide-border rounded-lg border border-border">
-                  {coming.map((c) => (
-                    <li key={`${c.enrollmentId}:${c.stepIndex}`} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
-                      <span className="flex items-center gap-2">{KIND_ICON[c.kind]}{stepKindLabel(c.kind)} · {c.personName}</span>
-                      <span className="text-xs text-muted-foreground">{c.sequenceName} · {format(c.dueAt, 'MMM d, HH:mm')}</span>
-                    </li>
-                  ))}
-                </ul>
+                <PagedPart rows={coming} label="Pages of tasks coming up" resetKey={pagesKey}>
+                  {(shown) => (
+                    <ul className="divide-y divide-border rounded-lg border border-border">
+                      {shown.map((c) => (
+                        <li key={`${c.enrollmentId}:${c.stepIndex}`} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+                          <span className="flex items-center gap-2">{KIND_ICON[c.kind]}{stepKindLabel(c.kind)} · {c.personName}</span>
+                          <span className="text-xs text-muted-foreground">{c.sequenceName} · {format(c.dueAt, 'MMM d, HH:mm')}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </PagedPart>
               )}
             </section>
           </>

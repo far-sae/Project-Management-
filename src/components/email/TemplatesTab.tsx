@@ -20,6 +20,11 @@ import { templateStats, replyRate, EMPTY_TEMPLATE_STATS } from '@/lib/email/temp
 import type { TemplateStats } from '@/lib/email/templateStats';
 import type { EmailTemplate } from '@/lib/email/types';
 import { RichTextEditor } from './RichTextEditor';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
+import { usePagedList } from '@/hooks/usePagedList';
+
+/** Pages only: the day a template was last changed is not a day anybody looks for. */
+const WORDS = { pagesLabel: 'Pages of templates', nothingOn: () => '' };
 
 interface TemplatesTabProps {
   orgId: string;
@@ -117,6 +122,7 @@ export const TemplatesTab: React.FC<TemplatesTabProps> = ({ orgId, workspaceId, 
     () => templates.filter((t) => (campaignStats[t.id]?.campaigns ?? 0) === 0).length,
     [templates, campaignStats],
   );
+  const pages = usePagedList(templates, { key: `${orgId}|${workspaceId ?? ''}` });
 
   const openCreate = () => {
     setEditingId(null);
@@ -231,102 +237,104 @@ export const TemplatesTab: React.FC<TemplatesTabProps> = ({ orgId, workspaceId, 
               </p>
             </div>
           ) : (
-            <div className="space-y-2">
-              {templates.map((template) => {
-                const stats = campaignStats[template.id] ?? EMPTY_TEMPLATE_STATS;
-                const rate = replyRate(stats);
-                const preview = textOf(template.bodyHtml);
-                return (
-                  <div
-                    key={template.id}
-                    className="flex items-start justify-between gap-4 p-3 bg-secondary/40 border border-border rounded-lg"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <p className="text-sm font-medium text-foreground truncate">{template.name}</p>
-                        <Badge variant="outline">
-                          {stats.campaigns} campaign{stats.campaigns === 1 ? '' : 's'}
-                        </Badge>
-                        {/* Replies over sends, and no equivalent for opens.
-                            An open rate computed from a number the product
-                            itself calls an estimate is a figure with a decimal
-                            point and no meaning, and it is the one people
-                            quote. Null rather than 0% before anything has gone
-                            out: a template nobody has used yet reading "0%"
-                            looks like a template that does not work. */}
-                        {rate !== null && (
-                          <Badge variant="outline" title={`${stats.replied} replies from ${stats.sent} sent`}>
-                            {(rate * 100).toFixed(1)}% replied
+            <ActivityPaged pages={pages} what={WORDS} dayPicker={false} inset={false}>
+              <div className="space-y-2">
+                {pages.shown.map((template) => {
+                  const stats = campaignStats[template.id] ?? EMPTY_TEMPLATE_STATS;
+                  const rate = replyRate(stats);
+                  const preview = textOf(template.bodyHtml);
+                  return (
+                    <div
+                      key={template.id}
+                      className="flex items-start justify-between gap-4 p-3 bg-secondary/40 border border-border rounded-lg"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="text-sm font-medium text-foreground truncate">{template.name}</p>
+                          <Badge variant="outline">
+                            {stats.campaigns} campaign{stats.campaigns === 1 ? '' : 's'}
                           </Badge>
-                        )}
-                      </div>
-                      {template.subject.trim() ? (
-                        <p className="text-sm text-muted-foreground mt-1 truncate">{template.subject}</p>
-                      ) : (
-                        <p className="text-sm text-muted-foreground mt-1 italic">No subject yet</p>
-                      )}
-                      {preview && (
-                        <p className="text-xs text-muted-foreground mt-1 truncate">{preview}</p>
-                      )}
-                      {/* The same counts, in the same order and the same
-                          colours, as the Campaigns list — including two open
-                          figures rather than one. `opened` excludes the opens
-                          that looked automatic and `openedAutomatically` is how
-                          many those were, so the second is what says how much
-                          to trust the first. Added together this would report a
-                          template as read by people who never saw it. */}
-                      <div className="flex items-center gap-4 text-xs mt-2 flex-wrap">
-                        <span className="text-emerald-600 dark:text-emerald-400" title="Sent">S {stats.sent}</span>
-                        <span
-                          className="text-violet-600 dark:text-violet-400"
-                          title={
-                            stats.openedAutomatically > 0
-                              ? `Opened by a person (estimate). A further ${stats.openedAutomatically} `
-                                + 'were opened automatically — Apple Mail and most security scanners load '
-                                + 'images without anybody reading the message — and are not counted here.'
-                              : 'Opened (estimate — clients that block images record nothing, so this is a floor)'
-                          }
-                        >
-                          O {stats.opened}
-                          {stats.openedAutomatically > 0 && (
-                            <span className="text-muted-foreground"> +{stats.openedAutomatically} auto</span>
+                          {/* Replies over sends, and no equivalent for opens.
+                              An open rate computed from a number the product
+                              itself calls an estimate is a figure with a decimal
+                              point and no meaning, and it is the one people
+                              quote. Null rather than 0% before anything has gone
+                              out: a template nobody has used yet reading "0%"
+                              looks like a template that does not work. */}
+                          {rate !== null && (
+                            <Badge variant="outline" title={`${stats.replied} replies from ${stats.sent} sent`}>
+                              {(rate * 100).toFixed(1)}% replied
+                            </Badge>
                           )}
-                        </span>
-                        <span className="text-blue-600 dark:text-blue-400" title="Replied">R {stats.replied}</span>
-                        <span className="text-amber-600 dark:text-amber-400" title="Bounced">B {stats.bounced}</span>
+                        </div>
+                        {template.subject.trim() ? (
+                          <p className="text-sm text-muted-foreground mt-1 truncate">{template.subject}</p>
+                        ) : (
+                          <p className="text-sm text-muted-foreground mt-1 italic">No subject yet</p>
+                        )}
+                        {preview && (
+                          <p className="text-xs text-muted-foreground mt-1 truncate">{preview}</p>
+                        )}
+                        {/* The same counts, in the same order and the same
+                            colours, as the Campaigns list — including two open
+                            figures rather than one. `opened` excludes the opens
+                            that looked automatic and `openedAutomatically` is how
+                            many those were, so the second is what says how much
+                            to trust the first. Added together this would report a
+                            template as read by people who never saw it. */}
+                        <div className="flex items-center gap-4 text-xs mt-2 flex-wrap">
+                          <span className="text-emerald-600 dark:text-emerald-400" title="Sent">S {stats.sent}</span>
+                          <span
+                            className="text-violet-600 dark:text-violet-400"
+                            title={
+                              stats.openedAutomatically > 0
+                                ? `Opened by a person (estimate). A further ${stats.openedAutomatically} `
+                                  + 'were opened automatically — Apple Mail and most security scanners load '
+                                  + 'images without anybody reading the message — and are not counted here.'
+                                : 'Opened (estimate — clients that block images record nothing, so this is a floor)'
+                            }
+                          >
+                            O {stats.opened}
+                            {stats.openedAutomatically > 0 && (
+                              <span className="text-muted-foreground"> +{stats.openedAutomatically} auto</span>
+                            )}
+                          </span>
+                          <span className="text-blue-600 dark:text-blue-400" title="Replied">R {stats.replied}</span>
+                          <span className="text-amber-600 dark:text-amber-400" title="Bounced">B {stats.bounced}</span>
+                        </div>
+                        <p className="text-xs text-muted-foreground mt-1">
+                          Updated {format(template.updatedAt, 'MMM d, yyyy')}
+                        </p>
                       </div>
-                      <p className="text-xs text-muted-foreground mt-1">
-                        Updated {format(template.updatedAt, 'MMM d, yyyy')}
-                      </p>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Button variant="outline" size="sm" onClick={() => onUseTemplate(template)}>
+                          <PenLine className="w-4 h-4 mr-2" />Use this template
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Edit ${template.name}`}
+                          onClick={() => openEdit(template)}
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Delete ${template.name}`}
+                          disabled={deletingId === template.id}
+                          onClick={() => handleDelete(template)}
+                        >
+                          {deletingId === template.id
+                            ? <Loader2 className="w-4 h-4 animate-spin" />
+                            : <Trash2 className="w-4 h-4 text-red-600" />}
+                        </Button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <Button variant="outline" size="sm" onClick={() => onUseTemplate(template)}>
-                        <PenLine className="w-4 h-4 mr-2" />Use this template
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Edit ${template.name}`}
-                        onClick={() => openEdit(template)}
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Delete ${template.name}`}
-                        disabled={deletingId === template.id}
-                        onClick={() => handleDelete(template)}
-                      >
-                        {deletingId === template.id
-                          ? <Loader2 className="w-4 h-4 animate-spin" />
-                          : <Trash2 className="w-4 h-4 text-red-600" />}
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            </ActivityPaged>
           )}
         </CardContent>
       </Card>

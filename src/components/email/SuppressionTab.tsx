@@ -8,12 +8,16 @@ import { Loader2, Search, Plus, Trash2, ShieldOff, Lock } from 'lucide-react';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import { listSuppressions, addSuppression, removeSuppression } from '@/services/supabase/email';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
+import { usePagedList } from '@/hooks/usePagedList';
 import type { EmailSuppression, SuppressionReason } from '@/lib/email/types';
 
 interface SuppressionTabProps {
   orgId: string;
   isAdmin: boolean;
 }
+
+const WORDS = { pagesLabel: 'Pages of addresses', nothingOn: (day: string) => `No address was added on ${day}.` };
 
 const reasonBadge = (reason: SuppressionReason) => {
   switch (reason) {
@@ -79,6 +83,8 @@ export const SuppressionTab: React.FC<SuppressionTabProps> = ({ orgId, isAdmin }
   };
 
   const filtered = suppressions.filter((s) => s.email.toLowerCase().includes(search.trim().toLowerCase()));
+  // Newest first (as listSuppressions reads them), a page at a time, with the day an address was added to choose.
+  const pages = usePagedList(filtered, { key: `${orgId}|${search.trim().toLowerCase()}`, at: (s) => s.createdAt, size: 25 });
 
   return (
     <Card>
@@ -135,32 +141,34 @@ export const SuppressionTab: React.FC<SuppressionTabProps> = ({ orgId, isAdmin }
             </p>
           </div>
         ) : (
-          <div className="space-y-2">
-            {filtered.map((s) => (
-              <div key={s.id} className="flex items-center justify-between gap-4 p-3 bg-secondary/40 border border-border rounded-lg">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-foreground truncate">{s.email}</p>
-                  <p className="text-xs text-muted-foreground">{format(s.createdAt, 'MMM d, yyyy')}</p>
+          <ActivityPaged pages={pages} what={WORDS} inset={false}>
+            <div className="space-y-2 py-2">
+              {pages.shown.map((s) => (
+                <div key={s.id} className="flex items-center justify-between gap-4 p-3 bg-secondary/40 border border-border rounded-lg">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-foreground truncate">{s.email}</p>
+                    <p className="text-xs text-muted-foreground">{format(s.createdAt, 'MMM d, yyyy')}</p>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    {reasonBadge(s.reason)}
+                    {isAdmin && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Remove ${s.email}`}
+                        disabled={removingId === s.id}
+                        onClick={() => handleRemove(s)}
+                      >
+                        {removingId === s.id
+                          ? <Loader2 className="w-4 h-4 animate-spin" />
+                          : <Trash2 className="w-4 h-4 text-red-600" />}
+                      </Button>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center gap-3 shrink-0">
-                  {reasonBadge(s.reason)}
-                  {isAdmin && (
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Remove ${s.email}`}
-                      disabled={removingId === s.id}
-                      onClick={() => handleRemove(s)}
-                    >
-                      {removingId === s.id
-                        ? <Loader2 className="w-4 h-4 animate-spin" />
-                        : <Trash2 className="w-4 h-4 text-red-600" />}
-                    </Button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          </ActivityPaged>
         )}
       </CardContent>
     </Card>

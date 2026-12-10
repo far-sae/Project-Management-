@@ -24,6 +24,8 @@ import {
   listProspects, listGroups, saveProspect, assignGroup, deleteProspect, moveProspectsToCrm,
 } from '@/services/supabase/emailAudience';
 import type { EmailGroup, EmailProspect, SuppressionReason } from '@/lib/email/types';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
+import { usePagedList } from '@/hooks/usePagedList';
 
 interface ProspectsTabProps {
   orgId: string;
@@ -37,6 +39,9 @@ interface ProspectsTabProps {
  */
 const ALL_GROUPS = '__all_groups__';
 const NO_GROUP = '__no_group__';
+
+/** People: pages only. */
+const PAGE_WORDS = { pagesLabel: 'Pages of prospects', nothingOn: () => '' };
 
 /** Shared by the header and every row so the columns line up. */
 const ROW_GRID =
@@ -169,6 +174,12 @@ export const ProspectsTab: React.FC<ProspectsTabProps> = ({ orgId, workspaceId }
       return fullName(p).toLowerCase().includes(term) || (p.email ?? '').toLowerCase().includes(term);
     });
   }, [prospects, search, groupFilter]);
+
+  // A page at a time, after the search and the group: another search or group starts at page 1.
+  const pages = usePagedList(filtered, {
+    key: `${orgId}|${workspaceId ?? ''}|${search.trim().toLowerCase()}|${groupFilter}`,
+    size: 25,
+  });
 
   // Selecting somebody and then filtering them out of sight would assign a
   // person the user can no longer see, so the visible set is the only set.
@@ -428,115 +439,117 @@ export const ProspectsTab: React.FC<ProspectsTabProps> = ({ orgId, workspaceId }
               </p>
             </div>
           ) : (
-            <div className="rounded-lg border border-border overflow-hidden">
-              <div
-                className={cn(ROW_GRID, 'border-b border-border bg-muted/40 text-xs font-medium text-muted-foreground')}
-              >
+            <ActivityPaged pages={pages} what={PAGE_WORDS} dayPicker={false} inset={false}>
+              <div className="rounded-lg border border-border overflow-hidden">
                 <div
-                  role="checkbox"
-                  aria-checked={allVisibleSelected}
-                  aria-label="Select every prospect shown"
-                  tabIndex={0}
-                  onClick={toggleAllVisible}
-                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleAllVisible(); } }}
-                  className="cursor-pointer"
+                  className={cn(ROW_GRID, 'border-b border-border bg-muted/40 text-xs font-medium text-muted-foreground')}
                 >
-                  <RowCheckbox checked={allVisibleSelected} />
+                  <div
+                    role="checkbox"
+                    aria-checked={allVisibleSelected}
+                    aria-label="Select every prospect shown"
+                    tabIndex={0}
+                    onClick={toggleAllVisible}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleAllVisible(); } }}
+                    className="cursor-pointer"
+                  >
+                    <RowCheckbox checked={allVisibleSelected} />
+                  </div>
+                  <span>Name</span>
+                  <span>Email</span>
+                  <span>Group</span>
+                  <span>Pain point</span>
+                  <span>Last contacted</span>
+                  <span className="sr-only">Actions</span>
                 </div>
-                <span>Name</span>
-                <span>Email</span>
-                <span>Group</span>
-                <span>Pain point</span>
-                <span>Last contacted</span>
-                <span className="sr-only">Actions</span>
-              </div>
-              <div className="divide-y divide-border">
-                {filtered.map((p) => {
-                  const checked = selectedIds.has(p.id);
-                  const group = groupName(p.groupId);
-                  return (
-                    <div key={p.id} className={cn(ROW_GRID, 'hover:bg-accent/50')}>
-                      <div
-                        role="checkbox"
-                        aria-checked={checked}
-                        aria-label={`Select ${fullName(p) || p.email || 'prospect'}`}
-                        tabIndex={0}
-                        onClick={() => toggleRow(p.id)}
-                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleRow(p.id); } }}
-                        className="cursor-pointer"
-                      >
-                        <RowCheckbox checked={checked} />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-foreground truncate">
-                          {fullName(p) || '—'}
+                <div className="divide-y divide-border">
+                  {pages.shown.map((p) => {
+                    const checked = selectedIds.has(p.id);
+                    const group = groupName(p.groupId);
+                    return (
+                      <div key={p.id} className={cn(ROW_GRID, 'hover:bg-accent/50')}>
+                        <div
+                          role="checkbox"
+                          aria-checked={checked}
+                          aria-label={`Select ${fullName(p) || p.email || 'prospect'}`}
+                          tabIndex={0}
+                          onClick={() => toggleRow(p.id)}
+                          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleRow(p.id); } }}
+                          className="cursor-pointer"
+                        >
+                          <RowCheckbox checked={checked} />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-foreground truncate">
+                            {fullName(p) || '—'}
+                          </p>
+                          <p className="text-xs text-muted-foreground truncate">{p.jobTitle ?? '—'}</p>
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm truncate">{p.email ?? '—'}</p>
+                          {/* Derived from email_suppressions, never from the
+                              contact, and there is no control here to change
+                              it — see suppressionBadge. */}
+                          {p.suppressedReason && (
+                            <div className="mt-0.5">{suppressionBadge(p.suppressedReason)}</div>
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          {group
+                            ? <Badge variant="outline" className="max-w-full truncate">{group}</Badge>
+                            : <span className="text-xs text-muted-foreground">No group</span>}
+                        </div>
+                        {/* On the row rather than behind the edit dialog: it is
+                            the merge field that makes a cold email land, and a
+                            row without it does not say whether this person is
+                            ready to be written to. */}
+                        <p className="text-sm text-muted-foreground truncate" title={p.painPoint ?? undefined}>
+                          {p.painPoint ?? '—'}
                         </p>
-                        <p className="text-xs text-muted-foreground truncate">{p.jobTitle ?? '—'}</p>
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm truncate">{p.email ?? '—'}</p>
-                        {/* Derived from email_suppressions, never from the
-                            contact, and there is no control here to change
-                            it — see suppressionBadge. */}
-                        {p.suppressedReason && (
-                          <div className="mt-0.5">{suppressionBadge(p.suppressedReason)}</div>
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        {group
-                          ? <Badge variant="outline" className="max-w-full truncate">{group}</Badge>
-                          : <span className="text-xs text-muted-foreground">No group</span>}
-                      </div>
-                      {/* On the row rather than behind the edit dialog: it is
-                          the merge field that makes a cold email land, and a
-                          row without it does not say whether this person is
-                          ready to be written to. */}
-                      <p className="text-sm text-muted-foreground truncate" title={p.painPoint ?? undefined}>
-                        {p.painPoint ?? '—'}
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        {p.lastContactedAt ? format(p.lastContactedAt, 'MMM d, yyyy') : 'Never'}
-                      </p>
-                      <div className="flex items-center gap-1 shrink-0">
-                        {p.isProspect && (
+                        <p className="text-xs text-muted-foreground">
+                          {p.lastContactedAt ? format(p.lastContactedAt, 'MMM d, yyyy') : 'Never'}
+                        </p>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {p.isProspect && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`Move ${fullName(p) || p.email || 'prospect'} to CRM`}
+                              title="Move to CRM leads"
+                              disabled={moving.has(p.id)}
+                              onClick={() => handleMoveToCrm([p])}
+                            >
+                              {moving.has(p.id)
+                                ? <Loader2 className="w-4 h-4 animate-spin" />
+                                : <UserCheck className="w-4 h-4" />}
+                            </Button>
+                          )}
                           <Button
                             variant="ghost"
                             size="icon"
-                            aria-label={`Move ${fullName(p) || p.email || 'prospect'} to CRM`}
-                            title="Move to CRM leads"
-                            disabled={moving.has(p.id)}
-                            onClick={() => handleMoveToCrm([p])}
+                            aria-label={`Edit ${fullName(p) || p.email || 'prospect'}`}
+                            onClick={() => openEdit(p)}
                           >
-                            {moving.has(p.id)
-                              ? <Loader2 className="w-4 h-4 animate-spin" />
-                              : <UserCheck className="w-4 h-4" />}
+                            <Pencil className="w-4 h-4" />
                           </Button>
-                        )}
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`Edit ${fullName(p) || p.email || 'prospect'}`}
-                          onClick={() => openEdit(p)}
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`Delete ${fullName(p) || p.email || 'prospect'}`}
-                          disabled={deletingId === p.id}
-                          onClick={() => handleDelete(p)}
-                        >
-                          {deletingId === p.id
-                            ? <Loader2 className="w-4 h-4 animate-spin" />
-                            : <Trash2 className="w-4 h-4 text-red-600" />}
-                        </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Delete ${fullName(p) || p.email || 'prospect'}`}
+                            disabled={deletingId === p.id}
+                            onClick={() => handleDelete(p)}
+                          >
+                            {deletingId === p.id
+                              ? <Loader2 className="w-4 h-4 animate-spin" />
+                              : <Trash2 className="w-4 h-4 text-red-600" />}
+                          </Button>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            </ActivityPaged>
           )}
         </CardContent>
       </Card>

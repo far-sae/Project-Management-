@@ -14,6 +14,11 @@ import {
   matchesPeopleTab, PEOPLE_TABS, peopleTab, stepKindLabel, type PeopleTabValue,
 } from '@/lib/email/sequenceView';
 import { stopReasonLabel } from './EnrollmentTable';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
+import { usePagedList } from '@/hooks/usePagedList';
+
+/** People: pages only. */
+const PAGE_WORDS = { pagesLabel: 'Pages of people', nothingOn: () => '' };
 
 export interface PeopleStep {
   stepIndex: number;
@@ -72,6 +77,8 @@ export const SequencePeople: React.FC<SequencePeopleProps> = ({
     return enrollments.filter((e) => matchesPeopleTab(e, tab)
       && (!q || e.toEmail.toLowerCase().includes(q) || (e.toName ?? '').toLowerCase().includes(q)));
   }, [enrollments, tab, search]);
+  // A page at a time, after the tab and the search; the tabs still count everybody.
+  const pages = usePagedList(shown, { key: `${tab}|${search.trim().toLowerCase()}`, size: 25 });
 
   const stepOf = (index: number) => steps.find((s) => s.stepIndex === index);
 
@@ -171,42 +178,44 @@ export const SequencePeople: React.FC<SequencePeopleProps> = ({
           <p className="text-sm">Nobody here.</p>
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-border">
-          <table className="w-full text-sm">
-            <thead className="bg-secondary/40 text-xs text-muted-foreground">
-              <tr>
-                <th scope="col" className="w-8 px-3 py-2">
-                  <input type="checkbox" aria-label="Pick everyone shown" checked={allShownPicked} onChange={pickAll} />
-                </th>
-                <th scope="col" className="px-3 py-2 text-left font-medium">Person</th>
-                <th scope="col" className="px-3 py-2 text-left font-medium">Status</th>
-                <th scope="col" className="px-3 py-2 text-left font-medium">Current step</th>
-                <th scope="col" className="px-3 py-2 text-left font-medium">Next step</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {shown.map((e) => (
-                <tr key={e.id}>
-                  <td className="px-3 py-2">
-                    <input
-                      type="checkbox"
-                      aria-label={`Pick ${e.toName || e.toEmail}`}
-                      checked={picked.has(e.id)}
-                      onChange={() => toggle(e.id)}
-                    />
-                  </td>
-                  <td className="px-3 py-2">
-                    <p className="truncate font-medium">{e.toName || e.toEmail}</p>
-                    {e.toName && <p className="truncate text-xs text-muted-foreground">{e.toEmail}</p>}
-                  </td>
-                  <td className="px-3 py-2">{statusBadge(e, sequenceIsSending)}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{where(e)}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{when(e)}</td>
+        <ActivityPaged pages={pages} what={PAGE_WORDS} dayPicker={false} inset={false}>
+          <div className="overflow-x-auto rounded-lg border border-border">
+            <table className="w-full text-sm">
+              <thead className="bg-secondary/40 text-xs text-muted-foreground">
+                <tr>
+                  <th scope="col" className="w-8 px-3 py-2">
+                    <input type="checkbox" aria-label="Pick everyone shown" checked={allShownPicked} onChange={pickAll} />
+                  </th>
+                  <th scope="col" className="px-3 py-2 text-left font-medium">Person</th>
+                  <th scope="col" className="px-3 py-2 text-left font-medium">Status</th>
+                  <th scope="col" className="px-3 py-2 text-left font-medium">Current step</th>
+                  <th scope="col" className="px-3 py-2 text-left font-medium">Next step</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {pages.shown.map((e) => (
+                  <tr key={e.id}>
+                    <td className="px-3 py-2">
+                      <input
+                        type="checkbox"
+                        aria-label={`Pick ${e.toName || e.toEmail}`}
+                        checked={picked.has(e.id)}
+                        onChange={() => toggle(e.id)}
+                      />
+                    </td>
+                    <td className="px-3 py-2">
+                      <p className="truncate font-medium">{e.toName || e.toEmail}</p>
+                      {e.toName && <p className="truncate text-xs text-muted-foreground">{e.toEmail}</p>}
+                    </td>
+                    <td className="px-3 py-2">{statusBadge(e, sequenceIsSending)}</td>
+                    <td className="px-3 py-2 text-muted-foreground">{where(e)}</td>
+                    <td className="px-3 py-2 text-muted-foreground">{when(e)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </ActivityPaged>
       )}
 
       <AlertDialog open={askRemove} onOpenChange={setAskRemove}>

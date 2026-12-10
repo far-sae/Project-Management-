@@ -40,6 +40,33 @@ const show = async () => {
   await screen.findByText('Priya Nair');
 };
 
+describe('a long list of prospects', () => {
+  const MANY = Array.from({ length: 30 }, (_, i) => prospect(`m${i}`, `Person${String(i + 1).padStart(2, '0')}`, 'Okafor'));
+  const rows = () => screen.queryAllByRole('checkbox', { name: /^Select Person/ });
+
+  it('shows 25 people at a time, with no day to choose', async () => {
+    h.listProspects.mockResolvedValue(MANY);
+    render(<ProspectsTab orgId="org-1" workspaceId="ws-1" />);
+    await screen.findByText('Person01 Okafor');
+    expect(rows()).toHaveLength(25);
+    expect(screen.queryByLabelText('Show a day')).toBeNull();
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Pages of prospects' })).getByRole('button', { name: /Next/ }));
+    expect(rows().map((r) => r.getAttribute('aria-label'))).toEqual([
+      'Select Person26 Okafor', 'Select Person27 Okafor', 'Select Person28 Okafor', 'Select Person29 Okafor', 'Select Person30 Okafor',
+    ]);
+  });
+
+  it('pages what the search finds, from its first page', async () => {
+    h.listProspects.mockResolvedValue(MANY);
+    render(<ProspectsTab orgId="org-1" workspaceId="ws-1" />);
+    await screen.findByText('Person01 Okafor');
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Pages of prospects' })).getByRole('button', { name: /Next/ }));
+    fireEvent.change(screen.getByPlaceholderText('Search by name or email'), { target: { value: 'person1' } });
+    expect(rows()).toHaveLength(10);
+    expect(screen.queryByRole('navigation', { name: 'Pages of prospects' })).toBeNull();
+  });
+});
+
 describe('moving a prospect to the CRM', () => {
   it('moves one from its row, says so, and takes it off the list', async () => {
     await show();
