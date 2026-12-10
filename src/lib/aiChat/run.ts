@@ -62,7 +62,7 @@ export async function runAgents(agents: AgentId[], input: TurnInput, deps: TurnD
       run.status = 'reading';
       run.steps.push({ text: def.reading, state: 'working' });
       tell();
-      const ctx = await readFor(run.agent, input.env, (text) => {
+      const ctx = await readFor(run.agent, { ...input.env, ask: input.message }, (text) => {
         run.steps.push({ text, state: text.startsWith('Could not') ? 'failed' : 'done' });
         tell();
       }, deps.readers);

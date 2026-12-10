@@ -280,6 +280,9 @@ const REPORT_WORDS = /\b(how many|how much|reports?|totals?|summary|summari[sz]e
 const ACTION_WORDS = /\b(create|make|add|new|move|assign|change|update|rename|delete|remove|draft|write|set|mark|schedule|book|plan|put|prepare|request|ask for|log|close)\b/;
 const QUESTION_START = /^(how|what|which|who|when|where|why|is|are|does|did|can|could|show|list|tell)\b/;
 
+/** A customer named only as who something is for: "for the client", "to my customer", "from the lead". */
+const CUSTOMER_MENTION = /\b(for|to|of|with|from|by)\s+(?:(?:the|my|our|a|an|this|that|her|his|their)\s+)?(leads?|clients?|customers?|compan(?:y|ies)|contacts?|prospects?)\b/g;
+
 /** A message that opens like an order ("create…", "please add…"): a new request, not an answer. */
 const REQUEST_START = new RegExp(`^(?:(?:please|can you|could you|now|then|also|and)\\s+)*${ACTION_WORDS.source.replace(/^\\b/, "")}`);
 
@@ -311,12 +314,18 @@ export function routeAgents(message: string, available: readonly AgentId[], befo
     settled.set(id, (settled.get(id) ?? 0) + 10);
     rest = rest.replace(phrase, " ");
   }
+  // "An invoice for the client Harbour Dental": the customer is only who the paper is for, which is not work for
+  // Sales. So where the message is about money, a customer named after "for", "to", "from"… is not counted for Sales.
+  const forSales = WORDS.money.test(rest) ? rest.replace(CUSTOMER_MENTION, " ") : rest;
   const scored = (Object.keys(WORDS) as Array<keyof typeof WORDS>)
-    .map((id) => ({
-      id,
-      hits: (rest.match(new RegExp(WORDS[id].source, "g")) ?? []).length + (settled.get(id) ?? 0),
-      at: settled.has(id) ? -1 : rest.search(WORDS[id]),
-    }))
+    .map((id) => {
+      const read = id === "sales" ? forSales : rest;
+      return {
+        id,
+        hits: (read.match(new RegExp(WORDS[id].source, "g")) ?? []).length + (settled.get(id) ?? 0),
+        at: settled.has(id) ? -1 : read.search(WORDS[id]),
+      };
+    })
     .filter((s) => s.hits > 0 && open(s.id))
     .sort((a, b) => b.hits - a.hits || a.at - b.at)
     .map((s) => s.id as AgentId);

@@ -27,6 +27,38 @@ export type RTime = { userId: string; userName?: string; clockedInAt: Date; cloc
 export type RInvoice = { id?: string; revision?: number; number: string; customer?: { name: string }; clientId: string; status: string; currency: string; totalMinor: number; payments: Array<{ amountMinor: number }>; issueDate: string; dueDate: string };
 export type RDocument = { userId: string; title: string; category: string; fileName: string; expiresOn: string | null };
 
+export type RAgreement = { id: string; title: string; type: string; status: string; created: string; participants?: Array<{ name?: string; email?: string; role?: string }>; trashedAt?: string };
+
+/** How many agreements are listed for the agent, and of how many the text is read (the ones the message is about first). */
+export const AGREEMENTS_LISTED = 100;
+export const AGREEMENT_TEXTS = 6;
+const TERMS_KEPT = 8;
+const TERM_MAX = 300;
+const MONEY_LINE = /[£$€₹]\s?\d|\b\d[\d,.]*\s?(gbp|usd|eur|inr|pounds?|dollars?|euros?|rupees?)\b|\b(fees?|prices?|totals?|rates?|deposit|retainer|monthly|annual(ly)?|per (month|year|hour|day|week))\b/i;
+
+/**
+ * The lines of an agreement's text that name money: an amount, a fee, a
+ * price. A few of them, each kept short, without the marks of the text. A
+ * heading alone ("Fees") says nothing and is left out.
+ */
+export function moneyTerms(text: string): string[] {
+  const out: string[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    if (/^\s*#/.test(raw)) continue;
+    const line = raw
+      .replace(/\*\*|__/g, '')
+      .replace(/^\s*(?:[-*]|\d+\.)\s+/, '')
+      .replace(/^\s*\|\s*|\s*\|\s*$/g, '')
+      .replace(/\s*\|\s*/g, ' · ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!line || /^[-·\s]+$/.test(line) || !MONEY_LINE.test(line)) continue;
+    out.push(line.length > TERM_MAX ? `${line.slice(0, TERM_MAX - 1)}…` : line);
+    if (out.length >= TERMS_KEPT) break;
+  }
+  return out;
+}
+
 /** Where an agent's data comes from. The page uses the app's own services; tests hand in their own. */
 export type Readers = {
   workspaces(organizationId: string): Promise<Array<{ workspaceId: string; name: string }>>;
@@ -46,6 +78,10 @@ export type Readers = {
   invoices(workspaceId: string): Promise<RInvoice[]>;
   /** The documents HR keeps for the team's people. Read only for somebody who sees the people in HR. */
   documents?(organizationId: string): Promise<RDocument[]>;
+  /** The agreements the person may see in a workspace (their own sign-in decides which). */
+  agreements?(workspaceId: string): Promise<RAgreement[]>;
+  /** The text of one agreement. */
+  agreementText?(workspaceId: string, id: string): Promise<string>;
   /** Which workspace each person is placed in (the Team page), or null when people are not placed in workspaces. */
   placements?(organizationId: string): Promise<Array<{ userId: string; workspaceId: string }> | null>;
 };
@@ -62,6 +98,8 @@ export type ReadEnv = {
    * absent under "All workspaces": everything the person may see.
    */
   onlyWorkspaceId?: string | null;
+  /** What the person wrote, so an agent reads in full the things the message is about (an agreement, say). */
+  ask?: string;
   me: { userId: string; name: string; email: string; photoURL: string };
   timeZone: string;
   now: Date;
@@ -307,6 +345,43 @@ export async function readFor(agent: AgentId, env: ReadEnv, step: (text: string)
     if (list !== null) step(count(ctx.invoices.length, 'invoice', 'invoices'));
   }
 
+  /**
+   * The agreements, for an invoice that must follow what was agreed. Read as
+   * the person, so they are the ones the person's role lets them see. All are
+   * listed; the text is read of a few only: the ones the message is about
+   * (somebody of the agreement is named in it) first, then the newest.
+   */
+  async function readAgreements() {
+    const list = r.agreements;
+    const ws = env.workspaceId ?? ctx.workspaces[0]?.id ?? null;
+    if (!list || !ws) return;
+    const all = await attempt('agreements', () => list(ws));
+    if (all === null) return;
+    const live = all.filter((a) => a && a.id && !a.trashedAt).sort((a, b) => String(b.created).localeCompare(String(a.created))).slice(0, AGREEMENTS_LISTED);
+    const peopleOf = (a: RAgreement) => (a.participants ?? []).map((x) => (x?.name ?? '').trim()).filter(Boolean).slice(0, 4);
+    const asked = ` ${(env.ask ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
+    const about = (a: RAgreement) =>
+      peopleOf(a).some((name) => name.toLowerCase().split(/\s+/).some((word) => word.length >= 4 && asked.includes(` ${word} `)))
+      || (a.title.trim().length >= 4 && asked.includes(` ${a.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `));
+    const inFull = [...live.filter(about), ...live.filter((a) => !about(a))].slice(0, AGREEMENT_TEXTS);
+    const terms = new Map<string, string[]>();
+    const text = r.agreementText;
+    if (text) {
+      await Promise.all(inFull.map(async (a) => {
+        try {
+          terms.set(a.id, moneyTerms(await text(ws, a.id)));
+        } catch {
+          /* listed without its lines */
+        }
+      }));
+    }
+    ctx.agreements = live.map((a, i) => ({
+      ref: `G${i + 1}`, id: a.id, title: a.title || 'Agreement', type: a.type || 'Agreement', status: a.status || '', people: peopleOf(a),
+      created: String(a.created ?? '').slice(0, 10), terms: terms.get(a.id) ?? [],
+    }));
+    step(live.length === 0 ? 'No agreements yet' : count(live.length, 'agreement', 'agreements'));
+  }
+
   /** The documents HR keeps, only for somebody who sees the people in HR. Read after the people, for their names. */
   async function readDocuments() {
     const read = r.documents;
@@ -342,6 +417,7 @@ export async function readFor(agent: AgentId, env: ReadEnv, step: (text: string)
       await readWorkspaces(true);
       await readLeads(true);
       await readInvoices();
+      await readAgreements();
       break;
     case 'reports': {
       const closed: NonNullable<AiCtx['closed']> = [];
@@ -401,6 +477,8 @@ export async function realReaders(): Promise<Readers> {
     hours: (org) => time.getOrganizationTimeEntries(org),
     invoices: (w) => signroom.signroomClient(w).call<RInvoice[]>('billing'),
     documents: (org) => hrDocuments.listEmployeeDocuments(org),
+    agreements: (w) => signroom.signroomClient(w).call<RAgreement[]>('agreements'),
+    agreementText: async (w, id) => (await signroom.signroomClient(w).call<{ content?: string }>(`agreements/${id}`)).content ?? '',
     placements: async (org) => {
       const placed = await hrWorkspaces.listPersonWorkspaces(org);
       return placed.available ? placed.assignments : null;

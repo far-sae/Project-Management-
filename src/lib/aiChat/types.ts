@@ -67,6 +67,12 @@ export type CtxHours = { userId: string; name: string; day: string; seconds: num
 /** `id` and `revision` are there when a payment can be recorded on the invoice. */
 export type CtxInvoice = { id?: string; revision?: number; number: string; customer: string; status: string; currency: string; totalMinor: number; paidMinor: number; issueDate: string; dueDate: string };
 
+/**
+ * An agreement as the Money agent reads it: who it is with, its state, and the
+ * lines of its text that name money (`terms`, of the few whose text was read).
+ */
+export type CtxAgreement = { ref: string; id: string; title: string; type: string; status: string; people: string[]; created: string; terms: string[] };
+
 /** What the person may do, as the page knows it. */
 export type CtxRights = {
   /** Reads only: never a plan. */
@@ -130,6 +136,8 @@ export type AiCtx = {
   companies?: CtxCompany[];
   /** The team's HR documents, when the person may see them. */
   documents?: CtxDocument[];
+  /** The agreements the person may see, when the agent read them (Money). Left out when they could not be read. */
+  agreements?: CtxAgreement[];
   /** The time zone the company saved for itself, or null when it follows each person's own. */
   companyTimeZone?: string | null;
   /** Who owns the team. */

@@ -7,7 +7,7 @@ import { isDoneColumn, leadName, TEAM_ROLE_NAME } from './plan';
 import type { AgentId, AiCtx } from './types';
 
 /** The most of each kind of thing one turn sends: the newest first, as the readers sort them. */
-export const DATA_LIMITS = { tasks: 300, leads: 300, deals: 200, followUps: 200, invoices: 300, hours: 300, leave: 200, templates: 100, campaigns: 100, companies: 300, documents: 300 } as const;
+export const DATA_LIMITS = { tasks: 300, leads: 300, deals: 200, followUps: 200, invoices: 300, hours: 300, leave: 200, templates: 100, campaigns: 100, companies: 300, documents: 300, agreements: 100 } as const;
 
 const money = (n: number) => n.toFixed(2);
 const minor = (n: number) => (n / 100).toFixed(2);
@@ -140,6 +140,16 @@ function hr(ctx: AiCtx): AiDataSection[] {
   ];
 }
 
+/** The agreements, each with the lines of its text that name money (of the ones whose text was read). */
+function agreements(ctx: AiCtx): AiDataSection[] {
+  if (ctx.agreements === undefined) return [];
+  const lines = ctx.agreements.slice(0, DATA_LIMITS.agreements).flatMap((a) => [
+    bits(a.ref, a.type, a.title, a.people.length > 0 && `with ${a.people.join(', ')}`, a.status, a.created && `made ${a.created}`),
+    ...a.terms.map((term) => `${a.ref} says: ${term}`),
+  ]);
+  return [{ name: 'agreements', lines: orNone(lines, 'No agreements yet.') }];
+}
+
 function invoices(ctx: AiCtx): AiDataSection {
   return {
     name: 'invoices',
@@ -204,6 +214,7 @@ export function dataFor(agent: AgentId, ctx: AiCtx): AiDataSection[] {
           : []),
         leads(ctx, true),
         invoices(ctx),
+        ...agreements(ctx),
       ];
     case 'reports': {
       const out = [you(ctx)];
