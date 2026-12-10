@@ -55,6 +55,9 @@ export const AgreementDetailPage: React.FC = () => {
   const [ask, setAsk] = useState<Ask>(null);
   /** "Resend invitations" asks once more before they go. */
   const [askResend, setAskResend] = useState(false);
+  /** Long lists open with the newest few: a busy agreement no longer means scrolling far down. */
+  const edits = useShortList(a?.edits?.length ?? 0, 5);
+  const events = useShortList(a?.events.length ?? 0, 8);
 
   const load = useCallback(async () => {
     if (!workspaceId || !id) { setA(null); setLoading(false); return; }
@@ -393,6 +396,28 @@ export const AgreementDetailPage: React.FC = () => {
                 </div>
               </Card>
             )}
+
+            {/* Everything that happened, after the boxes above: the newest first, a few at a time. */}
+            <Card title="Activity" note="An append-only account of this agreement.">
+              {a.events.length === 0 ? (
+                <p className="px-4 py-6 text-center text-sm text-muted-foreground">Nothing has happened yet.</p>
+              ) : (
+                <ol>
+                  {[...a.events].reverse().slice(0, events.shown).map((e) => (
+                    <li key={e.seq} className="border-b border-border/60 px-4 py-2.5 last:border-0">
+                      <p className="text-sm font-medium text-foreground">{e.type}</p>
+                      <p className="break-words text-xs tabular-nums text-muted-foreground">
+                        <time dateTime={e.at}>{utcDateTime(e.at)}</time> · {e.actor}
+                      </p>
+                      {typeof e.detail?.reason === 'string' && e.detail.reason && (
+                        <p className="mt-0.5 break-words text-sm text-muted-foreground">{e.detail.reason}</p>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              )}
+              <MoreButton list={events} />
+            </Card>
           </div>
 
           {/* The side column. Its boxes sit in one column of their own, right under each other: put straight
@@ -405,7 +430,7 @@ export const AgreementDetailPage: React.FC = () => {
           {(a.edits?.length ?? 0) > 0 && (
             <Card title="Draft edits" note="Who changed the draft, and which parts. Not part of the signing record.">
               <ol>
-                {(a.edits ?? []).map((e, n) => (
+                {(a.edits ?? []).slice(0, edits.shown).map((e, n) => (
                   <li key={`${e.at}-${n}`} className="border-b border-border/60 px-4 py-2.5 last:border-0">
                     <p className="text-sm font-medium text-foreground">Changed {partsText(e.changed)}</p>
                     <p className="break-words text-xs tabular-nums text-muted-foreground">
@@ -414,28 +439,10 @@ export const AgreementDetailPage: React.FC = () => {
                   </li>
                 ))}
               </ol>
+              <MoreButton list={edits} />
             </Card>
           )}
 
-          <Card title="Activity" note="An append-only account of this agreement.">
-            {a.events.length === 0 ? (
-              <p className="px-4 py-6 text-center text-sm text-muted-foreground">Nothing has happened yet.</p>
-            ) : (
-              <ol>
-                {[...a.events].reverse().map((e) => (
-                  <li key={e.seq} className="border-b border-border/60 px-4 py-2.5 last:border-0">
-                    <p className="text-sm font-medium text-foreground">{e.type}</p>
-                    <p className="break-words text-xs tabular-nums text-muted-foreground">
-                      <time dateTime={e.at}>{utcDateTime(e.at)}</time> · {e.actor}
-                    </p>
-                    {typeof e.detail?.reason === 'string' && e.detail.reason && (
-                      <p className="mt-0.5 break-words text-sm text-muted-foreground">{e.detail.reason}</p>
-                    )}
-                  </li>
-                ))}
-              </ol>
-            )}
-          </Card>
           </div>
         </div>
       </div>
@@ -501,3 +508,21 @@ export const AgreementDetailPage: React.FC = () => {
 };
 
 export default AgreementDetailPage;
+
+type ShortList = { total: number; shown: number; all: boolean; toggle: () => void; first: number };
+
+/** The newest `first` rows of a list, or all of them once asked. */
+function useShortList(total: number, first: number): ShortList {
+  const [all, setAll] = useState(false);
+  return { total, first, all, shown: all ? total : first, toggle: () => setAll((v) => !v) };
+}
+
+/** "Show all 23" under a list cut short, and "Show fewer" to fold it again. Nothing when the list is short. */
+const MoreButton: React.FC<{ list: ShortList }> = ({ list }) =>
+  list.total > list.first ? (
+    <div className="border-t border-border/60 px-4 py-2">
+      <Button variant="ghost" size="sm" className="-ml-2" aria-expanded={list.all} onClick={list.toggle}>
+        {list.all ? 'Show fewer' : `Show all ${list.total}`}
+      </Button>
+    </div>
+  ) : null;

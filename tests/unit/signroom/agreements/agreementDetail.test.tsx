@@ -314,7 +314,7 @@ describe('AgreementDetailPage', () => {
     });
   });
 
-  it('keeps Emails, Draft edits and Activity in one column, right under each other, beside the main boxes', async () => {
+  it('puts Activity under the main boxes, after Retention, and keeps Emails and Draft edits beside them', async () => {
     stored = awaiting({
       edits: [{ at: '2026-11-03T15:00:00.000Z', actor: 'sam@example.com', changed: ['text'] }],
     });
@@ -324,12 +324,47 @@ describe('AgreementDetailPage', () => {
     const emails = screen.getByRole('region', { name: 'Emails' });
     const edits = screen.getByRole('region', { name: 'Draft edits' });
     const activity = screen.getByRole('region', { name: 'Activity' });
-    // Two columns and no more: a box put straight into the grid would start under the tall main column.
     const grid = people.parentElement!.parentElement!;
     expect(grid.children).toHaveLength(2);
-    const side = grid.children[1];
-    expect([emails, edits, activity].map((box) => box.parentElement)).toEqual([side, side, side]);
+    const [main, side] = Array.from(grid.children);
+    // The main column: People, Document, Retention (an owner sees it here), then Activity last.
+    expect(activity.parentElement).toBe(main);
+    expect(main.lastElementChild).toBe(activity);
+    expect([emails, edits].map((box) => box.parentElement)).toEqual([side, side]);
     expect(side.className).toContain('flex-col');
+  });
+
+  it('shows only the newest edits and activity first, with a button for the rest', async () => {
+    const edits = Array.from({ length: 23 }, (_, i) => ({
+      at: new Date(Date.UTC(2026, 11, 10, 15, i)).toISOString(), actor: 'sam@example.com', changed: ['text'],
+    })).reverse();
+    const events = Array.from({ length: 14 }, (_, i) => ({
+      seq: i + 1, type: i === 13 ? 'Newest thing' : 'Older thing', actor: 'sam@example.com', at: new Date(Date.UTC(2026, 11, 10, 15, i)).toISOString(), detail: {},
+    }));
+    stored = awaiting({ edits, events });
+    renderPage();
+    await opened();
+    const box = screen.getByRole('region', { name: 'Draft edits' });
+    expect(within(box).getAllByRole('listitem')).toHaveLength(5);
+    expect(within(box).getAllByRole('listitem')[0].querySelector('time')?.getAttribute('dateTime')).toBe(edits[0].at);
+    fireEvent.click(within(box).getByRole('button', { name: 'Show all 23' }));
+    expect(within(box).getAllByRole('listitem')).toHaveLength(23);
+    fireEvent.click(within(box).getByRole('button', { name: 'Show fewer' }));
+    expect(within(box).getAllByRole('listitem')).toHaveLength(5);
+
+    const activity = screen.getByRole('region', { name: 'Activity' });
+    expect(within(activity).getAllByRole('listitem')).toHaveLength(8);
+    expect(within(activity).getAllByRole('listitem')[0].textContent).toContain('Newest thing');
+    fireEvent.click(within(activity).getByRole('button', { name: 'Show all 14' }));
+    expect(within(activity).getAllByRole('listitem')).toHaveLength(14);
+  });
+
+  it('has no button when the list is short', async () => {
+    stored = awaiting({ edits: [{ at: '2026-11-03T15:00:00.000Z', actor: 'sam@example.com', changed: ['text'] }] });
+    renderPage();
+    await opened();
+    expect(within(screen.getByRole('region', { name: 'Draft edits' })).queryByRole('button', { name: /Show all/ })).toBeNull();
+    expect(within(screen.getByRole('region', { name: 'Activity' })).queryByRole('button', { name: /Show all/ })).toBeNull();
   });
 
   describe('who edited the draft', () => {
