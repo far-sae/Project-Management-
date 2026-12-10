@@ -9,6 +9,7 @@ import { StatusPill } from '@/components/common/StatusPill';
 import { EmptyBox, ErrorBox, LoadingBox } from '@/components/myHr/MyHrBits';
 import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
 import { usePagedList } from '@/hooks/usePagedList';
+import { NameSearch, NOBODY_FOUND, nameMatches } from '@/components/common/NameSearch';
 import { formatYmd, HR_PAGE_SIZE, TABLE_BOX, TABLE_HEAD_ROW, TABLE_ROW } from '@/components/hr/leave/leaveView';
 import { useFormatMoney } from '@/hooks/useFormatMoney';
 import { publicMessage } from '@/lib/publicError';
@@ -28,6 +29,9 @@ const day = (ymd: string | null | undefined) => {
 };
 
 const PAGE_WORDS = { pagesLabel: 'Pages of former staff', nothingOn: (on: string) => `Nobody left on ${on}.` };
+const PAYSLIP_WORDS = { pagesLabel: 'Pages of payslips', nothingOn: (on: string) => `No pay period ended on ${on}.` };
+const HOURS_WORDS = { pagesLabel: 'Pages of hours', nothingOn: (on: string) => `No shift on ${on}.` };
+const DOCUMENT_WORDS = { pagesLabel: 'Pages of documents', nothingOn: (on: string) => `No document was added on ${on}.` };
 
 /**
  * The people who left, with their last day. "Open" shows their payslips, hours
@@ -40,14 +44,24 @@ export const FormerStaffList: React.FC<{
   /** Whose list it is (the organization): another one starts again at page 1 with no day chosen. */
   pagesKey?: string;
 }> = ({ leavers, loading, onOpen, pagesKey = '' }) => {
-  const sorted = useMemo(() => [...leavers].sort((a, b) => b.leftOn.localeCompare(a.leftOn)), [leavers]);
-  const pages = usePagedList(sorted, { key: pagesKey, at: (l) => parseISO(l.leftOn.slice(0, 10)), size: HR_PAGE_SIZE });
+  const [query, setQuery] = useState('');
+  const sorted = useMemo(
+    () => [...leavers].filter((l) => nameMatches(query, l.displayName, l.email)).sort((a, b) => b.leftOn.localeCompare(a.leftOn)),
+    [leavers, query],
+  );
+  const pages = usePagedList(sorted, { key: `${pagesKey}|${query}`, at: (l) => parseISO(l.leftOn.slice(0, 10)), size: HR_PAGE_SIZE });
   if (loading) return <LoadingBox label="Loading former staff" />;
   if (leavers.length === 0) {
     return <EmptyBox icon={UserMinus} title="Nobody has left yet." note="When someone leaves, use “Has left” on their row. They show here with their last day." />;
   }
   return (
     <div className={TABLE_BOX}>
+      <div className="border-b border-border/60 px-4 py-2">
+        <NameSearch value={query} onChange={setQuery} />
+      </div>
+      {sorted.length === 0 ? (
+        <p className="px-4 py-8 text-center text-sm text-muted-foreground">{NOBODY_FOUND}</p>
+      ) : (
       <ActivityPaged pages={pages} what={PAGE_WORDS}>
       <div className="overflow-x-auto">
         <table aria-label="Former staff" className="w-full min-w-[720px] text-left text-sm">
@@ -81,6 +95,7 @@ export const FormerStaffList: React.FC<{
         </table>
       </div>
       </ActivityPaged>
+      )}
     </div>
   );
 };
@@ -109,11 +124,14 @@ const PayslipsPart: React.FC<{ organizationId: string; userId: string }> = ({ or
   const fmt = useFormatMoney();
   const load = useCallback(() => listPayslipsOf(organizationId, userId), [organizationId, userId]);
   const { items, loading, error, retry } = useList<PastPayslip>(load, 'Could not load the payslips.');
+  const newest = useMemo(() => [...items].sort((a, b) => (b.periodEnd ?? '').localeCompare(a.periodEnd ?? '')), [items]);
+  const pages = usePagedList(newest, { key: `${organizationId}|${userId}`, at: (p) => parseISO((p.periodEnd ?? '1970-01-01').slice(0, 10)), size: HR_PAGE_SIZE });
   if (loading) return <LoadingBox label="Loading payslips" />;
   if (error) return <ErrorBox message={error} onRetry={retry} />;
   if (items.length === 0) return <EmptyBox icon={Receipt} title="No payslips." note="Only pay runs that were finalised or paid show here." />;
   return (
     <div className={TABLE_BOX}>
+      <ActivityPaged pages={pages} what={PAYSLIP_WORDS} futureDays>
       <table className="w-full text-left text-sm">
         <thead>
           <tr className={TABLE_HEAD_ROW}>
@@ -123,7 +141,7 @@ const PayslipsPart: React.FC<{ organizationId: string; userId: string }> = ({ or
           </tr>
         </thead>
         <tbody>
-          {items.map((p) => (
+          {pages.shown.map((p) => (
             <tr key={p.itemId} className={TABLE_ROW}>
               <td className="whitespace-nowrap px-4 tabular-nums">{day(p.periodStart)} – {day(p.periodEnd)}</td>
               <td className="px-4">
@@ -134,6 +152,7 @@ const PayslipsPart: React.FC<{ organizationId: string; userId: string }> = ({ or
           ))}
         </tbody>
       </table>
+      </ActivityPaged>
       <p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">The full payslips are in Payroll, under each pay run.</p>
     </div>
   );
@@ -145,6 +164,8 @@ const SINCE_EVER = new Date(2000, 0, 1);
 const HoursPart: React.FC<{ organizationId: string; userId: string }> = ({ organizationId, userId }) => {
   const load = useCallback(() => listMyShifts(organizationId, userId, SINCE_EVER), [organizationId, userId]);
   const { items, loading, error, retry } = useList<MyShift>(load, 'Could not load the hours.');
+  const newest = useMemo(() => [...items].sort((a, b) => b.clockedInAt.getTime() - a.clockedInAt.getTime()), [items]);
+  const pages = usePagedList(newest, { key: `${organizationId}|${userId}`, at: (s) => s.clockedInAt, size: HR_PAGE_SIZE });
   if (loading) return <LoadingBox label="Loading hours" />;
   if (error) return <ErrorBox message={error} onRetry={retry} />;
   if (items.length === 0) return <EmptyBox icon={Clock} title="No hours." />;
@@ -154,6 +175,7 @@ const HoursPart: React.FC<{ organizationId: string; userId: string }> = ({ organ
     <div className="flex flex-col gap-2">
       <p className="text-sm text-muted-foreground">{hoursText(total)} in total</p>
       <div className={TABLE_BOX}>
+        <ActivityPaged pages={pages} what={HOURS_WORDS}>
         <table className="w-full text-left text-sm">
           <thead>
             <tr className={TABLE_HEAD_ROW}>
@@ -163,7 +185,7 @@ const HoursPart: React.FC<{ organizationId: string; userId: string }> = ({ organ
             </tr>
           </thead>
           <tbody>
-            {items.map((s) => (
+            {pages.shown.map((s) => (
               <tr key={s.entryId} className={TABLE_ROW}>
                 <td className="whitespace-nowrap px-4 tabular-nums">{format(s.clockedInAt, 'EEE d MMM yyyy')}</td>
                 <td className="whitespace-nowrap px-4 tabular-nums">
@@ -174,6 +196,7 @@ const HoursPart: React.FC<{ organizationId: string; userId: string }> = ({ organ
             ))}
           </tbody>
         </table>
+        </ActivityPaged>
       </div>
     </div>
   );
@@ -183,6 +206,8 @@ const DocumentsPart: React.FC<{ organizationId: string; userId: string }> = ({ o
   const load = useCallback(() => listMyDocuments(organizationId, userId), [organizationId, userId]);
   const { items, loading, error, retry } = useList<EmployeeDocument>(load, 'Could not load the documents.');
   const [opening, setOpening] = useState<string | null>(null);
+  const newest = useMemo(() => [...items].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()), [items]);
+  const pages = usePagedList(newest, { key: `${organizationId}|${userId}`, at: (d) => d.createdAt, size: HR_PAGE_SIZE });
   const open = async (doc: EmployeeDocument) => {
     setOpening(doc.id);
     try {
@@ -198,6 +223,7 @@ const DocumentsPart: React.FC<{ organizationId: string; userId: string }> = ({ o
   if (items.length === 0) return <EmptyBox icon={FolderOpen} title="No documents." />;
   return (
     <div className={TABLE_BOX}>
+      <ActivityPaged pages={pages} what={DOCUMENT_WORDS}>
       <table className="w-full text-left text-sm">
         <thead>
           <tr className={TABLE_HEAD_ROW}>
@@ -207,7 +233,7 @@ const DocumentsPart: React.FC<{ organizationId: string; userId: string }> = ({ o
           </tr>
         </thead>
         <tbody>
-          {items.map((d) => (
+          {pages.shown.map((d) => (
             <tr key={d.id} className={TABLE_ROW}>
               <td className="max-w-[18rem] px-4 py-2">
                 <p className="truncate font-medium" title={d.title}>{d.title}</p>
@@ -224,6 +250,7 @@ const DocumentsPart: React.FC<{ organizationId: string; userId: string }> = ({ o
           ))}
         </tbody>
       </table>
+      </ActivityPaged>
     </div>
   );
 };

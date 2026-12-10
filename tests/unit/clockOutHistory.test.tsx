@@ -49,6 +49,16 @@ describe('the clock-outs that were decided', () => {
     expect(row.textContent).toContain('The door log says 17:00.');
   });
 
+  it('finds the clock-outs of one person by name', async () => {
+    h.list.mockResolvedValue([decided(), decided({ id: 'r2', userId: 'dana', userName: 'Dana' })]);
+    show();
+    const region = await screen.findByRole('region', { name: 'Decided clock-outs' });
+    fireEvent.change(within(region).getByLabelText('Search by name'), { target: { value: 'DANA' } });
+    const list = within(region).getAllByRole('listitem');
+    expect(list).toHaveLength(1);
+    expect(list[0].textContent).toContain('Dana');
+  });
+
   it('a declined one says who declined it and why', async () => {
     h.list.mockResolvedValue([decided({ status: 'declined', finalOutAt: null, decisionNote: 'You were seen leaving at 15:00.' })]);
     show();

@@ -51,6 +51,19 @@ describe('the asks to fix a time that were done', () => {
     expect(within(region).getAllByRole('listitem')).toHaveLength(1);
   });
 
+  it('finds the asks of one person by name', async () => {
+    h.list.mockResolvedValue([done(), done({ id: 'f2', userId: 'dana' }), done({ id: 'f3', userId: 'dana' })]);
+    show();
+    const region = await box();
+    fireEvent.change(within(region).getByLabelText('Search by name'), { target: { value: 'dan' } });
+    const rows = within(region).getAllByRole('listitem');
+    expect(rows).toHaveLength(2);
+    expect(rows.every((r) => r.textContent?.includes('Dana'))).toBe(true);
+    fireEvent.change(within(region).getByLabelText('Search by name'), { target: { value: 'zz' } });
+    expect(within(region).queryAllByRole('listitem')).toHaveLength(0);
+    expect(within(region).getByText('Nobody with that name.')).toBeTruthy();
+  });
+
   it('in a workspace, only its people', async () => {
     h.list.mockResolvedValue([done(), done({ id: 'f2', userId: 'dana' })]);
     show({ inScope: (id) => id === 'dana' });

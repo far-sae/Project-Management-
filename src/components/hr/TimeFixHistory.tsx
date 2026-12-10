@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCheck } from 'lucide-react';
 import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
 import { usePagedList } from '@/hooks/usePagedList';
+import { NameSearch, NOBODY_FOUND, nameMatches } from '@/components/common/NameSearch';
 import { shortDayText, timeInZone } from '@/lib/companyTime';
 import { listDoneTimeFixRequests, type DoneTimeFixRequest } from '@/services/supabase/myHr';
 
@@ -28,6 +29,7 @@ const WORDS = { pagesLabel: 'Pages of fixed times', nothingOn: (day: string) => 
  */
 export const TimeFixHistory: React.FC<TimeFixHistoryProps> = ({ organizationId, timeZone, nameOf, inScope, reloadKey = 0 }) => {
   const [all, setAll] = useState<DoneTimeFixRequest[]>([]);
+  const [query, setQuery] = useState('');
 
   useEffect(() => {
     let alive = true;
@@ -44,7 +46,9 @@ export const TimeFixHistory: React.FC<TimeFixHistoryProps> = ({ organizationId, 
       .sort((a, b) => b.resolvedAt.getTime() - a.resolvedAt.getTime()),
     [all, inScope],
   );
-  const pages = usePagedList(done, { key: organizationId, at: (r) => r.resolvedAt });
+  // A name typed in the box: only that person's asks, then a page at a time.
+  const found = useMemo(() => done.filter((r) => nameMatches(query, nameOf(r.userId))), [done, query, nameOf]);
+  const pages = usePagedList(found, { key: `${organizationId}|${query}`, at: (r) => r.resolvedAt });
 
   if (done.length === 0) return null;
 
@@ -58,6 +62,12 @@ export const TimeFixHistory: React.FC<TimeFixHistoryProps> = ({ organizationId, 
       <p className="border-b border-border/60 px-4 py-2 text-xs text-muted-foreground">
         The asks to fix a clock-in or clock-out time that were put right, and who marked each one done.
       </p>
+      <div className="border-b border-border/60 px-4 py-2">
+        <NameSearch value={query} onChange={setQuery} />
+      </div>
+      {found.length === 0 ? (
+        <p className="px-4 py-8 text-center text-sm text-muted-foreground">{NOBODY_FOUND}</p>
+      ) : (
       <ActivityPaged pages={pages} what={WORDS}>
         <ul className="divide-y divide-border/60">
           {pages.shown.map((r) => (
@@ -74,6 +84,7 @@ export const TimeFixHistory: React.FC<TimeFixHistoryProps> = ({ organizationId, 
           ))}
         </ul>
       </ActivityPaged>
+      )}
     </section>
   );
 };

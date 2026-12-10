@@ -3,6 +3,7 @@ import { History } from 'lucide-react';
 import { StatusPill } from '@/components/common/StatusPill';
 import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
 import { usePagedList } from '@/hooks/usePagedList';
+import { NameSearch, NOBODY_FOUND, nameMatches } from '@/components/common/NameSearch';
 import { REQUEST_MARK } from '@/lib/clockOutRequest';
 import { shortDayText, timeInZone } from '@/lib/companyTime';
 import { shortDuration } from '@/lib/hrClock';
@@ -30,6 +31,7 @@ const WORDS = { pagesLabel: 'Pages of decided clock-outs', nothingOn: (day: stri
  */
 export const ClockOutHistory: React.FC<ClockOutHistoryProps> = ({ organizationId, timeZone, inScope, reloadKey = 0 }) => {
   const [all, setAll] = useState<ClockOutRequest[]>([]);
+  const [query, setQuery] = useState('');
 
   useEffect(() => {
     let alive = true;
@@ -46,7 +48,9 @@ export const ClockOutHistory: React.FC<ClockOutHistoryProps> = ({ organizationId
       .sort((a, b) => (b.decidedAt as Date).getTime() - (a.decidedAt as Date).getTime()),
     [all, inScope],
   );
-  const pages = usePagedList(decided, { key: organizationId, at: (r) => r.decidedAt as Date });
+  // A name typed in the box: only that person's clock-outs, then a page at a time.
+  const found = useMemo(() => decided.filter((r) => nameMatches(query, nameOf(r))), [decided, query]);
+  const pages = usePagedList(found, { key: `${organizationId}|${query}`, at: (r) => r.decidedAt as Date });
 
   if (decided.length === 0) return null;
 
@@ -60,6 +64,12 @@ export const ClockOutHistory: React.FC<ClockOutHistoryProps> = ({ organizationId
       <p className="border-b border-border/60 px-4 py-2 text-xs text-muted-foreground">
         The forgotten clock-outs that were approved or declined, and who decided each one.
       </p>
+      <div className="border-b border-border/60 px-4 py-2">
+        <NameSearch value={query} onChange={setQuery} />
+      </div>
+      {found.length === 0 ? (
+        <p className="px-4 py-8 text-center text-sm text-muted-foreground">{NOBODY_FOUND}</p>
+      ) : (
       <ActivityPaged pages={pages} what={WORDS}>
         <ul className="divide-y divide-border/60">
           {pages.shown.map((r) => {
@@ -97,6 +107,7 @@ export const ClockOutHistory: React.FC<ClockOutHistoryProps> = ({ organizationId
           })}
         </ul>
       </ActivityPaged>
+      )}
     </section>
   );
 };
