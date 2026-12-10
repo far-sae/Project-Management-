@@ -29,6 +29,7 @@ import { dispatchNotificationsRefresh } from "@/lib/notificationEvents";
 import { appLinkOf } from "@/lib/notificationLink";
 import { describeTaskChanges } from "@/lib/taskChangeSummary";
 import { INDIA_PRICING } from "@/types/subscription";
+import { liveChannel } from './liveChannel';
 
 /** Project columns safe for the browser—never includes lock_pin_hash. Requires migration 019 (has_lock_pin). */
 const PROJECTS_SAFE_SELECT =
@@ -876,8 +877,7 @@ export const subscribeToProjects = (
   const channelName = `projects-${organizationId}-${Math.random().toString(36).slice(2, 11)}`;
   // console.log("🔌 Creating channel:", channelName);
 
-  let channel = supabase
-    .channel(channelName)
+  let channel = liveChannel(channelName)
     .on(
       "postgres_changes",
       { event: "*", schema: "public", table: "projects" },
@@ -1421,8 +1421,7 @@ export const subscribeToTasks = (
 
   void fetchAndPush();
 
-  const channel = supabase
-    .channel(`tasks-${projectId}-${Math.random().toString(36).slice(2, 11)}`)
+  const channel = liveChannel(`tasks-${projectId}-${Math.random().toString(36).slice(2, 11)}`)
     .on(
       "postgres_changes",
       {
@@ -1647,8 +1646,7 @@ export const subscribeToComments = (
 ) => {
   getTaskComments(taskId, organizationId).then(callback);
 
-  const channel = supabase
-    .channel(`comments-${taskId}-${Math.random().toString(36).slice(2, 9)}`)
+  const channel = liveChannel(`comments-${taskId}-${Math.random().toString(36).slice(2, 9)}`)
     .on(
       "postgres_changes",
       {
@@ -2480,8 +2478,7 @@ export const subscribeToProjectChatReactions = (
 
   load();
 
-  const channel = supabase
-    .channel(`project-chat-r-${projectId}-${Math.random().toString(36).slice(2, 9)}`)
+  const channel = liveChannel(`project-chat-r-${projectId}-${Math.random().toString(36).slice(2, 9)}`)
     .on(
       "postgres_changes",
       {
@@ -2568,8 +2565,7 @@ export const subscribeToProjectChat = (
 
   load();
 
-  const channel = supabase
-    .channel(
+  const channel = liveChannel(
       `project-chat-${projectId}-${Math.random().toString(36).slice(2, 9)}`,
     )
     .on(
@@ -2669,8 +2665,7 @@ export const subscribeToUserNotifications = (
       try { supabase.removeChannel(prev); } catch { /* noop */ }
     }
 
-    const next = supabase
-      .channel(
+    const next = liveChannel(
         `notifications-${userId}-${Math.random().toString(36).slice(2, 9)}`,
       )
       .on(
@@ -2751,8 +2746,7 @@ export const subscribeToUserComments = (
       }
     });
 
-  const channel = supabase
-    .channel("user-comments-changes")
+  const channel = liveChannel("user-comments-changes")
     .on(
       "postgres_changes",
       {
@@ -2962,8 +2956,7 @@ export const subscribeToGlobalUserComments = (
 ) => {
   getUserComments(userId, organizationId).then(callback);
 
-  const channel = supabase
-    .channel("global-user-comments-changes")
+  const channel = liveChannel("global-user-comments-changes")
     .on(
       "postgres_changes",
       {
@@ -3083,8 +3076,7 @@ export const subscribeToActivity = (
 
   fetch();
 
-  const channel = supabase
-    .channel(
+  const channel = liveChannel(
       `activity-${organizationId}-${Math.random().toString(36).slice(2, 9)}`,
     )
     .on(
@@ -3145,8 +3137,7 @@ export const subscribeToTaskActivity = (
       }
     });
 
-  const channel = supabase
-    .channel(
+  const channel = liveChannel(
       `task-activity-${taskId}-${Math.random().toString(36).slice(2, 11)}`,
     )
     .on(
@@ -3415,8 +3406,7 @@ export const subscribeToDirectMessageReactions = (
 
   load();
 
-  const channel = supabase
-    .channel(`dm-r-${threadKey}-${Math.random().toString(36).slice(2, 9)}`)
+  const channel = liveChannel(`dm-r-${threadKey}-${Math.random().toString(36).slice(2, 9)}`)
     .on(
       "postgres_changes",
       { event: "INSERT", schema: "public", table: "direct_message_reactions", filter: `thread_key=eq.${threadKey}` },
@@ -3451,8 +3441,7 @@ export const subscribeToDirectMessages = (
 
   load();
 
-  const channel = supabase
-    .channel(`dm-${threadKey}-${Math.random().toString(36).slice(2, 9)}`)
+  const channel = liveChannel(`dm-${threadKey}-${Math.random().toString(36).slice(2, 9)}`)
     .on(
       "postgres_changes",
       {

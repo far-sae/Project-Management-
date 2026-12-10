@@ -2,6 +2,7 @@ import { supabase } from "./config";
 import { logger } from "@/lib/logger";
 import type { PageKey } from "@/lib/pageCatalog";
 import { normalizeMenuPages } from "@/lib/workspaceScope";
+import { liveChannel } from './liveChannel';
 
 export interface Workspace {
   workspaceId: string;
@@ -154,8 +155,7 @@ export const subscribeToWorkspaces = (
   const channelName = `workspaces-${organizationId}-${Math.random().toString(36).substr(2, 9)}`;
 
   // Subscribe to changes
-  const channel = supabase
-    .channel(channelName)
+  const channel = liveChannel(channelName)
     .on(
       "postgres_changes",
       {

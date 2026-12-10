@@ -1,5 +1,6 @@
 import { supabase } from "./config";
 import { logger } from "@/lib/logger";
+import { liveChannel } from './liveChannel';
 
 export type EmploymentType = "employee" | "contractor";
 export type EmployeeStatus = "active" | "onboarding" | "terminated";
@@ -281,8 +282,7 @@ export const subscribeToEmployees = (
   const channelName = `employees-${organizationId}-${Math.random()
     .toString(36)
     .slice(2, 9)}`;
-  const channel = supabase
-    .channel(channelName)
+  const channel = liveChannel(channelName)
     .on(
       "postgres_changes",
       {

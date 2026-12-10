@@ -4,7 +4,6 @@ import { Loader2, StickyNote, Trash2, Save, Pencil, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
-import { supabase } from '@/services/supabase/config';
 import {
   listNotes, createNote, updateNote, deleteNote,
 } from '@/services/supabase/crmHub/notes';
@@ -14,6 +13,7 @@ import { FilePicker, NoteFiles } from './NoteFiles';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
+import { liveChannel } from '@/services/supabase/liveChannel';
 
 /** 28px square icon button on a note (touch-sized on phones). */
 const NOTE_ICON_BUTTON = 'w-10 px-0 text-muted-foreground md:w-7';
@@ -103,8 +103,7 @@ export const NotesPanel: React.FC<Props> = ({ scopedTo, title = 'Notes' }) => {
 
   useEffect(() => {
     if (!orgId) return;
-    const channel = supabase
-      .channel(`crm-notes-${orgId}-${scopeKey}`)
+    const channel = liveChannel(`crm-notes-${orgId}-${scopeKey}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'crm_notes', filter: `organization_id=eq.${orgId}` },

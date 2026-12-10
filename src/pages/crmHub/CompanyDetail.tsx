@@ -12,7 +12,6 @@ import { RecordEdits } from '@/components/crmHub/RecordEdits';
 import { useCrmCurrency } from '@/context/CrmCurrencyContext';
 import { useCrmDealStages } from '@/hooks/useCrmHub';
 import { useDealMoney } from '@/hooks/useDealMoney';
-import { supabase } from '@/services/supabase/config';
 import { getCompany, deleteCompany, updateCompany } from '@/services/supabase/crmHub/companies';
 import { EditableFact } from '@/components/crmHub/EditableFact';
 import { SmartFieldValue } from '@/components/crmHub/SmartFieldValue';
@@ -61,6 +60,7 @@ import { AgreementsPanel } from '@/components/signroom/agreements/AgreementsPane
 import { InvoicesPanel } from '@/components/signroom/billing/InvoicesPanel';
 import { CompanyAccountPanel } from '@/components/signroom/billing/CompanyAccountPanel';
 import { BillingPlansPanel } from '@/components/signroom/billing/BillingPlansPanel';
+import { liveChannel } from '@/services/supabase/liveChannel';
 
 const BOX = 'overflow-hidden rounded-lg border border-border bg-card';
 /** One row of a list inside a card. */
@@ -197,8 +197,7 @@ export const CrmCompanyDetailPage: React.FC = () => {
 
   useEffect(() => {
     if (!orgId || !id) return;
-    const channel = supabase
-      .channel(`crm-company-detail-${id}`)
+    const channel = liveChannel(`crm-company-detail-${id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_notes', filter: `company_id=eq.${id}` }, () => void refresh())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_activities', filter: `company_id=eq.${id}` }, () => void refresh())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_deals', filter: `company_id=eq.${id}` }, () => void refresh())

@@ -1,5 +1,6 @@
 import { supabase } from "./config";
 import { logger } from "@/lib/logger";
+import { liveChannel } from './liveChannel';
 
 export type ExpenseStatus = "pending" | "approved" | "rejected";
 
@@ -391,8 +392,7 @@ export const subscribeToExpenses = (
   const channelName = `expenses-${organizationId}-${Math.random()
     .toString(36)
     .slice(2, 9)}`;
-  const channel = supabase
-    .channel(channelName)
+  const channel = liveChannel(channelName)
     .on(
       "postgres_changes",
       {

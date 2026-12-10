@@ -2,6 +2,7 @@ import { supabase } from "./config";
 import { logger } from "@/lib/logger";
 import { REASON_NEEDED, timeFixProblem } from "@/lib/hrClock";
 import { allRows } from "./crmHub/allRows";
+import { liveChannel } from './liveChannel';
 
 /** Where reading all time entries stops whatever happens (a guard against a mistake, far above real use). */
 const MAX_TIME_ROWS = 200_000;
@@ -444,8 +445,7 @@ export const subscribeToTimeEntries = (
   const channelName = `time-entries-${organizationId}-${Math.random()
     .toString(36)
     .slice(2, 9)}`;
-  const channel = supabase
-    .channel(channelName)
+  const channel = liveChannel(channelName)
     .on(
       "postgres_changes",
       {
@@ -475,8 +475,7 @@ export const subscribeToOwnShifts = (
   onChange: () => void,
 ): (() => void) => {
   if (isLocalOrg(organizationId)) return () => {};
-  const channel = supabase
-    .channel(`own-shifts-${userId}-${Math.random().toString(36).slice(2, 9)}`)
+  const channel = liveChannel(`own-shifts-${userId}-${Math.random().toString(36).slice(2, 9)}`)
     .on(
       "postgres_changes",
       {

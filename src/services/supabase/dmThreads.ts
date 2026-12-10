@@ -4,6 +4,7 @@
 // and a signal when something changes. The list itself is src/lib/chatThreads.ts.
 import { supabase } from '@/services/supabase/config';
 import type { ChatPerson, DmRow } from '@/lib/chatThreads';
+import { liveChannel } from './liveChannel';
 
 type Row = Record<string, unknown>;
 
@@ -41,8 +42,7 @@ export async function fetchChatPeople(userIds: string[]): Promise<ChatPerson[]> 
 /** Calls `onChange` when a message to `me` arrives or is marked read. Returns the function that stops it. */
 export function subscribeToMyDms(me: string, onChange: () => void): () => void {
   if (!me) return () => undefined;
-  const channel = supabase
-    .channel(`dm-list-${me}-${Math.random().toString(36).slice(2, 9)}`)
+  const channel = liveChannel(`dm-list-${me}-${Math.random().toString(36).slice(2, 9)}`)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'direct_messages', filter: `recipient_id=eq.${me}` }, () => onChange())
     .subscribe();
   return () => { void supabase.removeChannel(channel); };

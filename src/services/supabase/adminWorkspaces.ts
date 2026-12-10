@@ -11,6 +11,7 @@
  * the rule of before holds (see src/lib/adminHome.ts).
  */
 import { supabase } from './config';
+import { liveChannel } from './liveChannel';
 
 export interface AdminWorkspace {
   userId: string;
@@ -104,8 +105,7 @@ export const subscribeToAdminWorkspaces = (
 
   void load().then((first) => {
     if (!active || !first?.available) return;
-    const channel = supabase
-      .channel(`org-admin-workspaces-${organizationId}-${Math.random().toString(36).slice(2, 9)}`)
+    const channel = liveChannel(`org-admin-workspaces-${organizationId}-${Math.random().toString(36).slice(2, 9)}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: TABLE, filter: `organization_id=eq.${organizationId}` }, () => {
         void load();
       })

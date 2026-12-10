@@ -14,6 +14,7 @@ import {
   type DayHours,
   type ShiftLike,
 } from "@/lib/workHours";
+import { liveChannel } from './liveChannel';
 
 export type PayrollStatus = "draft" | "finalized" | "paid";
 
@@ -1020,8 +1021,7 @@ export const subscribeToPayrollRuns = (
   const channelName = `payroll-runs-${organizationId}-${Math.random()
     .toString(36)
     .slice(2, 9)}`;
-  const channel = supabase
-    .channel(channelName)
+  const channel = liveChannel(channelName)
     .on(
       "postgres_changes",
       {

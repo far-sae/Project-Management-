@@ -1,7 +1,6 @@
 import { publicMessage } from '@/lib/publicError';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useOrganization } from '@/context/OrganizationContext';
-import { supabase } from '@/services/supabase/config';
 import { listCompanies } from '@/services/supabase/crmHub/companies';
 import { listContacts } from '@/services/supabase/crmHub/contacts';
 import { listDeals } from '@/services/supabase/crmHub/deals';
@@ -13,6 +12,7 @@ import { useSelectedWorkspace } from '@/hooks/useSelectedWorkspace';
 import { concreteCrmWorkspaceId } from '@/lib/crmWorkspace';
 import type { PersonKind } from '@/services/supabase/prospectColumn';
 import type { CrmActivity, CrmCompany, CrmContact, CrmDeal, CrmDealStage, CrmTag, CrmTask } from '@/types/crmHub';
+import { liveChannel } from '@/services/supabase/liveChannel';
 
 interface UseListResult<T> {
   items: T[];
@@ -96,8 +96,7 @@ export const useCrmCompanies = (): UseListResult<CrmCompany> => {
 
   useEffect(() => {
     if (!orgId) return;
-    const channel = supabase
-      .channel(`crm-companies-${orgId}`)
+    const channel = liveChannel(`crm-companies-${orgId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_companies', filter: `organization_id=eq.${orgId}` }, () => void refresh())
       .subscribe();
     return () => { channel.unsubscribe(); };
@@ -138,8 +137,7 @@ export const useCrmContacts = (kind: PersonKind = 'leads'): UseListResult<CrmCon
 
   useEffect(() => {
     if (!orgId) return;
-    const channel = supabase
-      .channel(`crm-contacts-${kind}-${orgId}`)
+    const channel = liveChannel(`crm-contacts-${kind}-${orgId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_contacts', filter: `organization_id=eq.${orgId}` }, () => void refresh())
       .subscribe();
     return () => { channel.unsubscribe(); };
@@ -209,8 +207,7 @@ export const useCrmDeals = (): UseListResult<CrmDeal> => {
 
   useEffect(() => {
     if (!orgId) return;
-    const channel = supabase
-      .channel(`crm-deals-${orgId}`)
+    const channel = liveChannel(`crm-deals-${orgId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_deals', filter: `organization_id=eq.${orgId}` }, () => void refresh())
       .subscribe();
     return () => { channel.unsubscribe(); };
@@ -246,8 +243,7 @@ export const useCrmTags = (): UseListResult<CrmTag> => {
 
   useEffect(() => {
     if (!orgId) return;
-    const channel = supabase
-      .channel(`crm-tags-${orgId}`)
+    const channel = liveChannel(`crm-tags-${orgId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_tags', filter: `organization_id=eq.${orgId}` }, () => void refresh())
       .subscribe();
     return () => { channel.unsubscribe(); };
@@ -280,8 +276,7 @@ export const useContactTagsMap = (): UseContactTagsMapResult => {
 
   useEffect(() => {
     if (!orgId) return;
-    const channel = supabase
-      .channel(`crm-contact-tags-${orgId}`)
+    const channel = liveChannel(`crm-contact-tags-${orgId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_contact_tags' }, () => void refresh())
       .subscribe();
     return () => { channel.unsubscribe(); };
@@ -316,8 +311,7 @@ export const useCrmActivities = (limit = 200): UseListResult<CrmActivity> => {
 
   useEffect(() => {
     if (!orgId) return;
-    const channel = supabase
-      .channel(`crm-activities-${orgId}`)
+    const channel = liveChannel(`crm-activities-${orgId}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'crm_activities', filter: `organization_id=eq.${orgId}` }, () => void refresh())
       .subscribe();
     return () => { channel.unsubscribe(); };
@@ -353,8 +347,7 @@ export const useCrmTasks = (): UseListResult<CrmTask> => {
 
   useEffect(() => {
     if (!orgId) return;
-    const channel = supabase
-      .channel(`crm-tasks-${orgId}`)
+    const channel = liveChannel(`crm-tasks-${orgId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_tasks', filter: `organization_id=eq.${orgId}` }, () => void refresh())
       .subscribe();
     return () => { channel.unsubscribe(); };

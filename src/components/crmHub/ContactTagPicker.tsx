@@ -3,7 +3,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Loader2, Plus, X, Settings, Check } from 'lucide-react';
 import { toast } from 'sonner';
-import { supabase } from '@/services/supabase/config';
 import { useCrmTags } from '@/hooks/useCrmHub';
 import {
   listContactTagIds, attachTagToContact, detachTagFromContact,
@@ -12,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import {
   Popover, PopoverContent, PopoverTrigger,
 } from '@/components/ui/popover';
+import { liveChannel } from '@/services/supabase/liveChannel';
 
 interface Props {
   contactId: string;
@@ -41,8 +41,7 @@ export const ContactTagPicker: React.FC<Props> = ({ contactId, variant = 'panel'
   useEffect(() => { void refresh(); }, [refresh]);
 
   useEffect(() => {
-    const channel = supabase
-      .channel(`crm-contact-tags-${contactId}`)
+    const channel = liveChannel(`crm-contact-tags-${contactId}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'crm_contact_tags', filter: `contact_id=eq.${contactId}` },

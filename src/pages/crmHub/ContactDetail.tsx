@@ -9,7 +9,6 @@ import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
 import { RecordEdits } from '@/components/crmHub/RecordEdits';
-import { supabase } from '@/services/supabase/config';
 import {
   getContact, updateContact, deleteContact, listLeadCategories,
 } from '@/services/supabase/crmHub/contacts';
@@ -78,6 +77,7 @@ import { RecordEmailCheck } from '@/components/crmHub/RecordChecks';
 import { emailCheckOf } from '@/lib/email/emailCheck';
 import { CallRecording, recordedCallId } from '@/components/crmHub/CallRecording';
 import { useCalling } from '@/hooks/useCalling';
+import { liveChannel } from '@/services/supabase/liveChannel';
 import { useActivityPages } from '@/hooks/useActivityPages';
 import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
 import {
@@ -420,8 +420,7 @@ export const CrmContactDetailPage: React.FC = () => {
 
   useEffect(() => {
     if (!orgId || !id) return;
-    const channel = supabase
-      .channel(`crm-contact-detail-${id}`)
+    const channel = liveChannel(`crm-contact-detail-${id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_notes', filter: `contact_id=eq.${id}` }, () => void refresh())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_activities', filter: `contact_id=eq.${id}` }, () => void refresh())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_tasks', filter: `contact_id=eq.${id}` }, () => void refresh())

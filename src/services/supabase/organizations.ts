@@ -7,6 +7,7 @@ import {
   CreateOrganizationInput,
   UpdateOrganizationInput,
 } from "@/types/organization";
+import { liveChannel } from './liveChannel';
 
 // ============================================
 // CREATE ORGANIZATION
@@ -320,8 +321,7 @@ export const subscribeToOrganization = (
   getOrganization(organizationId).then(callback);
 
   // Subscribe to changes
-  const channel = supabase
-    .channel(`organization-${organizationId}`)
+  const channel = liveChannel(`organization-${organizationId}`)
     .on(
       "postgres_changes",
       {

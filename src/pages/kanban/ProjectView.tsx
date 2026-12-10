@@ -67,6 +67,7 @@ import { ProjectMindMap } from '@/components/mindmap/ProjectMindMap';
 import { DoneTasksView } from '@/components/kanban/DoneTasksView';
 import { isCompletedTaskStatus } from '@/lib/kanbanTaskColumn';
 import { usePartOpen } from '@/hooks/usePartOpen';
+import { liveChannel } from '@/services/supabase/liveChannel';
 
 // ── Timeline view constants ────────────────────────────────
 const DAYS_WIDTH = 40;
@@ -644,8 +645,7 @@ export const ProjectView: React.FC = () => {
         }
       }
     };
-    const channel = supabase
-      .channel(`project-${projectId}`)
+    const channel = liveChannel(`project-${projectId}`)
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'projects', filter: `project_id=eq.${projectId}` },

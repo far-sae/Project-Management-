@@ -6,7 +6,6 @@ import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
 import { OwnerField, ownerName } from '@/components/crmHub/OwnerField';
 import { useOrganization } from '@/context/OrganizationContext';
-import { supabase } from '@/services/supabase/config';
 import { getDeal, updateDeal, deleteDeal } from '@/services/supabase/crmHub/deals';
 import { getCompany } from '@/services/supabase/crmHub/companies';
 import { getContact } from '@/services/supabase/crmHub/contacts';
@@ -47,6 +46,7 @@ import { usePartOpen } from '@/hooks/usePartOpen';
 import { InvoicesPanel } from '@/components/signroom/billing/InvoicesPanel';
 import { DealMoneySummary } from '@/components/crmHub/DealMoneySummary';
 import { DealQuote } from '@/components/crmHub/DealQuote';
+import { liveChannel } from '@/services/supabase/liveChannel';
 
 const when = (d: Date) => d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -139,8 +139,7 @@ export const CrmDealDetailPage: React.FC = () => {
 
   useEffect(() => {
     if (!orgId || !id) return;
-    const channel = supabase
-      .channel(`crm-deal-detail-${id}`)
+    const channel = liveChannel(`crm-deal-detail-${id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_notes', filter: `deal_id=eq.${id}` }, () => void refresh())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_activities', filter: `deal_id=eq.${id}` }, () => void refresh())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_tasks', filter: `deal_id=eq.${id}` }, () => void refresh())

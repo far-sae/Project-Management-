@@ -69,6 +69,7 @@ import {
   type ProjectMemberProfile,
 } from '@/services/supabase/projectMemberProfiles';
 import { useSelectedWorkspace } from '@/hooks/useSelectedWorkspace';
+import { liveChannel } from '@/services/supabase/liveChannel';
 
 const INVITATION_DATE_FORMATTER = new Intl.DateTimeFormat(undefined, {
   dateStyle: 'medium',
@@ -295,8 +296,7 @@ export const Team: React.FC = () => {
   useEffect(() => {
     if (!selectedProject) return;
 
-    const channel = supabase
-      .channel(`team-${selectedProject}`)
+    const channel = liveChannel(`team-${selectedProject}`)
       .on(
         "postgres_changes",
         {

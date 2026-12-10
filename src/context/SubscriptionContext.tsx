@@ -22,6 +22,7 @@ import { getPricingForCountry } from "@/services/geolocation/pricing-data";
 import { isAppOwner } from "@/lib/app-owner";
 
 import { hasPlanFeature, type AppFeature } from '@/lib/planFeatures';
+import { liveChannel } from '@/services/supabase/liveChannel';
 export type { AppFeature } from '@/lib/planFeatures';
 
 interface SubscriptionContextType {
@@ -188,8 +189,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode; }> = ({
     if (!holderId) return;
 
     // Realtime listener — re-fetch whenever the holder's subscription row changes
-    const channel = supabase
-      .channel(`sub-${holderId}`)
+    const channel = liveChannel(`sub-${holderId}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "subscriptions", filter: `user_id=eq.${holderId}` },

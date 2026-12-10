@@ -13,6 +13,7 @@ import { adminHomeOf, adminReachOf } from '@/lib/adminHome';
 import { subscribeToPersonWorkspaces } from '@/services/supabase/hrWorkspaces';
 import { subscribeToAdminWorkspaces, type AdminWorkspace } from '@/services/supabase/adminWorkspaces';
 import { chosenCurrency, currencyToSave } from '@/lib/preferredCurrency';
+import { liveChannel } from '@/services/supabase/liveChannel';
 
 interface OrganizationContextType {
   organization: Organization | null;
@@ -349,8 +350,7 @@ export const OrganizationProvider: React.FC<{ children: ReactNode; }> = ({ child
   useEffect(() => {
     if (!organization?.organizationId) return;
 
-    const channel = supabase
-      .channel(`org-${organization.organizationId}`)
+    const channel = liveChannel(`org-${organization.organizationId}`)
       .on(
         'postgres_changes',
         {

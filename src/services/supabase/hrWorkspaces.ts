@@ -1,4 +1,5 @@
 import { supabase } from './config';
+import { liveChannel } from './liveChannel';
 
 // Which workspace each person belongs to, for HR. The table comes from
 // migration 185_hr_person_workspace.sql.
@@ -134,8 +135,7 @@ export const subscribeToPersonWorkspaces = (
 
   void load().then((first) => {
     if (!active || !first?.available) return;
-    const channel = supabase
-      .channel(`hr-person-workspaces-${organizationId}-${Math.random().toString(36).slice(2, 9)}`)
+    const channel = liveChannel(`hr-person-workspaces-${organizationId}-${Math.random().toString(36).slice(2, 9)}`)
       .on(
         'postgres_changes',
         {

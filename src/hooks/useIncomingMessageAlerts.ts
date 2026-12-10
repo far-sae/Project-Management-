@@ -3,6 +3,7 @@ import { supabase } from '@/services/supabase/config';
 import { playChatChime } from '@/lib/notificationSound';
 import { appIsInFront } from '@/services/calling/incomingAlert';
 import { chimeMutedByStatus } from '@/hooks/usePresenceStatusPreference';
+import { liveChannel } from '@/services/supabase/liveChannel';
 
 /**
  * Desktop notification for a new chat message when TaskCalendar isn't in
@@ -69,8 +70,7 @@ export function useIncomingMessageAlerts(
 ): void {
   useEffect(() => {
     if (!userId || !enabled) return;
-    const channel = supabase
-      .channel(`dm-alerts-${userId}-${Math.random().toString(36).slice(2, 9)}`)
+    const channel = liveChannel(`dm-alerts-${userId}-${Math.random().toString(36).slice(2, 9)}`)
       .on(
         'postgres_changes',
         {
