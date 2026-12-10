@@ -16,6 +16,8 @@ const h = vi.hoisted(() => ({
   fixTimeEntry: vi.fn(),
   /** Shift id to the state of its clock-out request (waiting, or declined). */
   held: new Map<string, string>(),
+  /** More people in the team, for a long list. */
+  moreMembers: [] as unknown[],
 }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/services/supabase/clockOutRequests', () => ({ heldShifts: async () => h.held }));
@@ -30,6 +32,7 @@ vi.mock('@/context/OrganizationContext', () => ({
         { userId: 'ben', displayName: 'Ben', email: 'b@x.io', status: 'active', role: 'member' },
         { userId: 'old', displayName: 'Gone', email: 'g@x.io', status: 'removed', role: 'member' },
         { userId: 'dana', displayName: 'Dana', email: 'd@x.io', status: 'removed', role: 'member' },
+        ...h.moreMembers,
       ],
     },
     isOwner: h.isOwner,
@@ -56,6 +59,26 @@ afterEach(() => {
   h.leavers = [];
   h.fixTimeEntry.mockReset();
   h.held = new Map();
+  h.moreMembers = [];
+});
+
+describe('TeamAttendance: a big team', () => {
+  it('lists twenty people to a page, with Next for the rest, and no second day box', () => {
+    h.entries = [];
+    h.moreMembers = Array.from({ length: 23 }, (_, i) => ({
+      userId: `p${i}`, displayName: `Person ${String(i + 1).padStart(2, '0')}`, email: `p${i}@x.io`, status: 'active', role: 'member',
+    }));
+    render(<TeamAttendance />);
+    const bodyRows = () => screen.getAllByRole('row').slice(1);
+    expect(bodyRows()).toHaveLength(20);
+    expect(screen.getByText('Page 1 of 2')).toBeTruthy();
+    // The day is chosen above the table already: the pages add no "Show a day".
+    expect(screen.queryByLabelText('Show a day')).toBeNull();
+    // The figures still count the whole team.
+    expect(screen.getByText('0 / 25')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(bodyRows()).toHaveLength(5);
+  });
 });
 
 describe('TeamAttendance', () => {

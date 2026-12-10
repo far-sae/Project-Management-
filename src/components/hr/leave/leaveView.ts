@@ -15,6 +15,9 @@ export const TABLE_BOX = 'overflow-hidden rounded-lg border border-border';
 export const TABLE_HEAD_ROW = 'h-10 border-b border-border bg-surface-2 text-xs text-muted-foreground';
 export const TABLE_ROW = 'h-12 border-b border-border/60 transition-colors last:border-0 hover:bg-surface-2';
 
+/** Rows on one page of a long HR list (leave, documents, people, attendance). */
+export const HR_PAGE_SIZE = 20;
+
 /** 28px square icon button in a row (touch-sized on phones). */
 export const ROW_ICON_BUTTON = 'w-10 px-0 text-muted-foreground md:w-7';
 

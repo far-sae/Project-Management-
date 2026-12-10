@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { format } from 'date-fns';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { format, parseISO } from 'date-fns';
 import { ExternalLink, FolderOpen, Loader2, Receipt, Clock, UserMinus } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -7,7 +7,9 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { StatusPill } from '@/components/common/StatusPill';
 import { EmptyBox, ErrorBox, LoadingBox } from '@/components/myHr/MyHrBits';
-import { formatYmd, TABLE_BOX, TABLE_HEAD_ROW, TABLE_ROW } from '@/components/hr/leave/leaveView';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
+import { usePagedList } from '@/hooks/usePagedList';
+import { formatYmd, HR_PAGE_SIZE, TABLE_BOX, TABLE_HEAD_ROW, TABLE_ROW } from '@/components/hr/leave/leaveView';
 import { useFormatMoney } from '@/hooks/useFormatMoney';
 import { publicMessage } from '@/lib/publicError';
 import { hoursText, openInNewTab, shiftSeconds } from '@/lib/hrSelf';
@@ -25,14 +27,28 @@ const day = (ymd: string | null | undefined) => {
   }
 };
 
-/** The people who left, with their last day. "Open" shows their payslips, hours and documents. */
-export const FormerStaffList: React.FC<{ leavers: HrLeaver[]; loading: boolean; onOpen: (leaver: HrLeaver) => void }> = ({ leavers, loading, onOpen }) => {
+const PAGE_WORDS = { pagesLabel: 'Pages of former staff', nothingOn: (on: string) => `Nobody left on ${on}.` };
+
+/**
+ * The people who left, with their last day. "Open" shows their payslips, hours
+ * and documents. Newest last day first, a page at a time, with a day to choose.
+ */
+export const FormerStaffList: React.FC<{
+  leavers: HrLeaver[];
+  loading: boolean;
+  onOpen: (leaver: HrLeaver) => void;
+  /** Whose list it is (the organization): another one starts again at page 1 with no day chosen. */
+  pagesKey?: string;
+}> = ({ leavers, loading, onOpen, pagesKey = '' }) => {
+  const sorted = useMemo(() => [...leavers].sort((a, b) => b.leftOn.localeCompare(a.leftOn)), [leavers]);
+  const pages = usePagedList(sorted, { key: pagesKey, at: (l) => parseISO(l.leftOn.slice(0, 10)), size: HR_PAGE_SIZE });
   if (loading) return <LoadingBox label="Loading former staff" />;
   if (leavers.length === 0) {
     return <EmptyBox icon={UserMinus} title="Nobody has left yet." note="When someone leaves, use “Has left” on their row. They show here with their last day." />;
   }
   return (
     <div className={TABLE_BOX}>
+      <ActivityPaged pages={pages} what={PAGE_WORDS}>
       <div className="overflow-x-auto">
         <table aria-label="Former staff" className="w-full min-w-[720px] text-left text-sm">
           <thead>
@@ -45,7 +61,7 @@ export const FormerStaffList: React.FC<{ leavers: HrLeaver[]; loading: boolean; 
             </tr>
           </thead>
           <tbody>
-            {leavers.map((l) => (
+            {pages.shown.map((l) => (
               <tr key={l.id} className={TABLE_ROW}>
                 <td className="max-w-[16rem] px-4 py-2">
                   <p className="truncate font-medium text-foreground" title={l.displayName}>{l.displayName}</p>
@@ -64,6 +80,7 @@ export const FormerStaffList: React.FC<{ leavers: HrLeaver[]; loading: boolean; 
           </tbody>
         </table>
       </div>
+      </ActivityPaged>
     </div>
   );
 };

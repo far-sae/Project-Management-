@@ -17,6 +17,8 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { PageHeader } from '@/components/common/PageHeader';
 import { StatusPill } from '@/components/common/StatusPill';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
+import { usePagedList } from '@/hooks/usePagedList';
 import { cn } from '@/lib/utils';
 import { todayYmd } from '@/lib/leave';
 import type { UseEmployeeDocuments } from '@/hooks/useEmployeeDocuments';
@@ -29,6 +31,7 @@ import { formatFileSize } from '@/services/supabase/storage';
 import { documentExpiry, filterDocuments, type DocumentFilters } from './documents/documentHelpers';
 import { UploadDocumentDialog } from './documents/UploadDocumentDialog';
 import { HrSetupNotice } from './HrSetupNotice';
+import { HR_PAGE_SIZE } from './leave/leaveView';
 import { formatYmd } from './overview/dates';
 import { errorText } from './overview/errorText';
 import { PersonAvatar, personName } from './overview/SectionBox';
@@ -39,7 +42,11 @@ export interface HrDocumentsTabProps {
   docs: UseEmployeeDocuments;
   /** The company time zone: which day "today" is. Left out, the viewer's own. */
   timeZone?: string;
+  /** Whose list it is (organization and workspace): another one starts again at page 1 with no day chosen. */
+  pagesKey?: string;
 }
+
+const PAGE_WORDS = { pagesLabel: 'Pages of documents', nothingOn: (day: string) => `No document was uploaded on ${day}.` };
 
 const CATEGORIES = Object.keys(DOCUMENT_CATEGORY_LABEL) as DocumentCategory[];
 const NO_FILTERS: DocumentFilters = { userId: 'all', category: 'all', search: '' };
@@ -48,8 +55,8 @@ const NO_FILTERS: DocumentFilters = { userId: 'all', category: 'all', search: ''
 const ROW_ICON_BUTTON = 'w-10 px-0 text-muted-foreground md:w-7';
 
 /** Every employee's documents: filter, open, upload and delete. */
-export const HrDocumentsTab: React.FC<HrDocumentsTabProps> = ({ people, docs, timeZone }) => {
-  const [filters, setFilters] = useState<DocumentFilters>(NO_FILTERS);
+export const HrDocumentsTab: React.FC<HrDocumentsTabProps> = ({ people, docs, timeZone, pagesKey = '' }) => {
+  const [filters, setFilterState] = useState<DocumentFilters>(NO_FILTERS);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<EmployeeDocument | null>(null);
@@ -61,7 +68,17 @@ export const HrDocumentsTab: React.FC<HrDocumentsTabProps> = ({ people, docs, ti
     [people],
   );
   const peopleById = useMemo(() => new Map(people.map((p) => [p.userId, p])), [people]);
-  const visible = useMemo(() => filterDocuments(docs.documents, filters), [docs.documents, filters]);
+  // Newest upload first, a page at a time, with a day to choose (the day it was uploaded).
+  const visible = useMemo(
+    () => filterDocuments(docs.documents, filters).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()),
+    [docs.documents, filters],
+  );
+  const pages = usePagedList(visible, { key: pagesKey, at: (d) => d.createdAt, size: HR_PAGE_SIZE });
+  /** Other filters: back to the first page (a day chosen stays chosen). */
+  const setFilters: typeof setFilterState = (next) => {
+    setFilterState(next);
+    pages.setPage(1);
+  };
 
   const header = (withUpload: boolean) => (
     <PageHeader
@@ -223,6 +240,7 @@ export const HrDocumentsTab: React.FC<HrDocumentsTabProps> = ({ people, docs, ti
                 </Button>
               </div>
             ) : (
+              <ActivityPaged pages={pages} what={PAGE_WORDS}>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[880px] text-left text-sm">
                   <thead>
@@ -239,7 +257,7 @@ export const HrDocumentsTab: React.FC<HrDocumentsTabProps> = ({ people, docs, ti
                     </tr>
                   </thead>
                   <tbody>
-                    {visible.map((doc) => {
+                    {pages.shown.map((doc) => {
                       const person = peopleById.get(doc.userId);
                       const expiry = documentExpiry(doc.expiresOn, today);
                       return (
@@ -325,6 +343,7 @@ export const HrDocumentsTab: React.FC<HrDocumentsTabProps> = ({ people, docs, ti
                   </tbody>
                 </table>
               </div>
+              </ActivityPaged>
             )}
           </div>
         </div>

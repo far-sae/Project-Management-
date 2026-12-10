@@ -21,6 +21,8 @@ export interface HrLeaveTabProps {
   leave: UseLeave;
   /** The company time zone: which day "today" is. Left out, the viewer's own. */
   timeZone?: string;
+  /** Whose lists they are (organization and workspace): another one starts the lists again at page 1. */
+  pagesKey?: string;
 }
 
 type Section = 'requests' | 'balances' | 'holidays';
@@ -37,7 +39,7 @@ const TabCount: React.FC<{ value: number }> = ({ value }) => (
  * leave for everyone, decides requests, sets allowances and keeps the list of
  * public holidays.
  */
-export const HrLeaveTab: React.FC<HrLeaveTabProps> = ({ people, leave, timeZone }) => {
+export const HrLeaveTab: React.FC<HrLeaveTabProps> = ({ people, leave, timeZone, pagesKey = '' }) => {
   const today = todayYmd(new Date(), timeZone);
   const currentYear = Number(today.slice(0, 4));
 
@@ -131,7 +133,7 @@ export const HrLeaveTab: React.FC<HrLeaveTabProps> = ({ people, leave, timeZone 
             </div>
 
             <TabsContent value="requests">
-              <LeaveRequestsTable people={people} leave={leave} />
+              <LeaveRequestsTable people={people} leave={leave} pagesKey={pagesKey} />
             </TabsContent>
 
             <TabsContent value="balances" className="flex flex-col gap-3">
@@ -139,7 +141,7 @@ export const HrLeaveTab: React.FC<HrLeaveTabProps> = ({ people, leave, timeZone 
                 <YearSelect year={year} years={years} onChange={setYear} />
                 <p className="text-xs text-muted-foreground">Leave counts in the year it starts.</p>
               </div>
-              <LeaveBalancesTable people={people} leave={leave} year={year} />
+              <LeaveBalancesTable people={people} leave={leave} year={year} pagesKey={pagesKey} />
             </TabsContent>
 
             <TabsContent value="holidays" className="flex flex-col gap-3">
@@ -153,6 +155,7 @@ export const HrLeaveTab: React.FC<HrLeaveTabProps> = ({ people, leave, timeZone 
                 today={today}
                 leave={leave}
                 onAdd={() => setAddingHoliday(true)}
+                pagesKey={pagesKey}
               />
             </TabsContent>
           </Tabs>

@@ -21,6 +21,8 @@ const h = vi.hoisted(() => ({
   removeOrganizationMember: vi.fn(),
   findOpenShift: vi.fn(),
   fixTimeEntry: vi.fn(),
+  /** More people in the team, for a long list. */
+  moreMembers: [] as unknown[],
 }));
 
 vi.mock('sonner', () => ({ toast: h.toast }));
@@ -33,6 +35,7 @@ vi.mock('@/context/OrganizationContext', () => ({
         { userId: 'olivia', displayName: 'Olivia', email: 'olivia@example.com', status: 'active', role: 'owner' },
         { userId: 'sam', displayName: 'Sam', email: 'sam@example.com', status: 'active', role: 'member' },
         { userId: 'tom', displayName: 'Tom Okafor', email: 'tom@example.com', status: 'active', role: 'admin' },
+        ...h.moreMembers,
       ],
     },
     isOwner: h.isOwner,
@@ -162,6 +165,7 @@ vi.mock('@/services/supabase/hrLeavers', () => ({
 }));
 
 import { HR } from '@/pages/HR';
+import { FormerStaffList } from '@/components/hr/leavers/FormerStaff';
 
 const renderPeople = () => render(<MemoryRouter initialEntries={['/hr?tab=people']}><HR /></MemoryRouter>);
 const rowOf = (name: string) => screen.getAllByRole('row').find((r) => within(r).queryByText(name)) as HTMLElement;
@@ -187,6 +191,7 @@ beforeEach(() => {
   h.listPayslipsOf.mockResolvedValue([]);
   h.listMyShifts.mockResolvedValue([]);
   h.listMyDocuments.mockResolvedValue([]);
+  h.moreMembers = [];
 });
 afterEach(() => {
   cleanup();
@@ -383,5 +388,41 @@ describe('Former staff (HR → People)', () => {
     expect(within(dialog).queryByRole('tab', { name: 'Payslips' })).toBeNull();
     expect(h.listPayslipsOf).not.toHaveBeenCalled();
     expect(await within(dialog).findByRole('tab', { name: 'Hours' })).toBeTruthy();
+  });
+});
+
+describe('Long lists on the People tab come a page at a time', () => {
+  const bodyRows = () => screen.getAllByRole('row').slice(1);
+  const next = () => fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+
+  it('current staff: twenty to a page, Next shows the rest, no day to choose', () => {
+    h.moreMembers = Array.from({ length: 20 }, (_, i) => ({
+      userId: `p${i}`, displayName: `Person ${String(i + 1).padStart(2, '0')}`, email: `p${i}@example.com`, status: 'active', role: 'member',
+    }));
+    renderPeople();
+    // Olivia, Sam, Tom Okafor and 20 more: 23 people.
+    expect(bodyRows()).toHaveLength(20);
+    expect(screen.getByText('Page 1 of 2')).toBeTruthy();
+    expect(screen.queryByLabelText('Show a day')).toBeNull();
+    next();
+    expect(bodyRows()).toHaveLength(3);
+  });
+
+  it('former staff: twenty to a page, newest last day first, and one day can be chosen', () => {
+    // 23 people, each leaving a day later than the one before, from 1 October 2026.
+    const leavers = Array.from({ length: 23 }, (_, i) => ({
+      id: `l${i}`, organizationId: 'o1', userId: `gone${i}`, displayName: `Leaver ${i + 1}`, email: null, jobTitle: null, note: null,
+      leftOn: `2026-10-${String(i + 1).padStart(2, '0')}`, recordedAt: new Date(2026, 9, i + 1),
+    }));
+    render(<FormerStaffList leavers={leavers} loading={false} onOpen={() => {}} />);
+    expect(bodyRows()).toHaveLength(20);
+    expect(within(bodyRows()[0]).getByText('Leaver 23')).toBeTruthy();
+    next();
+    expect(bodyRows()).toHaveLength(3);
+    fireEvent.change(screen.getByLabelText('Show a day'), { target: { value: '2026-10-09' } });
+    expect(bodyRows()).toHaveLength(1);
+    expect(within(bodyRows()[0]).getByText('Leaver 9')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Show a day'), { target: { value: '2026-11-15' } });
+    expect(screen.getByText('Nobody left on 15 Nov 2026.')).toBeTruthy();
   });
 });
