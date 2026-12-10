@@ -8,6 +8,8 @@ export interface Workspace {
   isDefault?: boolean;
   /** Quick Menu items enabled here. `null`/`undefined` = all enabled. */
   menuPages?: PageKey[] | null;
+  /** Who made it (migration 273). Null for one made before that, or on a database without it. */
+  createdBy?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }

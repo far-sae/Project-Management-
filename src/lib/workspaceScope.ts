@@ -123,3 +123,18 @@ export function menuPagesForSave(enabled: PageKey[]): PageKey[] | null {
   const set = new Set<PageKey>(enabled);
   return QUICK_MENU_PAGE_KEYS.every((k) => set.has(k)) ? null : enabled;
 }
+
+/**
+ * Who made a workspace, for the owner: the name (else the email) of the person
+ * who made it. Null when the owner made it, or when nobody knows (made before
+ * migration 273).
+ */
+export function madeByName(
+  workspace: { createdBy?: string | null },
+  organization: { ownerId?: string; members?: Array<{ userId: string; displayName?: string; email?: string }> } | null | undefined,
+): string | null {
+  const who = workspace.createdBy;
+  if (!who || !organization || who === organization.ownerId) return null;
+  const person = organization.members?.find((m) => m.userId === who);
+  return person?.displayName?.trim() || person?.email?.trim() || 'A team member';
+}

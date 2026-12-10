@@ -21,6 +21,7 @@ import {
 } from '@/hooks/useSelectedWorkspace';
 import { useOrganization } from '@/context/OrganizationContext';
 import { fenceOf } from '@/lib/adminHome';
+import { madeByName } from '@/lib/workspaceScope';
 import { useProjects } from '@/hooks/useProjects';
 import { useWorkspaces } from '@/hooks/useWorkspaces';
 import { useNavigate } from 'react-router-dom';
@@ -165,13 +166,18 @@ export const WorkspaceSwitcher: React.FC<WorkspaceSwitcherProps> = ({
             )}
             {visibleWorkspaces.map((w) => {
               const active = !isAll && !isUnassigned && w.workspaceId === selectedId;
+              // The owner sees who made a workspace they did not make themself (an Org admin's).
+              const maker = org.isOwner ? madeByName(w, org.organization) : null;
               return (
                 <DropdownMenuItem
                   key={w.workspaceId}
                   onSelect={() => select(w.workspaceId)}
                 >
-                  <Boxes className="w-4 h-4 mr-2" />
-                  <span className="flex-1 truncate">{getWorkspaceDisplayName(w)}</span>
+                  <Boxes className="w-4 h-4 mr-2 shrink-0" />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate">{getWorkspaceDisplayName(w)}</span>
+                    {maker && <span className="truncate text-xs text-muted-foreground">Made by {maker}</span>}
+                  </span>
                   {active && <Check className="w-4 h-4 ml-2 text-primary" />}
                 </DropdownMenuItem>
               );

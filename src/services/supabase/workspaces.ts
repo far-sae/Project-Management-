@@ -9,6 +9,8 @@ export interface Workspace {
   organizationId: string;
   isDefault: boolean;
   menuPages: PageKey[] | null;
+  /** Who made it (migration 273). Null for one made before that, or on a database without it. */
+  createdBy: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -31,6 +33,7 @@ export interface WorkspaceRow {
   organization_id: string;
   is_default: boolean;
   menu_pages?: unknown;
+  created_by?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -41,6 +44,7 @@ export const mapWorkspaceRow = (row: WorkspaceRow): Workspace => ({
   organizationId: row.organization_id,
   isDefault: row.is_default,
   menuPages: normalizeMenuPages(row.menu_pages),
+  createdBy: row.created_by ?? null,
   createdAt: new Date(row.created_at),
   updatedAt: new Date(row.updated_at),
 });
