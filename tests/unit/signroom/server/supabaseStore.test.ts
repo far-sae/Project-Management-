@@ -627,10 +627,13 @@ describe("supabaseStore: tenancy from TaskCalendar's own tables", () => {
     const { sb, calls } = fakeSb({
       workspaces: { workspace_id: WSID, organization_id: ORGID, name: "Design team" },
       organizations: org([{ userId: U, role: "admin", status: "active" }]),
+      org_admin_workspaces: [{ workspace_id: WSID }],
     });
     expect(await supabaseStore(sb).workspaceAccess(WSID, U)).toEqual({ workspaceId: WSID, name: "Design team", role: "admin" });
-    // For an Org admin, where the owner placed them is read too (not placed here: every workspace, as before).
-    expect(calls.map((c) => c.table)).toEqual(["workspaces", "organizations", "hr_person_workspaces"]);
+    // For an Org admin, where the owner placed them and what the owner gave them is read too.
+    expect(calls.map((c) => c.table)).toEqual(["workspaces", "organizations", "hr_person_workspaces", "org_admin_workspaces"]);
+    expect(calls[3].ops).toContainEqual(["eq", "organization_id", ORGID]);
+    expect(calls[3].ops).toContainEqual(["eq", "user_id", U]);
     expect(calls[2].ops).toContainEqual(["eq", "organization_id", ORGID]);
     expect(calls[2].ops).toContainEqual(["eq", "user_id", U]);
     expect(calls[0].ops).toContainEqual(["eq", "workspace_id", WSID]);
@@ -639,13 +642,21 @@ describe("supabaseStore: tenancy from TaskCalendar's own tables", () => {
     expect(calls[1].ops).toContainEqual(["select", "owner_id, members"]);
   });
 
-  it("workspaceAccess keeps an Org admin to the one workspace the owner put them in; the owner and a member are not asked", async () => {
-    const tables = (role: string, home: string | null, owner: string | null = "boss") => ({
+  it("workspaceAccess keeps an Org admin to their own workspace and the ones given to them; the owner and a member are not asked", async () => {
+    const tables = (role: string, home: string | null, owner: string | null = "boss", given: string[] = []) => ({
       workspaces: { workspace_id: WSID, organization_id: ORGID, name: "Design team" },
       organizations: org([{ userId: U, role, status: "active" }], owner),
       hr_person_workspaces: home ? { workspace_id: home } : null,
+      org_admin_workspaces: given.map((workspace_id) => ({ workspace_id })),
     });
     const ELSEWHERE = "0a000000-0000-4000-8000-0000000000ee";
+    // Given by the owner, or made by them: theirs, wherever they were put.
+    expect((await supabaseStore(fakeSb(tables("admin", ELSEWHERE, "boss", [WSID])).sb).workspaceAccess(WSID, U))?.role).toBe("admin");
+    // Put nowhere and given nothing: no workspace is theirs.
+    expect(await supabaseStore(fakeSb(tables("admin", null)).sb).workspaceAccess(WSID, U)).toBeNull();
+    // A database older than 272 has no such table: put nowhere means every workspace, as before.
+    const old = { ...tables("admin", null), org_admin_workspaces: { __error: { code: "PGRST205", message: "Could not find the table 'public.org_admin_workspaces' in the schema cache" } } };
+    expect((await supabaseStore(fakeSb(old).sb).workspaceAccess(WSID, U))?.role).toBe("admin");
     // Placed in another workspace: this one is as if it were not there.
     expect(await supabaseStore(fakeSb(tables("admin", ELSEWHERE)).sb).workspaceAccess(WSID, U)).toBeNull();
     // Placed here: theirs.

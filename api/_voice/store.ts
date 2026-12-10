@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { orgRoleOf, type OrgRole } from "../_signroom/context.js";
-import { adminHome } from "../_signroom/adminFence.js";
+import { adminReach, type Fence } from "../_signroom/adminFence.js";
 import { StoreError } from "../_signroom/errors.js";
 import { startedMinutes } from "../_credits/shared/actions.js";
 import type { CallCountry } from "./shared/numbers.js";
@@ -83,7 +83,7 @@ export interface VoiceStore extends InboundStore {
   /** The person's role in an organisation, or null when they are not an active member. */
   orgRole(organizationId: string, userId: string): Promise<OrgRole | null>;
   /** The one workspace an Org admin runs (the Team page), or null when they are not placed. Asked for an Org admin only. */
-  adminHome?(organizationId: string, userId: string): Promise<string | null>;
+  adminHome?(organizationId: string, userId: string): Promise<Fence>;
   /**
    * What the owner gave this person for calling on the Team page: "use" (their
    * own calls) or "manage" (all calls), or null for nothing. Null as well
@@ -263,7 +263,7 @@ export function supabaseStore(sb: SupabaseClient): VoiceStore {
       return o ? orgRoleOf(o, userId) : null;
     },
 
-    adminHome: (organizationId, userId) => adminHome(sb, organizationId, userId, "admin"),
+    adminHome: (organizationId, userId) => adminReach(sb, organizationId, userId, "admin"),
 
     async callsGiven(organizationId, userId) {
       const got = await sb.from("org_member_access").select("level").eq("organization_id", organizationId).eq("user_id", userId).eq("area", "calls").maybeSingle();

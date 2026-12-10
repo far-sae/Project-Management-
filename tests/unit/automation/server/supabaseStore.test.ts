@@ -63,7 +63,8 @@ const lead: Lead = { id: "c1", workspaceId: W, organizationId: "o1", ownerId: "u
 
 describe("supabaseStore: workspaces and people", () => {
   it("reads the workspace, then the organisation that owns it, and works out the role as the documents server does", async () => {
-    const { sb, calls } = fakeSb({ workspaces: [{ workspace_id: W, organization_id: "o1", name: "Studio" }], organizations: [{ owner_id: "u9", members: [{ userId: "u1", role: "admin", status: "active" }, { userId: "u2", role: "member", status: "removed" }], default_timezone: "Asia/Karachi" }] });
+    // u1 is an Org admin: the workspace is theirs because the owner gave it to them (272).
+    const { sb, calls } = fakeSb({ workspaces: [{ workspace_id: W, organization_id: "o1", name: "Studio" }], organizations: [{ owner_id: "u9", members: [{ userId: "u1", role: "admin", status: "active" }, { userId: "u2", role: "member", status: "removed" }], default_timezone: "Asia/Karachi" }], org_admin_workspaces: [[{ workspace_id: W }]] });
     const store = supabaseStore(sb);
     expect(await store.workspaceAccess(W, "u1")).toEqual({ workspaceId: W, name: "Studio", organizationId: "o1", role: "admin", timeZone: "Asia/Karachi" });
     expect(await store.workspaceAccess(W, "u9")).toMatchObject({ role: "owner" });

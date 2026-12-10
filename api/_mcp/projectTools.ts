@@ -1,3 +1,4 @@
+import { insideFence, type Fence } from "../_signroom/adminFence.js";
 import type { OrgRole } from "../_signroom/context.js";
 import { AppError } from "../_signroom/errors.js";
 import { isUuid } from "../_signroom/validate.js";
@@ -52,7 +53,7 @@ export type TaskPatch = Partial<Pick<PmTask, "status" | "dueDate" | "assignees">
 export interface ProjectStore {
   orgRole(organizationId: string, userId: string): Promise<OrgRole | null>;
   /** The one workspace an Org admin runs (the Team page), or null when they are not placed. Asked for an Org admin only. */
-  adminHome?(organizationId: string, userId: string): Promise<string | null>;
+  adminHome?(organizationId: string, userId: string): Promise<Fence>;
   /** What the owner chose for this person on the Team page for one page or part, or null when nothing was chosen. */
   pageGiven(organizationId: string, userId: string, area: string): Promise<string | null>;
   projects(organizationId: string): Promise<PmProject[]>;
@@ -99,8 +100,8 @@ const nowOf = (d: PmDeps): Date => (d.now ? d.now() : new Date());
 
 // ── Who may do what ────────────────────────────────────────────────────────
 
-/** `home`: the one workspace a placed Org admin runs. Projects of every other workspace are not theirs to see. */
-export type PmReach = { role: OrgRole; all: boolean; home?: string | null };
+/** `home`: the workspaces an Org admin opens (once it was one). Projects of every other workspace are not theirs to see. */
+export type PmReach = { role: OrgRole; all: boolean; home?: Fence };
 
 /** What a person may use of Project Management today, or null. */
 export async function projectReach(store: Pick<ProjectStore, "orgRole" | "pageGiven" | "adminHome">, organizationId: string, userId: string): Promise<PmReach | null> {
@@ -115,8 +116,8 @@ type Ctx = { d: PmDeps; store: ProjectStore; who: PmPerson; reach: PmReach };
 
 const memberOf = (p: PmProject, userId: string): PmMember | undefined => p.members.find((m) => m.userId === userId);
 
-/** False for a project outside the one workspace a placed Org admin runs. */
-const inReach = (c: Ctx, p: PmProject): boolean => !c.reach.home || p.workspaceId === c.reach.home;
+/** False for a project outside the workspaces an Org admin opens. */
+const inReach = (c: Ctx, p: PmProject): boolean => insideFence(c.reach.home ?? null, p.workspaceId);
 
 function canSee(c: Ctx, p: PmProject): boolean {
   if (p.archived || !inReach(c, p)) return false;

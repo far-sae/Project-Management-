@@ -85,7 +85,7 @@ describe('who may connect accounts and change the autopilot', () => {
   });
 
   /** A stand-in for the database on the service key. */
-  const db = (given: { level?: string; missing?: boolean; who?: string; home?: string } = {}) => {
+  const db = (given: { level?: string; missing?: boolean; who?: string; home?: string; opened?: string[]; before272?: boolean } = {}) => {
     const asked: string[] = [];
     const client = {
       from: (table: string) => {
@@ -94,6 +94,12 @@ describe('who may connect accounts and change the autopilot', () => {
         const link = {
           select: () => link,
           eq: (c: string, v: unknown) => { filters[c] = v; return link; },
+          // The workspaces the owner gave an Org admin (272): a list, read without maybeSingle.
+          then: (resolve: (v: unknown) => unknown) => Promise.resolve(
+            given.before272
+              ? { data: null, error: { code: 'PGRST205', message: "Could not find the table 'public.org_admin_workspaces' in the schema cache" } }
+              : { data: (given.opened ?? []).map((workspace_id) => ({ workspace_id })), error: null },
+          ).then(resolve),
           maybeSingle: async () => {
             if (table === 'organizations') return { data: filters.organization_id === ORG ? org : null, error: null };
             // Where the owner put an Org admin on the Team page.
@@ -117,8 +123,12 @@ describe('who may connect accounts and change the autopilot', () => {
     expect(await mayManageSocial(placed(), ORG, 'u-admin', null)).toBe(false);
     // No workspace named: the question is about the team, as before.
     expect(await mayManageSocial(placed(), ORG, 'u-admin')).toBe(true);
-    // An Org admin who is not placed yet, the owner, and a member who manages social media are not fenced.
-    expect(await mayManageSocial(db().client, ORG, 'u-admin', 'ws-b')).toBe(true);
+    // A workspace the owner gave them, or that they made, is theirs too.
+    expect(await mayManageSocial(db({ home: 'ws-a', opened: ['ws-b'] }).client, ORG, 'u-admin', 'ws-b')).toBe(true);
+    // Put nowhere and given nothing: no workspace is theirs. On a database older than 272: every workspace, as before.
+    expect(await mayManageSocial(db().client, ORG, 'u-admin', 'ws-b')).toBe(false);
+    expect(await mayManageSocial(db({ before272: true }).client, ORG, 'u-admin', 'ws-b')).toBe(true);
+    // The owner, and a member who manages social media, are not fenced.
     expect(await mayManageSocial(placed(), ORG, OWNER, 'ws-b')).toBe(true);
     expect(await mayManageSocial(db({ level: 'manage', home: 'ws-a' }).client, ORG, 'u-junaid', 'ws-b')).toBe(true);
   });

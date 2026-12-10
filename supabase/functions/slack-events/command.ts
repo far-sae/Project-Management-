@@ -36,7 +36,8 @@ export interface CommandStore {
   memberByEmail(organizationId: string, email: string): Promise<string | null>;
   orgRole(organizationId: string, userId: string): Promise<CmdRole | null>;
   /** The one workspace an Org admin runs (the Team page), or null when they are not placed. Asked for an Org admin only. */
-  adminHome?(organizationId: string, userId: string): Promise<string | null>;
+  /** The workspaces an Org admin opens: null for no fence, a list (which may be empty), or one workspace as before 272. */
+  adminHome?(organizationId: string, userId: string): Promise<readonly string[] | string | null>;
   pageGiven(organizationId: string, userId: string, area: string): Promise<string | null>;
   projects(organizationId: string): Promise<CmdProject[]>;
   createTask(t: { organizationId: string; projectId: string; title: string; status: string; createdBy: string }): Promise<string>;
@@ -94,9 +95,12 @@ export async function runCommand(store: CommandStore, input: { teamId: string; s
   if (!role) return 'TaskCalendar could not find you in this organisation.';
   if (role !== 'owner' && (await store.pageGiven(org.organizationId, userId, 'dashboard')) === 'off') return 'Project Management is not open for you in TaskCalendar. Ask the owner.';
   const all = role === 'owner' || role === 'admin';
-  // An Org admin runs one workspace: only its projects are theirs here too (267).
+  // An Org admin opens their own workspace, the ones they made and the ones the owner gave them:
+  // only the projects of those are theirs here too (267, 272).
   const home = role === 'admin' && store.adminHome ? await store.adminHome(org.organizationId, userId) : null;
-  const projects = (await store.projects(org.organizationId)).filter((p) => (!home || p.workspaceId === home) && visible(p, userId, all));
+  const inside = (workspaceId: string | null | undefined): boolean =>
+    home === null || home === '' ? true : typeof home === 'string' ? workspaceId === home : typeof workspaceId === 'string' && home.includes(workspaceId);
+  const projects = (await store.projects(org.organizationId)).filter((p) => inside(p.workspaceId) && visible(p, userId, all));
 
   if (command.kind === 'mine') {
     const byId = new Map(projects.map((p) => [p.id, p]));

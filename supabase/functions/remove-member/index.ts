@@ -147,8 +147,9 @@ serve(async (req) => {
     );
   }
 
-  // An Org admin runs one workspace (267): a project of another workspace is not theirs,
-  // whatever they are on that project. The organisation's owner is never fenced.
+  // An Org admin opens their own workspace, the ones they made and the ones the owner gave
+  // them (267, 272): a project of any other workspace is not theirs, whatever they are on
+  // that project. The organisation's owner is never fenced.
   if (project.organization_id) {
     const { data: orgRow } = await supabase
       .from("organizations")
@@ -166,9 +167,21 @@ serve(async (req) => {
         .eq("user_id", requesterId)
         .maybeSingle();
       const tableMissing = placedError && (placedError.code === "42P01" || placedError.code === "PGRST205");
-      const outside = placedError
-        ? !tableMissing
-        : Boolean(placed?.workspace_id) && placed.workspace_id !== project.workspace_id;
+      const home = !placedError && placed?.workspace_id ? String(placed.workspace_id) : null;
+      const { data: given, error: givenError } = await supabase
+        .from("org_admin_workspaces")
+        .select("workspace_id")
+        .eq("organization_id", project.organization_id)
+        .eq("user_id", requesterId);
+      const noGrants = givenError && (givenError.code === "42P01" || givenError.code === "PGRST205");
+      let outside: boolean;
+      if (placedError && !tableMissing) outside = true;
+      else if (givenError && !noGrants) outside = true;
+      else if (noGrants) outside = Boolean(home) && home !== project.workspace_id; // older than 272: the rule of 267
+      else {
+        const open = new Set([...(home ? [home] : []), ...((given || []) as any[]).map((r) => String(r.workspace_id))]);
+        outside = !project.workspace_id || !open.has(String(project.workspace_id));
+      }
       if (outside) {
         return new Response(JSON.stringify({ error: "Project not found" }), {
           status: 404,

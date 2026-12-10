@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { orgRoleOf } from "../_signroom/context.js";
-import { adminHome } from "../_signroom/adminFence.js";
+import { adminReach } from "../_signroom/adminFence.js";
 import { StoreError } from "../_signroom/errors.js";
 import { EMAIL_AUDIENCE, withProspectColumn } from "../_lib/prospectColumn.js";
 import type { Action, Connection, ConnectionStore } from "./http.js";
@@ -222,7 +222,7 @@ export function supabaseStore(sb: SupabaseClient): McpAuthStore & ConnectionStor
       return o ? orgRoleOf(o, userId) : null;
     },
 
-    adminHome: (organizationId, userId) => adminHome(sb, organizationId, userId, "admin"),
+    adminHome: (organizationId, userId) => adminReach(sb, organizationId, userId, "admin"),
 
     async emailGiven(organizationId, userId) {
       // Before the Team page's "Pages" were set up the table is not there: the answer is then "nothing was chosen".

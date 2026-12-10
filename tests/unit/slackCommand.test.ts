@@ -15,7 +15,7 @@ const VIEWER = "u-viewer";
 function world() {
   const roles: Record<string, string> = { [OWNER]: "owner", [MEMBER]: "member", [VIEWER]: "viewer" };
   /** The one workspace an Org admin runs (the Team page), when the owner placed them. */
-  const home: { of: string | null } = { of: null };
+  const home: { of: string[] | string | null } = { of: null };
   const emails: Record<string, string> = { "owner@team.test": OWNER, "mia@team.test": MEMBER, "vic@team.test": VIEWER };
   const slackUsers: Record<string, string> = { U1: "owner@team.test", U2: "mia@team.test", U3: "vic@team.test", U4: "stranger@else.test" };
   const pages: Record<string, string> = {};
@@ -68,6 +68,20 @@ describe("/taskcalendar: doing it with the person's own rights", () => {
     const w = world();
     expect(await w.run("U2", "add Peek in Secret plans")).toContain('No project called "Secret plans"');
     expect(w.made).toEqual([]);
+  });
+
+  it("an Org admin with several workspaces gets the projects of all of them; with none, no project", async () => {
+    const w = world();
+    w.roles[MEMBER] = "admin";
+    w.projects[0].workspaceId = "ws-a";
+    w.projects[1].workspaceId = "ws-b";
+    w.home.of = ["ws-a", "ws-b"];
+    await w.run("U2", "add Plan the launch in Secret plans");
+    expect(w.made.map((t) => t.projectId)).toEqual(["p2"]);
+    // Given nothing: fenced, with nothing inside.
+    w.home.of = [];
+    await w.run("U2", "add Fix the footer in Website");
+    expect(w.made.map((t) => t.projectId)).toEqual(["p2"]);
   });
 
   it("keeps an Org admin who runs one workspace to the projects of that workspace", async () => {

@@ -66,14 +66,20 @@ function storeOf(sb: any, tokenKey: string): CommandStore {
       return json.ok ? (json.user?.profile?.email ?? null) : null;
     },
     async adminHome(organizationId, userId) {
+      const missing = (error: { code?: string } | null) => error?.code === '42P01' || error?.code === 'PGRST205';
       // Where the owner put this Org admin on the Team page. Before that table exists nobody is placed.
       const { data, error } = await sb.from('hr_person_workspaces').select('workspace_id').eq('organization_id', organizationId).eq('user_id', userId).maybeSingle();
-      if (error) {
-        const missing = error.code === '42P01' || error.code === 'PGRST205';
-        if (!missing) throw new Error('the workspace of this person could not be read');
-        return null;
+      if (error && !missing(error)) throw new Error('the workspace of this person could not be read');
+      const home = !error && data?.workspace_id ? String(data.workspace_id) : null;
+      // The workspaces they made and the ones the owner gave them (272). A database older than that has
+      // no such table: then the one workspace, or no fence for an Org admin who was put nowhere.
+      const given = await sb.from('org_admin_workspaces').select('workspace_id').eq('organization_id', organizationId).eq('user_id', userId);
+      if (given.error) {
+        if (!missing(given.error)) throw new Error('the workspaces of this person could not be read');
+        return home ? [home] : null;
       }
-      return data?.workspace_id ? String(data.workspace_id) : null;
+      const ids = ((given.data ?? []) as Array<{ workspace_id?: unknown }>).map((r) => String(r.workspace_id ?? '')).filter(Boolean);
+      return [...new Set([...(home ? [home] : []), ...ids])];
     },
     async memberByEmail(organizationId, email) {
       const o = await orgRow(organizationId);

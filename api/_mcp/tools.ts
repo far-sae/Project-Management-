@@ -1,4 +1,5 @@
 import { substitutePlaceholders } from "../_lib/substitute";
+import { insideFence, type Fence } from "../_signroom/adminFence.js";
 import type { OrgRole } from "../_signroom/context.js";
 import { AppError } from "../_signroom/errors.js";
 import { isUuid } from "../_signroom/validate.js";
@@ -50,7 +51,7 @@ export type ContactFilter = { groupId?: string; ids?: string[]; ownerId?: string
 export interface EmailStore {
   orgRole(organizationId: string, userId: string): Promise<OrgRole | null>;
   /** The one workspace an Org admin runs (the Team page), or null when they are not placed. Asked for an Org admin only. */
-  adminHome?(organizationId: string, userId: string): Promise<string | null>;
+  adminHome?(organizationId: string, userId: string): Promise<Fence>;
   /** What the owner chose for this member's Email page on the Team page, or null when nothing was chosen. */
   emailGiven(organizationId: string, userId: string): Promise<string | null>;
   workspaces(organizationId: string): Promise<Workspace[]>;
@@ -152,9 +153,9 @@ export async function emailReach(store: Pick<EmailStore, "orgRole" | "emailGiven
   if (role === "owner") return { role, workspaces: await store.workspaces(organizationId) };
   if (role === "admin") {
     if ((await store.emailGiven(organizationId, userId)) === "off") return null;
-    // An Org admin runs one workspace: the one the owner put them in. Not placed yet: every workspace, as before.
+    // An Org admin opens their own workspace, the ones they made and the ones the owner gave them.
     const home = store.adminHome ? await store.adminHome(organizationId, userId) : null;
-    return { role, workspaces: (await store.workspaces(organizationId)).filter((w) => !home || w.id === home) };
+    return { role, workspaces: (await store.workspaces(organizationId)).filter((w) => insideFence(home, w.id)) };
   }
   if (role !== "member") return null;
   const given = await store.emailGiven(organizationId, userId);
