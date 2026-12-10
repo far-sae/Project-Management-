@@ -6,6 +6,9 @@ import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/common/PageHeader';
 import { StatStrip } from '@/components/common/StatStrip';
 import { StatusPill, type StatusTone } from '@/components/common/StatusPill';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
+import { usePagedList } from '@/hooks/usePagedList';
+import { HR_PAGE_SIZE } from '@/components/hr/leave/leaveView';
 import { useHeldShifts } from '@/hooks/useHeldShifts';
 import { REQUEST_MARK, type HeldStatus } from '@/lib/clockOutRequest';
 import { cn } from '@/lib/utils';
@@ -30,6 +33,8 @@ const STATUS: Record<AttendanceStatus, { label: string; tone: StatusTone }> = {
   absent: { label: 'Not clocked in', tone: 'muted' },
   left_open: { label: LEFT_OPEN_NOTE, tone: 'muted' },
 };
+
+const PAGE_WORDS = { pagesLabel: 'Pages of attendance', nothingOn: () => '' };
 
 /** Previous / next button inside the joined day navigator. */
 const STEP_BUTTON =
@@ -62,7 +67,9 @@ export const TeamAttendance: React.FC<{
   inScope?: (userId: string) => boolean;
   /** What to say when `inScope` leaves nobody to list. */
   emptyTitle?: string;
-}> = ({ leaveRequests, inScope, emptyTitle }) => {
+  /** Whose list it is (the workspace): another one starts again at page 1. */
+  pagesKey?: string;
+}> = ({ leaveRequests, inScope, emptyTitle, pagesKey = '' }) => {
   const { organization, isOwner } = useOrganization();
   const orgId = organization?.organizationId ?? '';
   // People who left are never "On the clock" (formerStaff.ts).
@@ -117,6 +124,8 @@ export const TeamAttendance: React.FC<{
     [allRows, isOwner],
   );
   const summary = useMemo(() => summarizeAttendance(rows), [rows]);
+  // A big team: a page of people at a time. The day is chosen above, so the pages have no day of their own.
+  const pages = usePagedList(rows, { key: `${orgId}:${pagesKey}:${day}`, size: HR_PAGE_SIZE });
   // "Forgot to clock out": the person gave the end of the shift themselves and it
   // waits for approval (or was declined). Marked on the day the shift is part of.
   const held = useHeldShifts(orgId || null, entries);
@@ -221,6 +230,7 @@ export const TeamAttendance: React.FC<{
             )}
           </div>
         ) : (
+          <ActivityPaged pages={pages} what={PAGE_WORDS} dayPicker={false}>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-left text-sm">
               <thead>
@@ -234,7 +244,7 @@ export const TeamAttendance: React.FC<{
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => {
+                {pages.shown.map((r) => {
                   const absent = r.status === 'absent';
                   const leftOpen = r.status === 'left_open';
                   const shift = leftOpen ? openShiftOf(r.userId) : undefined;
@@ -320,6 +330,7 @@ export const TeamAttendance: React.FC<{
               </tbody>
             </table>
           </div>
+          </ActivityPaged>
         )}
       </div>
 

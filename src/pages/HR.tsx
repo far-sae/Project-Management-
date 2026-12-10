@@ -64,6 +64,9 @@ import { FormerStaffList, FormerStaffRecord } from '@/components/hr/leavers/Form
 import { findOpenShift, listHrLeavers, markAsLeft, type HrLeaver, type OpenShiftOf } from '@/services/supabase/hrLeavers';
 import { recordAuditEvent } from '@/services/supabase/auditLog';
 import { todayYmd } from '@/lib/leave';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
+import { usePagedList } from '@/hooks/usePagedList';
+import { HR_PAGE_SIZE } from '@/components/hr/leave/leaveView';
 import { useEmployees } from '@/hooks/useEmployees';
 import { useOrgCurrency } from '@/hooks/useOrgCurrency';
 import { CurrencySelect } from '@/components/ui/currency-select';
@@ -158,6 +161,9 @@ const ME_TAB = 'me';
 
 /** Value of "No workspace" in the Workspace select (a Select item cannot be empty). */
 const NO_WORKSPACE = 'none';
+
+/** The pages under the People table (people have no day to choose). */
+const PEOPLE_PAGE_WORDS = { pagesLabel: 'Pages of people', nothingOn: () => '' };
 
 export const HR: React.FC = () => {
   const { user } = useAuth();
@@ -392,6 +398,14 @@ export const HR: React.FC = () => {
     );
   }, [listedDirectory, dateRange]);
 
+  /** Whose lists they are: another organization or workspace starts every HR list again at page 1. */
+  const pagesKey = `${organizationId ?? ''}:${selectedId ?? ''}`;
+  // A big team: the People table shows a page of people at a time (after the hire-date filter).
+  const peoplePages = usePagedList(visibleDirectory, {
+    key: `${pagesKey}:${reviewing ? 'review' : 'all'}:${dateRange.preset}:${dateRange.start?.getTime() ?? ''}:${dateRange.end?.getTime() ?? ''}`,
+    size: HR_PAGE_SIZE,
+  });
+
   // Leave and documents of the people in the selected workspace. Public
   // holidays belong to the whole company and stay as they are.
   const scopedRequests = useMemo(
@@ -593,6 +607,7 @@ export const HR: React.FC = () => {
                   leaveRequests={scopedRequests}
                   inScope={scoped ? inScope : undefined}
                   emptyTitle={scoped ? nobodyHere : undefined}
+                  pagesKey={pagesKey}
                 />,
               )}
               {/* Where an approved clock-out goes: it stays here to be read, with who decided it. */}
@@ -618,11 +633,11 @@ export const HR: React.FC = () => {
           </TabsContent>
 
           <TabsContent value="leave" className={TAB_PANEL}>
-            <div className={TAB_BODY}>{tabBody(<HrLeaveTab people={people} leave={scopedLeave} timeZone={timeZone} />)}</div>
+            <div className={TAB_BODY}>{tabBody(<HrLeaveTab people={people} leave={scopedLeave} timeZone={timeZone} pagesKey={pagesKey} />)}</div>
           </TabsContent>
 
           <TabsContent value="documents" className={TAB_PANEL}>
-            <div className={TAB_BODY}>{tabBody(<HrDocumentsTab people={people} docs={scopedDocs} timeZone={timeZone} />)}</div>
+            <div className={TAB_BODY}>{tabBody(<HrDocumentsTab people={people} docs={scopedDocs} timeZone={timeZone} pagesKey={pagesKey} />)}</div>
           </TabsContent>
 
           <TabsContent value="people" className={TAB_PANEL}>
@@ -673,7 +688,7 @@ export const HR: React.FC = () => {
               )}
 
               {staffView === 'former' && canView ? (
-                <FormerStaffList leavers={formerStaff} loading={leaversLoading} onOpen={setOpenLeaver} />
+                <FormerStaffList leavers={formerStaff} loading={leaversLoading} onOpen={setOpenLeaver} pagesKey={pagesKey} />
               ) : (
               <div className="overflow-hidden rounded-lg border border-border">
                 {loading || waiting ? (
@@ -697,6 +712,7 @@ export const HR: React.FC = () => {
                     )}
                   </div>
                 ) : (
+                  <ActivityPaged pages={peoplePages} what={PEOPLE_PAGE_WORDS} dayPicker={false}>
                   <div className="overflow-x-auto">
                     <table
                       className={cn(
@@ -719,7 +735,7 @@ export const HR: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody>
-                        {visibleDirectory.map((entry) => {
+                        {peoplePages.shown.map((entry) => {
                           const p = entry.profile;
                           return (
                             <tr
@@ -861,6 +877,7 @@ export const HR: React.FC = () => {
                       </tbody>
                     </table>
                   </div>
+                  </ActivityPaged>
                 )}
               </div>
               )}

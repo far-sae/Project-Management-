@@ -370,3 +370,40 @@ describe('HR documents tab', () => {
     expect((within(dialog).getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false);
   });
 });
+
+describe('HR documents tab: a long list comes a page at a time', () => {
+  // 23 documents, one uploaded each day from 1 to 23 October 2026, in no order.
+  const many = Array.from({ length: 23 }, (_, i) =>
+    doc(`m${i + 1}`, { title: `Letter ${i + 1}`, userId: i % 2 ? 'bob' : 'ana', createdAt: new Date(2026, 9, i + 1, 9, 0, 0) }),
+  ).reverse().sort((a, b) => a.title.localeCompare(b.title));
+  const next = () => fireEvent.click(screen.getByRole('button', { name: /Next/ }));
+
+  it('shows twenty, newest upload first; Next shows the rest', () => {
+    renderTab(makeDocs({ documents: many }));
+    expect(bodyRows()).toHaveLength(20);
+    expect(titles()[0]).toBe('Letter 23');
+    expect(screen.getByText('Page 1 of 2')).toBeTruthy();
+    next();
+    expect(titles()).toEqual(['Letter 3', 'Letter 2', 'Letter 1']);
+    // The count above the table is still of every document.
+    expect(screen.getByText('23 documents')).toBeTruthy();
+  });
+
+  it('shows the documents uploaded on the day chosen', () => {
+    renderTab(makeDocs({ documents: many }));
+    fireEvent.change(screen.getByLabelText('Show a day'), { target: { value: '2026-10-07' } });
+    expect(titles()).toEqual(['Letter 7']);
+    fireEvent.change(screen.getByLabelText('Show a day'), { target: { value: '2026-11-02' } });
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.getByText('No document was uploaded on 2 Nov 2026.')).toBeTruthy();
+  });
+
+  it('pages what the filters leave, and starts again at page 1 when they change', () => {
+    renderTab(makeDocs({ documents: many }));
+    next();
+    expect(bodyRows()).toHaveLength(3);
+    choose(screen.getByRole('combobox', { name: 'Employee' }), 'Ana');
+    expect(bodyRows()).toHaveLength(12);
+    expect(screen.queryByRole('navigation', { name: 'Pages of documents' })).toBeNull();
+  });
+});

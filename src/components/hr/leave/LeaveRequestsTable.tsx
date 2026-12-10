@@ -1,4 +1,5 @@
 import React, { useId, useMemo, useState } from 'react';
+import { parseISO } from 'date-fns';
 import { CalendarOff, Loader2, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -24,6 +25,8 @@ import {
 } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { StatusPill } from '@/components/common/StatusPill';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
+import { usePagedList } from '@/hooks/usePagedList';
 import { cn } from '@/lib/utils';
 import { LEAVE_STATUS_LABEL, LEAVE_TYPE_LABEL, type LeaveStatus } from '@/lib/leave';
 import { NEEDS_OTHER_APPROVER, SELF_RECORDED_LABEL } from '@/lib/hrSelf';
@@ -38,6 +41,7 @@ import {
   formatLeaveDates,
   LEAVE_STATUS_TONE,
   personName,
+  HR_PAGE_SIZE,
   ROW_ICON_BUTTON,
   sortLeaveRequests,
   TABLE_BOX,
@@ -45,6 +49,8 @@ import {
   TABLE_ROW,
 } from './leaveView';
 import { useLastValue } from './useLastValue';
+
+const PAGE_WORDS = { pagesLabel: 'Pages of leave requests', nothingOn: (day: string) => `No leave request on ${day}.` };
 
 type StatusFilter = 'all' | LeaveStatus;
 
@@ -67,10 +73,15 @@ const summarize = (r: LeaveRequest) =>
 interface LeaveRequestsTableProps {
   people: HrPerson[];
   leave: UseLeave;
+  /** Whose list it is (organization and workspace): another one starts again at page 1 with no day chosen. */
+  pagesKey?: string;
 }
 
-/** Every leave request, with the owner's approve / reject / cancel / delete actions. */
-export const LeaveRequestsTable: React.FC<LeaveRequestsTableProps> = ({ people, leave }) => {
+/**
+ * Every leave request, with the owner's approve / reject / cancel / delete
+ * actions. A page at a time, with a day to choose (the day the leave starts).
+ */
+export const LeaveRequestsTable: React.FC<LeaveRequestsTableProps> = ({ people, leave, pagesKey = '' }) => {
   const filterId = useId();
   const [filter, setFilter] = useState<StatusFilter>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -84,6 +95,7 @@ export const LeaveRequestsTable: React.FC<LeaveRequestsTableProps> = ({ people, 
     const shown = filter === 'all' ? leave.requests : leave.requests.filter((r) => r.status === filter);
     return sortLeaveRequests(shown, filter === 'all');
   }, [leave.requests, filter]);
+  const pages = usePagedList(rows, { key: `${pagesKey}:${filter}`, at: (r) => parseISO(r.startDate), size: HR_PAGE_SIZE });
 
   /** Run one write for a row: lock the row, then say how it went. */
   const run = async (id: string, write: () => Promise<unknown>, done: string): Promise<boolean> => {
@@ -163,6 +175,7 @@ export const LeaveRequestsTable: React.FC<LeaveRequestsTableProps> = ({ people, 
             )}
           </div>
         ) : (
+          <ActivityPaged pages={pages} what={PAGE_WORDS}>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[920px] text-left text-sm">
               <thead>
@@ -179,7 +192,7 @@ export const LeaveRequestsTable: React.FC<LeaveRequestsTableProps> = ({ people, 
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => {
+                {pages.shown.map((r) => {
                   const name = nameOf(r);
                   const busy = busyId === r.id;
                   return (
@@ -252,6 +265,7 @@ export const LeaveRequestsTable: React.FC<LeaveRequestsTableProps> = ({ people, 
               </tbody>
             </table>
           </div>
+          </ActivityPaged>
         )}
       </div>
 

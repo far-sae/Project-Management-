@@ -12,6 +12,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
+import { usePagedList } from '@/hooks/usePagedList';
 import { cn } from '@/lib/utils';
 import { leaveBalance } from '@/lib/leave';
 import type { UseLeave } from '@/hooks/useLeave';
@@ -21,6 +23,7 @@ import { PersonCell } from './PersonCell';
 import {
   errorMessage,
   formatDays,
+  HR_PAGE_SIZE,
   personName,
   ROW_ICON_BUTTON,
   TABLE_BOX,
@@ -29,14 +32,18 @@ import {
 } from './leaveView';
 import { useLastValue } from './useLastValue';
 
+const PAGE_WORDS = { pagesLabel: 'Pages of leave balances', nothingOn: () => '' };
+
 interface LeaveBalancesTableProps {
   people: HrPerson[];
   leave: UseLeave;
   year: number;
+  /** Whose list it is (organization and workspace): another one starts again at page 1. */
+  pagesKey?: string;
 }
 
-/** What each person is allowed, has used and has left in one year. */
-export const LeaveBalancesTable: React.FC<LeaveBalancesTableProps> = ({ people, leave, year }) => {
+/** What each person is allowed, has used and has left in one year. A page of people at a time. */
+export const LeaveBalancesTable: React.FC<LeaveBalancesTableProps> = ({ people, leave, year, pagesKey = '' }) => {
   const [editing, setEditing] = useState<HrPerson | null>(null);
   const { requests, allowanceFor } = leave;
 
@@ -52,6 +59,7 @@ export const LeaveBalancesTable: React.FC<LeaveBalancesTableProps> = ({ people, 
       }),
     [people, requests, allowanceFor, year],
   );
+  const pages = usePagedList(rows, { key: pagesKey, size: HR_PAGE_SIZE });
 
   return (
     <>
@@ -63,6 +71,7 @@ export const LeaveBalancesTable: React.FC<LeaveBalancesTableProps> = ({ people, 
             <p className="text-xs text-muted-foreground">People show up here once they join your organization.</p>
           </div>
         ) : (
+          <ActivityPaged pages={pages} what={PAGE_WORDS} dayPicker={false}>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[820px] text-left text-sm">
               <thead>
@@ -80,7 +89,7 @@ export const LeaveBalancesTable: React.FC<LeaveBalancesTableProps> = ({ people, 
                 </tr>
               </thead>
               <tbody>
-                {rows.map(({ person, annual, sick }) => (
+                {pages.shown.map(({ person, annual, sick }) => (
                   <tr key={person.userId} className={TABLE_ROW}>
                     <td className="px-4">
                       <PersonCell person={person} />
@@ -115,6 +124,7 @@ export const LeaveBalancesTable: React.FC<LeaveBalancesTableProps> = ({ people, 
               </tbody>
             </table>
           </div>
+          </ActivityPaged>
         )}
       </div>
 

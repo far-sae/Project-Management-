@@ -616,3 +616,62 @@ describe('HR leave tab: public holidays', () => {
     expect(within(screen.getByRole('dialog')).getByLabelText('Date')).toBeTruthy();
   });
 });
+
+describe('HR leave tab: long lists come a page at a time', () => {
+  /** 23 of something, one a day from 1 March 2026 on. */
+  const ymd = (i: number) => `2026-03-${String(i + 1).padStart(2, '0')}`;
+  const bodyRows = () => screen.getAllByRole('row').slice(1);
+  const next = () => fireEvent.click(screen.getByRole('button', { name: /Next/ }));
+  const showDay = (value: string) => fireEvent.change(screen.getByLabelText('Show a day'), { target: { value } });
+
+  it('requests: twenty to a page, Next shows the rest, and one day can be chosen', () => {
+    const many = Array.from({ length: 23 }, (_, i) =>
+      request({ id: `many-${i}`, startDate: ymd(i), endDate: ymd(i) }),
+    );
+    renderTab({ requests: many });
+    expect(bodyRows()).toHaveLength(20);
+    expect(screen.getByText('Page 1 of 2')).toBeTruthy();
+    // Newest start date first.
+    expect(within(bodyRows()[0]).getAllByRole('cell')[2].textContent).toBe('23 Mar 2026');
+    next();
+    expect(bodyRows()).toHaveLength(3);
+    expect(screen.getByText('Page 2 of 2')).toBeTruthy();
+    showDay('2026-03-05');
+    expect(bodyRows()).toHaveLength(1);
+    expect(within(bodyRows()[0]).getAllByRole('cell')[2].textContent).toBe('5 Mar 2026');
+    fireEvent.click(screen.getByRole('button', { name: 'Show all days' }));
+    expect(bodyRows()).toHaveLength(20);
+  });
+
+  it('requests: a day with no leave says so', () => {
+    renderTab();
+    showDay('2026-02-10');
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.getByText('No leave request on 10 Feb 2026.')).toBeTruthy();
+  });
+
+  it('balances: twenty people to a page, with no day to choose', () => {
+    const crowd: HrPerson[] = Array.from({ length: 23 }, (_, i) => ({
+      userId: `p${i}`, displayName: `Person ${String(i + 1).padStart(2, '0')}`, email: `p${i}@x.io`, role: 'member', profile: null,
+    }));
+    renderTab({}, crowd);
+    openSection(/Balances/);
+    expect(screen.queryByLabelText('Show a day')).toBeNull();
+    expect(bodyRows()).toHaveLength(20);
+    next();
+    expect(bodyRows()).toHaveLength(3);
+    expect(within(bodyRows()[0]).getByText('Person 21')).toBeTruthy();
+  });
+
+  it('public holidays: twenty to a page, Next shows the rest, and one day can be chosen', () => {
+    const lots: PublicHoliday[] = Array.from({ length: 23 }, (_, i) => ({ id: `h${i}`, date: ymd(i), name: `Holiday ${i + 1}` }));
+    renderTab({ holidays: lots });
+    openSection(/Public holidays/);
+    expect(screen.getAllByRole('listitem')).toHaveLength(20);
+    expect(screen.getAllByRole('listitem')[0].textContent).toContain('Holiday 1');
+    next();
+    expect(screen.getAllByRole('listitem')).toHaveLength(3);
+    showDay('2026-03-07');
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Sat 7 Mar 2026Holiday 7']);
+  });
+});
