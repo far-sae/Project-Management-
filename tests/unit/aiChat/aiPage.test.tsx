@@ -155,6 +155,23 @@ describe('the AI page', () => {
     expect(await screen.findByRole('button', { name: 'Make two tasks for the website launch' })).toBeTruthy();
   });
 
+  it('an answer to an agent\'s question goes back to that agent, not to Projects', async () => {
+    h.ask.mockResolvedValueOnce({ reply: 'There are two people called Dana.', question: 'Which Dana do you mean? Give me the email.', actions: [], dropped: 0 });
+    open();
+    say('make a payslip for Dana for November');
+    expect(await screen.findByText('Which Dana do you mean? Give me the email.')).toBeTruthy();
+    expect((h.ask.mock.calls[0] as [AiTurnRequest])[0].agent).toBe('hr');
+
+    h.ask.mockResolvedValueOnce({ reply: 'Here is the pay run for Dana.', question: null, actions: [], dropped: 0 });
+    say('this email dana@northwind.example');
+    expect(await screen.findByText('Here is the pay run for Dana.')).toBeTruthy();
+    const [second] = h.ask.mock.calls[1] as [AiTurnRequest];
+    expect(second.agent).toBe('hr');
+    // The agent reads what was said before, so it knows what the email is for.
+    expect(second.history.map((m) => m.text).join(' ')).toContain('make a payslip for Dana for November');
+    expect(h.ask).toHaveBeenCalledTimes(2);
+  });
+
   it('pressing an agent shows what it did, step by step', async () => {
     open();
     say('Make two tasks for the website launch');

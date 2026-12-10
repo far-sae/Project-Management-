@@ -107,3 +107,54 @@ describe('routeAgents', () => {
     expect(routeAgents('anything', [])).toEqual([]);
   });
 });
+
+// A conversation goes on with the agent that is working on it. The person
+// asked HR for a payslip, HR asked "which Dana?", and the answer ("this
+// email") names no part of the app: it is HR's to finish, not Projects'.
+describe('routeAgents, in a conversation', () => {
+  const hrAsked = { agents: ['hr'] as AgentId[], asked: ['hr'] as AgentId[] };
+
+  it('the answer to an agent\'s question goes back to the agent that asked', () => {
+    for (const answer of [
+      'dana@northwind.example', 'this email dana@northwind.example', 'the second one', 'Dana Okafor', 'yes', 'November',
+      // Words of another part inside an answer do not take it away.
+      'the one in the Website project', 'the Dana who is on the sales team', 'make it for dana@northwind.example',
+      'which ones are there?',
+    ]) expect(routeAgents(answer, ALL, hrAsked), answer).toEqual(['hr']);
+  });
+
+  it('when two agents asked, both get the answer', () => {
+    expect(routeAgents('the first one', ALL, { agents: ['sales', 'money'], asked: ['sales', 'money'] })).toEqual(['sales', 'money']);
+    // Only the one that asked, when the other was finished.
+    expect(routeAgents('the first one', ALL, { agents: ['sales', 'money'], asked: ['money'] })).toEqual(['money']);
+  });
+
+  it('a new request for another part of the app leaves the question', () => {
+    expect(routeAgents('Create a project for the new website with 5 tasks', ALL, hrAsked)).toEqual(['projects']);
+    expect(routeAgents('add a lead Priya Nair from Northwind Studio', ALL, hrAsked)).toEqual(['sales']);
+    expect(routeAgents('give Dana the CRM page', ALL, hrAsked)).toEqual(['projects']);
+    // A new request for the same part stays, of course.
+    expect(routeAgents('make a payslip for Sam for November', ALL, hrAsked)).toEqual(['hr']);
+  });
+
+  it('with no question open, a message that names nothing stays with the agent of the last answer', () => {
+    const hrDone = { agents: ['hr'] as AgentId[], asked: [] as AgentId[] };
+    expect(routeAgents('do the same for Tom', ALL, hrDone)).toEqual(['hr']);
+    expect(routeAgents('and for Dana?', ALL, hrDone)).toEqual(['hr']);
+    expect(routeAgents('ok do it', ALL, { agents: ['money'], asked: [] })).toEqual(['money']);
+    // A message that names a part goes there, as always.
+    for (const message of ['Create a task to call Priya', 'how many leads came in this week?', 'draft an email to welcome new clients']) {
+      expect(routeAgents(message, ALL, hrDone), message).toEqual(routeAgents(message, ALL));
+      expect(routeAgents(message, ALL, hrDone), message).not.toContain('hr');
+    }
+    // A question about numbers that names no part is still Reports'.
+    expect(routeAgents('how much is that in total?', ALL, hrDone)).toEqual(['reports']);
+  });
+
+  it('never an agent the person does not have, and nothing changes without a conversation', () => {
+    expect(routeAgents('dana@northwind.example', ['projects', 'reports'], hrAsked)).toEqual(['projects']);
+    expect(routeAgents('do the same for Tom', ['projects', 'reports'], { agents: ['hr'], asked: [] })).toEqual(['projects']);
+    expect(routeAgents('dana@northwind.example', ALL)).toEqual(['projects']);
+    expect(routeAgents('dana@northwind.example', ALL, { agents: [], asked: [] })).toEqual(['projects']);
+  });
+});

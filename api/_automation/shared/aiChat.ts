@@ -280,13 +280,27 @@ const REPORT_WORDS = /\b(how many|how much|reports?|totals?|summary|summari[sz]e
 const ACTION_WORDS = /\b(create|make|add|new|move|assign|change|update|rename|delete|remove|draft|write|set|mark|schedule|book|plan|put|prepare|request|ask for|log|close)\b/;
 const QUESTION_START = /^(how|what|which|who|when|where|why|is|are|does|did|can|could|show|list|tell)\b/;
 
+/** A message that opens like an order ("create…", "please add…"): a new request, not an answer. */
+const REQUEST_START = new RegExp(`^(?:(?:please|can you|could you|now|then|also|and)\\s+)*${ACTION_WORDS.source.replace(/^\\b/, "")}`);
+
+/** Where the conversation stands: who worked on the last answer, and who of them asked the person something. */
+export type RouteBefore = { agents: readonly AgentId[]; asked: readonly AgentId[] };
+
 /**
  * The agents for a message when the person left it on Auto: the parts of the
  * app it is about. A question that is not about one part goes to Reports;
  * anything that names nothing goes to Projects. At most three, and only of
  * `available` (the person's own); the first available one when none fits.
+ *
+ * In a conversation (`before`) the agent that is working on it goes on:
+ * - an agent asked something ("which Dana?"): the next message is its answer
+ *   and goes back to it, whatever words are in it ("this email …" is not for
+ *   the Email agent). Only a new request that plainly belongs to another part
+ *   leaves the question.
+ * - nobody asked, and the message names no part ("do the same for Tom"): the
+ *   agents of the last answer take it, not Projects.
  */
-export function routeAgents(message: string, available: readonly AgentId[]): AgentId[] {
+export function routeAgents(message: string, available: readonly AgentId[], before?: RouteBefore): AgentId[] {
   const text = message.toLowerCase().replace(/\s+/g, " ").trim();
   const open = (id: AgentId) => available.includes(id);
   // The phrases that settle it are read first and taken out; the plain words are counted in what is left.
@@ -306,7 +320,19 @@ export function routeAgents(message: string, available: readonly AgentId[]): Age
     .filter((s) => s.hits > 0 && open(s.id))
     .sort((a, b) => b.hits - a.hits || a.at - b.at)
     .map((s) => s.id as AgentId);
+
+  const askers = (before?.asked ?? []).filter(open);
+  if (askers.length > 0) {
+    const settledElsewhere = [...settled.keys()].some((id) => !askers.includes(id));
+    const orderForElsewhere = REQUEST_START.test(text) && scored.length > 0 && !scored.some((id) => askers.includes(id));
+    if (!settledElsewhere && !orderForElsewhere) return [...askers];
+  }
+
   const asks = (QUESTION_START.test(text) || text.endsWith("?") || REPORT_WORDS.test(text)) && !ACTION_WORDS.test(text);
+  if (scored.length === 0 && !(asks && REPORT_WORDS.test(text))) {
+    const last = (before?.agents ?? []).filter(open);
+    if (last.length > 0) return last.slice(0, 3);
+  }
   let out: AgentId[];
   if (asks) out = scored.length === 1 ? scored : open("reports") ? ["reports"] : scored.slice(0, 1);
   else out = scored.length > 0 ? scored.slice(0, 3) : open("projects") ? ["projects"] : [];

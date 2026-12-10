@@ -24,7 +24,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useProjects } from '@/hooks/useProjects';
 import { applyItems } from '@/lib/aiChat/apply';
 import { realReaders } from '@/lib/aiChat/read';
-import { answerText, historyOf, newRun, runAgents, type AgentRun } from '@/lib/aiChat/run';
+import { answerText, historyOf, newRun, routeBefore, runAgents, type AgentRun } from '@/lib/aiChat/run';
 import type { ItemResult, PlanItem } from '@/lib/aiChat/types';
 import { publicMessage } from '@/lib/publicError';
 import { cn } from '@/lib/utils';
@@ -205,7 +205,9 @@ export const AiPage: React.FC = () => {
     if (!message || busy || !setup.ready) return;
     const env = setup.env(focusProjectId);
     if (!env) return;
-    const agents = onlyAgent ? [onlyAgent] : picked === 'auto' ? routeAgents(message, setup.agents) : setup.agents.includes(picked) ? [picked] : [];
+    // On Auto the conversation goes on with the agent that is working on it: an answer to its question is its to finish.
+    const before = routeBefore([...messages].reverse().find((m) => m.role === 'assistant')?.payload.runs);
+    const agents = onlyAgent ? [onlyAgent] : picked === 'auto' ? routeAgents(message, setup.agents, before) : setup.agents.includes(picked) ? [picked] : [];
     if (agents.length === 0) {
       setError('No agent is open for you. Ask the owner of your team.');
       return;

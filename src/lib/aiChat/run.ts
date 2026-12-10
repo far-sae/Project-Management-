@@ -25,6 +25,12 @@ export type AgentRun = {
   error: string | null;
 };
 
+/** Where the conversation stands after an answer, for choosing who takes the next message (routeAgents). */
+export function routeBefore(lastRuns: readonly AgentRun[] | undefined): { agents: AgentId[]; asked: AgentId[] } {
+  const runs = lastRuns ?? [];
+  return { agents: runs.map((r) => r.agent), asked: runs.filter((r) => Boolean(r.question)).map((r) => r.agent) };
+}
+
 export type TurnDeps = { readers: Readers; ask: (req: AiTurnRequest) => Promise<AiTurnReply> };
 export type TurnInput = { message: string; history: AiTurnRequest['history']; env: ReadEnv };
 
