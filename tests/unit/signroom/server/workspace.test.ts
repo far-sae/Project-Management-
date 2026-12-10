@@ -109,6 +109,25 @@ describe("workspaceAction", () => {
     expect(b.taxNumber).toBe("GB123");
   });
 
+  it("branding saves bank accounts tidied, and refuses details that are not right", async () => {
+    const store = seededStore(user);
+    const w = (await workspaceAction(store, user, "branding", {
+      companyName: "Bloom Ltd",
+      bankAccounts: [{ id: "b1", region: "uk", currency: "GBP", values: { accountName: "Bloom Ltd", sortCode: "200000", accountNumber: "55779911" } }],
+    })) as Workspace;
+    expect(brandingOf(w).bankAccounts).toEqual([
+      { id: "b1", region: "uk", currency: "GBP", values: { accountName: "Bloom Ltd", sortCode: "20-00-00", accountNumber: "55779911" } },
+    ]);
+    // A save that does not mention them keeps them.
+    expect(brandingOf((await workspaceAction(store, user, "branding", { companyName: "Bloom Ltd" })) as Workspace).bankAccounts).toHaveLength(1);
+    await expect(workspaceAction(store, user, "branding", {
+      companyName: "Bloom Ltd",
+      bankAccounts: [{ id: "b1", region: "uk", currency: "GBP", values: { accountName: "Bloom Ltd", sortCode: "12", accountNumber: "55779911" } }],
+    })).rejects.toMatchObject({ status: 400, message: "Check bank account 1: A sort code has 6 digits." });
+    for (const bad of [[{ id: "b1", region: "mars", currency: "GBP", values: {} }], [{ id: "b1", region: "uk", currency: "XYZ", values: {} }], "x", Array.from({ length: 11 }, () => ({}))])
+      await expect(workspaceAction(store, user, "branding", { companyName: "Bloom Ltd", bankAccounts: bad })).rejects.toMatchObject({ status: 400 });
+  });
+
   it("refuses a Member for every action", async () => {
     const store = seededStore(user);
     store.addMember(WS, "m1", "Member");

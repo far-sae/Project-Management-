@@ -3,6 +3,7 @@
  * no Node or browser-only imports. Names follow the Signroom app's domain.ts.
  */
 
+import type { BankAccount } from "./bankDetails.js";
 import type { DocumentFont } from "./documentFonts.js";
 
 export type LetterheadElement = {
@@ -57,6 +58,8 @@ export type Branding = {
   layout: "letterhead" | "minimal";
   logoPosition: "left" | "right";
   paymentInstructions: string;
+  /** Bank accounts for invoices, by region; an invoice prints the one for its currency. */
+  bankAccounts?: BankAccount[];
 };
 
 /** A letterhead PDF the workspace has uploaded; the bytes are the blob stored under `hash`. */

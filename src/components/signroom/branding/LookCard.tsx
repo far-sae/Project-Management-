@@ -12,6 +12,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import { Card, FIELD } from '@/components/signroom/billing/shared';
+import { BankAccounts } from '@/components/signroom/branding/BankAccounts';
 
 interface Props {
   form: BrandingForm;
@@ -119,11 +120,17 @@ export const LookCard: React.FC<Props> = ({ form, set, onLogo, locked }) => {
             <Label htmlFor={`${id}-footer`}>Footer</Label>
             <Input id={`${id}-footer`} maxLength={1000} disabled={locked} placeholder="Your website or a short line" value={form.footer} onChange={(e) => set('footer', e.target.value)} />
           </div>
+        </section>
+
+        <BankAccounts accounts={form.bankAccounts} onChange={(next) => set('bankAccounts', next)} disabled={locked} />
+
+        <section className={GROUP} aria-labelledby={`${id}-g-pay`}>
+          <h3 id={`${id}-g-pay`} className={GROUP_TITLE}>Other payment notes</h3>
           <div className={FIELD}>
-            <Label htmlFor={`${id}-payment`}>How to pay (shown on invoices)</Label>
+            <Label htmlFor={`${id}-payment`}>Payment notes (shown on invoices, under the bank details)</Label>
             <Textarea
-              id={`${id}-payment`} rows={4} maxLength={3000} disabled={locked}
-              placeholder="Bank details, the reference to quote, or who to contact"
+              id={`${id}-payment`} rows={3} maxLength={3000} disabled={locked}
+              placeholder="For example: other ways to pay, or who to contact about payment"
               value={form.paymentInstructions} onChange={(e) => set('paymentInstructions', e.target.value)}
             />
           </div>

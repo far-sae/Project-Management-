@@ -1,5 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { PDFDocument } from "pdf-lib";
 import { AppError } from "./errors.js";
+import {
+  BANK_ACCOUNTS_MAX, bankProblems, cleanBankAccount, isBankCurrency, isBankRegion, type BankAccount,
+} from "./shared/bankDetails.js";
 import type {
   Branding,
   Workspace,
@@ -167,6 +171,25 @@ export function parseDesign(value: unknown): LetterheadDesign {
     ...(d.template ? { template: String(d.template) } : {}),
   };
 }
+/** The bank accounts in a request, checked one by one and tidied; the first problem is said by number. */
+function parseBankAccounts(raw: unknown): BankAccount[] {
+  if (!Array.isArray(raw)) throw new AppError("Check the bank details and try again.");
+  if (raw.length > BANK_ACCOUNTS_MAX) throw new AppError(`Add at most ${BANK_ACCOUNTS_MAX} bank accounts.`);
+  return raw.map((item, n) => {
+    const a = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+    if (!isBankRegion(a.region)) throw new AppError("Choose the country or region of each bank account.");
+    if (!isBankCurrency(a.currency)) throw new AppError("Choose a supported currency for each bank account.");
+    const given = a.values && typeof a.values === "object" && !Array.isArray(a.values) ? (a.values as Record<string, unknown>) : {};
+    const values: Record<string, string> = {};
+    for (const [k, v] of Object.entries(given)) if (typeof v === "string") values[k] = v;
+    const id = typeof a.id === "string" && /^[\w-]{1,64}$/.test(a.id) ? a.id : randomUUID();
+    const account = cleanBankAccount({ id, region: a.region, currency: a.currency, values });
+    const problem = Object.values(bankProblems(account))[0];
+    if (problem) throw new AppError(`Check bank account ${n + 1}: ${problem}`);
+    return account;
+  });
+}
+
 export function brandingOf(w: Workspace): Branding {
   return {
     companyName: w.name,
@@ -203,6 +226,8 @@ export function parseBranding(
       .slice(0, key === "paymentInstructions" ? 3000 : 1000);
   if (!result.companyName)
     throw new AppError("Enter the company name for the letterhead.");
+  // A save that does not mention them keeps the saved ones.
+  if (b.bankAccounts !== undefined) result.bankAccounts = parseBankAccounts(b.bankAccounts);
   result.color = String(b.color || old.color);
   if (!/^#[a-fA-F0-9]{6}$/.test(result.color))
     throw new AppError("Choose a valid brand colour.");

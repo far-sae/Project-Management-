@@ -114,6 +114,39 @@ describe("financialPdf", () => {
     // A hundred long lines take about 2 seconds alone and more when the whole suite runs at once.
   }, 30_000);
 
+  describe("bank details", () => {
+    const accounts: Branding["bankAccounts"] = [
+      { id: "b1", region: "uk", currency: "GBP", values: { accountName: "Acme Studio Ltd", sortCode: "20-00-00", accountNumber: "55779911" } },
+      { id: "b2", region: "us", currency: "USD", values: { accountName: "Acme Studio Inc", bankName: "Northwind Bank", routingNumber: "021000021", accountNumber: "123456789" } },
+    ];
+    const withBank = { ...brand, bankAccounts: accounts };
+
+    it("prints the account for the invoice's currency, then the other payment notes and the reference", async () => {
+      const gbp = await textOf(await financialPdf(invoice({ branding: withBank })));
+      expect(gbp).toContain("Sort code: 20-00-00");
+      expect(gbp).toContain("Account number: 55779911");
+      expect(gbp).not.toContain("Routing number");
+      expect(gbp).toContain("Pay by bank transfer.");
+      expect(gbp).toContain("Please use INV-2026-00001 as the payment reference.");
+      const usd = await textOf(await financialPdf(invoice({ currency: "USD", branding: withBank })));
+      expect(usd).toContain("Routing number (ABA): 021000021");
+      expect(usd).not.toContain("Sort code");
+    });
+
+    it("keeps the old words when there is no bank account", async () => {
+      const none = await textOf(await financialPdf(invoice({ branding: { ...brand, paymentInstructions: "" } })));
+      expect(none).toContain("Contact the issuer for payment instructions.");
+      const notesOnly = await textOf(await financialPdf(invoice()));
+      expect(notesOnly).toContain("Pay by bank transfer.");
+      expect(notesOnly).not.toContain("Contact the issuer");
+    });
+
+    it("leaves bank details off a receipt", async () => {
+      const text = await textOf(await financialPdf(invoice({ branding: withBank, payments: [payment] }), payment));
+      expect(text).not.toContain("Sort code");
+    });
+  });
+
   it("renders a moved invoice whose branding snapshot is partial", async () => {
     const old = { companyName: "Old Co" } as unknown as Branding;
     const text = await textOf(await financialPdf(invoice({ branding: old })));

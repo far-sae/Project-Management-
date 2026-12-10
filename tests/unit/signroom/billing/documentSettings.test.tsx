@@ -101,7 +101,7 @@ describe('Document look helpers', () => {
     expect(form).toEqual({
       companyName: 'Sam Studio', address: '', companyNumber: '', taxNumber: '', logo: '', color: '#24543b',
       secondaryColor: '#172c35', fontFamily: 'instrument', fontSize: 12, bodyBold: false, bodyItalic: false, footer: '',
-      paymentInstructions: '', layout: 'classic', backgroundTemplate: null, templateOverlay: false,
+      paymentInstructions: '', bankAccounts: [], layout: 'classic', backgroundTemplate: null, templateOverlay: false,
       design: presetDesign('classic', brandOf(form)),
     });
     expect(layoutOf({ layout: 'minimal', logoPosition: 'left' })).toBe('minimal');
@@ -128,7 +128,7 @@ describe('Document look helpers', () => {
     expect(body).toEqual({
       companyName: 'Sam Studio', address: '', companyNumber: '', taxNumber: '', logo: '', color: '#24543b',
       secondaryColor: '#334455', fontFamily: 'instrument', fontSize: 12, bodyBold: false, bodyItalic: true, footer: '',
-      paymentInstructions: '', layout: 'letterhead', logoPosition: 'left', templateOverlay: false,
+      paymentInstructions: '', bankAccounts: [], layout: 'letterhead', logoPosition: 'left', templateOverlay: false,
       design: savedDesign(form.design),
     });
     expect(brandingBody({ ...form, layout: 'right' }, undefined)).toMatchObject({ layout: 'letterhead', logoPosition: 'right' });
@@ -216,7 +216,7 @@ describe('Document settings page', () => {
     expect(screen.getByRole('button', { name: 'Bold body text' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByRole('button', { name: 'Italic body text' }).getAttribute('aria-pressed')).toBe('false');
     expect((screen.getByLabelText('Footer') as HTMLInputElement).value).toBe('samstudio.example');
-    expect((screen.getByLabelText('How to pay (shown on invoices)') as HTMLTextAreaElement).value).toBe('Pay by bank transfer within 30 days.');
+    expect((screen.getByLabelText('Payment notes (shown on invoices, under the bank details)') as HTMLTextAreaElement).value).toBe('Pay by bank transfer within 30 days.');
     expect((screen.getByLabelText('Days to keep a completed agreement') as HTMLInputElement).value).toBe('365');
     expect((screen.getByRole('button', { name: 'Save document look' }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -260,13 +260,59 @@ describe('Document settings page', () => {
     expect(await savedLook()).toEqual({
       companyName: 'Sam Studio Limited', address: '1 Canal Street\nLeeds', companyNumber: '01234567', taxNumber: 'GB 123 4567 89',
       logo: '', color: '#112233', secondaryColor: '#172c35', fontFamily: 'instrument', fontSize: 12, bodyBold: false, bodyItalic: false,
-      footer: 'samstudio.example · 0113 496 0000', paymentInstructions: 'Pay by bank transfer within 30 days.',
+      footer: 'samstudio.example · 0113 496 0000', paymentInstructions: 'Pay by bank transfer within 30 days.', bankAccounts: [],
       layout: 'letterhead', logoPosition: 'left', templateOverlay: false,
       // The rule on the letterhead follows the brand colour.
       design: savedDesign(recolourDesign(presetDesign('classic', branding()), '#24543b', '#112233')),
     });
     await waitFor(() => expect((screen.getByRole('button', { name: 'Save document look' }) as HTMLButtonElement).disabled).toBe(true));
     expect(screen.getByText('All changes saved')).toBeTruthy();
+  });
+
+  it('adds bank accounts with the boxes of their region, checks them, and saves them', async () => {
+    serve();
+    await open();
+    const bank = screen.getByRole('group', { name: 'Bank details' });
+    expect(within(bank).getByText(/No bank account yet/)).toBeTruthy();
+    fireEvent.click(within(bank).getByRole('button', { name: 'Add bank account' }));
+    const first = within(bank).getByRole('group', { name: 'Bank account 1' });
+    // A new account is a UK one in pounds: account name, sort code and account number.
+    expect(within(first).getByRole('combobox', { name: 'Country or region' }).textContent).toBe('United Kingdom');
+    expect(within(first).getByRole('combobox', { name: 'For invoices in' }).textContent).toBe('GBP');
+    fireEvent.change(within(first).getByLabelText('Account name'), { target: { value: 'Sam Studio Ltd' } });
+    fireEvent.change(within(first).getByLabelText('Sort code'), { target: { value: '12' } });
+    fireEvent.change(within(first).getByLabelText('Account number'), { target: { value: '55779911' } });
+    expect(within(first).getByText('A sort code has 6 digits.')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Save document look' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(within(first).getByLabelText('Sort code'), { target: { value: '200000' } });
+    expect(within(first).queryByText('A sort code has 6 digits.')).toBeNull();
+
+    // A second one, for the USA: its own boxes, in dollars.
+    fireEvent.click(within(bank).getByRole('button', { name: 'Add bank account' }));
+    const second = within(bank).getByRole('group', { name: 'Bank account 2' });
+    fireEvent.keyDown(within(second).getByRole('combobox', { name: 'Country or region' }), { key: 'ArrowDown' });
+    fireEvent.keyDown(await screen.findByRole('option', { name: 'United States' }), { key: 'Enter' });
+    expect(within(second).getByRole('combobox', { name: 'For invoices in' }).textContent).toBe('USD');
+    expect(within(second).queryByLabelText('Sort code')).toBeNull();
+    fireEvent.change(within(second).getByLabelText('Account name'), { target: { value: 'Sam Studio Inc' } });
+    fireEvent.change(within(second).getByLabelText('Bank name'), { target: { value: 'Northwind Bank' } });
+    fireEvent.change(within(second).getByLabelText('Routing number (ABA)'), { target: { value: '021000021' } });
+    fireEvent.change(within(second).getByLabelText('Account number'), { target: { value: '123456789' } });
+
+    const saved = await savedLook();
+    expect(saved.bankAccounts).toEqual([
+      { id: expect.any(String), region: 'uk', currency: 'GBP', values: { accountName: 'Sam Studio Ltd', sortCode: '200000', accountNumber: '55779911' } },
+      { id: expect.any(String), region: 'us', currency: 'USD', values: { accountName: 'Sam Studio Inc', bankName: 'Northwind Bank', routingNumber: '021000021', accountNumber: '123456789' } },
+    ]);
+  });
+
+  it('takes a bank account away', async () => {
+    serve();
+    await open();
+    const bank = screen.getByRole('group', { name: 'Bank details' });
+    fireEvent.click(within(bank).getByRole('button', { name: 'Add bank account' }));
+    fireEvent.click(within(bank).getByRole('button', { name: 'Remove bank account 1' }));
+    expect(within(bank).queryByRole('group', { name: 'Bank account 1' })).toBeNull();
   });
 
   it('changes the font, the body style and the second colour', async () => {

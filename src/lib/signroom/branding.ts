@@ -5,6 +5,7 @@
 import { DOCUMENT_FONTS, type DocumentFont } from '../../../api/_signroom/shared/documentFonts';
 import { designFor } from '../../../api/_signroom/shared/letterhead';
 import type { Branding, LetterheadDesign, TemplateFile, Workspace } from '../../../api/_signroom/shared/types';
+import type { BankAccount } from '../../../api/_signroom/shared/bankDetails';
 import { applyDesign, recolourDesign, reflowForLogo, savedDesign } from './letterhead';
 
 export { DOCUMENT_FONTS };
@@ -46,6 +47,8 @@ export interface BrandingForm {
   bodyItalic: boolean;
   footer: string;
   paymentInstructions: string;
+  /** Bank accounts for invoices, each with its region's own details. */
+  bankAccounts: BankAccount[];
   layout: DocumentLayout;
   /** Where everything sits at the top and bottom of each page. */
   design: LetterheadDesign;
@@ -76,6 +79,7 @@ export function brandOf(form: Omit<BrandingForm, 'design'> & { design?: Letterhe
     bodyItalic: form.bodyItalic,
     footer: form.footer,
     paymentInstructions: form.paymentInstructions,
+    bankAccounts: form.bankAccounts,
     layout: form.layout === 'minimal' ? 'minimal' : 'letterhead',
     logoPosition: form.layout === 'right' ? 'right' : 'left',
     backgroundTemplate: form.backgroundTemplate,
@@ -101,6 +105,7 @@ export function brandingFormOf(workspace: WorkspaceLook): BrandingForm {
     bodyItalic: !!saved?.bodyItalic,
     footer: saved?.footer ?? '',
     paymentInstructions: saved?.paymentInstructions ?? '',
+    bankAccounts: saved?.bankAccounts ?? [],
     layout: layoutOf(saved),
     backgroundTemplate: saved?.backgroundTemplate ?? null,
     templateOverlay: !!saved?.templateOverlay,
@@ -149,6 +154,7 @@ export function brandingBody(form: BrandingForm, saved: Branding | undefined): R
     bodyItalic: form.bodyItalic,
     footer: form.footer,
     paymentInstructions: form.paymentInstructions,
+    bankAccounts: form.bankAccounts,
     layout: form.layout === 'minimal' ? 'minimal' : 'letterhead',
     logoPosition: form.layout === 'right' ? 'right' : 'left',
     templateOverlay: form.templateOverlay,

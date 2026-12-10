@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/tabs';
 import { Card, EmptyState, PickWorkspace } from '@/components/signroom/billing/shared';
 import { UnsavedGuard } from '@/components/signroom/billing/UnsavedGuard';
+import { bankAccountsReady } from '@/components/signroom/branding/BankAccounts';
 import { ColourField } from '@/components/signroom/branding/ColourField';
 import { LetterheadDesigner } from '@/components/signroom/branding/LetterheadDesigner';
 import { LetterheadUploadCard } from '@/components/signroom/branding/LetterheadUploadCard';
@@ -111,6 +112,8 @@ const Settings: React.FC<{
   const [letterheadSeen, setLetterheadSeen] = useState(false);
 
   const dirty = JSON.stringify(form) !== savedForm;
+  // A bank account with a detail that is not right waits: the server would refuse it.
+  const banksReady = bankAccountsReady(form.bankAccounts);
   const locked = readOnly || busy !== null;
   const lookSection = section === 'look' || section === 'letterhead';
   const template = form.backgroundTemplate;
@@ -292,11 +295,12 @@ const Settings: React.FC<{
       {lookSection && (
         <div className="sticky bottom-0 -mb-6 flex flex-col gap-1 border-t border-border bg-background py-3">
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="button" disabled={locked || !dirty} onClick={() => void saveLook()}>
+            <Button type="button" disabled={locked || !dirty || !banksReady} onClick={() => void saveLook()}>
               {busy === 'look' && <Loader2 className="animate-spin" aria-hidden />}
               Save document look
             </Button>
             <span role="status" className="text-xs text-muted-foreground">{dirty ? 'Unsaved changes' : 'All changes saved'}</span>
+            {dirty && !banksReady && <span className="text-xs text-destructive">Check the bank details before you save.</span>}
           </div>
           <p className="text-xs text-muted-foreground">
             One save covers the company details, the look and the letterhead. It applies to new documents: invoices and receipts already

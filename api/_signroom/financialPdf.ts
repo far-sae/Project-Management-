@@ -1,6 +1,7 @@
 import { PDFDocument, rgb, type PDFFont } from "pdf-lib";
 import type { Branding, Invoice, InvoiceLine, Payment } from "./shared/types.js";
 import { taxByRate, taxWord } from "./shared/invoiceMath.js";
+import { bankAccountFor, bankLines } from "./shared/bankDetails.js";
 import { AppError } from "./errors.js";
 import { font, drawBranding, type BlobLoader } from "./pdf.js";
 import { PAPER } from "./shared/letterhead.js";
@@ -352,7 +353,14 @@ export async function financialPdf(
     ensure(35);
     text("Payment details", L, y, 10, ink, bold);
     y -= 15;
-    paragraph(brand.paymentInstructions || "Contact the issuer for payment instructions.", 10, ink);
+    // The bank account kept for this invoice's currency, in its region's own details, then any other notes.
+    const account = bankAccountFor(brand.bankAccounts, i.currency);
+    if (account) for (const row of bankLines(account)) paragraph(row, 10, ink);
+    if (brand.paymentInstructions) {
+      if (account) y -= 4;
+      paragraph(brand.paymentInstructions, 10, ink);
+    }
+    if (!account && !brand.paymentInstructions) paragraph("Contact the issuer for payment instructions.", 10, ink);
     paragraph(`Please use ${i.number} as the payment reference.`, 10, ink);
   }
   await drawBranding(pdf, brand, load);
