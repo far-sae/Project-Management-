@@ -1,19 +1,19 @@
 // @vitest-environment node
 // "No signature needed": an agreement sent to read. The client gets the PDF by
-// email (attached, and a link), the PDF keeps no places for initials or a
-// signature, and the agreement is done straight away.
+// email, attached and nothing else (no link, no page to open), the PDF keeps no
+// places for initials or a signature, and the agreement is done straight away.
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agreementAction, createAgreement, getAgreement, listAgreements } from "../../../../api/_signroom/agreements";
 import { prepareAgreement, previewAgreement } from "../../../../api/_signroom/agreementDocument";
-import { sendAgreement } from "../../../../api/_signroom/agreementSend";
+import { invite, sendAgreement } from "../../../../api/_signroom/agreementSend";
 import { completionRecordText } from "../../../../api/_signroom/agreementPdf";
 import { sha } from "../../../../api/_signroom/billing";
 import type { MailDeps } from "../../../../api/_signroom/mail";
 import { agreementGuestAction, agreementGuestArtifactUrl, type SignGuestAction } from "../../../../api/_signroom/signGuest";
 import type { Agreement, Participant } from "../../../../api/_signroom/shared/types";
 import type { Store } from "../../../../api/_signroom/store";
-import { runOps } from "../../../../api/_signroom/worker";
+import { runJobs, runOps } from "../../../../api/_signroom/worker";
 import { madeDraft, mailSetup, newClient, ORIGIN, OWNER, SR_CONTENT, type Resend } from "./agreementFixtures";
 import { WS } from "./helpers";
 
@@ -137,7 +137,7 @@ describe("the PDF with no signature asked for", () => {
 });
 
 describe("sending it", () => {
-  it("is done straight away: Completed, with every person emailed the PDF and a link", async () => {
+  it("is done straight away: Completed, with every person emailed the PDF, attached, and no link", async () => {
     const t = await setup();
     const a = await readDraft(t);
     const out = await sendAgreement(t.deps, OWNER, a.id, sendBody(a), ORIGIN);
@@ -162,14 +162,33 @@ describe("sending it", () => {
       expect(m!.subject).toBe("For you to read: Welcome pack");
       expect(m!.text).toContain("No signature is asked for.");
       expect(m!.text).not.toMatch(/has been signed/);
-      expect(m!.text).toContain("/sign#access=");
+      expect(m!.text).toContain("The PDF is attached to this email.");
+      // The PDF is all there is: no link to a page, in the words or behind a button.
+      expect(m!.text).not.toMatch(/https?:|#access=|short code/);
+      expect(m!.html).not.toMatch(/<a |https?:|#access=/);
       expect(m!.attachments).toHaveLength(1);
       expect(Buffer.from(m!.attachments![0].content, "base64").equals(Buffer.from(source))).toBe(true);
     }
     // The sender is not told "signed by everyone".
     expect(sent.some((m) => m.text.includes("signed by everyone"))).toBe(false);
-    // No signing link was ever made.
-    expect((await t.store.listSignTokens(a.id)).some((x) => x.purpose === "sign")).toBe(false);
+    // No link of any kind was made: not to sign, not to download.
+    expect(await t.store.listSignTokens(a.id)).toEqual([]);
+  });
+
+  it("emails each person once, however often the finishing runs", async () => {
+    const t = await setup();
+    const a = await readDraft(t);
+    await sendAgreement(t.deps, OWNER, a.id, sendBody(a), ORIGIN);
+    const before = mails(t.resend).length;
+    expect(before).toBe(2);
+    const row = (await t.store.getAgreement(WS, a.id))!;
+    const ws = (await t.store.getWorkspace(WS))!;
+    for (const p of row.participants) {
+      const again = await invite(t.deps, ws, row, p, ORIGIN, "complete");
+      expect(again.jobId).toBeTruthy();
+      await runJobs(t.deps, { ids: [again.jobId!] });
+    }
+    expect(mails(t.resend)).toHaveLength(before);
   });
 
   it("keeps the document as sent as the final one, with the record and the evidence", async () => {
@@ -259,15 +278,30 @@ describe("sending it", () => {
 describe("the person who gets it", () => {
   const act = (d: MailDeps, action: SignGuestAction, body: Record<string, unknown> = {}, raw?: string) =>
     agreementGuestAction(d, action, body, raw, ORIGIN);
-  const linkFor = (resend: Resend, email: string) => /#access=([\w-]+)/.exec(mails(resend).filter((m) => m.to[0] === email && m.text.includes("#access=")).at(-1)!.text)![1];
+  /** A download link as it was emailed before the PDF went alone: some are still in people's inboxes. */
+  const olderLink = async (store: Store, a: Agreement, email: string) => {
+    const raw = "older-" + randomUUID();
+    await store.insertSignToken({
+      digest: sha(raw),
+      purpose: "complete",
+      workspaceId: WS,
+      agreementId: a.id,
+      participantId: a.participants.find((p) => p.email === email)!.id,
+      email,
+      version: 1,
+      expires: Date.now() + 3_600_000,
+      revoked: false,
+    });
+    return raw;
+  };
   const codeFor = (resend: Resend, email: string) =>
     mails(resend).filter((m) => m.to[0] === email && CODE_SUBJECT.test(m.subject)).at(-1)!.text.match(/\b(\d{6})\b/)![1];
 
-  it("opens the link to read and download, and is never offered signing", async () => {
+  it("with a link from an older email still opens the document, and is never offered signing", async () => {
     const t = await setup();
     const a = await readDraft(t);
-    await sendAgreement(t.deps, OWNER, a.id, sendBody(a), ORIGIN);
-    const access = linkFor(t.resend, ELENA.email);
+    const out = await sendAgreement(t.deps, OWNER, a.id, sendBody(a), ORIGIN);
+    const access = await olderLink(t.store, out, ELENA.email);
 
     const intro = await act(t.deps, "intro", { access });
     expect(intro.json).toMatchObject({ purpose: "complete", needsSignature: false });
@@ -281,6 +315,23 @@ describe("the person who gets it", () => {
     await expect(agreementGuestArtifactUrl(t.deps, session!.raw, "final")).resolves.toMatchObject({ filename: "final.pdf" });
     await expect(act(t.deps, "sign", { access, consent: true, signature: "Elena Rossi", values: {} }, session!.raw)).rejects.toMatchObject({ status: 403 });
     await expect(act(t.deps, "decline", { access, reason: "no" }, session!.raw)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("asking for it again brings the PDF again, attached, and still no link", async () => {
+    const t = await setup();
+    const a = await readDraft(t);
+    const out = await sendAgreement(t.deps, OWNER, a.id, sendBody(a), ORIGIN);
+    const source = await t.store.getBlob(WS, a.documentHash!);
+    t.resend.calls.length = 0;
+
+    await act(t.deps, "recover", { agreementId: out.id, email: ELENA.email });
+    const sent = mails(t.resend);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].to).toEqual([ELENA.email]);
+    expect(sent[0].text).not.toMatch(/https?:|#access=/);
+    expect(sent[0].attachments).toHaveLength(1);
+    expect(Buffer.from(sent[0].attachments![0].content, "base64").equals(Buffer.from(source))).toBe(true);
+    expect(await t.store.listSignTokens(out.id)).toEqual([]);
   });
 
   it("a signing link, however it was made, does not open a document that needs no signature", async () => {

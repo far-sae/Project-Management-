@@ -354,4 +354,16 @@ describe('a document sent to read (no signature needed)', () => {
     fireEvent.click(button(/The document/));
     await waitFor(() => expect(calls.map((c) => c.url)).toContain('/api/signroom/guest/artifact-url?kind=final&download=1'));
   });
+
+  it('offers the document only: no completion record and no evidence export', async () => {
+    verified({ purpose: 'complete', needsSignature: false, fields: [], status: 'Completed', artifacts: ['final', 'completion', 'export'] });
+    open();
+    await screen.findByRole('heading', { name: 'Nothing to sign' });
+    expect(button(/The document/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Completion record/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Evidence export/ })).toBeNull();
+    expect(screen.queryByText(/evidence export/i)).toBeNull();
+    expect(screen.queryByText(/immutable files/)).toBeNull();
+    expect(screen.getByText('This is the PDF that was sent to you.')).toBeTruthy();
+  });
 });

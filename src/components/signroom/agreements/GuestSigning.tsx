@@ -317,17 +317,21 @@ export const GuestSigning: React.FC<{ access: string }> = ({ access }) => {
               </span>
               <div>
                 <h2 id={`${id}-files`} className="text-sm font-semibold">{toRead ? 'Nothing to sign' : 'Everyone has signed'}</h2>
-                <p className="text-sm text-muted-foreground">Your downloads are the same immutable files available to the sender.</p>
+                <p className="text-sm text-muted-foreground">
+                  {toRead ? 'This is the PDF that was sent to you.' : 'Your downloads are the same immutable files available to the sender.'}
+                </p>
               </div>
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
-              {[
-                toRead
-                  ? { title: 'The document', note: 'PDF', icon: <Download aria-hidden />, task: () => downloadGuestPdf(guest, 'final') }
-                  : { title: 'Signed agreement', note: 'Final PDF', icon: <Download aria-hidden />, task: () => downloadGuestPdf(guest, 'final') },
-                { title: 'Completion record', note: toRead ? 'Timeline and digests' : 'Consent, timeline and digests', icon: <ShieldCheck aria-hidden />, task: () => downloadGuestPdf(guest, 'completion') },
-                { title: 'Evidence export', note: 'PDFs and signed manifest', icon: <Download aria-hidden />, task: () => downloadGuestExport(guest) },
-              ].map((file) => (
+              {(toRead
+                ? // Sent to read: the document and nothing else. The record and the evidence are for signed agreements.
+                  [{ title: 'The document', note: 'PDF', icon: <Download aria-hidden />, task: () => downloadGuestPdf(guest, 'final') }]
+                : [
+                    { title: 'Signed agreement', note: 'Final PDF', icon: <Download aria-hidden />, task: () => downloadGuestPdf(guest, 'final') },
+                    { title: 'Completion record', note: 'Consent, timeline and digests', icon: <ShieldCheck aria-hidden />, task: () => downloadGuestPdf(guest, 'completion') },
+                    { title: 'Evidence export', note: 'PDFs and signed manifest', icon: <Download aria-hidden />, task: () => downloadGuestExport(guest) },
+                  ]
+              ).map((file) => (
                 <button
                   key={file.title}
                   type="button"
@@ -341,9 +345,11 @@ export const GuestSigning: React.FC<{ access: string }> = ({ access }) => {
               ))}
             </div>
             {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-            <p className="text-xs text-muted-foreground">
-              Application-level evidence export. All timestamps UTC. No qualification or certification claim is made.
-            </p>
+            {!toRead && (
+              <p className="text-xs text-muted-foreground">
+                Application-level evidence export. All timestamps UTC. No qualification or certification claim is made.
+              </p>
+            )}
           </section>
         ) : (
           <>

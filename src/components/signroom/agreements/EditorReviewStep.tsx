@@ -188,7 +188,7 @@ export const EditorReviewStep: React.FC<EditorReviewStepProps> = ({
 
         <Notice icon={<ShieldCheck />}>
           {!signs
-            ? 'When you send, everyone above gets the PDF by email: attached, and as a link. No signature is asked for. The agreement is then done.'
+            ? 'When you send, everyone above gets the PDF attached to an email, and nothing else. No signature is asked for. The agreement is then done.'
             : draft.senderFirst
             ? 'Nobody else is invited until you have signed and chosen to send. Invitations are then emailed to each signer in turn.'
             : 'Invitations are emailed to the signers when you send. Copy recipients are emailed once everyone has signed.'}

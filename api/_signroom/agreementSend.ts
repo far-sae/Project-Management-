@@ -72,10 +72,51 @@ export function linkOriginOf(a: Agreement): string {
  * are revoked and the version moves on. It never throws (Ruling A5): on any
  * failure the new link is revoked and `jobId` is null; a sign invitation is
  * still "invited", so "Resend invitations" reaches the recipient.
+ *
+ * A document sent to read ("No signature needed") gets no link at all: see
+ * readCopy().
  */
 /** The business an agreement comes from, as frozen when it was sent, else the workspace's. */
 const senderCompany = (ws: Workspace, a: Agreement): string =>
   a.frozen?.sender?.workspaceName || brandingOf(ws).companyName || ws.name;
+
+/**
+ * "No signature needed": the one email each person gets is the document
+ * itself, as an attached PDF. There is no link and no page to open, so no
+ * token is made; the record and the evidence stay with the sender. One email a
+ * person (the same `dedupe` returns the job already queued), unless they ask
+ * for it `again`. Like invite(), it never throws: `jobId` is null on a failure.
+ */
+async function readCopy(
+  d: MailDeps,
+  ws: Workspace,
+  a: Agreement,
+  p: Participant,
+  opts: { attachments?: JobAttachment[]; fromMailbox?: string; again?: boolean },
+): Promise<{ participant: Participant; jobId: string | null }> {
+  try {
+    const hash = a.frozen?.sourceHash;
+    const attachments = opts.attachments?.length ? opts.attachments : hash ? [{ filename: pdfFilename(a.title), hash }] : [];
+    // An email with nothing attached would bring the person nothing at all.
+    if (!attachments.length) throw new AppError("No document to attach.", 409);
+    const job = await queueMail(d, {
+      workspaceId: a.workspaceId,
+      agreementId: a.id,
+      participantId: p.id,
+      to: p.email,
+      subject: a.subject || "For you to read: " + a.title,
+      ...readEmail({ name: p.name, company: senderCompany(ws, a), title: a.title, message: a.message || "" }),
+      purpose: "completion",
+      dedupe: `read:${a.id}:${p.id}` + (opts.again ? ":" + randomUUID() : ""),
+      attachments,
+      ...(opts.fromMailbox ? { fromMailbox: opts.fromMailbox } : {}),
+    });
+    return { participant: p, jobId: job.id };
+  } catch (e) {
+    console.error("[signroom] invitation failed", errorTag(e));
+    return { participant: p, jobId: null };
+  }
+}
 
 export async function invite(
   d: MailDeps,
@@ -84,11 +125,11 @@ export async function invite(
   p: Participant,
   origin: string,
   purpose: "invite" | "reminder" | "complete",
-  opts: { rotate?: boolean; attachments?: JobAttachment[]; fromMailbox?: string } = {},
+  opts: { rotate?: boolean; attachments?: JobAttachment[]; fromMailbox?: string; again?: boolean } = {},
 ): Promise<{ participant: Participant; jobId: string | null }> {
   const complete = purpose === "complete";
-  // "No signature needed": the one email each person gets is the document to read, with the PDF attached.
-  const toRead = complete && !asksForSignature(a);
+  // "No signature needed": the PDF goes alone, with no link.
+  if (complete && !asksForSignature(a)) return readCopy(d, ws, a, p, opts);
   const tokenPurpose = complete ? "complete" : "sign";
   const rotate = opts.rotate !== false;
   const version = rotate ? p.version + 1 : Math.max(1, p.version);
@@ -124,15 +165,13 @@ export async function invite(
       participantId: p.id,
       tokenId: token.id,
       to: p.email,
-      subject: toRead ? a.subject || "For you to read: " + a.title : complete ? `Completed: ${a.title}` : a.subject || "Please sign: " + a.title,
-      ...(toRead
-        ? readEmail({ name: p.name, company: senderCompany(ws, a), title: a.title, message: a.message || "", link })
-        : complete
-          ? completedEmail({ name: p.name, company: senderCompany(ws, a), title: a.title, link })
-          : inviteEmail({ name: p.name, company: senderCompany(ws, a), title: a.title, message: a.message || "", link })),
+      subject: complete ? `Completed: ${a.title}` : a.subject || "Please sign: " + a.title,
+      ...(complete
+        ? completedEmail({ name: p.name, company: senderCompany(ws, a), title: a.title, link })
+        : inviteEmail({ name: p.name, company: senderCompany(ws, a), title: a.title, message: a.message || "", link })),
       purpose: complete ? "completion" : purpose,
       dedupe: `${tokenPurpose}:${a.id}:${p.id}:${token.id}`,
-      ...((!complete || toRead) && opts.attachments?.length ? { attachments: opts.attachments } : {}),
+      ...(!complete && opts.attachments?.length ? { attachments: opts.attachments } : {}),
       ...(opts.fromMailbox ? { fromMailbox: opts.fromMailbox } : {}),
     });
     return { participant, jobId: job.id };
@@ -336,9 +375,9 @@ export async function sendAgreement(d: MailDeps, user: SignedInUser, id: string,
  * as it is sent, with everyone as a copy recipient (nobody signs, no fields, no
  * deadline, no reminders), and moves it straight to Finalising with its final
  * snapshot. Finishing then runs inline, as after a last signature: the record
- * and the evidence are made, the agreement is Completed, and each person is
- * emailed the PDF with a link to open it. If finishing cannot run now, the
- * every-minute run picks it up.
+ * and the evidence are made for the sender, the agreement is Completed, and
+ * each person is emailed the PDF, attached and with no link. If finishing
+ * cannot run now, the every-minute run picks it up.
  */
 async function sendToRead(
   d: MailDeps,

@@ -237,7 +237,8 @@ async function recover(d: MailDeps, body: Body): Promise<{ json: Record<string, 
   if (a && p) {
     const ws = await d.store.getWorkspace(a.workspaceId);
     if (ws) {
-      const r = await invite(d, ws, a, p, linkOriginOf(a), "complete");
+      // A document sent to read has no link to renew: its PDF is emailed again.
+      const r = await invite(d, ws, a, p, linkOriginOf(a), "complete", { again: true });
       await afterJobs(d, a, r.jobId ? [r.jobId] : []);
     }
   }

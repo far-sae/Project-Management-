@@ -20,6 +20,8 @@ const utf8 = (s: string) => new TextEncoder().encode(s);
  * (Ruling B10: no staging files; blobs are content-addressed, so a retried run
  * lands equal bytes at the same path). Afterwards every participant gets a
  * completion link and the sender a notice; their job ids are the follow-ups.
+ * (A document sent to read: every participant gets the PDF, attached, with no
+ * link, and the sender no notice.)
  * Any throw is a processing error and the runner retries the job: before the
  * commit, and after it when a completion link or the notice could not be
  * queued. A rerun that finds the agreement Completed (that case, or a run that
