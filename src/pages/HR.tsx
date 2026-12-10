@@ -56,6 +56,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
 import { TimeFixRequestsBox } from '@/components/hr/TimeFixRequestsBox';
 import { ClockOutRequestsBox } from '@/components/hr/ClockOutRequestsBox';
+import { ClockOutHistory } from '@/components/hr/ClockOutHistory';
 import { MyHrPanel } from '@/components/myHr/MyHrPanel';
 import { HasLeftDialog, type HasLeftInput } from '@/components/hr/leavers/HasLeftDialog';
 import { FormerStaffList, FormerStaffRecord } from '@/components/hr/leavers/FormerStaff';
@@ -174,6 +175,8 @@ export const HR: React.FC = () => {
   // HR follows the workspace picked in the sidebar: every list below is
   // filtered to the people in it. Before migration 185 nothing is filtered.
   const { selectedId, selected: selectedWorkspace, workspaces } = useSelectedWorkspace();
+  /** Goes up each time a clock-out request is decided, so the list of decided ones is read again. */
+  const [clockOutsDecided, setClockOutsDecided] = useState(0);
   const hrScope = useHrWorkspacePeople();
   const { inScope } = hrScope;
   // Days ("today", leave, attendance) are the company's days, in its time zone.
@@ -573,6 +576,7 @@ export const HR: React.FC = () => {
                   currentUserId={user?.userId}
                   isOwner={isOwner}
                   canChangeTime={isOwner || hrAccess === 'manage'}
+                  onDecided={() => setClockOutsDecided((n) => n + 1)}
                 />
               )}
               {organization?.organizationId && !waiting && (
@@ -587,6 +591,15 @@ export const HR: React.FC = () => {
                   inScope={scoped ? inScope : undefined}
                   emptyTitle={scoped ? nobodyHere : undefined}
                 />,
+              )}
+              {/* Where an approved clock-out goes: it stays here to be read, with who decided it. */}
+              {organization?.organizationId && !waiting && (
+                <ClockOutHistory
+                  organizationId={organization.organizationId}
+                  timeZone={timeZone}
+                  inScope={scoped ? inScope : undefined}
+                  reloadKey={clockOutsDecided}
+                />
               )}
             </div>
           </TabsContent>

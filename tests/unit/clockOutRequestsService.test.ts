@@ -10,7 +10,7 @@ vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn(), info: 
 
 import {
   clockOutRequestsMissing, clockOutRequestsReady, decideClockOutRequest, forgetClockOutRequestsReady, heldShifts, isClockOutRequestsMissing,
-  listMyClockOutRequests, listOpenClockOutRequests, sendClockOutRequest,
+  listDecidedClockOutRequests, listMyClockOutRequests, listOpenClockOutRequests, sendClockOutRequest,
 } from '@/services/supabase/clockOutRequests';
 
 const row = (over: Record<string, unknown> = {}) => ({
@@ -128,10 +128,24 @@ describe('the lists', () => {
     expect(calls).toContainEqual(['order', ['created_at', { ascending: true }]]);
   });
 
+  it('the owner and HR read the ones that were decided: approved and declined, the newest decision first', async () => {
+    const { q, calls } = query({ data: [row({ status: 'approved', decided_by: 'priya', decided_by_name: 'Priya Nair', decided_at: '2026-12-08T09:05:00Z', final_out_at: '2026-12-07T17:30:00Z' })] });
+    h.from.mockReturnValue(q);
+    const decided = await listDecidedClockOutRequests('org1');
+    expect(decided).toHaveLength(1);
+    expect(decided[0]).toMatchObject({ status: 'approved', decidedByName: 'Priya Nair', decidedAt: new Date('2026-12-08T09:05:00Z') });
+    expect(calls).toContainEqual(['eq', ['organization_id', 'org1']]);
+    expect(calls).toContainEqual(['in', ['status', ['approved', 'declined']]]);
+    expect(calls).toContainEqual(['order', ['decided_at', { ascending: false }]]);
+    // A team that lives on this device only has none.
+    expect(await listDecidedClockOutRequests('local-1')).toEqual([]);
+  });
+
   it('are empty, without an error, while 265 has not been run', async () => {
     h.from.mockReturnValue(query({ error: MISSING_TABLE }).q);
     expect(await listMyClockOutRequests('org1', 'sam')).toEqual([]);
     expect(await listOpenClockOutRequests('org1')).toEqual([]);
+    expect(await listDecidedClockOutRequests('org1')).toEqual([]);
     expect((await heldShifts('org1')).size).toBe(0);
   });
 

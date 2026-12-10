@@ -167,6 +167,27 @@ export async function listOpenClockOutRequests(organizationId: string): Promise<
 }
 
 /**
+ * The requests that were decided, for the owner and HR to read back: who
+ * approved or declined each one, and when. The newest decision first. Empty
+ * while 265 has not been run.
+ */
+export async function listDecidedClockOutRequests(organizationId: string): Promise<ClockOutRequest[]> {
+  if (isLocalOrg(organizationId)) return [];
+  const { data, error } = await supabase
+    .from(TABLE)
+    .select(COLUMNS)
+    .eq('organization_id', organizationId)
+    .in('status', ['approved', 'declined'])
+    .order('decided_at', { ascending: false })
+    .limit(500);
+  if (error) {
+    if (isClockOutRequestsMissing(error)) return [];
+    throw error;
+  }
+  return ((data ?? []) as Row[]).map(mapRequest);
+}
+
+/**
  * The shifts whose hours wait: the request is not approved yet, or was
  * declined. Shift id to state. The person sees their own; the owner and HR see
  * the team's. Empty while 265 has not been run; any other failure is thrown,
