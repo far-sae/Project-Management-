@@ -58,13 +58,28 @@ export async function listChanges(organizationId: string, workspaceId: string | 
   if (workspaceId) q = q.eq('workspace_id', workspaceId);
   const { data, error } = await q;
   if (error) throw fail(error, 'The change log could not be loaded.');
-  return ((data ?? []) as Row[]).map((r) => ({
-    id: String(r.id),
-    kind: r.kind as HistoryKind,
-    recordId: String(r.record_id),
-    name: String(r.name ?? ''),
-    changes: (r.changes && typeof r.changes === 'object' ? r.changes : {}) as ChangeRow['changes'],
-    changedBy: typeof r.changed_by === 'string' ? r.changed_by : null,
-    changedAt: new Date(String(r.changed_at)),
-  }));
+  return ((data ?? []) as Row[]).map(changeOf);
+}
+
+const changeOf = (r: Row): ChangeRow => ({
+  id: String(r.id),
+  kind: r.kind as HistoryKind,
+  recordId: String(r.record_id),
+  name: String(r.name ?? ''),
+  changes: (r.changes && typeof r.changes === 'object' ? r.changes : {}) as ChangeRow['changes'],
+  changedBy: typeof r.changed_by === 'string' ? r.changed_by : null,
+  changedAt: new Date(String(r.changed_at)),
+});
+
+/** The changes to one lead, company or deal, newest first: who edited it, when, and what. For the owner and admins. */
+export async function listRecordChanges(organizationId: string, recordId: string): Promise<ChangeRow[]> {
+  const { data, error } = await supabase
+    .from('crm_changes')
+    .select('id, kind, record_id, name, changes, changed_by, changed_at')
+    .eq('organization_id', organizationId)
+    .eq('record_id', recordId)
+    .order('changed_at', { ascending: false })
+    .limit(HISTORY_LIMIT);
+  if (error) throw fail(error, 'The edits could not be loaded.');
+  return ((data ?? []) as Row[]).map(changeOf);
 }

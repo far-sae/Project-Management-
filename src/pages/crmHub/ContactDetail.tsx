@@ -8,6 +8,7 @@ import {
 import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
+import { RecordEdits } from '@/components/crmHub/RecordEdits';
 import { supabase } from '@/services/supabase/config';
 import {
   getContact, updateContact, deleteContact, listLeadCategories,
@@ -131,7 +132,7 @@ const formatDateTime = (date: Date): string =>
 
 const formatDate = (date: Date): string => date.toLocaleDateString(undefined, { dateStyle: 'medium' });
 
-type LeadTab = 'all' | 'note' | 'call' | 'email' | 'meeting' | 'accounts';
+type LeadTab = 'all' | 'note' | 'call' | 'email' | 'meeting' | 'accounts' | 'edits';
 const LEAD_TABS: { key: LeadTab; label: string }[] = [
   { key: 'all', label: 'Timeline' },
   { key: 'note', label: 'Notes' },
@@ -139,6 +140,8 @@ const LEAD_TABS: { key: LeadTab; label: string }[] = [
   { key: 'email', label: 'Emails' },
   { key: 'meeting', label: 'Meetings' },
   { key: 'accounts', label: 'Accounts' },
+  // Who edited the lead, and what they changed: for the owner and admins.
+  { key: 'edits', label: 'Edits' },
 ];
 
 /** What the timeline calls each kind of activity; anything else is shown as typed. */
@@ -281,7 +284,7 @@ export const CrmContactDetailPage: React.FC = () => {
   const [openRecord, setOpenRecord] = useState<{ id: string; workspaceId: string | null } | null>(null);
   useStayInWorkspace(openRecord?.id, openRecord?.workspaceId, '/crm/contacts');
   const { user } = useAuth();
-  const { organization, isOwner } = useOrganization();
+  const { organization, isOwner, isAdmin } = useOrganization();
   const orgId = organization?.organizationId ?? null;
   const { projects: allProjects } = useProjects();
   const { items: companies } = useCrmCompanies();
@@ -309,7 +312,8 @@ export const CrmContactDetailPage: React.FC = () => {
     notes: partOpen('crm_lead_notes'), delete: partOpen('action_delete'),
   };
   const leadTabs = LEAD_TABS.filter((t) =>
-    (t.key !== 'note' || can.notes) && (t.key !== 'meeting' || can.meetings) && (t.key !== 'accounts' || can.accounts));
+    (t.key !== 'note' || can.notes) && (t.key !== 'meeting' || can.meetings) && (t.key !== 'accounts' || can.accounts)
+    && (t.key !== 'edits' || Boolean(isAdmin)));
   const [showAllFollowUps, setShowAllFollowUps] = useState(false);
 
   const [showEdit, setShowEdit] = useState(false);
@@ -731,7 +735,7 @@ export const CrmContactDetailPage: React.FC = () => {
                     ))}
                   </TabsList>
                 </div>
-                {tab !== 'accounts' && tab !== 'note' && (
+                {tab !== 'accounts' && tab !== 'note' && tab !== 'edits' && (
                   <div className="mb-1.5 flex flex-wrap items-center gap-2">
                     {/* The real thing first: ring them, write to them, plan the meeting. Logging is for what happened elsewhere. */}
                     {tab === 'call' && can.call && (
@@ -764,6 +768,8 @@ export const CrmContactDetailPage: React.FC = () => {
                       Assign this lead to a workspace before adding account records.
                     </div>
                   )
+                ) : tab === 'edits' ? (
+                  <RecordEdits organizationId={orgId ?? ''} recordId={contact.id} what="lead" />
                 ) : tab === 'note' ? (
                   <LeadNotes
                     organizationId={orgId ?? ''}

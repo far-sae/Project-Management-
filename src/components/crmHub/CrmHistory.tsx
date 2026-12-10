@@ -25,7 +25,7 @@ const when = (date: Date): string => format(date, 'd MMM yyyy, HH:mm');
 const reason = (err: unknown, fallback: string): string => publicMessage(err, fallback);
 
 /** The names behind the ids: team, stages, companies and leads of the workspace on screen. */
-function useHistoryNames(): HistoryNames {
+export function useHistoryNames(): HistoryNames {
   const { organization } = useOrganization();
   const { items: stages } = useCrmDealStages();
   const { items: companies } = useCrmCompanies();

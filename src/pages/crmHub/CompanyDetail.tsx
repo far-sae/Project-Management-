@@ -8,6 +8,7 @@ import {
 import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
+import { RecordEdits } from '@/components/crmHub/RecordEdits';
 import { useCrmCurrency } from '@/context/CrmCurrencyContext';
 import { useCrmDealStages } from '@/hooks/useCrmHub';
 import { useDealMoney } from '@/hooks/useDealMoney';
@@ -115,7 +116,7 @@ export const CrmCompanyDetailPage: React.FC = () => {
   const [openRecord, setOpenRecord] = useState<{ id: string; workspaceId: string | null } | null>(null);
   useStayInWorkspace(openRecord?.id, openRecord?.workspaceId, '/crm/companies');
   const { user } = useAuth();
-  const { organization } = useOrganization();
+  const { organization, isAdmin } = useOrganization();
   const orgId = organization?.organizationId ?? null;
   const { format: money } = useCrmCurrency();
   const { formatDeal, formatDealConverted, formatTotal } = useDealMoney();
@@ -490,6 +491,8 @@ export const CrmCompanyDetailPage: React.FC = () => {
               <TabsTrigger value="activity">Activity <span className="ml-1.5 tabular-nums text-muted-foreground">{feed.count}</span></TabsTrigger>
               {can.notes && <TabsTrigger value="notes">Notes <span className="ml-1.5 tabular-nums text-muted-foreground">{notes.length}</span></TabsTrigger>}
               {can.accounts && <TabsTrigger value="account">Account</TabsTrigger>}
+              {/* Who edited the company, and what they changed: for the owner and admins. */}
+              {isAdmin && <TabsTrigger value="edits">Edits</TabsTrigger>}
             </TabsList>
 
             <TabsContent value="overview" className="mt-0 flex flex-col gap-6">
@@ -535,6 +538,12 @@ export const CrmCompanyDetailPage: React.FC = () => {
                   : timeline(activities.slice(0, 5))}
               </Card>
             </TabsContent>
+
+            {isAdmin && (
+              <TabsContent value="edits" className="mt-0">
+                <RecordEdits organizationId={orgId ?? ''} recordId={company.id} what="company" />
+              </TabsContent>
+            )}
 
             <TabsContent value="activity" className="mt-0">
               <Card title="Activity" count={feed.count}>
