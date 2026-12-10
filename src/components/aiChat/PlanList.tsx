@@ -49,7 +49,7 @@ export const PlanList: React.FC<Props> = ({ items, results, dismissed, canApply,
 
   if (results) {
     return (
-      <div className="mt-3 rounded-lg border border-border bg-card p-3">
+      <div className="ai-rise rounded-2xl bg-foreground/[0.04] p-4">
         <p role="status" className="mb-2 text-sm font-medium text-foreground">{resultWords(results)}</p>
         <ul className="space-y-1.5">
           {results.map((r) => {
@@ -79,14 +79,14 @@ export const PlanList: React.FC<Props> = ({ items, results, dismissed, canApply,
   }
 
   return (
-    <div className="mt-3 rounded-lg border border-border bg-card p-3">
+    <div className="ai-rise rounded-2xl bg-foreground/[0.04] p-4">
       <p className="mb-2 text-sm font-medium text-foreground">The plan{items.length > 1 ? ` (${items.length} changes)` : ''}</p>
       <ul aria-label="The changes" className="flex flex-col gap-1">
         {items.map((item) => {
           const r = byId.get(item.id);
           return (
             <li key={item.id}>
-              <label className={cn('flex cursor-pointer items-start gap-3 rounded-md p-2 hover:bg-surface-2', item.danger && 'bg-destructive/5')}>
+              <label className={cn('flex cursor-pointer items-start gap-3 rounded-xl p-2.5 transition-colors duration-150', item.danger ? 'bg-destructive/[0.07]' : '[@media(hover:hover)]:hover:bg-foreground/[0.05]')}>
                 <input
                   type="checkbox"
                   className="mt-1 h-4 w-4 shrink-0 accent-primary"
@@ -118,8 +118,8 @@ export const PlanList: React.FC<Props> = ({ items, results, dismissed, canApply,
         <p className="mt-2 text-xs text-muted-foreground">Not done. Nothing was changed.</p>
       ) : canApply ? (
         <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={onDismiss} disabled={progress.busy}>Not now</Button>
-          <Button type="button" size="sm" onClick={() => void apply()} disabled={chosen.length === 0 || progress.busy}>
+          <Button type="button" variant="ghost" size="sm" className="rounded-full px-4 transition-[background-color,transform] duration-150 ease-out active:scale-[0.97]" onClick={onDismiss} disabled={progress.busy}>Not now</Button>
+          <Button type="button" size="sm" className="rounded-full px-4 transition-[background-color,transform,opacity] duration-150 ease-out active:scale-[0.97]" onClick={() => void apply()} disabled={chosen.length === 0 || progress.busy}>
             {progress.busy && <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden />}
             Yes, do it
           </Button>

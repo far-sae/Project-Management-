@@ -125,6 +125,22 @@ describe('the AI page', () => {
     expect(await screen.findByRole('button', { name: 'Old plan' })).toBeTruthy();
   });
 
+  it('the message box is in the middle of a new chat with the agent choice inside it, and at the bottom once the chat has begun', async () => {
+    open();
+    const box = screen.getByLabelText('Message');
+    const form = box.closest('form') as HTMLElement;
+    expect(within(form).getByRole('button', { name: /Agent: Auto/ })).toBeTruthy();
+    expect(within(form).getByRole('button', { name: 'Send' })).toBeTruthy();
+    expect(form.closest('[data-place]')?.getAttribute('data-place')).toBe('start');
+    say('Make two tasks for the website launch');
+    expect(await screen.findByText('I will make two tasks in Website launch.')).toBeTruthy();
+    const docked = screen.getByLabelText('Message').closest('form') as HTMLElement;
+    expect(docked.closest('[data-place]')?.getAttribute('data-place')).toBe('chat');
+    expect(within(docked).getByRole('button', { name: /Agent: Auto/ })).toBeTruthy();
+    // The greeting is gone: the chat has the page.
+    expect(screen.queryByRole('heading', { name: 'What can I do for you?' })).toBeNull();
+  });
+
   it('on Auto the Projects agent takes a request about tasks, shows it is on it, then the plan; nothing changes before "Yes, do it"', async () => {
     let release!: () => void;
     h.ask.mockImplementation(() => new Promise((res) => { release = () => res(PLAN); }));

@@ -25,18 +25,18 @@ export const AgentPicker: React.FC<{ value: Picked; agents: AgentId[]; onChange:
           type="button"
           disabled={disabled}
           aria-label={`Agent: ${label}. Choose an agent`}
-          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-foreground transition-colors hover:bg-surface-2 disabled:opacity-60"
+          className="inline-flex items-center gap-1.5 rounded-full bg-foreground/[0.06] px-3 py-1.5 text-xs font-medium text-foreground transition-[background-color,transform] duration-150 ease-out active:scale-[0.97] disabled:opacity-60 [@media(hover:hover)]:hover:bg-foreground/[0.1]"
         >
           <Icon className="h-3.5 w-3.5" aria-hidden style={value === 'auto' ? undefined : { color: agentOf(value).color }} />
           Agent: {label}
           <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-72 p-1">
+      <PopoverContent align="start" className="w-72 rounded-2xl p-1.5">
         <ul role="listbox" aria-label="Agents">
           {agents.length > 1 && (
           <li>
-            <button type="button" role="option" aria-selected={value === 'auto'} onClick={() => choose('auto')} className={cn('flex w-full items-start gap-2 rounded-md p-2 text-left hover:bg-surface-2')}>
+            <button type="button" role="option" aria-selected={value === 'auto'} onClick={() => choose('auto')} className={cn('flex w-full items-start gap-2 rounded-xl p-2 text-left transition-colors duration-150 hover:bg-foreground/[0.06]')}>
               <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-foreground text-background" aria-hidden>
                 {React.createElement(iconOf('auto'), { className: 'h-3.5 w-3.5' })}
               </span>
@@ -52,7 +52,7 @@ export const AgentPicker: React.FC<{ value: Picked; agents: AgentId[]; onChange:
             const def = agentOf(id);
             return (
               <li key={id}>
-                <button type="button" role="option" aria-selected={value === id} onClick={() => choose(id)} className="flex w-full items-start gap-2 rounded-md p-2 text-left hover:bg-surface-2">
+                <button type="button" role="option" aria-selected={value === id} onClick={() => choose(id)} className="flex w-full items-start gap-2 rounded-xl p-2 text-left transition-colors duration-150 hover:bg-foreground/[0.06]">
                   <AgentAvatar agent={id} size="sm" />
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm font-medium">{def.name}</span>

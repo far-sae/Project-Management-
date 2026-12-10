@@ -29,8 +29,8 @@ export const AgentCard: React.FC<{ run: AgentRun; onOpen: () => void }> = ({ run
       onClick={onOpen}
       aria-label={`${def.name} agent: ${stateText(run)}. Show what it did`}
       className={cn(
-        'group flex w-full min-w-0 items-start gap-3 rounded-lg border bg-card p-3 text-left transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-64',
-        run.status === 'failed' ? 'border-destructive/40' : 'border-border',
+        'group flex w-full min-w-0 items-start gap-3 rounded-2xl p-3.5 text-left transition-[background-color,transform] duration-200 ease-out active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-64',
+        run.status === 'failed' ? 'bg-destructive/[0.08]' : 'bg-foreground/[0.04] [@media(hover:hover)]:hover:bg-foreground/[0.075]',
       )}
     >
       <AgentAvatar agent={run.agent} working={working} />
@@ -48,9 +48,9 @@ export const AgentCard: React.FC<{ run: AgentRun; onOpen: () => void }> = ({ run
             {done.map((s, i) => (
               <motion.li
                 key={`${s.text}-${run.steps.indexOf(s)}-${i}`}
-                initial={reduce ? false : { opacity: 0, y: 4 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.18, ease: 'easeOut' }}
+                initial={reduce ? false : { opacity: 0, transform: 'translateY(4px)' }}
+                animate={{ opacity: 1, transform: 'translateY(0px)' }}
+                transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
                 className="flex items-center gap-1.5 text-xs text-muted-foreground"
               >
                 {s.state === 'failed' ? <AlertCircle className="h-3 w-3 shrink-0 text-destructive" aria-hidden /> : <Check className="h-3 w-3 shrink-0" style={{ color: def.color }} aria-hidden />}

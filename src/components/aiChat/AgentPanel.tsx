@@ -30,12 +30,13 @@ export const AgentPanel: React.FC<{ run: AgentRun; onClose: () => void }> = ({ r
       role="dialog"
       aria-modal="false"
       aria-label={`What the ${def.name} agent did`}
-      initial={reduce ? false : { x: 24, opacity: 0 }}
-      animate={{ x: 0, opacity: 1 }}
-      transition={{ duration: 0.2, ease: 'easeOut' }}
-      className="fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-border bg-background shadow-xl sm:w-[400px]"
+      // It comes in from the right, where it lives; for less motion it only fades.
+      initial={reduce ? { opacity: 0 } : { opacity: 0, transform: 'translateX(28px)' }}
+      animate={reduce ? { opacity: 1 } : { opacity: 1, transform: 'translateX(0px)' }}
+      transition={{ duration: reduce ? 0.15 : 0.26, ease: [0.23, 1, 0.32, 1] }}
+      className="fixed inset-y-0 right-0 z-40 flex w-full flex-col bg-background shadow-2xl sm:inset-y-2 sm:right-2 sm:w-[400px] sm:rounded-3xl"
     >
-      <header className="flex items-start gap-3 border-b border-border p-4">
+      <header className="flex items-start gap-3 p-4 pb-2">
         <AgentAvatar agent={run.agent} working={working} />
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold text-foreground">{def.name} agent</p>
@@ -70,7 +71,7 @@ export const AgentPanel: React.FC<{ run: AgentRun; onClose: () => void }> = ({ r
           <section>
             <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Its answer</h3>
             {run.reply && <p className="whitespace-pre-wrap text-sm text-foreground">{run.reply}</p>}
-            {run.question && <p className="mt-2 rounded-md border border-border bg-surface-2 p-2 text-sm font-medium text-foreground">{run.question}</p>}
+            {run.question && <p className="mt-2 rounded-xl bg-foreground/[0.05] p-2.5 text-sm font-medium text-foreground">{run.question}</p>}
             {run.error && <p className="text-sm text-destructive">{run.error}</p>}
           </section>
         )}
@@ -82,7 +83,7 @@ export const AgentPanel: React.FC<{ run: AgentRun; onClose: () => void }> = ({ r
           ) : (
             <ul className="space-y-2">
               {run.items.map((item) => (
-                <li key={item.id} className={cn('rounded-md border p-2', item.danger ? 'border-destructive/40 bg-destructive/5' : 'border-border')}>
+                <li key={item.id} className={cn('rounded-xl p-2.5', item.danger ? 'bg-destructive/[0.08]' : 'bg-foreground/[0.04]')}>
                   <p className={cn('flex items-center gap-1.5 text-sm font-medium', item.danger ? 'text-destructive' : 'text-foreground')}>
                     {item.danger && <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden />}
                     {item.head}

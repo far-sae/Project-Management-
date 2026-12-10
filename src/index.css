@@ -745,6 +745,97 @@ html.app-shell body {
   --lp-indigo: 235 90% 76%;
 }
 
+/* AI page. What comes in (a message, an answer, the plan, the greeting)
+   rises a little and fades in, once. While agents work, a light runs along
+   "… is on it". The message box floats on a soft surface with no line around
+   it and lifts a little when it is written in. Transform and opacity only,
+   but for the light and the lift, which are small. */
+@keyframes ai-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes ai-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes ai-sheen {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+@keyframes ai-breathe {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.06);
+  }
+}
+.ai-rise {
+  animation: ai-rise 360ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+.ai-sheen {
+  background-image: linear-gradient(
+    90deg,
+    hsl(var(--muted-foreground)) 0%,
+    hsl(var(--muted-foreground)) 35%,
+    hsl(var(--foreground)) 50%,
+    hsl(var(--muted-foreground)) 65%,
+    hsl(var(--muted-foreground)) 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: ai-sheen 2.2s linear infinite;
+}
+.ai-breathe {
+  animation: ai-breathe 2.8s cubic-bezier(0.77, 0, 0.175, 1) infinite alternate;
+}
+.ai-composer {
+  background-color: hsl(var(--card));
+  box-shadow: 0 0 0 1px hsl(var(--foreground) / 0.05), 0 12px 32px -14px hsl(0 0% 0% / 0.2);
+  transition: box-shadow 200ms ease, background-color 200ms ease;
+}
+.ai-composer:focus-within {
+  box-shadow: 0 0 0 1px hsl(var(--foreground) / 0.1), 0 16px 40px -14px hsl(0 0% 0% / 0.26);
+}
+.dark .ai-composer {
+  background-color: hsl(var(--foreground) / 0.06);
+  box-shadow: none;
+}
+.dark .ai-composer:focus-within {
+  background-color: hsl(var(--foreground) / 0.085);
+  box-shadow: none;
+}
+/* AI page: less motion */
+@media (prefers-reduced-motion: reduce) {
+  .ai-rise {
+    animation: ai-fade 200ms ease both;
+  }
+  .ai-sheen {
+    animation: none;
+    background-image: none;
+    color: hsl(var(--muted-foreground));
+  }
+  .ai-breathe {
+    animation: none;
+  }
+}
+
 /* The slider for an amount of credits. The line is filled up to the handle
    (--fill is set on the input as the handle moves), and the handle is big
    enough to take with a finger. It grows a little while it is held; for

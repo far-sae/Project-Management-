@@ -82,6 +82,10 @@ export const AiPage: React.FC = () => {
     latest.current = messages;
   }, [messages]);
   const box = useRef<HTMLTextAreaElement>(null);
+  const hasMessages = messages.length > 0;
+  useEffect(() => {
+    if (hasMessages) box.current?.focus();
+  }, [hasMessages]);
   /** The open chat and whether an answer is being made, as they are now, for the read that finishes later. */
   const activeRef = useRef<string | null>(null);
   const busyRef = useRef(false);
@@ -315,10 +319,70 @@ export const AiPage: React.FC = () => {
 
   const examples = EXAMPLES.filter((e) => setup.agents.includes(e.agent));
   const canChange = setup.actor !== null && setup.agents.some((a) => agentOf(a).kinds.length > 0);
+  const chosen = onlyAgent ?? picked;
+  const started = messages.length > 0;
+
+  // The message box. The same one in the middle of a new chat and at the bottom of a chat that has begun: a soft
+  // surface that floats, with the agent choice inside it. No line around it; it lifts a little when written in.
+  const composer = (
+    <div data-place={started ? 'chat' : 'start'} className="flex w-full flex-col gap-2">
+      {error && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 px-2 text-sm text-destructive">
+          <span>{error}</span>
+          <OutOfCreditsHint message={error} />
+        </div>
+      )}
+      <form
+        className="ai-composer flex flex-col gap-1.5 rounded-[26px] px-3 pb-2.5 pt-2.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send();
+        }}
+      >
+        <Textarea
+          ref={box}
+          aria-label="Message"
+          value={text}
+          maxLength={AI_CHAT_MESSAGE_MAX}
+          rows={1}
+          placeholder={chosen === 'auto' ? 'Ask anything, or say what should be done…' : `Ask the ${agentOf(chosen as AgentId).name} agent…`}
+          className="max-h-48 min-h-[44px] flex-1 resize-none border-0 bg-transparent px-2 text-[15px] leading-6 shadow-none focus-visible:ring-0"
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              void send();
+            }
+          }}
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <AgentPicker value={chosen} agents={setup.agents} onChange={setPicked} disabled={busy} />
+          {focusProject && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-foreground/[0.06] py-1 pl-3 pr-1.5 text-xs text-muted-foreground">
+              About: {focusProject.name}
+              <button type="button" aria-label="Not about this project" className="rounded-full p-0.5 transition-colors duration-150 hover:bg-foreground/10" onClick={() => { const next = new URLSearchParams(params); next.delete('project'); setParams(next, { replace: true }); }}>
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          )}
+          <Button
+            type="submit"
+            size="icon"
+            className="ml-auto h-9 w-9 shrink-0 rounded-full transition-[transform,background-color,opacity] duration-150 ease-out active:scale-[0.96]"
+            disabled={!text.trim() || busy || !setup.ready}
+            aria-label="Send"
+          >
+            <ArrowUp className="h-4 w-4" />
+          </Button>
+        </div>
+      </form>
+    </div>
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <AppHeader
+        className="border-b-0"
         left={(
           <span className="flex items-center gap-2">
             <Button type="button" variant="ghost" size="icon" className="h-8 w-8 md:hidden" aria-label="Your chats" onClick={() => setListOpen((v) => !v)}>
@@ -331,111 +395,105 @@ export const AiPage: React.FC = () => {
         right={<PageCredits />}
       />
       <div className="flex min-h-0 flex-1">
-        <aside className={cn('w-64 shrink-0 border-r border-border bg-background', listOpen ? 'absolute inset-y-0 left-0 z-30 mt-12 md:static md:mt-0' : 'hidden md:block')}>
+        {/* The person's chats: a soft panel beside the conversation, told apart by its surface, not by a line. */}
+        <aside
+          className={cn(
+            'w-64 shrink-0 bg-surface-2 md:mb-2 md:ml-2 md:rounded-2xl',
+            listOpen ? 'absolute inset-y-0 left-0 z-30 mt-12 shadow-2xl md:static md:mt-0 md:shadow-none' : 'hidden md:block',
+          )}
+        >
           <ChatList chats={chats} activeId={activeId} onPick={(id) => void openChat(id)} onNew={newChat} onRename={(id, t) => void rename(id, t)} onDelete={(id) => void remove(id)} saving={saving} />
         </aside>
 
         <section className="flex min-w-0 flex-1 flex-col">
-          <div className="flex-1 overflow-y-auto">
-            <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-6">
-              {messages.length === 0 && (
-                <div className="flex flex-col items-center gap-6 pt-6 text-center">
-                  <div>
-                    <h1 className="text-xl font-semibold text-foreground">What can I do for you?</h1>
-                    <p className="mt-1 text-sm text-muted-foreground">Ask a question, or say what should be done. You see the plan first.</p>
-                  </div>
-                  <ul className="grid w-full grid-cols-1 gap-2 text-left sm:grid-cols-2 lg:grid-cols-3" aria-label="The agents">
-                    {setup.agents.map((id) => (
-                      <li key={id}>
-                        <button type="button" onClick={() => setPicked(id)} className={cn('flex w-full items-start gap-2 rounded-lg border p-3 text-left transition-colors hover:bg-surface-2', picked === id ? 'border-primary' : 'border-border')}>
-                          <AgentAvatar agent={id} size="sm" />
-                          <span className="min-w-0">
-                            <span className="block text-sm font-medium text-foreground">{agentOf(id).name}</span>
-                            <span className="block text-xs text-muted-foreground">{agentOf(id).line}</span>
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                  {examples.length > 0 && (
-                    <div className="flex w-full flex-wrap justify-center gap-2">
-                      {examples.slice(0, 4).map((e) => (
-                        <button key={e.text} type="button" onClick={() => { setText(e.text); box.current?.focus(); }} className="rounded-full border border-border px-3 py-1 text-xs text-muted-foreground hover:bg-surface-2 hover:text-foreground">
-                          {e.text}
-                        </button>
-                      ))}
+          {started ? (
+            <>
+              <div className="flex-1 overflow-y-auto">
+                <div className="mx-auto flex w-full max-w-3xl flex-col gap-7 px-4 pb-12 pt-6">
+                  {messages.map((m) => (m.role === 'user' ? (
+                    <div key={m.key} className="ai-rise flex justify-end">
+                      <p className="max-w-[85%] whitespace-pre-wrap rounded-3xl rounded-br-lg bg-foreground/[0.07] px-4 py-2.5 text-[15px] leading-relaxed text-foreground">{m.content}</p>
                     </div>
-                  )}
+                  ) : (
+                    <AnswerView
+                      key={m.key}
+                      message={m}
+                      canApply={canChange}
+                      onOpen={(agent) => setPanel({ messageKey: m.key, agent })}
+                      onApply={(items, progress) => apply(m.key, items, progress)}
+                      onDismiss={() => void dismiss(m.key)}
+                    />
+                  )))}
+                  <div ref={bottom} />
                 </div>
-              )}
-
-              {messages.map((m) => (m.role === 'user' ? (
-                <div key={m.key} className="flex justify-end">
-                  <p className="max-w-[85%] whitespace-pre-wrap rounded-2xl bg-primary px-4 py-2 text-sm text-primary-foreground">{m.content}</p>
-                </div>
-              ) : (
-                <AnswerView
-                  key={m.key}
-                  message={m}
-                  canApply={canChange}
-                  onOpen={(agent) => setPanel({ messageKey: m.key, agent })}
-                  onApply={(items, progress) => apply(m.key, items, progress)}
-                  onDismiss={() => void dismiss(m.key)}
-                />
-              )))}
-              <div ref={bottom} />
-            </div>
-          </div>
-
-          <div className="border-t border-border bg-background px-4 py-3">
-            <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <AgentPicker value={onlyAgent ?? picked} agents={setup.agents} onChange={setPicked} disabled={busy} />
-                {focusProject && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
-                    About: {focusProject.name}
-                    <button type="button" aria-label="Not about this project" className="rounded-full p-0.5 hover:bg-surface-2" onClick={() => { const next = new URLSearchParams(params); next.delete('project'); setParams(next, { replace: true }); }}>
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                )}
               </div>
-              {error && (
-                <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
-                  <span>{error}</span>
-                  <OutOfCreditsHint message={error} />
+              {/* The conversation fades out under the message box: there is no line between them. */}
+              <div className="relative px-4 pb-3">
+                <div aria-hidden className="pointer-events-none absolute inset-x-0 -top-12 h-12 bg-gradient-to-t from-background to-transparent" />
+                <div className="ai-rise mx-auto flex w-full max-w-3xl flex-col gap-2">
+                  {composer}
+                  <p className="text-center text-[11px] text-muted-foreground">Agents show the plan first. Nothing changes until you say yes.</p>
                 </div>
-              )}
-              <form
-                className="flex items-end gap-2 rounded-xl border border-border bg-card p-2 focus-within:ring-2 focus-within:ring-ring"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void send();
-                }}
-              >
-                <Textarea
-                  ref={box}
-                  aria-label="Message"
-                  value={text}
-                  maxLength={AI_CHAT_MESSAGE_MAX}
-                  rows={1}
-                  placeholder={(onlyAgent ?? picked) === 'auto' ? 'Ask anything, or say what should be done…' : `Ask the ${agentOf((onlyAgent ?? picked) as AgentId).name} agent…`}
-                  className="max-h-40 min-h-[40px] flex-1 resize-none border-0 bg-transparent shadow-none focus-visible:ring-0"
-                  onChange={(e) => setText(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                      e.preventDefault();
-                      void send();
-                    }
-                  }}
-                />
-                <Button type="submit" size="icon" className="h-9 w-9 shrink-0 rounded-full" disabled={!text.trim() || busy || !setup.ready} aria-label="Send">
-                  <ArrowUp className="h-4 w-4" />
-                </Button>
-              </form>
-              <p className="text-center text-[11px] text-muted-foreground">Agents show the plan first. Nothing changes until you say yes.</p>
+              </div>
+            </>
+          ) : (
+            <div className="flex flex-1 flex-col overflow-y-auto px-4">
+              <div className="mx-auto my-auto flex w-full max-w-3xl flex-col items-center gap-7 py-10">
+                <div className="ai-rise flex flex-col items-center text-center">
+                  <span className="ai-breathe mb-5 grid h-12 w-12 place-items-center rounded-2xl bg-primary/10 text-primary" aria-hidden>
+                    <Sparkles className="h-6 w-6" />
+                  </span>
+                  <h1 className="text-balance text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">What can I do for you?</h1>
+                  <p className="mt-2 text-base text-muted-foreground">Ask a question, or say what should be done. You see the plan first.</p>
+                </div>
+
+                <div className="ai-rise flex w-full flex-col gap-2 [animation-delay:60ms]">
+                  {composer}
+                  <p className="text-center text-[11px] text-muted-foreground">Agents show the plan first. Nothing changes until you say yes.</p>
+                </div>
+
+                {examples.length > 0 && (
+                  <div className="ai-rise flex w-full flex-wrap justify-center gap-2 [animation-delay:120ms]">
+                    {examples.slice(0, 4).map((e, n) => (
+                      <button
+                        key={e.text}
+                        type="button"
+                        onClick={() => { setText(e.text); box.current?.focus(); }}
+                        // On a phone two examples are enough: the agents come right after them.
+                        className={cn(n > 1 && 'hidden sm:inline-block', "rounded-full bg-foreground/[0.045] px-3.5 py-1.5 text-[13px] text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out active:scale-[0.97] [@media(hover:hover)]:hover:bg-foreground/[0.09] [@media(hover:hover)]:hover:text-foreground")}
+                      >
+                        {e.text}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <ul className="ai-rise grid w-full grid-cols-1 gap-2 text-left [animation-delay:180ms] sm:grid-cols-2 lg:grid-cols-3" aria-label="The agents">
+                  {setup.agents.map((id) => (
+                    <li key={id}>
+                      <button
+                        type="button"
+                        onClick={() => setPicked(id)}
+                        aria-pressed={picked === id}
+                        // The agent that is picked wears a soft ring of its own colour.
+                        style={picked === id ? { boxShadow: `inset 0 0 0 1.5px ${agentOf(id).color}` } : undefined}
+                        className={cn(
+                          'flex h-full w-full items-start gap-3 rounded-2xl p-3.5 text-left transition-[background-color,transform] duration-200 ease-out active:scale-[0.98]',
+                          picked === id ? 'bg-foreground/[0.08]' : 'bg-foreground/[0.04] [@media(hover:hover)]:hover:bg-foreground/[0.075]',
+                        )}
+                      >
+                        <AgentAvatar agent={id} size="sm" className="mt-0.5" />
+                        <span className="min-w-0">
+                          <span className="block text-sm font-medium text-foreground">{agentOf(id).name}</span>
+                          <span className="block text-xs leading-relaxed text-muted-foreground">{agentOf(id).line}</span>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             </div>
-          </div>
+          )}
         </section>
       </div>
 
@@ -456,22 +514,23 @@ const AnswerView: React.FC<{
   const busy = runs.some(working);
   const items = runs.flatMap((r) => r.items);
   const leftOut = runs.some((r) => r.notes.length > 0);
-  if (runs.length === 0) return <p className="whitespace-pre-wrap text-sm text-foreground">{message.content}</p>;
+  if (runs.length === 0) return <p className="ai-rise whitespace-pre-wrap text-[15px] leading-7 text-foreground">{message.content}</p>;
   return (
-    <div className="flex flex-col gap-3">
+    <div className="ai-rise flex flex-col gap-3.5">
       <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
         <Sparkles className="h-3.5 w-3.5" aria-hidden />
-        {onItText(runs)}
+        {/* While the agents work, a light runs along the words. */}
+        <span className={busy ? 'ai-sheen' : undefined}>{onItText(runs)}</span>
       </p>
       <div className="flex flex-wrap gap-2">
         {runs.map((r) => <AgentCard key={r.agent} run={r} onOpen={() => onOpen(r.agent)} />)}
       </div>
       {runs.map((r) => (r.reply || r.question || r.error) && (
-        <div key={`say-${r.agent}`} className="flex items-start gap-2">
-          <AgentAvatar agent={r.agent} size="sm" className="mt-0.5" />
-          <div className="min-w-0 flex-1 space-y-1">
-            {r.reply && <p className="whitespace-pre-wrap text-sm text-foreground">{r.reply}</p>}
-            {r.question && <p className="text-sm font-medium text-foreground">{r.question}</p>}
+        <div key={`say-${r.agent}`} className="ai-rise flex items-start gap-3">
+          <AgentAvatar agent={r.agent} size="sm" className="mt-1" />
+          <div className="min-w-0 flex-1 space-y-1.5">
+            {r.reply && <p className="whitespace-pre-wrap text-[15px] leading-7 text-foreground">{r.reply}</p>}
+            {r.question && <p className="text-[15px] font-medium leading-7 text-foreground">{r.question}</p>}
             {r.error && (
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-sm text-destructive">{r.error}</p>
