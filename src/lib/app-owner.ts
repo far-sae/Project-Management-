@@ -6,8 +6,9 @@
 
 function getRawAppOwnerIds(): string {
   try {
-    const e = import.meta.env as unknown as { VITE_APP_OWNER_USER_IDS?: string };
-    return typeof e?.VITE_APP_OWNER_USER_IDS === "string" ? e.VITE_APP_OWNER_USER_IDS : "";
+    // By name only: touching import.meta.env as a whole puts every VITE_ setting into the public files.
+    const ids: unknown = import.meta.env.VITE_APP_OWNER_USER_IDS;
+    return typeof ids === "string" ? ids : "";
   } catch {
     return "";
   }

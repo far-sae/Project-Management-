@@ -19,7 +19,7 @@ export function appOwnerIds(setting: string | undefined | null): string[] {
 }
 
 /** The app owners, as built into this copy of the app. */
-export const APP_OWNERS: string[] = appOwnerIds(import.meta.env?.VITE_APP_OWNER_USER_IDS as string | undefined);
+export const APP_OWNERS: string[] = appOwnerIds(import.meta.env.VITE_APP_OWNER_USER_IDS as string | undefined);
 
 /**
  * Whether this person is shown how the site is set up.
