@@ -107,10 +107,23 @@ const realDeps = (): WorkerDeps => ({
   credits: creditsOf(serviceClient()),
 });
 
-const isWorker = (req: VercelRequest): boolean => {
-  const expected = process.env.SOCIAL_WORKER_SECRET ?? process.env.CRON_SECRET;
-  return Boolean(expected) && bearerOf(req) === expected;
-};
+/**
+ * Whether the request is the timer (Vercel's cron, which sends CRON_SECRET) or
+ * our own worker (SOCIAL_WORKER_SECRET). Either key lets it in. Only one was
+ * checked before, SOCIAL_WORKER_SECRET when it was set, so with both set the
+ * cron was turned away every five minutes: no scheduled post went out and the
+ * page numbers were never read on the timer.
+ */
+export function isWorkerRequest(req: Pick<VercelRequest, 'headers'>, env: Record<string, string | undefined> = process.env): boolean {
+  const bearer = bearerOf(req as VercelRequest);
+  if (!bearer) return false;
+  return [env.CRON_SECRET, env.SOCIAL_WORKER_SECRET].some((secret) => {
+    const s = (secret ?? '').trim();
+    return s.length > 0 && bearer === s;
+  });
+}
+
+const isWorker = (req: VercelRequest): boolean => isWorkerRequest(req);
 
 const publish = publishHandler({
   isWorker,

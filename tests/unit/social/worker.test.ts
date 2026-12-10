@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { BUDGET_MS, FAILED_MESSAGE, NOT_CONNECTED_MESSAGE, NO_ACCOUNT_MESSAGE, SERVICE_GIVE_UP_MS, SERVICE_LOOK_MS, SERVICE_WAIT_MS, TOO_LONG_MESSAGE, handedOver, handedOverNote, mediaOf, runWorker, type ContentRow, type WorkerDeps, type WorkerStore } from "../../../api/_social/worker";
-import { CRON_LIMIT, PERSON_LIMIT, publishHandler } from "../../../api/social/publish";
+import { CRON_LIMIT, PERSON_LIMIT, isWorkerRequest, publishHandler } from "../../../api/social/publish";
 import { startingOptions } from "../../../api/_social/shared/platforms";
 import { OUT_OF_CREDITS_MESSAGE } from "../../../api/_credits/shared/actions";
 import { fakeCredits } from "../credits/fakeCredits";
@@ -355,5 +355,26 @@ describe("what posting costs the team", () => {
     await runWorker(store, { ...deps, credits: wallet.credits }, 10);
     expect(log.failed).toEqual([]);
     expect(wallet.of("check")).toEqual([]);
+  });
+});
+
+describe("who may run the timer (the scheduled posts, the autopilot and the page numbers)", () => {
+  const req = (bearer?: string) => ({ headers: bearer === undefined ? {} : { authorization: `Bearer ${bearer}` } }) as never;
+
+  it("Vercel's own timer, which sends CRON_SECRET, is let in even when a SOCIAL_WORKER_SECRET is set too", () => {
+    // Both are set in production: the timer was turned away every five minutes, and nothing scheduled was posted.
+    const env = { CRON_SECRET: "cron-secret-value", SOCIAL_WORKER_SECRET: "worker-secret-value" };
+    expect(isWorkerRequest(req("cron-secret-value"), env)).toBe(true);
+    expect(isWorkerRequest(req("worker-secret-value"), env)).toBe(true);
+  });
+
+  it("either one alone works, and anything else is turned away", () => {
+    expect(isWorkerRequest(req("cron-secret-value"), { CRON_SECRET: "cron-secret-value" })).toBe(true);
+    expect(isWorkerRequest(req("worker-secret-value"), { SOCIAL_WORKER_SECRET: "worker-secret-value" })).toBe(true);
+    const env = { CRON_SECRET: "cron-secret-value", SOCIAL_WORKER_SECRET: "worker-secret-value" };
+    for (const wrong of [undefined, "", "nope", "cron-secret-valu", "Bearer cron-secret-value"]) expect(isWorkerRequest(req(wrong), env)).toBe(false);
+    // With neither set, nobody is a worker (an empty bearer never matches an empty secret).
+    expect(isWorkerRequest(req(""), {})).toBe(false);
+    expect(isWorkerRequest(req(""), { CRON_SECRET: "", SOCIAL_WORKER_SECRET: "  " })).toBe(false);
   });
 });
