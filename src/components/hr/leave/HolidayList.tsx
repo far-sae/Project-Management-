@@ -59,7 +59,7 @@ export const HolidayList: React.FC<HolidayListProps> = ({ holidays, year, today,
 
   return (
     <div className={TABLE_BOX}>
-      <ActivityPaged pages={pages} what={PAGE_WORDS}>
+      <ActivityPaged pages={pages} what={PAGE_WORDS} futureDays>
         <ul>
           {pages.shown.map((h) => {
             const past = h.date < today;

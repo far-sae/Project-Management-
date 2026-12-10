@@ -22,10 +22,12 @@ interface ActivityPagedProps {
   inset?: boolean;
   /** False for a list with no dates (people): pages only, no day to choose. */
   dayPicker?: boolean;
+  /** True for a list with days ahead (holidays, leave, pay runs): a day after today can be chosen. */
+  futureDays?: boolean;
   className?: string;
 }
 
-export const ActivityPaged: React.FC<ActivityPagedProps> = ({ pages, children, inset = true, className, what, dayPicker = true }) => {
+export const ActivityPaged: React.FC<ActivityPagedProps> = ({ pages, children, inset = true, className, what, dayPicker = true, futureDays = false }) => {
   const dayId = useId();
   const pad = inset ? 'px-4' : '';
   const chosen = dayWords(pages.day);
@@ -36,7 +38,7 @@ export const ActivityPaged: React.FC<ActivityPagedProps> = ({ pages, children, i
       {dayPicker && <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border/60 py-2', pad)}>
         <label htmlFor={dayId} className="text-xs font-medium text-muted-foreground">Show a day</label>
         <Input
-          id={dayId} type="date" value={pages.day} max={todayYmd()}
+          id={dayId} type="date" value={pages.day} max={futureDays ? undefined : todayYmd()}
           onChange={(e) => pages.setDay(e.target.value)}
           className="h-8 w-auto min-w-0 px-2 text-xs tabular-nums"
         />

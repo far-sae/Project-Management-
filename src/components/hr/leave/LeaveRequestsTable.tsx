@@ -175,7 +175,7 @@ export const LeaveRequestsTable: React.FC<LeaveRequestsTableProps> = ({ people, 
             )}
           </div>
         ) : (
-          <ActivityPaged pages={pages} what={PAGE_WORDS}>
+          <ActivityPaged pages={pages} what={PAGE_WORDS} futureDays>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[920px] text-left text-sm">
               <thead>

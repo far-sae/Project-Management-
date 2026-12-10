@@ -36,3 +36,26 @@ describe('a list with pages and no day', () => {
     expect(screen.queryByRole('navigation', { name: 'Pages of people' })).toBeNull();
   });
 });
+
+describe('a list with days ahead (holidays, leave, pay runs)', () => {
+  const Ahead: React.FC<{ futureDays?: boolean }> = ({ futureDays }) => {
+    const rows = [{ id: 'h1', on: new Date('2099-12-25T12:00:00Z') }];
+    const pages = usePagedList(rows, { key: 'ahead', at: (r) => r.on });
+    return (
+      <ActivityPaged pages={pages} futureDays={futureDays} what={{ pagesLabel: 'Pages', nothingOn: (d) => `Nothing on ${d}.` }}>
+        <ul>{pages.shown.map((r) => <li key={r.id}>{r.id}</li>)}</ul>
+      </ActivityPaged>
+    );
+  };
+
+  it('a past list stops the day box at today; one with days ahead lets a later day be chosen', () => {
+    const { unmount } = render(<Ahead />);
+    expect((screen.getByLabelText('Show a day') as HTMLInputElement).max).not.toBe('');
+    unmount();
+    render(<Ahead futureDays />);
+    const box = screen.getByLabelText('Show a day') as HTMLInputElement;
+    expect(box.max).toBe('');
+    fireEvent.change(box, { target: { value: '2099-12-25' } });
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+  });
+});

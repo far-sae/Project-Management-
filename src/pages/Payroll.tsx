@@ -1075,7 +1075,7 @@ export const Payroll: React.FC<{
                 </p>
               </div>
             ) : (
-              <ActivityPaged pages={runPages} what={RUN_WORDS}>
+              <ActivityPaged pages={runPages} what={RUN_WORDS} futureDays>
                 <ul>{runPages.shown.map(renderRunRow)}</ul>
               </ActivityPaged>
             )}
