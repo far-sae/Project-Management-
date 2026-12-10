@@ -33,6 +33,27 @@ function date(value: unknown): string {
 
 const event = (type: string, actor: string): InvoiceEvent => ({ at: new Date().toISOString(), type, actor });
 
+const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/**
+ * The parts of a draft invoice a save changed, in plain words and a fixed
+ * order, for the line it leaves in the invoice's history ("Draft updated:
+ * due date, notes"). Only the names of the parts: never what was written.
+ */
+export function changedInvoiceParts(i: Invoice, patch: Record<string, unknown>): string[] {
+  const parts: string[] = [];
+  if (!sameJson(patch.lines, i.lines)) parts.push("lines");
+  if (patch.taxBps !== undefined && patch.taxBps !== i.taxBps) parts.push("tax");
+  if (patch.currency !== i.currency) parts.push("currency");
+  if (patch.issueDate !== i.issueDate) parts.push("invoice date");
+  if (patch.dueDate !== i.dueDate) parts.push("due date");
+  if ((patch.notes ?? "") !== (i.notes ?? "")) parts.push("notes");
+  if ("projectId" in patch && (patch.projectId || "") !== (i.projectId || "")) parts.push("billing plan");
+  if ("customer" in patch && !sameJson(patch.customer, i.customer)) parts.push("who it is made out to");
+  if ("receiptDraft" in patch && !sameJson(patch.receiptDraft, i.receiptDraft)) parts.push("receipt");
+  return parts;
+}
+
 function customerOf(c: Client): NonNullable<Invoice["customer"]> {
   return {
     name: c.name,
@@ -189,7 +210,9 @@ export async function billingAction(
         }
       }
     }
-    const out = await store.updateDraft(workspace.id, i.id, i.revision, patch as Partial<Invoice>, event("Draft updated", user.email));
+    const changed = changedInvoiceParts(i, patch);
+    const what = changed.length > 0 ? `Draft updated: ${changed.join(", ")}` : "Draft updated";
+    const out = await store.updateDraft(workspace.id, i.id, i.revision, patch as Partial<Invoice>, event(what, user.email));
     if (!out) throw new AppError("Only the current draft can be edited. Reload this invoice.", 409);
     return out;
   }

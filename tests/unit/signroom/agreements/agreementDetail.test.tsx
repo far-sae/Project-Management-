@@ -314,6 +314,42 @@ describe('AgreementDetailPage', () => {
     });
   });
 
+  describe('who edited the draft', () => {
+    it('lists each edit with who made it, when, and which parts changed, apart from the signing record', async () => {
+      stored = agreement({
+        events: [{ seq: 1, type: 'Draft created', actor: 'sam@example.com', at: '2026-11-02T10:00:00.000Z', detail: {} }],
+        edits: [
+          { at: '2026-11-04T09:30:00.000Z', actor: 'dana@example.com', changed: ['title', 'deadline'] },
+          { at: '2026-11-03T15:00:00.000Z', actor: 'sam@example.com', changed: ['text'] },
+        ],
+      });
+      renderPage();
+      await opened();
+      const edits = screen.getByRole('region', { name: 'Draft edits' });
+      const rows = within(edits).getAllByRole('listitem');
+      expect(rows).toHaveLength(2);
+      expect(rows[0].textContent).toContain('Changed the title and the deadline');
+      expect(rows[0].textContent).toContain('dana@example.com');
+      expect(rows[0].querySelector('time')?.getAttribute('dateTime')).toBe('2026-11-04T09:30:00.000Z');
+      expect(rows[1].textContent).toContain('Changed the text');
+      expect(edits.textContent).toContain('Not part of the signing record');
+      // The signing record is its own list and holds no edit.
+      expect(within(screen.getByRole('region', { name: 'Activity' })).getAllByRole('listitem')).toHaveLength(1);
+    });
+
+    it('is not there when nobody edited it, or on an agreement that has no list of edits', async () => {
+      stored = agreement({ edits: [] });
+      renderPage();
+      await opened();
+      expect(screen.queryByRole('region', { name: 'Draft edits' })).toBeNull();
+      cleanup();
+      stored = agreement();
+      renderPage();
+      await opened();
+      expect(screen.queryByRole('region', { name: 'Draft edits' })).toBeNull();
+    });
+  });
+
   describe('a draft', () => {
     it('continues in the editor', async () => {
       stored = agreement();

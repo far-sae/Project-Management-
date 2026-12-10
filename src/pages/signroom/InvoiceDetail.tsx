@@ -12,6 +12,7 @@ import { PageHeader } from '@/components/common/PageHeader';
 import { Button } from '@/components/ui/button';
 import { InvoiceEditor } from '@/components/signroom/billing/InvoiceEditor';
 import { InvoiceRecord } from '@/components/signroom/billing/InvoiceRecord';
+import { InvoiceActivity } from '@/components/signroom/billing/InvoiceActivity';
 import { DeleteInvoiceButton } from '@/components/signroom/billing/DeleteInvoiceButton';
 import { EmptyState, InvoiceStatus, PickWorkspace } from '@/components/signroom/billing/shared';
 import { useBillingClients, useDelivery } from '@/components/signroom/billing/useBilling';
@@ -176,7 +177,9 @@ export const InvoiceDetailPage: React.FC = () => {
           onChange={(next) => { setInvoice(next); setStartWithReceipt(false); }}
           onReload={() => void load()}
         />
-      ) : (
+      ) : null}
+      {/* Who made the draft and who changed it since. An issued invoice shows the same list itself. */}
+      {draft ? <InvoiceActivity events={invoice.events} /> : (
         <InvoiceRecord
           invoice={invoice}
           delivery={delivery}

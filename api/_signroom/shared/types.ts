@@ -321,6 +321,14 @@ export type EvidenceEvent = {
 
 export type AgreementDelivery = { id: string; participantId?: string; state: Delivery["status"]; at: string };
 
+/**
+ * One save of a draft: who made it, when, and which parts changed ("title",
+ * "text", "people"…). Kept apart from the agreement's own history (`events`),
+ * which is the signing record: these are never part of it. Nothing of what
+ * was written is kept, only the names of the parts.
+ */
+export type AgreementEdit = { at: string; actor: string; changed: string[] };
+
 export type Agreement = {
   /** The CRM deal this agreement closes, when it was started from one. */
   dealId?: string | null;
@@ -391,6 +399,8 @@ export type Agreement = {
   deletionAt?: string;
   lastReminderAt?: string;
   deliveries?: AgreementDelivery[];
+  /** Who edited the draft, the newest first. Only on one agreement read by itself; not part of the signing record. */
+  edits?: AgreementEdit[];
   /** The evidence history frozen when finishing; set once and never changed. */
   finalSnapshot?: EvidenceEvent[];
   /** The checked origin the invitations were sent from; background links use it. */

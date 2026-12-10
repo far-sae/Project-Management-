@@ -256,10 +256,45 @@ export async function createAgreement(store: Store, user: SignedInUser, b: Body)
   return publicAgreement(await store.insertAgreement(withEvent(a, "Draft created", user.email, { clientId: c.id, type })));
 }
 
-/** One agreement with its deliveries (Ruling A7: the editor opens this, not the list item). */
+/** One agreement with its deliveries (Ruling A7: the editor opens this, not the list item), and who edited the draft. */
 export async function getAgreement(store: Store, user: SignedInUser, id: string): Promise<Agreement> {
   const { a } = await openAgreement(store, user, id, "get");
-  return publicAgreement(a, await store.listAgreementDeliveries(a.id));
+  const out = publicAgreement(a, await store.listAgreementDeliveries(a.id));
+  // The list of edits is beside the agreement, never in it: where it cannot be read, the agreement opens without it.
+  const edits = await store.listAgreementEdits(a.id).catch(() => []);
+  return { ...out, edits };
+}
+
+const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** A person of the agreement as far as an edit goes: who they are and what they do, not how far they have got. */
+const personOf = (p: Participant) => ({ id: p.id, name: p.name, email: p.email, role: p.role, order: p.order });
+
+/**
+ * The parts of a draft a save changed, in plain words, in a fixed order. When
+ * the text changed the signature boxes are cleared with it, so they are not
+ * named again.
+ */
+export function changedParts(a: StoredAgreement, patch: AgreementPatch): string[] {
+  const parts: string[] = [];
+  const textChanged = patch.content !== undefined && patch.content !== a.content;
+  if (patch.title !== undefined && patch.title !== a.title) parts.push("title");
+  if (textChanged) parts.push("text");
+  if (patch.participants && !sameJson(patch.participants.map(personOf), a.participants.map(personOf))) parts.push("people");
+  if (!textChanged && patch.fields && !sameJson(patch.fields, a.fields)) parts.push("signature boxes");
+  if (patch.needsSignature !== undefined && patch.needsSignature !== asksForSignature(a)) parts.push("signature needed");
+  if (
+    (patch.senderFirst !== undefined && !!patch.senderFirst !== !!a.senderFirst) ||
+    (patch.sequential !== undefined && !!patch.sequential !== !!a.sequential)
+  )
+    parts.push("signing order");
+  if (patch.deadline !== undefined && patch.deadline !== (a.deadline ?? "")) parts.push("deadline");
+  if (patch.reminderDays !== undefined && patch.reminderDays !== (a.reminderDays ?? 0)) parts.push("reminders");
+  if (
+    (patch.subject !== undefined && patch.subject !== (a.subject ?? "")) ||
+    (patch.message !== undefined && patch.message !== (a.message ?? ""))
+  )
+    parts.push("email to the signers");
+  return parts;
 }
 
 export type AgreementAction = "save" | "archive" | "unarchive" | "trash" | "restore" | "duplicate" | "template" | "hold";
@@ -337,7 +372,14 @@ export async function agreementAction(
       revision: a.revision + 1,
       ...(documentChanged ? { documentHash: "", pages: [] } : {}),
     };
-    return publicAgreement(await writeAgreement(store, a, patch, stale));
+    const changed = changedParts(a, patch);
+    const written = await writeAgreement(store, a, patch, stale);
+    // Who edited the draft, kept beside the agreement and never in its history (the signing record). Losing this
+    // line must not lose the save.
+    if (changed.length > 0) {
+      await store.addAgreementEdit({ workspaceId: a.workspaceId, agreementId: a.id, actorId: user.id, actor, changed }).catch(() => undefined);
+    }
+    return publicAgreement(written);
   }
 
   if (action === "duplicate") {

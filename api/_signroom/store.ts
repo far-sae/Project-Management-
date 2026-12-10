@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError, StoreError } from "./errors.js";
 import type {
   Agreement,
+  AgreementEdit,
   AgreementSummary,
   AgreementTemplate,
   AgreementTemplateSummary,
@@ -294,6 +295,10 @@ export interface Store {
   registerEvidenceKey(keyId: string, publicKeyPem: string): Promise<void>;
   /** Oldest first. */
   listAgreementDeliveries(agreementId: string): Promise<Delivery[]>;
+  /** One save of a draft: who and which parts. Not the signing record (that is `events`). */
+  addAgreementEdit(edit: { workspaceId: string; agreementId: string; actorId: string; actor: string; changed: string[] }): Promise<void>;
+  /** The saves of a draft, the newest first. */
+  listAgreementEdits(agreementId: string): Promise<AgreementEdit[]>;
   /** Records a ticket for <workspaceId>/quarantine/<id>.pdf and returns it with a Storage signed-upload token. */
   createUpload(workspaceId: string, agreementId: string): Promise<UploadTicket & { token: string }>;
   /** Marks an unused ticket under 2 hours old as used. null otherwise (including another workspace or a bad id). */
@@ -1877,6 +1882,27 @@ export function supabaseStore(sb: SupabaseClient): Store {
     async listAgreementDeliveries(agreementId) {
       const r = await sb.from("sr_deliveries").select("*").eq("agreement_id", agreementId).order("created_at", { ascending: true });
       return ((must(r) as Row[] | null) ?? []).map(deliveryFrom);
+    },
+
+    async addAgreementEdit(edit) {
+      must(
+        await sb.from("sr_agreement_edits").insert({
+          agreement_id: edit.agreementId,
+          workspace_id: edit.workspaceId,
+          actor_id: UUID.test(edit.actorId) ? edit.actorId : null,
+          actor: edit.actor,
+          changed: edit.changed,
+        }),
+      );
+    },
+
+    async listAgreementEdits(agreementId) {
+      const r = await sb.from("sr_agreement_edits").select("at, actor, changed").eq("agreement_id", agreementId).order("at", { ascending: false }).limit(100);
+      return ((must(r) as Row[] | null) ?? []).map((x) => ({
+        at: String(x.at),
+        actor: String(x.actor ?? ""),
+        changed: Array.isArray(x.changed) ? (x.changed as unknown[]).map(String) : [],
+      }));
     },
 
     async createUpload(workspaceId, agreementId) {

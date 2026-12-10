@@ -176,6 +176,29 @@ describe("billingAction", () => {
   });
 });
 
+describe("who edited a draft invoice", () => {
+  it("each save is kept in the invoice's history with who made it and what changed", async () => {
+    const { store, draft } = await setup();
+    const first = await saved(store, draft);
+    expect(first.events.at(-1)).toMatchObject({ type: "Draft updated: lines", actor: owner.email });
+    const second = (await billingAction(store, owner, "POST", first.id, "save", {
+      revision: first.revision, currency: "GBP", issueDate: first.issueDate, dueDate: day(20), lines: LINES, taxPercent: "0", notes: "Thank you for your business.",
+    })) as Invoice;
+    expect(second.events.at(-1)).toMatchObject({ type: "Draft updated: due date, notes", actor: owner.email });
+    // The same again: saved, but nothing changed.
+    const third = (await billingAction(store, owner, "POST", second.id, "save", {
+      revision: second.revision, currency: "GBP", issueDate: second.issueDate, dueDate: second.dueDate, lines: LINES, taxPercent: "0", notes: second.notes,
+    })) as Invoice;
+    expect(third.events.at(-1)).toMatchObject({ type: "Draft updated", actor: owner.email });
+    // Who it is made out to, the currency and the tax.
+    const fourth = (await billingAction(store, owner, "POST", third.id, "save", {
+      revision: third.revision, currency: "EUR", issueDate: third.issueDate, dueDate: third.dueDate, lines: LINES, taxPercent: "20", notes: third.notes,
+      customer: { name: "Harbour Dental", contactName: "Elena Rossi", email: "elena@harbour.example", billingAddress: "1 Quay Road" },
+    })) as Invoice;
+    expect(fourth.events.at(-1)?.type).toBe("Draft updated: tax, currency, who it is made out to");
+  });
+});
+
 describe("artifacts", () => {
   it("renders a moved invoice once, then serves the stored copy", async () => {
     const store = seededStore(owner);

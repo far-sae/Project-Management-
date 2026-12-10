@@ -92,6 +92,7 @@ export function fakeStore(): Store & {
   const tokens = new Map<string, BillingToken>();
   const sessions = new Map<string, GuestSession>();
   const deliveries = new Map<string, Delivery>();
+  const edits: Array<{ agreementId: string; at: string; actor: string; changed: string[] }> = [];
   const blobs = new Map<string, Uint8Array>();
   /** Oldest first; a re-added hash moves to the end. */
   const templateFiles: (TemplateFile & { sizeBytes: number; scanEngine: string })[] = [];
@@ -958,6 +959,12 @@ export function fakeStore(): Store & {
     },
     async listAgreementDeliveries(agreementId) {
       return [...deliveries.values()].filter((d) => d.agreementId === agreementId).map(clone);
+    },
+    async addAgreementEdit(edit) {
+      edits.push({ agreementId: edit.agreementId, at: now(), actor: edit.actor, changed: [...edit.changed] });
+    },
+    async listAgreementEdits(agreementId) {
+      return edits.filter((e) => e.agreementId === agreementId).map(({ at, actor, changed }) => ({ at, actor, changed: [...changed] })).reverse();
     },
     async createUpload(workspaceId, agreementId) {
       const id = randomUUID();

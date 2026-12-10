@@ -128,3 +128,24 @@ export const deliveryState = (deliveries: AgreementDelivery[] | undefined, parti
 /** Only the newest version of each named template, for one agreement type. */
 export const newestTemplates = (templates: AgreementTemplateSummary[], type: string): AgreementTemplateSummary[] =>
   templates.filter((t) => t.type === type && !templates.some((x) => x.name === t.name && x.version > t.version));
+
+/** The parts of a draft an edit changed, as the server names them, in the words of a sentence. */
+const EDIT_PART: Record<string, string> = {
+  title: 'the title',
+  text: 'the text',
+  people: 'the people',
+  'signature boxes': 'the signature boxes',
+  'signature needed': 'whether a signature is needed',
+  'signing order': 'the signing order',
+  deadline: 'the deadline',
+  reminders: 'the reminders',
+  'email to the signers': 'the email to the signers',
+};
+
+/** "the title and the deadline", "the text", "the title, the text and the people". A part that is not known is shown as it came. */
+export function editPartsText(changed: readonly string[]): string {
+  const words = changed.map((part) => EDIT_PART[part] ?? part);
+  if (words.length === 0) return 'the draft';
+  if (words.length === 1) return words[0];
+  return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+}

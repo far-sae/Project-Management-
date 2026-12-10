@@ -24,6 +24,7 @@ import { SendCheck, type SendChoice } from './SendDocumentDialog';
 import { PdfDialog, PdfFrame } from './PdfFrame';
 import { RecordPaymentDialog, type PaymentInput } from './RecordPaymentDialog';
 import { Card, HEAD_ROW, ROW, TD, TD_DATE, TD_MONEY, TH, TH_RIGHT, savePdf } from './shared';
+import { InvoiceActivity } from './InvoiceActivity';
 import { useServerData, type DeliveryInfo } from './useBilling';
 import { usePartOpen } from '@/hooks/usePartOpen';
 
@@ -351,20 +352,7 @@ export const InvoiceRecord: React.FC<Props> = ({ invoice, delivery, startWithPay
       {/* Sending adds to the invoice's history, which is the cue to read the list of emails again. */}
       <DeliveryLog key={`${invoice.sentAt ?? ''}:${invoice.events.length}`} path={`billing/${invoice.id}/deliveries`} />
 
-      <Card title="Activity" count={invoice.events.length}>
-        {invoice.events.length === 0 ? (
-          <p className="px-4 py-6 text-center text-sm text-muted-foreground">Nothing has happened yet.</p>
-        ) : (
-          <ol>
-            {[...invoice.events].reverse().map((e, n) => (
-              <li key={n} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 border-b border-border/60 px-4 py-2.5 last:border-0">
-                <span className="min-w-0 text-sm text-foreground">{e.type}</span>
-                <span className="text-xs tabular-nums text-muted-foreground">{shortDateTime(e.at)} · {e.actor}</span>
-              </li>
-            ))}
-          </ol>
-        )}
-      </Card>
+      <InvoiceActivity events={invoice.events} />
 
       <RecordPaymentDialog
         open={paying}

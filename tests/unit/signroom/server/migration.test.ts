@@ -157,7 +157,9 @@ describe("migration 184", () => {
   it("every Signroom table the store reads or writes exists in this migration or in 186", () => {
     const used = new Set([...store.matchAll(/\.from\("(sr_\w+)"\)/g)].map((m) => m[1]));
     // What 186_signroom_more.sql adds (checked in migration186.test.ts).
-    const LATER = ["sr_projects", "sr_ai_usage", "sr_email_oauth", "sr_email_oauth_states"];
+    // And sr_agreement_edits: who edited a draft (271_agreement_edits.sql), kept apart from the signing record.
+    const LATER = ["sr_projects", "sr_ai_usage", "sr_email_oauth", "sr_email_oauth_states", "sr_agreement_edits"];
+    expect(readFileSync(resolve(process.cwd(), "supabase/migrations/271_agreement_edits.sql"), "utf8")).toContain("create table if not exists public.sr_agreement_edits");
     for (const t of used) expect([...TABLES, ...LATER], t).toContain(t);
     // TaskCalendar's own tables, read only.
     const foreign = new Set([...store.matchAll(/\.from\("((?!sr_)\w+)"\)/g)].map((m) => m[1]));

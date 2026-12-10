@@ -9,7 +9,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useSignroom } from '@/hooks/useSignroom';
 import { useCrmDeals } from '@/hooks/useCrmHub';
 import {
-  canHold, deliveryState, initials, isLive, shortDate, signedCount, utcDateTime,
+  canHold, deliveryState, editPartsText as partsText, initials, isLive, shortDate, signedCount, utcDateTime,
 } from '@/lib/signroom/agreementFormat';
 import { Button } from '@/components/ui/button';
 import {
@@ -397,6 +397,22 @@ export const AgreementDetailPage: React.FC = () => {
 
           {/* Every email sent for this agreement; re-read whenever something happens to it. */}
           {a.status !== 'Draft' && <DeliveryLog key={a.events.length} path={`agreements/${a.id}/deliveries`} title="Emails" />}
+
+          {/* Who edited the draft before it was sent. Kept beside the agreement: the signing record is the list below. */}
+          {(a.edits?.length ?? 0) > 0 && (
+            <Card title="Draft edits" note="Who changed the draft, and which parts. Not part of the signing record.">
+              <ol>
+                {(a.edits ?? []).map((e, n) => (
+                  <li key={`${e.at}-${n}`} className="border-b border-border/60 px-4 py-2.5 last:border-0">
+                    <p className="text-sm font-medium text-foreground">Changed {partsText(e.changed)}</p>
+                    <p className="break-words text-xs tabular-nums text-muted-foreground">
+                      <time dateTime={e.at}>{utcDateTime(e.at)}</time> · {e.actor}
+                    </p>
+                  </li>
+                ))}
+              </ol>
+            </Card>
+          )}
 
           <Card title="Activity" note="An append-only account of this agreement.">
             {a.events.length === 0 ? (

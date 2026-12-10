@@ -95,6 +95,24 @@ afterEach(() => {
 });
 
 describe('Draft invoice', () => {
+  it('shows who made and changed the draft, the newest first', async () => {
+    serve(invoice({
+      events: [
+        { at: '2026-11-18T09:00:00.000Z', type: 'Draft created', actor: 'sam@example.com' },
+        { at: '2026-11-19T10:30:00.000Z', type: 'Draft updated: due date, notes', actor: 'dana@example.com' },
+      ],
+    }));
+    await open();
+    const activity = within(screen.getByRole('region', { name: /^Activity/ }));
+    const rows = activity.getAllByRole('listitem');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain('Draft updated: due date, notes');
+    expect(rows[0].textContent).toContain('dana@example.com');
+    expect(rows[1].textContent).toContain('Draft created');
+    // Still the draft: it can be changed.
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeTruthy();
+  });
+
   it('says who it is for and links to the company and the deal', async () => {
     serve(invoice({ dealId: 'd1' }));
     await open();

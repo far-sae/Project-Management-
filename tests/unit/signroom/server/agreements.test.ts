@@ -258,6 +258,67 @@ describe("who may see", () => {
   });
 });
 
+// Who edited a draft: kept apart from the agreement's own history ("events"),
+// which is the signing record and is hashed into the evidence when it is signed.
+describe("who edited a draft", () => {
+  /** The edits made after the draft was set up (setting it up saves it a few times). */
+  const editsSince = async (store: Store, id: string, before: number) => {
+    const all = (await getAgreement(store, owner, id)).edits!;
+    return all.slice(0, all.length - before);
+  };
+  const editsOf = async (store: Store, id: string) => (await getAgreement(store, owner, id)).edits!.length;
+
+  it("a save that changes something is kept with who made it and what changed; the signing record is not touched", async () => {
+    const { store, deps, client } = await setup();
+    const a = await madeDraft(deps, client.id, { type: "NDA" });
+    const before = a.events;
+    const had = await editsOf(store, a.id);
+    const saved = await save(store, a, { title: "NDA for Kestrel Gym", deadline: "2027-01-31", subject: "Please read and sign" });
+    expect(saved.events).toEqual(before);
+    expect((await getAgreement(store, owner, a.id)).events).toEqual(before);
+    const edits = await editsSince(store, a.id, had);
+    expect(edits).toHaveLength(1);
+    expect(edits[0]).toMatchObject({ actor: owner.email, changed: ["title", "deadline", "email to the signers"] });
+    expect(Number.isNaN(Date.parse(edits[0].at))).toBe(false);
+    // Nothing of what was written is kept there: only which parts changed.
+    expect(JSON.stringify(edits)).not.toContain("Kestrel");
+  }, 30000);
+
+  it("names the text, the people and the reminders when those change, the newest edit first", async () => {
+    const { store, deps, client } = await setup();
+    const a = await madeDraft(deps, client.id, { type: "NDA" });
+    const had = await editsOf(store, a.id);
+    const one = await save(store, a, { content: `${a.content}\n\nOne more clause.`, clearFields: true });
+    const two = await save(store, one, { reminderDays: (one.reminderDays ?? 0) + 4, participants: [...one.participants, { name: "Dana", email: "dana@northwind.example", role: "copy" }] });
+    expect((await editsSince(store, two.id, had)).map((e) => e.changed)).toEqual([["people", "reminders"], ["text"]]);
+  }, 30000);
+
+  it("a save that changes nothing is not an edit", async () => {
+    const { store, deps, client } = await setup();
+    const a = await madeDraft(deps, client.id, { type: "NDA" });
+    const had = await editsOf(store, a.id);
+    await save(store, a, {});
+    expect(await editsSince(store, a.id, had)).toEqual([]);
+  }, 30000);
+
+  it("the save still succeeds when the edit cannot be kept, and the list is empty when it cannot be read", async () => {
+    const { store, deps, client } = await setup();
+    const a = await madeDraft(deps, client.id, { type: "NDA" });
+    vi.spyOn(store, "addAgreementEdit").mockRejectedValue(new Error("relation sr_agreement_edits does not exist"));
+    const saved = await save(store, a, { title: "Another title" });
+    expect(saved.title).toBe("Another title");
+    vi.spyOn(store, "listAgreementEdits").mockRejectedValue(new Error("relation sr_agreement_edits does not exist"));
+    expect((await getAgreement(store, owner, a.id)).edits).toEqual([]);
+  }, 30000);
+
+  it("the list of agreements does not carry the edits", async () => {
+    const { store, deps, client } = await setup();
+    const a = await madeDraft(deps, client.id, { type: "NDA" });
+    await save(store, a, { title: "Another title" });
+    expect(JSON.stringify(await listAgreements(store, owner, {}))).not.toContain("edits");
+  }, 30000);
+});
+
 describe("save", () => {
   it("a stale revision is 409", async () => {
     const { store, deps, client } = await setup();
