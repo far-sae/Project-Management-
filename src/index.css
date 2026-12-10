@@ -784,8 +784,22 @@ html.app-shell body {
     transform: scale(1.06);
   }
 }
+@keyframes ai-slide {
+  from {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
 .ai-rise {
   animation: ai-rise 360ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+/* The list of chats comes in from the left, where it lives. */
+.ai-slide {
+  animation: ai-slide 260ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 .ai-sheen {
   background-image: linear-gradient(
@@ -824,6 +838,9 @@ html.app-shell body {
 /* AI page: less motion */
 @media (prefers-reduced-motion: reduce) {
   .ai-rise {
+    animation: ai-fade 200ms ease both;
+  }
+  .ai-slide {
     animation: ai-fade 200ms ease both;
   }
   .ai-sheen {

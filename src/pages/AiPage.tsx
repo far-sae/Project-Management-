@@ -8,7 +8,7 @@ import { creditsChanged } from '@/services/creditsSignal';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useReducedMotion } from 'framer-motion';
-import { ArrowUp, Menu, Sparkles, X } from 'lucide-react';
+import { ArrowUp, Menu, PanelLeftOpen, Sparkles, SquarePen, X } from 'lucide-react';
 import { agentOf, AI_CHAT_MESSAGE_MAX, isAgentId, routeAgents, type AgentId } from '../../api/_automation/shared/aiChat';
 import { AppHeader } from '@/components/layout/AppHeader';
 import { AgentAvatar } from '@/components/aiChat/AgentAvatar';
@@ -36,6 +36,19 @@ import {
 type AnswerPayload = { picked?: Picked; runs?: AgentRun[]; results?: ItemResult[]; dismissed?: boolean };
 /** `key` stays the same for the life of the page (React's key, the side panel); `id` becomes the saved row's id. */
 type Shown = { key: string; id: string; role: 'user' | 'assistant'; content: string; payload: AnswerPayload; saved: boolean };
+
+/** Whether the person hid the list of chats, kept for the next visit. */
+const CHATS_HIDDEN_KEY = 'pm_ai_chats_hidden';
+const chatsHiddenBefore = (): boolean => {
+  try {
+    return window.localStorage.getItem(CHATS_HIDDEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+
+/** The list of chats stands beside the conversation (not over it) from this width on. */
+const wideScreen = (): boolean => typeof window.matchMedia !== 'function' || window.matchMedia('(min-width: 768px)').matches;
 
 const EXAMPLES: Array<{ agent: AgentId; text: string }> = [
   { agent: 'projects', text: 'Create a project for our new website with 5 tasks, due next Friday' },
@@ -74,7 +87,18 @@ export const AiPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<Picked>('auto');
   const [panel, setPanel] = useState<{ messageKey: string; agent: AgentId } | null>(null);
+  /** On a phone the list of chats opens over the page. */
   const [listOpen, setListOpen] = useState(false);
+  /** On a wider screen it stands beside the conversation, and the person can hide it. */
+  const [chatsShown, setChatsShown] = useState(() => !chatsHiddenBefore());
+  const showChats = (shown: boolean) => {
+    setChatsShown(shown);
+    try {
+      window.localStorage.setItem(CHATS_HIDDEN_KEY, shown ? '0' : '1');
+    } catch {
+      /* only for this visit then */
+    }
+  };
   const bottom = useRef<HTMLDivElement>(null);
   /** The messages as they are now, for work that finishes after a render. */
   const latest = useRef<Shown[]>([]);
@@ -388,6 +412,17 @@ export const AiPage: React.FC = () => {
             <Button type="button" variant="ghost" size="icon" className="h-8 w-8 md:hidden" aria-label="Your chats" onClick={() => setListOpen((v) => !v)}>
               <Menu className="h-4 w-4" />
             </Button>
+            {/* The list is hidden: a way back to it, and a new chat without it. */}
+            {!chatsShown && (
+              <>
+                <Button type="button" variant="ghost" size="icon" className="hidden h-8 w-8 transition-[background-color,transform] duration-150 ease-out active:scale-[0.96] md:inline-flex" aria-label="Show your chats" title="Show your chats" onClick={() => showChats(true)}>
+                  <PanelLeftOpen className="h-4 w-4" />
+                </Button>
+                <Button type="button" variant="ghost" size="icon" className="hidden h-8 w-8 transition-[background-color,transform] duration-150 ease-out active:scale-[0.96] md:inline-flex" aria-label="Start a new chat" title="New chat" onClick={newChat}>
+                  <SquarePen className="h-4 w-4" />
+                </Button>
+              </>
+            )}
             <Sparkles className="h-4 w-4 text-primary" aria-hidden />
             <span className="text-sm font-semibold">AI</span>
           </span>
@@ -395,15 +430,26 @@ export const AiPage: React.FC = () => {
         right={<PageCredits />}
       />
       <div className="flex min-h-0 flex-1">
-        {/* The person's chats: a soft panel beside the conversation, told apart by its surface, not by a line. */}
-        <aside
-          className={cn(
-            'w-64 shrink-0 bg-surface-2 md:mb-2 md:ml-2 md:rounded-2xl',
-            listOpen ? 'absolute inset-y-0 left-0 z-30 mt-12 shadow-2xl md:static md:mt-0 md:shadow-none' : 'hidden md:block',
-          )}
-        >
-          <ChatList chats={chats} activeId={activeId} onPick={(id) => void openChat(id)} onNew={newChat} onRename={(id, t) => void rename(id, t)} onDelete={(id) => void remove(id)} saving={saving} />
-        </aside>
+        {/* On a phone the list lies over the page: a press beside it puts it away. */}
+        {listOpen && <div aria-hidden className="fixed inset-0 z-20 bg-black/40 md:hidden" onClick={() => setListOpen(false)} />}
+        {/* The person's chats: a soft panel beside the conversation, told apart by its surface, not by a line. It
+            comes in from the left, where it lives; hiding it is at once. */}
+        {(chatsShown || listOpen) && (
+          <aside
+            className={cn(
+              'ai-slide w-[17rem] shrink-0 bg-surface-2 md:mb-2 md:ml-2 md:rounded-2xl',
+              listOpen ? 'absolute inset-y-0 left-0 z-30 mt-12 shadow-2xl md:mt-0 md:shadow-none' : 'hidden',
+              chatsShown ? 'md:static md:block' : 'md:hidden',
+            )}
+          >
+            <ChatList
+              chats={chats} activeId={activeId} onPick={(id) => void openChat(id)} onNew={newChat}
+              onRename={(id, t) => void rename(id, t)} onDelete={(id) => void remove(id)} saving={saving}
+              // On a phone the list lies over the page: hiding it there only puts it away, and changes nothing for a wider screen.
+              onHide={() => { setListOpen(false); if (wideScreen()) showChats(false); }}
+            />
+          </aside>
+        )}
 
         <section className="flex min-w-0 flex-1 flex-col">
           {started ? (

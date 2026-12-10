@@ -286,6 +286,26 @@ describe('the AI page', () => {
     expect(chats.listChats).toHaveBeenLastCalledWith('org-north', null);
   });
 
+  it('the list of chats can be hidden and shown again, and the choice is remembered', async () => {
+    window.localStorage.removeItem('pm_ai_chats_hidden');
+    const page = open();
+    expect(await screen.findByRole('button', { name: 'Old plan' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Hide your chats' }));
+    expect(screen.queryByRole('navigation', { name: 'Your chats' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Old plan' })).toBeNull();
+    expect(window.localStorage.getItem('pm_ai_chats_hidden')).toBe('1');
+    // Without the list a new chat can still be started, and the list brought back.
+    expect(screen.getByRole('button', { name: 'Start a new chat' })).toBeTruthy();
+    // It stays hidden the next time the page is opened.
+    page.unmount();
+    open();
+    expect(screen.queryByRole('navigation', { name: 'Your chats' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show your chats' }));
+    expect(await screen.findByRole('button', { name: 'Old plan' })).toBeTruthy();
+    expect(window.localStorage.getItem('pm_ai_chats_hidden')).toBe('0');
+    expect(screen.queryByRole('button', { name: 'Start a new chat' })).toBeNull();
+  });
+
   it('closed by the owner: says so plainly', () => {
     h.closed = true;
     open();

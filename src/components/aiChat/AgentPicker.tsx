@@ -32,7 +32,14 @@ export const AgentPicker: React.FC<{ value: Picked; agents: AgentId[]; onChange:
           <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-72 rounded-2xl p-1.5">
+      {/* As tall as the room there is above or below the button, and no taller: the rest is reached by
+          scrolling inside it, so the last agents are never off the screen. */}
+      <PopoverContent
+        align="start"
+        collisionPadding={12}
+        data-agent-list
+        className="max-h-[var(--radix-popover-content-available-height)] w-72 overflow-y-auto overscroll-contain rounded-2xl border-0 p-1.5 shadow-xl"
+      >
         <ul role="listbox" aria-label="Agents">
           {agents.length > 1 && (
           <li>
