@@ -28,8 +28,8 @@ export interface PagedList<T> {
 export interface PagedListOptions<T> {
   /** What the list belongs to (the lead's id, say): another one starts again at page 1 with no day chosen. */
   key: string;
-  /** When a row happened. */
-  at: (row: T) => Date;
+  /** When a row happened. Left out for a list with no day to choose (people): pages only. */
+  at?: (row: T) => Date;
   /** Rows on one page. */
   size?: number;
 }
@@ -46,8 +46,8 @@ export function usePagedList<T>(rows: T[], opts: PagedListOptions<T>): PagedList
   }, [key]);
 
   const ofDay = useMemo(() => {
-    const bounds = day ? dayBounds(day) : null;
-    if (!bounds) return rows;
+    const bounds = day && at ? dayBounds(day) : null;
+    if (!bounds || !at) return rows;
     const [from, to] = [bounds.from.getTime(), bounds.to.getTime()];
     return rows.filter((row) => {
       const when = at(row).getTime();

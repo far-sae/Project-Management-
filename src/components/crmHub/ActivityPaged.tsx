@@ -20,10 +20,12 @@ interface ActivityPagedProps {
   children: React.ReactNode;
   /** Side padding of the bars: a boxed list has it, a list in an open section does not. */
   inset?: boolean;
+  /** False for a list with no dates (people): pages only, no day to choose. */
+  dayPicker?: boolean;
   className?: string;
 }
 
-export const ActivityPaged: React.FC<ActivityPagedProps> = ({ pages, children, inset = true, className, what }) => {
+export const ActivityPaged: React.FC<ActivityPagedProps> = ({ pages, children, inset = true, className, what, dayPicker = true }) => {
   const dayId = useId();
   const pad = inset ? 'px-4' : '';
   const chosen = dayWords(pages.day);
@@ -31,7 +33,7 @@ export const ActivityPaged: React.FC<ActivityPagedProps> = ({ pages, children, i
 
   return (
     <div className={cn('flex flex-col', className)}>
-      <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border/60 py-2', pad)}>
+      {dayPicker && <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border/60 py-2', pad)}>
         <label htmlFor={dayId} className="text-xs font-medium text-muted-foreground">Show a day</label>
         <Input
           id={dayId} type="date" value={pages.day} max={todayYmd()}
@@ -46,7 +48,7 @@ export const ActivityPaged: React.FC<ActivityPagedProps> = ({ pages, children, i
             {pages.total} on {chosen}
           </span>
         )}
-      </div>
+      </div>}
 
       {pages.problem && (
         <p role="alert" className={cn('py-2 text-xs text-destructive', pad)}>{pages.problem}</p>

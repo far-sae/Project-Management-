@@ -57,6 +57,7 @@ import { useOrganization } from '@/context/OrganizationContext';
 import { TimeFixRequestsBox } from '@/components/hr/TimeFixRequestsBox';
 import { ClockOutRequestsBox } from '@/components/hr/ClockOutRequestsBox';
 import { ClockOutHistory } from '@/components/hr/ClockOutHistory';
+import { TimeFixHistory } from '@/components/hr/TimeFixHistory';
 import { MyHrPanel } from '@/components/myHr/MyHrPanel';
 import { HasLeftDialog, type HasLeftInput } from '@/components/hr/leavers/HasLeftDialog';
 import { FormerStaffList, FormerStaffRecord } from '@/components/hr/leavers/FormerStaff';
@@ -177,6 +178,7 @@ export const HR: React.FC = () => {
   const { selectedId, selected: selectedWorkspace, workspaces } = useSelectedWorkspace();
   /** Goes up each time a clock-out request is decided, so the list of decided ones is read again. */
   const [clockOutsDecided, setClockOutsDecided] = useState(0);
+  const [timesFixed, setTimesFixed] = useState(0);
   const hrScope = useHrWorkspacePeople();
   const { inScope } = hrScope;
   // Days ("today", leave, attendance) are the company's days, in its time zone.
@@ -583,6 +585,7 @@ export const HR: React.FC = () => {
                 <TimeFixRequestsBox
                   organizationId={organization.organizationId}
                   nameOf={(id) => people.find((p) => p.userId === id)?.displayName || 'Someone'}
+                  onDone={() => setTimesFixed((n) => n + 1)}
                 />
               )}
               {tabBody(
@@ -599,6 +602,16 @@ export const HR: React.FC = () => {
                   timeZone={timeZone}
                   inScope={scoped ? inScope : undefined}
                   reloadKey={clockOutsDecided}
+                />
+              )}
+              {/* Where an ask to fix a time goes once it is marked done: it stays here, with who did it. */}
+              {organization?.organizationId && !waiting && (
+                <TimeFixHistory
+                  organizationId={organization.organizationId}
+                  timeZone={timeZone}
+                  nameOf={(id) => directory.find((p) => p.userId === id)?.displayName || 'Someone'}
+                  inScope={scoped ? inScope : undefined}
+                  reloadKey={timesFixed}
                 />
               )}
             </div>

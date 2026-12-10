@@ -242,6 +242,38 @@ export async function listOpenTimeFixRequests(organizationId: string): Promise<T
   }));
 }
 
+export interface DoneTimeFixRequest extends TeamTimeFixRequest {
+  /** Who marked it done, and when (the database writes both on "Mark done"). */
+  resolvedBy: string | null;
+  resolvedAt: Date;
+}
+
+/**
+ * The asks to fix a time that were marked done, newest first (the owner,
+ * admins and HR can read them): where an ask goes after "Mark done".
+ */
+export async function listDoneTimeFixRequests(organizationId: string): Promise<DoneTimeFixRequest[]> {
+  const { data, error } = await supabase
+    .from('hr_time_fix_requests')
+    .select('id, user_id, entry_id, work_date, note, status, created_at, resolved_by, resolved_at')
+    .eq('organization_id', organizationId)
+    .eq('status', 'done')
+    .order('resolved_at', { ascending: false });
+  if (error) throw error;
+  return ((data ?? []) as Row[]).map((row) => ({
+    id: String(row.id),
+    userId: String(row.user_id),
+    entryId: text(row.entry_id),
+    workDate: String(row.work_date),
+    note: String(row.note ?? ''),
+    status: 'done' as const,
+    createdAt: date(row.created_at),
+    resolvedBy: text(row.resolved_by),
+    // One closed before who-and-when were kept: the day it was asked.
+    resolvedAt: row.resolved_at ? date(row.resolved_at) : date(row.created_at),
+  }));
+}
+
 /** Close an ask to fix a time once the time has been put right. */
 export async function markTimeFixDone(id: string): Promise<void> {
   const { error } = await supabase.from('hr_time_fix_requests').update({ status: 'done' }).eq('id', id);

@@ -9,6 +9,8 @@ import { listOpenTimeFixRequests, markTimeFixDone, type TeamTimeFixRequest } fro
 interface TimeFixRequestsBoxProps {
   organizationId: string;
   nameOf: (userId: string) => string;
+  /** An ask was marked done: the list of fixed times below reads itself again. */
+  onDone?: () => void;
 }
 
 /**
@@ -16,7 +18,7 @@ interface TimeFixRequestsBoxProps {
  * time in Time tracking, then press Mark done. Shows nothing while there is
  * nothing to fix.
  */
-export const TimeFixRequestsBox: React.FC<TimeFixRequestsBoxProps> = ({ organizationId, nameOf }) => {
+export const TimeFixRequestsBox: React.FC<TimeFixRequestsBoxProps> = ({ organizationId, nameOf, onDone }) => {
   const [asks, setAsks] = useState<TeamTimeFixRequest[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -40,7 +42,8 @@ export const TimeFixRequestsBox: React.FC<TimeFixRequestsBoxProps> = ({ organiza
     try {
       await markTimeFixDone(id);
       setAsks((prev) => prev.filter((a) => a.id !== id));
-      toast.success('Marked as done');
+      onDone?.();
+      toast.success('Marked as done. It is kept under Fixed times.');
     } catch (e) {
       toast.error(publicMessage(e, 'Could not save. Please try again.'));
     } finally {
