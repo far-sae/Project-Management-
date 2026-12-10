@@ -5,6 +5,7 @@
  */
 import { asksForSignature, type Agreement, type Field, type FieldKind, type Participant } from '../../../api/_signroom/shared/types';
 import { hasClientSlots } from '../../../api/_signroom/shared/clientSigning';
+import { asksToSign, SIGN_WORDS_MESSAGE } from '../../../api/_signroom/shared/signWords';
 
 export const FIELD_LABELS: Record<FieldKind, string> = {
   signature: 'Signature',
@@ -101,8 +102,14 @@ const validEmail = (value: string): boolean => {
  * and order. Empty means the server's checks on the draft itself will pass (it
  * still checks things the browser cannot see, such as whether email can be sent).
  */
+export { asksToSign, SIGN_WORDS_MESSAGE };
+
 export function sendBlockers(draft: Agreement, me: { email: string }, now: number = Date.now()): string[] {
-  if (!asksForSignature(draft)) return readBlockers(draft);
+  if (!asksForSignature(draft)) {
+    // The email of a document only to read must not ask for a signature: the person would look for something to sign.
+    const words = asksToSign(`${draft.subject ?? ''}\n${draft.message ?? ''}`) ? [SIGN_WORDS_MESSAGE] : [];
+    return [...readBlockers(draft), ...words];
+  }
   const out: string[] = [];
   const signers = draft.participants.filter((p) => p.role === 'signer');
   if (!draft.documentHash || !draft.pages.length) out.push('Prepare and review the PDF first.');

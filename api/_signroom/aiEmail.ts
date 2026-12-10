@@ -69,7 +69,7 @@ Rules:
 - Never invent amounts, dates, names, numbers, addresses or links that are not in the facts or the person's own text.
 - Do not write any link, web address or placeholder for one, and do not write placeholders in brackets: the app adds the PDF and any link to the email itself.
 - No markdown: no bold, italics, headings, bullet marks or tables. Plain sentences and short paragraphs only.
-- When a current message is given, improve it: keep its meaning and every fact in it, make it clear and polite, and keep it short.
+- When a current message is given, improve it: keep its meaning and every fact in it, except what the kind of email rules out (that is taken out); make it clear and polite, and keep it short.
 - Follow the person's instructions on tone, length and what to say, as long as they keep to these rules.
 - Keep the email short: a greeting, a few sentences, and a sign-off.
 - Sign off with the sender's company name given in the <company> tag.
@@ -124,6 +124,11 @@ export function emailPrompt(input: EmailInput, company: string): string {
   if (input.instructions) parts.push(`<instructions>${data(input.instructions)}</instructions>`);
   if (input.subject) parts.push(`<current_subject>${data(input.subject)}</current_subject>`);
   if (input.message) parts.push(`<current_message>${data(input.message)}</current_message>`);
+  // What is written now may come from when the document was still to be signed: improving it must not keep that.
+  if (input.kind === "document" && (input.subject || input.message))
+    parts.push(
+      "Nobody signs this document. Take out everything in the current subject and message that asks the person to sign, or that speaks of what happens once it is signed, and write nothing about signing.",
+    );
   parts.push(input.message ? "Improve the current email." : "Write the email.");
   return parts.join("\n");
 }

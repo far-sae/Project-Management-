@@ -188,6 +188,24 @@ describe('sending to read', () => {
     expect(toast.success).toHaveBeenCalledWith('Sent. Everyone gets the PDF by email. No signature is asked for.');
   });
 
+  it('does not send while the email still asks the person to sign', async () => {
+    stored = toRead({ message: 'Hello Elena,\n\nPlease review and sign online. Once you have signed, please arrange payment.' });
+    renderEditor('review');
+    await screen.findByRole('button', { name: /Send to read/ });
+    const list = within(screen.getByText('Before you can send').parentElement as HTMLElement).getAllByRole('listitem').map((li) => li.textContent);
+    expect(list).toEqual(['Your email asks the person to sign, but this document needs no signature. Change the subject or the message on the Recipients step.']);
+    expect(button(/Send to read/).disabled).toBe(true);
+  });
+
+  it('says so right under the message, where it is changed', async () => {
+    stored = toRead({ message: 'Please review and sign online.' });
+    renderEditor('recipients');
+    const warning = await screen.findByRole('alert');
+    expect(warning.textContent).toBe('This email asks the person to sign, but this document needs no signature. Change it, or use Write with AI to write it again.');
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Hello Elena,\n\nThe welcome pack is attached.' } });
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
   it('lists what still stops it, in plain words', async () => {
     stored = toRead({ participants: [] });
     renderEditor('review');

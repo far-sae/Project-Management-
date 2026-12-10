@@ -191,6 +191,21 @@ describe("sending it", () => {
     expect(m.attachments).toHaveLength(1);
   });
 
+  it("is refused while its email still asks the person to sign, and nothing is sent", async () => {
+    const t = await setup();
+    let a = await readDraft(t);
+    a = await save(t.store, a, { message: "Hello Elena,\n\nPlease review and sign online. Once you have signed, please arrange payment." });
+    await expect(sendAgreement(t.deps, OWNER, a.id, sendBody(a), ORIGIN)).rejects.toMatchObject({
+      status: 400,
+      message: "Your email asks the person to sign, but this document needs no signature. Change the subject or the message on the Recipients step.",
+    });
+    expect((await getAgreement(t.store, OWNER, a.id)).status).toBe("Draft");
+    expect(mails(t.resend)).toHaveLength(0);
+    // Saying that nothing is signed is fine.
+    a = await save(t.store, a, { subject: "Your welcome pack", message: "Hello Elena,\n\nThe pack is attached. No signature is needed." });
+    expect((await sendAgreement(t.deps, OWNER, a.id, sendBody(a), ORIGIN)).status).toBe("Completed");
+  });
+
   it("emails each person once, however often the finishing runs", async () => {
     const t = await setup();
     const a = await readDraft(t);

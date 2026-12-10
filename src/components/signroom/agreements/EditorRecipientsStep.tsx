@@ -12,6 +12,7 @@ import {
 import { asksForSignature, type Agreement, type Participant } from '../../../../api/_signroom/shared/types';
 import { EmailComposer } from '@/components/crmHub/EmailComposer';
 import { READ_EMAIL } from '@/lib/crmEmailTemplates';
+import { asksToSign } from '@/lib/signroom/agreementFields';
 import { Card, CheckRow } from './Card';
 
 export const MAX_RECIPIENTS = 12;
@@ -184,6 +185,12 @@ export const EditorRecipientsStep: React.FC<EditorRecipientsStepProps> = ({ draf
             body: signs ? 'A short note to introduce the agreement.' : 'A short note to introduce the document.',
           }}
         />
+        {/* Words left from when it was to be signed, or from a template for signing: said here, where they are changed. */}
+        {!signs && asksToSign(`${draft.subject}\n${draft.message}`) && (
+          <p role="alert" className="text-sm text-destructive">
+            This email asks the person to sign, but this document needs no signature. Change it, or use Write with AI to write it again.
+          </p>
+        )}
       </div>
     </Card>
   );

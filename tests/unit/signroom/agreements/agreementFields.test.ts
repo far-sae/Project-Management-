@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Agreement, Field, Participant } from '../../../../api/_signroom/shared/types';
 import {
   FIELD_LABELS, geometryAllows, hasRequiredSignature, meFirst, missingGuestFields, moveField, placeField,
-  resizeField, savePayload, sendBlockers, signatureForEachSigner, signerNames,
+  asksToSign, resizeField, savePayload, sendBlockers, SIGN_WORDS_MESSAGE, signatureForEachSigner, signerNames,
 } from '@/lib/signroom/agreementFields';
 
 const person = (id: string, name: string, email: string, role: 'signer' | 'copy' = 'signer', order = 1): Participant => ({
@@ -78,6 +78,32 @@ describe('sendBlockers', () => {
     // A PDF that still keeps the client's boxes is made again first.
     const boxed = [{ width: 595, height: 842, slots: [{ kind: 'initials' as const, x: 0.8, y: 0.9, width: 0.1, height: 0.04 }] }];
     expect(sendBlockers(draft({ ...toRead, pages: boxed }), me, NOW)).toEqual(['Prepare and review the PDF first.']);
+  });
+  it('knows when an email asks for a signature, and when it only says none is needed', () => {
+    for (const asks of [
+      'Please review and sign online.',
+      'Once you have signed, please arrange payment.',
+      'Please sign: Welcome pack',
+      'Your signature is needed by Friday.',
+      'Kindly e-sign the attached.',
+    ]) expect(asksToSign(asks), asks).toBe(true);
+    for (const fine of [
+      'Please find the welcome pack attached.',
+      'No signature is needed.',
+      'You do not need to sign anything.',
+      'There is nothing to sign.',
+      'Our design team will assign a signal engineer.',
+      '',
+    ]) expect(asksToSign(fine), fine).toBe(false);
+  });
+  it('no signature needed: an email that still asks the person to sign stops the send', () => {
+    const toRead = { needsSignature: false, fields: [], participants: [person('t', 'Tom Okafor', 'tom@northwind.example', 'copy')] };
+    expect(sendBlockers(draft({ ...toRead, message: 'Hello Tom,\n\nPlease review and sign online.' }), me, NOW)).toEqual([SIGN_WORDS_MESSAGE]);
+    expect(sendBlockers(draft({ ...toRead, subject: 'Please sign: NDA', message: 'Hello Tom.' }), me, NOW)).toEqual([SIGN_WORDS_MESSAGE]);
+    expect(sendBlockers(draft({ ...toRead, message: 'Hello Tom,\n\nThe pack is attached. No signature is needed.' }), me, NOW)).toEqual([]);
+    // An agreement that is signed may of course ask for it.
+    expect(sendBlockers(draft({ message: 'Please review and sign online.' }), me, NOW)).toEqual([]);
+    expect(SIGN_WORDS_MESSAGE).toBe('Your email asks the person to sign, but this document needs no signature. Change the subject or the message on the Recipients step.');
   });
   it('the save says the choice only once it has been made', () => {
     expect(savePayload(draft(), false)).not.toHaveProperty('needsSignature');

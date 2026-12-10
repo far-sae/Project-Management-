@@ -12,6 +12,7 @@ import { pdfFilename, type MailDeps } from "./mail.js";
 import { acceptSignature } from "./signing.js";
 import type { StoredAgreement } from "./store.js";
 import { hasClientSlots } from "./shared/clientSigning.js";
+import { asksToSign, SIGN_WORDS_MESSAGE } from "./shared/signWords.js";
 import { asksForSignature, CONSENT, type Agreement, type EvidenceEvent, type Participant, type Workspace } from "./shared/types.js";
 import { email, text } from "./validate.js";
 import { runJobs } from "./worker.js";
@@ -288,6 +289,8 @@ export async function sendAgreement(d: MailDeps, user: SignedInUser, id: string,
   if (signs) {
     if (!signers.length || a.participants.length > 12) throw new AppError("Add at least one signer.");
   } else {
+    // An email that asks for a signature must not go with a document nobody signs. Checked here too: a page left open may not check it.
+    if (asksToSign(`${a.subject ?? ""}\n${a.message ?? ""}`)) throw new AppError(SIGN_WORDS_MESSAGE);
     if (!a.participants.length) throw new AppError("Add at least one person with an email address.");
     if (a.participants.length > 12) throw new AppError("Use at most 12 recipients.");
   }

@@ -91,6 +91,13 @@ describe("writing an email with AI", () => {
     expect(prompt).toContain("no signature is asked for");
     expect(prompt).toContain("never asks them to sign");
     expect(prompt).not.toContain("sign online");
+    // What is written now may still ask for a signature (it was an agreement to sign before): that goes.
+    await writeEmail(s.m.deps, s.ai, OWNER, { kind: "document", message: "Please review and sign online. Once signed, please arrange payment." });
+    const again = JSON.stringify(s.calls[1].messages);
+    expect(again).toContain("Nobody signs this document.");
+    expect(again).toContain("Take out everything in the current subject and message that asks the person to sign");
+    expect(AI_EMAIL_SYSTEM).toContain("except what the kind of email rules out");
+    s.calls.length = 1;
     // An agreement to sign is still described as one.
     await writeEmail(s.m.deps, s.ai, OWNER, { kind: "agreement", facts: { title: "NDA" } });
     expect(JSON.stringify(s.calls[1].messages)).toContain("sign online");
