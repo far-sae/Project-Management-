@@ -22,7 +22,7 @@ vi.mock('@/services/signroom/client', () => ({ signroomClient: () => ({ call: h.
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { EmailComposer, startEmail } from '@/components/crmHub/EmailComposer';
-import { fillTemplate, leftBlanks, unfillTemplate } from '@/lib/crmEmailTemplates';
+import { fillTemplate, leftBlanks, READ_EMAIL, unfillTemplate } from '@/lib/crmEmailTemplates';
 import { stubBrowser } from './signroom/billing/fixtures';
 
 const VALUES = { name: 'Northwind Studio', contact: 'Elena Rossi', number: 'INV-0007', total: '£1,800.00', due_date: '1 Dec 2026', company: 'Sam Studio' };
@@ -94,6 +94,39 @@ describe('writing an email', () => {
     await waitFor(() => expect(now().body).toBe('Dear Elena, here is your invoice.'));
     expect(h.ai).toHaveBeenCalledWith('ai/email', expect.objectContaining({ kind: 'invoice', instructions: 'thank them for the project', facts: VALUES }));
     expect(screen.getByText(/Written by AI\. Read it before you send it\./)).toBeTruthy();
+  });
+
+  it('for a document only to read: its own starting words, and AI is told what it is', async () => {
+    h.templates = [{ id: 't2', kind: 'agreement', workspaceId: 'w', organizationId: 'o', name: 'Formal', subject: 'S', body: 'B', updatedAt: new Date() }];
+    h.ai.mockResolvedValue({ subject: 'Welcome pack', message: 'Hello Elena, the pack is attached.' });
+    const ToRead: React.FC = () => {
+      const [email, setEmail] = useState({ subject: '', body: '' });
+      return (
+        <MemoryRouter>
+          <EmailComposer
+            kind="agreement" aiKind="document" start={READ_EMAIL} workspaceId="w"
+            values={{ name: 'Elena Rossi', title: 'Welcome pack', company: 'Sam Studio' }} value={email} onChange={setEmail}
+          />
+          <output data-testid="now">{JSON.stringify(email)}</output>
+        </MemoryRouter>
+      );
+    };
+    render(<ToRead />);
+    const picker = await screen.findByRole('combobox', { name: 'Template' });
+    await waitFor(() => expect((picker as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.keyDown(picker, { key: 'ArrowDown' });
+    fireEvent.keyDown(await screen.findByRole('option', { name: 'Formal' }), { key: 'Enter' });
+    expect(now()).toEqual({ subject: 'S', body: 'B' });
+    fireEvent.keyDown(picker, { key: 'ArrowDown' });
+    fireEvent.keyDown(await screen.findByRole('option', { name: 'No template' }), { key: 'Enter' });
+    expect(now().subject).toBe('For you to read: Welcome pack');
+    expect(now().body).toContain('Hello Elena Rossi');
+    expect(now().body).not.toMatch(/sign/i);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Write with AI' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Write it' }));
+    await waitFor(() => expect(now().body).toBe('Hello Elena, the pack is attached.'));
+    expect(h.ai).toHaveBeenCalledWith('ai/email', expect.objectContaining({ kind: 'document' }));
   });
 
   it('keeps what was written as a template, with the names and amounts turned back into fill-in words', async () => {

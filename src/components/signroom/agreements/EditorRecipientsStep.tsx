@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/select';
 import { asksForSignature, type Agreement, type Participant } from '../../../../api/_signroom/shared/types';
 import { EmailComposer } from '@/components/crmHub/EmailComposer';
+import { READ_EMAIL } from '@/lib/crmEmailTemplates';
 import { Card, CheckRow } from './Card';
 
 export const MAX_RECIPIENTS = 12;
@@ -166,9 +167,12 @@ export const EditorRecipientsStep: React.FC<EditorRecipientsStepProps> = ({ draf
           </CheckRow>
         </div>}
 
-        {/* The invitation the client gets: from a template, typed, or written by AI. The signing link is added to it. */}
+        {/* The email the client gets: from a template, typed, or written by AI. It goes as written; only the
+            signing link is added. A document only to read has no link, and AI is told that nobody signs. */}
         <EmailComposer
           kind="agreement"
+          aiKind={signs ? undefined : 'document'}
+          start={signs ? undefined : READ_EMAIL}
           workspaceId={draft.workspaceId}
           values={{ name: (signs ? draft.participants.find((p) => p.role === 'signer') : draft.participants[0])?.name ?? '', title: draft.title }}
           value={{ subject: draft.subject, body: draft.message }}

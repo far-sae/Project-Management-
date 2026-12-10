@@ -47,10 +47,14 @@ interface Props {
   bodyMax?: number;
   /** Words shown in an empty subject and message. */
   placeholders?: { subject?: string; body?: string };
+  /** What AI is told the email is for, when it is not what `kind` says (a document only to read). */
+  aiKind?: string;
+  /** The words "No template" starts with, when they are not the kind's own. Fill-in words are filled. */
+  start?: { subject: string; body: string };
 }
 
 export const EmailComposer: React.FC<Props> = ({
-  kind, workspaceId, values: given, value, onChange, disabled, subjectMax = 200, bodyMax = 20000, placeholders,
+  kind, workspaceId, values: given, value, onChange, disabled, subjectMax = 200, bodyMax = 20000, placeholders, aiKind, start,
 }) => {
   const id = useId();
   // The documents server of this workspace: it writes the email with AI.
@@ -91,7 +95,10 @@ export const EmailComposer: React.FC<Props> = ({
   const chooseTemplate = (next: string) => {
     setTemplateId(next === NO_TEMPLATE ? '' : next);
     setByAi(false);
-    if (next === NO_TEMPLATE) { onChange(startEmail(kind, values)); return; }
+    if (next === NO_TEMPLATE) {
+      onChange(start ? { subject: fillTemplate(start.subject, values), body: fillTemplate(start.body, values) } : startEmail(kind, values));
+      return;
+    }
     const t = templates?.find((x) => x.id === next);
     if (t) onChange({ subject: fillTemplate(t.subject, values).slice(0, subjectMax), body: fillTemplate(t.body, values).slice(0, bodyMax) });
   };
@@ -100,7 +107,7 @@ export const EmailComposer: React.FC<Props> = ({
     setWriting(true);
     try {
       const out = await client.call<{ subject: string; message: string }>('ai/email', {
-        kind,
+        kind: aiKind ?? kind,
         facts: values,
         instructions: instructions.trim(),
         subject: value.subject,
@@ -169,7 +176,7 @@ export const EmailComposer: React.FC<Props> = ({
             <Button type="button" size="sm" disabled={off} onClick={() => void writeWithAi()}>
               {writing && <Loader2 className="animate-spin" aria-hidden />} Write it
             </Button>
-            <span className="text-xs text-muted-foreground">It uses the details of this {kind === 'lead' ? 'lead' : kind} and what is written now.</span>
+            <span className="text-xs text-muted-foreground">It uses the details of this {aiKind ?? kind} and what is written now.</span>
           </div>
         </div>
       )}

@@ -3,6 +3,11 @@
  * to each person who signed, and the note to the sender. Each as plain text
  * and as a page with one button; a document sent to read has no button, its
  * PDF is attached. Every word on the page is escaped.
+ *
+ * When the sender wrote a message, the email is that message as written: no
+ * greeting and no line of ours is put around it (they wrote their own). Only
+ * what the person needs in order to act stays: the button to sign, and the
+ * note about the code. Our own words are used when nothing was written.
  */
 
 const esc = (value: string): string =>
@@ -14,7 +19,7 @@ const greet = (name: string): string => {
   return first ? `Hi ${first.charAt(0).toUpperCase()}${first.slice(1)},` : "Hi,";
 };
 
-type Page = { greeting: string; lines: string[]; button?: { label: string; url: string }; small: string };
+type Page = { greeting?: string; lines: string[]; button?: { label: string; url: string }; small?: string };
 
 function page(p: Page): string {
   const para = (text: string) =>
@@ -27,24 +32,30 @@ function page(p: Page): string {
 <tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;font-family:Arial,Helvetica,sans-serif">
 <tr><td style="padding:28px">
-${para(p.greeting)}${p.lines.map(para).join("")}${button}
-<p style="margin:0;font-size:12px;line-height:1.5;color:#6b7280">${esc(p.small)}</p>
+${p.greeting ? para(p.greeting) : ""}${p.lines.map(para).join("")}${button}${
+    p.small ? `\n<p style="margin:0;font-size:12px;line-height:1.5;color:#6b7280">${esc(p.small)}</p>` : ""
+  }
 </td></tr></table>
 </td></tr></table>
 </body></html>`;
 }
 
 function text(p: Page): string {
-  return [p.greeting, "", ...p.lines.flatMap((l) => [l, ""]), ...(p.button ? [`${p.button.label}: ${p.button.url}`, ""] : []), p.small].join("\n");
+  return [
+    ...(p.greeting ? [p.greeting] : []),
+    ...p.lines,
+    ...(p.button ? [`${p.button.label}: ${p.button.url}`] : []),
+    ...(p.small ? [p.small] : []),
+  ].join("\n\n");
 }
 
 const both = (p: Page) => ({ text: text(p), html: page(p) });
 
-/** The invitation to sign. The sender's own note, when there is one, comes after what is asked. */
+/** The invitation to sign: the sender's own message when they wrote one, otherwise our words; then the button. */
 export function inviteEmail(p: { name: string; company: string; title: string; message: string; link: string }) {
+  const own = p.message.trim();
   return both({
-    greeting: greet(p.name),
-    lines: [`${p.company} has sent you “${p.title}” to review and sign.`, ...(p.message.trim() ? [p.message.trim()] : [])],
+    ...(own ? { lines: [own] } : { greeting: greet(p.name), lines: [`${p.company} has sent you “${p.title}” to review and sign.`] }),
     button: { label: "Review and sign", url: p.link },
     small: "You confirm your email with a short code first. Signing takes about a minute.",
   });
@@ -60,11 +71,17 @@ export function completedEmail(p: { name: string; company: string; title: string
   });
 }
 
-/** A document sent to read ("No signature needed"): the PDF is attached, and that is all. No link, nothing to open. */
+/**
+ * A document sent to read ("No signature needed"): the PDF is attached, and
+ * that is all. No link, nothing to open. The sender's own message goes alone;
+ * our words are used only when they wrote nothing.
+ */
 export function readEmail(p: { name: string; company: string; title: string; message: string }) {
+  const own = p.message.trim();
+  if (own) return both({ lines: [own] });
   return both({
     greeting: greet(p.name),
-    lines: [`${p.company} has sent you “${p.title}” to read.`, "No signature is asked for.", ...(p.message.trim() ? [p.message.trim()] : [])],
+    lines: [`${p.company} has sent you “${p.title}” to read.`, "No signature is asked for."],
     small: "The PDF is attached to this email.",
   });
 }

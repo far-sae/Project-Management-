@@ -395,6 +395,9 @@ export const AgreementDetailPage: React.FC = () => {
             )}
           </div>
 
+          {/* The side column. Its boxes sit in one column of their own, right under each other: put straight
+              into the grid, the second one would start under the whole main column, far down the page. */}
+          <div className="flex min-w-0 flex-col gap-6">
           {/* Every email sent for this agreement; re-read whenever something happens to it. */}
           {a.status !== 'Draft' && <DeliveryLog key={a.events.length} path={`agreements/${a.id}/deliveries`} title="Emails" />}
 
@@ -433,6 +436,7 @@ export const AgreementDetailPage: React.FC = () => {
               </ol>
             )}
           </Card>
+          </div>
         </div>
       </div>
 

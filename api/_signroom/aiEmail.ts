@@ -21,7 +21,7 @@ import { minutes, peek as realPeek, refuseVerdict, spend as realSpend, userLimit
  * any link itself, so the AI never writes one.
  */
 
-export const EMAIL_KINDS = ["invoice", "receipt", "agreement", "quote", "lead", "meeting"] as const;
+export const EMAIL_KINDS = ["invoice", "receipt", "agreement", "document", "quote", "lead", "meeting"] as const;
 export type EmailKind = (typeof EMAIL_KINDS)[number];
 
 /** What each kind of email is for, as the AI is told. */
@@ -29,6 +29,9 @@ const KIND_PURPOSE: Record<EmailKind, string> = {
   invoice: "sends an invoice to a client and asks for payment by the due date",
   receipt: "sends a payment receipt to a client and thanks them for paying",
   agreement: "sends an agreement to a client to read and sign online",
+  // "No signature needed": the PDF goes with the email and nobody signs.
+  document:
+    "sends a document to a client to read: the PDF is attached to the email and no signature is asked for, so the email never asks them to sign or to send anything back",
   quote: "sends a quote (a price proposal) to a client or a prospective client",
   lead: "writes to a sales lead: a first message or a follow-up",
   meeting: "invites someone to a meeting, or confirms or follows up on one",

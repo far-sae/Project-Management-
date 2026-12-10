@@ -314,6 +314,24 @@ describe('AgreementDetailPage', () => {
     });
   });
 
+  it('keeps Emails, Draft edits and Activity in one column, right under each other, beside the main boxes', async () => {
+    stored = awaiting({
+      edits: [{ at: '2026-11-03T15:00:00.000Z', actor: 'sam@example.com', changed: ['text'] }],
+    });
+    renderPage();
+    await opened();
+    const people = screen.getByRole('region', { name: 'People and progress' });
+    const emails = screen.getByRole('region', { name: 'Emails' });
+    const edits = screen.getByRole('region', { name: 'Draft edits' });
+    const activity = screen.getByRole('region', { name: 'Activity' });
+    // Two columns and no more: a box put straight into the grid would start under the tall main column.
+    const grid = people.parentElement!.parentElement!;
+    expect(grid.children).toHaveLength(2);
+    const side = grid.children[1];
+    expect([emails, edits, activity].map((box) => box.parentElement)).toEqual([side, side, side]);
+    expect(side.className).toContain('flex-col');
+  });
+
   describe('who edited the draft', () => {
     it('lists each edit with who made it, when, and which parts changed, apart from the signing record', async () => {
       stored = agreement({

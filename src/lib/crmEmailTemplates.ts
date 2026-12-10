@@ -79,6 +79,15 @@ export const DEFAULT_EMAIL: Record<EmailTemplateKind, { subject: string; body: s
 };
 
 /**
+ * A document sent only to read ("No signature needed"): it uses the agreement
+ * templates, but a new one must not start with "please sign".
+ */
+export const READ_EMAIL: { subject: string; body: string } = {
+  subject: 'For you to read: {{title}}',
+  body: 'Hello {{name}},\n\nPlease find {{title}} attached.\n\nThank you,\n{{company}}',
+};
+
+/**
  * Fills the fill-in words with what is known. A word with no value, or one this
  * kind does not know, stays as it is, so the person sending sees what is missing.
  */

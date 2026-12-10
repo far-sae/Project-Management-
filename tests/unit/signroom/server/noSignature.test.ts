@@ -175,6 +175,22 @@ describe("sending it", () => {
     expect(await t.store.listSignTokens(a.id)).toEqual([]);
   });
 
+  it("sends the words the sender wrote and nothing of ours around them", async () => {
+    const t = await setup();
+    let a = await readDraft(t);
+    const message = "Hello Elena,\n\nHere is the welcome pack for the new office.\n\nSam";
+    a = await save(t.store, a, { message });
+    await sendAgreement(t.deps, OWNER, a.id, sendBody(a), ORIGIN);
+    const m = mails(t.resend).find((x) => x.to[0] === ELENA.email)!;
+    expect(m.text).toBe(message);
+    expect(m.html).toContain("Here is the welcome pack for the new office.");
+    for (const ours of ["Hi Elena", "has sent you", "No signature is asked for", "attached to this email"]) {
+      expect(m.text, ours).not.toContain(ours);
+      expect(m.html, ours).not.toContain(ours);
+    }
+    expect(m.attachments).toHaveLength(1);
+  });
+
   it("emails each person once, however often the finishing runs", async () => {
     const t = await setup();
     const a = await readDraft(t);

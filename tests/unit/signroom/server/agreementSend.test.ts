@@ -330,6 +330,22 @@ describe("sendAgreement: freezing", () => {
 });
 
 describe("invitations", () => {
+  it("carry the sender's own message as written, then the button: no greeting or line of ours on top", async () => {
+    const { deps, client, resend } = await setup();
+    let a = await madeDraft(deps, client.id);
+    const message = "Hello Elena,\n\nPlease sign this by Friday.\n\nSam";
+    a = await save(deps.store, a, { message });
+    await sendAgreement(deps, OWNER, a.id, body(a), ORIGIN);
+    const [mail] = mails(resend);
+    expect(mail.text.startsWith(message + "\n\nReview and sign: https://app.example.com/sign#access=")).toBe(true);
+    expect(mail.text).not.toMatch(/^Hi |has sent you/m);
+    expect(mail.text).toContain("You confirm your email with a short code first.");
+    const html = String((mail as { html?: string }).html);
+    expect(html).toContain("Please sign this by Friday.");
+    expect(html).toContain(">Review and sign<");
+    expect(html).not.toMatch(/Hi \w+,|has sent you/);
+  });
+
   it("emails <origin>/sign#access=<raw>; only the digest is stored, and the raw token is never logged", async () => {
     const { deps, client, resend } = await setup();
     const a = await madeDraft(deps, client.id);
@@ -368,7 +384,8 @@ describe("invitations", () => {
     await sendAgreement(deps, OWNER, a.id, body(a), ORIGIN + "/");
     const [mail] = mails(resend);
     expect(mail.subject).toBe("Your NDA");
-    expect(mail.text).toContain("\n\nHello Bea.\n\n");
+    // The message opens the email: nothing of ours comes before it.
+    expect(mail.text.startsWith("Hello Bea.\n\n")).toBe(true);
     expect(mail.text).toMatch(/Review and sign: https:\/\/app\.example\.com\/sign#access=[\w-]+/);
     const [d] = await deps.store.listAgreementDeliveries(a.id);
     expect(d).toMatchObject({ purpose: "invite", agreementId: a.id, participantId: a.participants[0].id, status: "sent" });
