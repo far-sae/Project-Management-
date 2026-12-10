@@ -27,6 +27,8 @@ import type { WarmupStatus } from '../../../api/_warmup/shared/types';
 import { cn } from '@/lib/utils';
 import { FullEmailDialog } from './FullEmailDialog';
 import { CampaignResults } from './CampaignResults';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
+import { usePagedList } from '@/hooks/usePagedList';
 
 interface CampaignsTabProps {
   orgId: string;
@@ -46,6 +48,8 @@ interface CampaignsTabProps {
 }
 
 const POLL_MS = 15_000;
+
+const PAGE_WORDS = { pagesLabel: 'Pages of campaigns', nothingOn: (day: string) => `No campaign was made on ${day}.` };
 
 /** A campaign that is going out, or waiting to, has to be paused before it can be deleted. */
 const canDelete = (c: EmailCampaign): boolean => c.status !== 'sending' && c.status !== 'scheduled';
@@ -241,6 +245,9 @@ export const CampaignsTab: React.FC<CampaignsTabProps> = ({
   const chosen = useMemo(() => campaigns.filter((c) => ticked.has(c.id) && canDelete(c)), [campaigns, ticked]);
   const deletable = useMemo(() => campaigns.filter(canDelete), [campaigns]);
   const countWords = (n: number) => (n === 1 ? '1 campaign' : `${n} campaigns`);
+  // Newest first (as listCampaigns reads them), a page at a time, with the day a campaign was made to choose.
+  // The figures above the list and the chart still count every campaign.
+  const pages = usePagedList(campaigns, { key: `${orgId}|${workspaceId ?? ''}`, at: (c) => c.createdAt });
 
   /**
    * Deletes the ticked campaigns, one after the other. It stops at the first
@@ -394,110 +401,114 @@ export const CampaignsTab: React.FC<CampaignsTabProps> = ({
                   )}
                 </div>
               )}
-              {campaigns.map((campaign) => {
-                const expanded = expandedId === campaign.id;
-                const messages = messagesByCampaign[campaign.id] ?? [];
-                const figures = campaignFigures(campaign);
-                return (
-                  <div key={campaign.id} data-campaign={campaign.id} className="border border-border rounded-lg overflow-hidden">
-                    <div
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => toggleExpand(campaign)}
-                      onKeyDown={(e) => { if (e.key === 'Enter') toggleExpand(campaign); }}
-                      className="flex flex-col gap-3 p-4 bg-secondary/40 hover:bg-secondary/70 cursor-pointer lg:flex-row lg:items-center lg:justify-between lg:gap-4"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        {canDelete(campaign) && (
-                          <input
-                            type="checkbox" className="h-4 w-4 shrink-0 accent-primary" aria-label={`Select ${campaign.name}`}
-                            checked={ticked.has(campaign.id)}
-                            // The row around it opens the campaign when pressed: a tick is not that.
-                            onClick={(e) => e.stopPropagation()}
-                            onKeyDown={(e) => e.stopPropagation()}
-                            onChange={() => setTicked((old) => { const next = new Set(old); if (next.has(campaign.id)) next.delete(campaign.id); else next.add(campaign.id); return next; })}
-                          />
-                        )}
-                        {expanded ? <ChevronDown className="w-4 h-4 shrink-0 text-muted-foreground" /> : <ChevronRight className="w-4 h-4 shrink-0 text-muted-foreground" />}
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <p className="font-medium text-foreground truncate">{campaign.name}</p>
-                            <Badge variant="outline" className="capitalize">{campaign.kind}</Badge>
-                            {campaignStatusBadge(campaign.status)}
+              <ActivityPaged pages={pages} what={PAGE_WORDS} inset={false}>
+                <div className="space-y-3 py-3">
+                  {pages.shown.map((campaign) => {
+                    const expanded = expandedId === campaign.id;
+                    const messages = messagesByCampaign[campaign.id] ?? [];
+                    const figures = campaignFigures(campaign);
+                    return (
+                      <div key={campaign.id} data-campaign={campaign.id} className="border border-border rounded-lg overflow-hidden">
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => toggleExpand(campaign)}
+                          onKeyDown={(e) => { if (e.key === 'Enter') toggleExpand(campaign); }}
+                          className="flex flex-col gap-3 p-4 bg-secondary/40 hover:bg-secondary/70 cursor-pointer lg:flex-row lg:items-center lg:justify-between lg:gap-4"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            {canDelete(campaign) && (
+                              <input
+                                type="checkbox" className="h-4 w-4 shrink-0 accent-primary" aria-label={`Select ${campaign.name}`}
+                                checked={ticked.has(campaign.id)}
+                                // The row around it opens the campaign when pressed: a tick is not that.
+                                onClick={(e) => e.stopPropagation()}
+                                onKeyDown={(e) => e.stopPropagation()}
+                                onChange={() => setTicked((old) => { const next = new Set(old); if (next.has(campaign.id)) next.delete(campaign.id); else next.add(campaign.id); return next; })}
+                              />
+                            )}
+                            {expanded ? <ChevronDown className="w-4 h-4 shrink-0 text-muted-foreground" /> : <ChevronRight className="w-4 h-4 shrink-0 text-muted-foreground" />}
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <p className="font-medium text-foreground truncate">{campaign.name}</p>
+                                <Badge variant="outline" className="capitalize">{campaign.kind}</Badge>
+                                {campaignStatusBadge(campaign.status)}
+                              </div>
+                              <p className="text-xs text-muted-foreground mt-0.5">
+                                Created {format(campaign.createdAt, 'MMM d, yyyy')}
+                              </p>
+                            </div>
                           </div>
-                          <p className="text-xs text-muted-foreground mt-0.5">
-                            Created {format(campaign.createdAt, 'MMM d, yyyy')}
-                          </p>
+                          {/* In words. These are the counters kept on the campaign, shown before
+                              its people are loaded, so the row never waits for the list below.
+                              Opened and its automatic part are two numbers, never one: the
+                              second says how much to trust the first. A reply is a fact; an
+                              open is a signal, so replies come first. */}
+                          <dl className="flex shrink-0 flex-wrap items-start gap-x-5 gap-y-2 pl-7 lg:pl-0">
+                            <RowFigure label="Sent" value={figures.sent} note={`of ${figures.people}`} tone="text-emerald-600 dark:text-emerald-400" />
+                            <RowFigure label="Replied" value={figures.replied} note={share(figures.replyRate)} tone="text-blue-600 dark:text-blue-400" />
+                            <RowFigure
+                              label="Opened" value={figures.opened} tone="text-violet-600 dark:text-violet-400"
+                              note={figures.openedAuto > 0 ? `${share(figures.openRate)} · +${figures.openedAuto} auto` : share(figures.openRate)}
+                              title={
+                                figures.openedAuto > 0
+                                  ? `Opened by a person (estimate). A further ${figures.openedAuto} were opened automatically — Apple Mail and most security scanners load images without anybody reading the message — and are not counted here.`
+                                  : 'Opened (estimate — clients that block images record nothing, so this is a floor)'
+                              }
+                            />
+                            <RowFigure label="Bounced" value={figures.bounced} note={share(figures.bounceRate)} tone={figures.bounced > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'} />
+                            {figures.failed > 0 && <RowFigure label="Failed" value={figures.failed} tone="text-red-600 dark:text-red-400" title="Could not be sent" />}
+                            {figures.leftOut > 0 && <RowFigure label="Left out" value={figures.leftOut} tone="text-muted-foreground" title={'On the "do not email" list, so nothing was sent to them'} />}
+                            {figures.stillToSend > 0 && <RowFigure label="Still to send" value={figures.stillToSend} />}
+                          </dl>
                         </div>
-                      </div>
-                      {/* In words. These are the counters kept on the campaign, shown before
-                          its people are loaded, so the row never waits for the list below.
-                          Opened and its automatic part are two numbers, never one: the
-                          second says how much to trust the first. A reply is a fact; an
-                          open is a signal, so replies come first. */}
-                      <dl className="flex shrink-0 flex-wrap items-start gap-x-5 gap-y-2 pl-7 lg:pl-0">
-                        <RowFigure label="Sent" value={figures.sent} note={`of ${figures.people}`} tone="text-emerald-600 dark:text-emerald-400" />
-                        <RowFigure label="Replied" value={figures.replied} note={share(figures.replyRate)} tone="text-blue-600 dark:text-blue-400" />
-                        <RowFigure
-                          label="Opened" value={figures.opened} tone="text-violet-600 dark:text-violet-400"
-                          note={figures.openedAuto > 0 ? `${share(figures.openRate)} · +${figures.openedAuto} auto` : share(figures.openRate)}
-                          title={
-                            figures.openedAuto > 0
-                              ? `Opened by a person (estimate). A further ${figures.openedAuto} were opened automatically — Apple Mail and most security scanners load images without anybody reading the message — and are not counted here.`
-                              : 'Opened (estimate — clients that block images record nothing, so this is a floor)'
-                          }
-                        />
-                        <RowFigure label="Bounced" value={figures.bounced} note={share(figures.bounceRate)} tone={figures.bounced > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'} />
-                        {figures.failed > 0 && <RowFigure label="Failed" value={figures.failed} tone="text-red-600 dark:text-red-400" title="Could not be sent" />}
-                        {figures.leftOut > 0 && <RowFigure label="Left out" value={figures.leftOut} tone="text-muted-foreground" title={'On the "do not email" list, so nothing was sent to them'} />}
-                        {figures.stillToSend > 0 && <RowFigure label="Still to send" value={figures.stillToSend} />}
-                      </dl>
-                    </div>
-                    {/* How far it has got, while there is still something to send. */}
-                    {figures.stillToSend > 0 && figures.people > 0 && (
-                      <div
-                        role="progressbar" aria-label={`${campaign.name}: ${Math.round(figures.progress * 100)}% sent`}
-                        aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(figures.progress * 100)} className="h-1 w-full bg-muted"
-                      >
-                        <div className="h-full bg-emerald-500" style={{ width: `${figures.progress * 100}%` }} />
-                      </div>
-                    )}
-                    {/* Outside the row above, which opens the campaign when pressed. */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2">
-                      <p className="text-xs text-muted-foreground">{CONTROL_HINT[campaign.status]}</p>
-                      <div className="flex items-center gap-2">
-                        {(campaign.status === 'sending' || campaign.status === 'scheduled') && (
-                          <Button size="sm" variant="outline" disabled={changingId === campaign.id} onClick={() => void handlePause(campaign)}>
-                            {changingId === campaign.id ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Pause className="w-4 h-4 mr-2" />}
-                            Pause
-                          </Button>
-                        )}
-                        {campaign.status === 'paused' && (
-                          <Button size="sm" variant="outline" disabled={changingId === campaign.id} onClick={() => void handleResume(campaign)}>
-                            {changingId === campaign.id ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Play className="w-4 h-4 mr-2" />}
-                            Resume
-                          </Button>
-                        )}
-                        {campaign.status !== 'sending' && campaign.status !== 'scheduled' && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="text-destructive hover:text-destructive"
-                            disabled={changingId === campaign.id}
-                            onClick={() => setConfirmDelete(campaign)}
+                        {/* How far it has got, while there is still something to send. */}
+                        {figures.stillToSend > 0 && figures.people > 0 && (
+                          <div
+                            role="progressbar" aria-label={`${campaign.name}: ${Math.round(figures.progress * 100)}% sent`}
+                            aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(figures.progress * 100)} className="h-1 w-full bg-muted"
                           >
-                            <Trash2 className="w-4 h-4 mr-2" />
-                            Delete
-                          </Button>
+                            <div className="h-full bg-emerald-500" style={{ width: `${figures.progress * 100}%` }} />
+                          </div>
+                        )}
+                        {/* Outside the row above, which opens the campaign when pressed. */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2">
+                          <p className="text-xs text-muted-foreground">{CONTROL_HINT[campaign.status]}</p>
+                          <div className="flex items-center gap-2">
+                            {(campaign.status === 'sending' || campaign.status === 'scheduled') && (
+                              <Button size="sm" variant="outline" disabled={changingId === campaign.id} onClick={() => void handlePause(campaign)}>
+                                {changingId === campaign.id ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Pause className="w-4 h-4 mr-2" />}
+                                Pause
+                              </Button>
+                            )}
+                            {campaign.status === 'paused' && (
+                              <Button size="sm" variant="outline" disabled={changingId === campaign.id} onClick={() => void handleResume(campaign)}>
+                                {changingId === campaign.id ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Play className="w-4 h-4 mr-2" />}
+                                Resume
+                              </Button>
+                            )}
+                            {campaign.status !== 'sending' && campaign.status !== 'scheduled' && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="text-destructive hover:text-destructive"
+                                disabled={changingId === campaign.id}
+                                onClick={() => setConfirmDelete(campaign)}
+                              >
+                                <Trash2 className="w-4 h-4 mr-2" />
+                                Delete
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                        {expanded && (
+                          <CampaignResults campaign={campaign} messages={messages} loading={!!messagesLoading[campaign.id]} onView={setViewing} />
                         )}
                       </div>
-                    </div>
-                    {expanded && (
-                      <CampaignResults campaign={campaign} messages={messages} loading={!!messagesLoading[campaign.id]} onView={setViewing} />
-                    )}
-                  </div>
-                );
-              })}
+                    );
+                  })}
+                </div>
+              </ActivityPaged>
             </div>
           )}
         </CardContent>

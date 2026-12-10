@@ -98,6 +98,29 @@ describe('the Tasks tab', () => {
     expect(link.getAttribute('target')).toBe('_blank');
   });
 
+  it('shows ten tasks of a part at a time, with no day to choose, and still counts them all', async () => {
+    h.listOpenTasks.mockResolvedValue(Array.from({ length: 12 }, (_, i) => task({
+      id: `t${i}`, personName: `Person ${String(i + 1).padStart(2, '0')}`, personEmail: `p${i}@northwind.example`,
+    })));
+    h.listUpcomingTasks.mockResolvedValue(Array.from({ length: 12 }, (_, i) => ({
+      enrollmentId: `e${i}`, sequenceName: 'Autumn outreach', stepIndex: 2, kind: 'todo',
+      dueAt: new Date(Date.now() + (i + 2) * 86_400_000), personName: `Later ${String(i + 1).padStart(2, '0')}`, personEmail: `l${i}@northwind.example`,
+    })));
+    show();
+    await screen.findByText('Person 01');
+    expect(screen.getByRole('heading', { name: 'Today (12)' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Coming up (12)' })).toBeTruthy();
+    expect(screen.queryByLabelText('Show a day')).toBeNull();
+    const today = () => screen.queryAllByText(/^Person \d\d$/).map((el) => el.textContent);
+    expect(today()).toHaveLength(10);
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Pages of tasks for today' })).getByRole('button', { name: /Next/ }));
+    expect(today()).toHaveLength(2);
+    const later = within(screen.getByRole('navigation', { name: 'Pages of tasks coming up' }));
+    expect(screen.getAllByText(/· Later \d\d$/)).toHaveLength(10);
+    fireEvent.click(later.getByRole('button', { name: /Next/ }));
+    expect(screen.getAllByText(/· Later \d\d$/)).toHaveLength(2);
+  });
+
   it('lets the owner see everybody\'s tasks', async () => {
     h.isOwner = true;
     h.listOpenTasks.mockResolvedValue([]);

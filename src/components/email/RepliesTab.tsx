@@ -10,6 +10,8 @@ import { listLeadEmailReplies } from '@/services/supabase/crmHub/leadEmailReplie
 import { realReplies, type ReplyRow } from '@/lib/email/replies';
 import { LeadReplyDialog } from '@/components/crmHub/LeadReplyDialog';
 import { FullEmailDialog } from './FullEmailDialog';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
+import { usePagedList } from '@/hooks/usePagedList';
 
 /**
  * Everyone who answered an email, newest first. Two lists that never mix:
@@ -30,6 +32,8 @@ interface Props {
   /** Which answers to list. The Email area's (campaigns and sequences) when left out. */
   source?: RepliesSource;
 }
+
+const PAGE_WORDS = { pagesLabel: 'Pages of replies', nothingOn: (day: string) => `No reply came on ${day}.` };
 
 const WORDS: Record<RepliesSource, { title: string; about: string; none: string; noneHow: string }> = {
   campaigns: {
@@ -71,6 +75,8 @@ export const RepliesTab: React.FC<Props> = ({ orgId, workspaceId, source = 'camp
   useEffect(() => { void load(); }, [load]);
 
   const real = realReplies(rows);
+  // Newest first (as they are read), a page at a time, with the day an answer came to choose.
+  const pages = usePagedList(rows, { key: `${orgId}|${workspaceId ?? ''}|${source}`, at: (row) => row.at, size: 25 });
 
   return (
     <section className="overflow-hidden rounded-lg border border-border bg-background">
@@ -101,42 +107,44 @@ export const RepliesTab: React.FC<Props> = ({ orgId, workspaceId, source = 'camp
             {real} repl{real === 1 ? 'y' : 'ies'}
             {rows.length > real && `, and ${rows.length - real} automatic answer${rows.length - real === 1 ? '' : 's'}`}
           </p>
-          <ul className="divide-y divide-border">
-            {rows.map((row) => (
-              <li key={row.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
-                <div className="min-w-0 flex-1">
-                  <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
-                    <span className="truncate">{row.who}</span>
-                    {row.automatic && <StatusPill tone="muted">Automatic answer</StatusPill>}
-                  </p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {row.who !== row.address && <>{row.address} · </>}
-                    answered {row.answered}{row.subject ? `: “${row.subject}”` : ''}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {row.mailbox ? <>Read it in {row.mailbox}.</> : <>The mailbox it arrived in has been removed.</>}
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-3">
-                  <time dateTime={row.at.toISOString()} className="text-xs tabular-nums text-muted-foreground">
-                    {format(row.at, 'd MMM yyyy, HH:mm')}
-                  </time>
-                  {!row.automatic && (
-                    <Button size="sm" variant="outline" aria-label={`Read the reply from ${row.who}`} onClick={() => setReading(row)}>
-                      Read
-                    </Button>
-                  )}
-                  {row.contactId ? (
-                    <Button asChild size="sm" variant="outline">
-                      <Link to={`/crm/contacts/${row.contactId}`}>Open lead</Link>
-                    </Button>
-                  ) : (
-                    <span className="text-xs text-muted-foreground">Not a lead in the CRM</span>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
+          <ActivityPaged pages={pages} what={PAGE_WORDS}>
+            <ul className="divide-y divide-border">
+              {pages.shown.map((row) => (
+                <li key={row.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
+                      <span className="truncate">{row.who}</span>
+                      {row.automatic && <StatusPill tone="muted">Automatic answer</StatusPill>}
+                    </p>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {row.who !== row.address && <>{row.address} · </>}
+                      answered {row.answered}{row.subject ? `: “${row.subject}”` : ''}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {row.mailbox ? <>Read it in {row.mailbox}.</> : <>The mailbox it arrived in has been removed.</>}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3">
+                    <time dateTime={row.at.toISOString()} className="text-xs tabular-nums text-muted-foreground">
+                      {format(row.at, 'd MMM yyyy, HH:mm')}
+                    </time>
+                    {!row.automatic && (
+                      <Button size="sm" variant="outline" aria-label={`Read the reply from ${row.who}`} onClick={() => setReading(row)}>
+                        Read
+                      </Button>
+                    )}
+                    {row.contactId ? (
+                      <Button asChild size="sm" variant="outline">
+                        <Link to={`/crm/contacts/${row.contactId}`}>Open lead</Link>
+                      </Button>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">Not a lead in the CRM</span>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </ActivityPaged>
         </>
       )}
 

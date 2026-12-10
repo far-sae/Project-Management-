@@ -52,6 +52,8 @@ import { StatStrip } from '@/components/common/StatStrip';
 import { StatusPill } from '@/components/common/StatusPill';
 import { MemberContactActions } from '@/components/team/MemberContactActions';
 import { MoveMemberDialog } from '@/components/team/MoveMemberDialog';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
+import { usePagedList } from '@/hooks/usePagedList';
 import { InviteRolePicker } from '@/components/team/InviteRolePicker';
 import { DEFAULT_INVITE_CHOICE, rolesFor, type InviteChoice } from '@/lib/inviteRoles';
 import { getInvitationEmailFailureHint, sendInvitationEmail } from '@/services/email/emailService';
@@ -70,6 +72,9 @@ import {
 } from '@/services/supabase/projectMemberProfiles';
 import { useSelectedWorkspace } from '@/hooks/useSelectedWorkspace';
 import { liveChannel } from '@/services/supabase/liveChannel';
+
+const MEMBER_PAGE_WORDS = { pagesLabel: 'Pages of team members', nothingOn: () => '' };
+const INVITATION_PAGE_WORDS = { pagesLabel: 'Pages of invitations', nothingOn: () => '' };
 
 const INVITATION_DATE_FORMATTER = new Intl.DateTimeFormat(undefined, {
   dateStyle: 'medium',
@@ -543,6 +548,10 @@ export const Team: React.FC = () => {
   const pendingInvitations = invitations.filter(
     (inv) => inv.status === "pending"
   );
+  // A long team, and a long list of invitations, are shown a page at a time (people: no day to choose).
+  // Another project starts again at page 1. The figures above still count everybody.
+  const memberPages = usePagedList(allMembers, { key: selectedProject, size: 25 });
+  const invitationPages = usePagedList(pendingInvitations, { key: selectedProject });
   // Use effectiveOwnerId (from DB + project list) so project owner can always invite
   const isProjectOwner = !!user?.userId && effectiveOwnerId === user.userId;
   /** Project admins manage THIS project's people only (invite, add, remove, roles). */
@@ -960,210 +969,212 @@ export const Team: React.FC = () => {
                   <p className="text-sm font-medium">No team members yet</p>
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  {isOwner && orgAccess && !orgAccess.ready && (
-                    <p role="status" className="border-b border-border bg-warning-soft px-4 py-2 text-sm text-warning-soft-foreground">
-                      Choosing which pages one person sees is not switched on yet.{' '}
-                      <SetupHint other="">Run supabase/crm_setup.sql in the Supabase SQL editor, then reload.</SetupHint>
-                    </p>
-                  )}
-                  <table className="w-full min-w-[760px] text-left text-sm" aria-label="Team members">
-                    <thead>
-                      <tr className="h-10 border-b border-border bg-surface-2 text-xs text-muted-foreground">
-                        <th scope="col" className="px-4 font-medium">Member</th>
-                        <th scope="col" className="px-4 font-medium">Email</th>
-                        <th scope="col" className="px-4 font-medium">Role</th>
-                        {showWorkspaceColumn && <th scope="col" className="px-4 font-medium">Workspace</th>}
-                        <th scope="col" className="px-4 text-right font-medium">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {allMembers.map((member) => {
-                        const isSelf = member.userId === user?.userId;
-                        const isOwnerRow = member.role === 'owner';
-                        const inOrg = !!organization && (organization.members ?? []).some((m) => m.userId === member.userId);
-                        // An Org admin changes the people of their own workspaces only (268, 272): somebody of another workspace is shown, not changed.
-                        const ofAnotherWorkspace = !reachesPlaced(fence, placeScope.workspaceOf(member.userId));
-                        const roleChoices = inOrg && !ofAnotherWorkspace
-                          ? orgRoleChoices(runner, { userId: member.userId, role: orgRoleOf(member.userId) ?? undefined }, organization?.ownerId)
-                          : null;
-                        const canSetOrgRole = roleChoices !== null;
-                        return (
-                          <tr
-                            key={member.userId}
-                            className="border-b border-border/60 transition-colors last:border-0 hover:bg-surface-2"
-                          >
-                            <td className="px-4 py-2.5">
-                              <div className="flex min-w-0 items-center gap-2.5">
-                                <Avatar className="h-7 w-7 shrink-0">
-                                  <AvatarImage src={member.photoURL} alt="" />
-                                  <AvatarFallback className="text-xs font-semibold">
-                                    {member.displayName.charAt(0).toUpperCase() || 'T'}
-                                  </AvatarFallback>
-                                </Avatar>
-                                <p className="max-w-[16rem] truncate font-medium text-foreground">
-                                  {member.displayName}
-                                  {isSelf && (
-                                    <span className="ml-1.5 text-xs font-normal text-muted-foreground">(You)</span>
-                                  )}
-                                </p>
-                                {isOwnerRow && <span className={ROLE_TAG}>Owner</span>}
-                              </div>
-                            </td>
-                            <td className="px-4 py-2.5 text-muted-foreground">
-                              {member.email ? (
-                                <p className="max-w-[18rem] truncate">{member.email}</p>
-                              ) : null}
-                            </td>
-                            <td className="px-4 py-2.5">
-                              <div className="flex flex-wrap items-center gap-2">
-                                {roleChoices && organization ? (
-                                  <MemberRoleSelect
-                                    userId={member.userId}
-                                    organization={organization}
-                                    choices={roleChoices}
-                                    onChanged={refreshOrganization}
-                                  />
-                                ) : (
-                                  // The owner is already tagged next to their name.
-                                  !isOwnerRow && getRoleBadge(member.role)
-                                )}
-
-                                {/* Which pages this one person sees: the owner chooses, for a member, an admin or a viewer. An admin
-                                    may open it for a member or a viewer, to set only their AI switches. */}
-                                {canSetOrgRole && organization && orgAccess?.ready && orgRoleOf(member.userId)
-                                  && (isOwner || (orgRoleOf(member.userId) !== 'admin' && member.userId !== user?.userId && aiMayGive.length > 0)) && (() => {
-                                  const asAdmin = orgRoleOf(member.userId) === 'admin';
-                                  const asViewer = orgRoleOf(member.userId) === 'viewer';
-                                  const rows = orgAccess.byUser[member.userId];
-                                  return (
-                                    <Button
-                                      type="button" variant="outline" size="sm" className={ROW_SELECT}
-                                      aria-label={`Pages of ${member.displayName || member.email || 'this person'}`}
-                                      title={asViewer ? "Choose Messages and the AI for this viewer" : "Choose which pages this person sees and can use"}
-                                      onClick={() => setPagesOf({ userId: member.userId, name: member.displayName || member.email || 'This person', admin: asAdmin, viewer: asViewer })}
-                                    >
-                                      <LayoutGrid aria-hidden />
-                                      {asViewer ? 'Messages and AI' : hasOwnPages(rows) ? `Pages: ${pagesOn(pagesFor(rows, { admin: asAdmin }))} on` : asAdmin ? 'Pages: all' : 'Pages: standard'}
-                                    </Button>
-                                  );
-                                })()}
-
-                                {/* Per-project role (separate from the org-wide role). */}
-                                {canManageMembers && !isOwnerRow && !isSelf && (
-                                  <RoleSelect
-                                    value={member.role}
-                                    onValueChange={(v) => void handleChangeProjectRole(member.userId, v as ProjectRole)}
-                                  >
-                                    <RoleSelectTrigger
-                                      className={cn(ROW_SELECT, 'w-40')}
-                                      aria-label="Role in this project"
-                                      title="Role in this project only — a project admin manages this project's people"
-                                    >
-                                      {roleBusyUserId === member.userId
-                                        ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                        : <RoleSelectValue />}
-                                    </RoleSelectTrigger>
-                                    <RoleSelectContent>
-                                      <RoleSelectItem value="admin">Project admin</RoleSelectItem>
-                                      <RoleSelectItem value="member">Project member</RoleSelectItem>
-                                      <RoleSelectItem value="viewer">Project viewer</RoleSelectItem>
-                                    </RoleSelectContent>
-                                  </RoleSelect>
-                                )}
-                              </div>
-                            </td>
-                            {showWorkspaceColumn && (
+                <ActivityPaged pages={memberPages} what={MEMBER_PAGE_WORDS} dayPicker={false}>
+                  <div className="overflow-x-auto">
+                    {isOwner && orgAccess && !orgAccess.ready && (
+                      <p role="status" className="border-b border-border bg-warning-soft px-4 py-2 text-sm text-warning-soft-foreground">
+                        Choosing which pages one person sees is not switched on yet.{' '}
+                        <SetupHint other="">Run supabase/crm_setup.sql in the Supabase SQL editor, then reload.</SetupHint>
+                      </p>
+                    )}
+                    <table className="w-full min-w-[760px] text-left text-sm" aria-label="Team members">
+                      <thead>
+                        <tr className="h-10 border-b border-border bg-surface-2 text-xs text-muted-foreground">
+                          <th scope="col" className="px-4 font-medium">Member</th>
+                          <th scope="col" className="px-4 font-medium">Email</th>
+                          <th scope="col" className="px-4 font-medium">Role</th>
+                          {showWorkspaceColumn && <th scope="col" className="px-4 font-medium">Workspace</th>}
+                          <th scope="col" className="px-4 text-right font-medium">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {memberPages.shown.map((member) => {
+                          const isSelf = member.userId === user?.userId;
+                          const isOwnerRow = member.role === 'owner';
+                          const inOrg = !!organization && (organization.members ?? []).some((m) => m.userId === member.userId);
+                          // An Org admin changes the people of their own workspaces only (268, 272): somebody of another workspace is shown, not changed.
+                          const ofAnotherWorkspace = !reachesPlaced(fence, placeScope.workspaceOf(member.userId));
+                          const roleChoices = inOrg && !ofAnotherWorkspace
+                            ? orgRoleChoices(runner, { userId: member.userId, role: orgRoleOf(member.userId) ?? undefined }, organization?.ownerId)
+                            : null;
+                          const canSetOrgRole = roleChoices !== null;
+                          return (
+                            <tr
+                              key={member.userId}
+                              className="border-b border-border/60 transition-colors last:border-0 hover:bg-surface-2"
+                            >
                               <td className="px-4 py-2.5">
-                                {inOrg ? (() => {
-                                  const placedIn = placeScope.workspaceOf(member.userId);
-                                  const rowRole = orgRoleOf(member.userId) ?? undefined;
-                                  // Only the owner places an Org admin, and an Org admin places people in their own workspaces.
-                                  const mayPlace = canPlacePerson(runner, { userId: member.userId, role: rowRole }) && reachesPlaced(fence, placedIn);
-                                  return mayPlace ? (
-                                    <>
-                                      <PersonWorkspaceSelect
-                                        name={member.displayName || member.email || 'this person'}
-                                        value={placedIn}
-                                        workspaces={allWorkspaces ?? []}
-                                        onChange={(workspaceId) => void placeInWorkspace(member, workspaceId)}
-                                      />
-                                      {isOwner && rowRole === 'admin' && (adminGiven ? (
-                                        <AdminWorkspaces
-                                          name={member.displayName || member.email || 'this person'}
-                                          workspaces={allWorkspaces ?? []}
-                                          home={placedIn}
-                                          given={adminGiven.filter((g) => g.userId === member.userId).map((g) => g.workspaceId)}
-                                          onSave={(workspaceIds) => saveAdminWorkspaces(member, workspaceIds)}
-                                        />
-                                      ) : (
-                                        <p className="mt-1 max-w-40 text-xs text-muted-foreground">
-                                          {placedIn ? 'Org admin of this workspace only.' : 'Sees every workspace until you choose one.'}
-                                        </p>
-                                      ))}
-                                    </>
-                                  ) : (
-                                    <span className="text-xs text-muted-foreground">
-                                      {placedIn
-                                        ? (allWorkspaces ?? []).find((w) => w.workspaceId === placedIn)?.name ?? 'Another workspace'
-                                        : 'No workspace'}
-                                    </span>
-                                  );
-                                })() : null}
+                                <div className="flex min-w-0 items-center gap-2.5">
+                                  <Avatar className="h-7 w-7 shrink-0">
+                                    <AvatarImage src={member.photoURL} alt="" />
+                                    <AvatarFallback className="text-xs font-semibold">
+                                      {member.displayName.charAt(0).toUpperCase() || 'T'}
+                                    </AvatarFallback>
+                                  </Avatar>
+                                  <p className="max-w-[16rem] truncate font-medium text-foreground">
+                                    {member.displayName}
+                                    {isSelf && (
+                                      <span className="ml-1.5 text-xs font-normal text-muted-foreground">(You)</span>
+                                    )}
+                                  </p>
+                                  {isOwnerRow && <span className={ROLE_TAG}>Owner</span>}
+                                </div>
                               </td>
-                            )}
-                            <td className="px-4 py-2.5">
-                              <div className="flex items-center justify-end gap-1">
-                                {/* Message / call this person only (never on your own row). */}
-                                <MemberContactActions
-                                  member={{
-                                    userId: member.userId,
-                                    displayName: member.displayName,
-                                    email: member.email,
-                                    photoURL: member.photoURL,
-                                  }}
-                                  currentUserId={user?.userId}
-                                  organizationId={
-                                    currentProject?.organizationId ?? organization?.organizationId ?? null
-                                  }
-                                />
+                              <td className="px-4 py-2.5 text-muted-foreground">
+                                {member.email ? (
+                                  <p className="max-w-[18rem] truncate">{member.email}</p>
+                                ) : null}
+                              </td>
+                              <td className="px-4 py-2.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {roleChoices && organization ? (
+                                    <MemberRoleSelect
+                                      userId={member.userId}
+                                      organization={organization}
+                                      choices={roleChoices}
+                                      onChanged={refreshOrganization}
+                                    />
+                                  ) : (
+                                    // The owner is already tagged next to their name.
+                                    !isOwnerRow && getRoleBadge(member.role)
+                                  )}
 
-                                {/* Move to the right project - for people added to the wrong one */}
-                                {canMovePersonBetweenProjects(runner, isProjectOwner) && member.role !== "owner" && !isSelf && (
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className={ROW_ICON_BUTTON}
-                                    aria-label={`Move ${member.displayName} to another project`}
-                                    title="Move to another project"
-                                    onClick={() => setMoveMember(member)}
-                                  >
-                                    <ArrowRightLeft aria-hidden />
-                                  </Button>
-                                )}
+                                  {/* Which pages this one person sees: the owner chooses, for a member, an admin or a viewer. An admin
+                                      may open it for a member or a viewer, to set only their AI switches. */}
+                                  {canSetOrgRole && organization && orgAccess?.ready && orgRoleOf(member.userId)
+                                    && (isOwner || (orgRoleOf(member.userId) !== 'admin' && member.userId !== user?.userId && aiMayGive.length > 0)) && (() => {
+                                    const asAdmin = orgRoleOf(member.userId) === 'admin';
+                                    const asViewer = orgRoleOf(member.userId) === 'viewer';
+                                    const rows = orgAccess.byUser[member.userId];
+                                    return (
+                                      <Button
+                                        type="button" variant="outline" size="sm" className={ROW_SELECT}
+                                        aria-label={`Pages of ${member.displayName || member.email || 'this person'}`}
+                                        title={asViewer ? "Choose Messages and the AI for this viewer" : "Choose which pages this person sees and can use"}
+                                        onClick={() => setPagesOf({ userId: member.userId, name: member.displayName || member.email || 'This person', admin: asAdmin, viewer: asViewer })}
+                                      >
+                                        <LayoutGrid aria-hidden />
+                                        {asViewer ? 'Messages and AI' : hasOwnPages(rows) ? `Pages: ${pagesOn(pagesFor(rows, { admin: asAdmin }))} on` : asAdmin ? 'Pages: all' : 'Pages: standard'}
+                                      </Button>
+                                    );
+                                  })()}
 
-                                {/* Remove button - hide for owner */}
-                                {canManageMembers && member.role !== "owner"
-                                  && member.userId !== user?.userId && (
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    aria-label={`Remove ${member.displayName} from this project`}
-                                    title="Remove from project"
-                                    className={cn(ROW_ICON_BUTTON, DANGER_ICON_BUTTON)}
-                                    onClick={() => setRemoveMemberId(member.userId)}
-                                  >
-                                    <Trash2 aria-hidden />
-                                  </Button>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                                  {/* Per-project role (separate from the org-wide role). */}
+                                  {canManageMembers && !isOwnerRow && !isSelf && (
+                                    <RoleSelect
+                                      value={member.role}
+                                      onValueChange={(v) => void handleChangeProjectRole(member.userId, v as ProjectRole)}
+                                    >
+                                      <RoleSelectTrigger
+                                        className={cn(ROW_SELECT, 'w-40')}
+                                        aria-label="Role in this project"
+                                        title="Role in this project only — a project admin manages this project's people"
+                                      >
+                                        {roleBusyUserId === member.userId
+                                          ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                          : <RoleSelectValue />}
+                                      </RoleSelectTrigger>
+                                      <RoleSelectContent>
+                                        <RoleSelectItem value="admin">Project admin</RoleSelectItem>
+                                        <RoleSelectItem value="member">Project member</RoleSelectItem>
+                                        <RoleSelectItem value="viewer">Project viewer</RoleSelectItem>
+                                      </RoleSelectContent>
+                                    </RoleSelect>
+                                  )}
+                                </div>
+                              </td>
+                              {showWorkspaceColumn && (
+                                <td className="px-4 py-2.5">
+                                  {inOrg ? (() => {
+                                    const placedIn = placeScope.workspaceOf(member.userId);
+                                    const rowRole = orgRoleOf(member.userId) ?? undefined;
+                                    // Only the owner places an Org admin, and an Org admin places people in their own workspaces.
+                                    const mayPlace = canPlacePerson(runner, { userId: member.userId, role: rowRole }) && reachesPlaced(fence, placedIn);
+                                    return mayPlace ? (
+                                      <>
+                                        <PersonWorkspaceSelect
+                                          name={member.displayName || member.email || 'this person'}
+                                          value={placedIn}
+                                          workspaces={allWorkspaces ?? []}
+                                          onChange={(workspaceId) => void placeInWorkspace(member, workspaceId)}
+                                        />
+                                        {isOwner && rowRole === 'admin' && (adminGiven ? (
+                                          <AdminWorkspaces
+                                            name={member.displayName || member.email || 'this person'}
+                                            workspaces={allWorkspaces ?? []}
+                                            home={placedIn}
+                                            given={adminGiven.filter((g) => g.userId === member.userId).map((g) => g.workspaceId)}
+                                            onSave={(workspaceIds) => saveAdminWorkspaces(member, workspaceIds)}
+                                          />
+                                        ) : (
+                                          <p className="mt-1 max-w-40 text-xs text-muted-foreground">
+                                            {placedIn ? 'Org admin of this workspace only.' : 'Sees every workspace until you choose one.'}
+                                          </p>
+                                        ))}
+                                      </>
+                                    ) : (
+                                      <span className="text-xs text-muted-foreground">
+                                        {placedIn
+                                          ? (allWorkspaces ?? []).find((w) => w.workspaceId === placedIn)?.name ?? 'Another workspace'
+                                          : 'No workspace'}
+                                      </span>
+                                    );
+                                  })() : null}
+                                </td>
+                              )}
+                              <td className="px-4 py-2.5">
+                                <div className="flex items-center justify-end gap-1">
+                                  {/* Message / call this person only (never on your own row). */}
+                                  <MemberContactActions
+                                    member={{
+                                      userId: member.userId,
+                                      displayName: member.displayName,
+                                      email: member.email,
+                                      photoURL: member.photoURL,
+                                    }}
+                                    currentUserId={user?.userId}
+                                    organizationId={
+                                      currentProject?.organizationId ?? organization?.organizationId ?? null
+                                    }
+                                  />
+
+                                  {/* Move to the right project - for people added to the wrong one */}
+                                  {canMovePersonBetweenProjects(runner, isProjectOwner) && member.role !== "owner" && !isSelf && (
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      className={ROW_ICON_BUTTON}
+                                      aria-label={`Move ${member.displayName} to another project`}
+                                      title="Move to another project"
+                                      onClick={() => setMoveMember(member)}
+                                    >
+                                      <ArrowRightLeft aria-hidden />
+                                    </Button>
+                                  )}
+
+                                  {/* Remove button - hide for owner */}
+                                  {canManageMembers && member.role !== "owner"
+                                    && member.userId !== user?.userId && (
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      aria-label={`Remove ${member.displayName} from this project`}
+                                      title="Remove from project"
+                                      className={cn(ROW_ICON_BUTTON, DANGER_ICON_BUTTON)}
+                                      onClick={() => setRemoveMemberId(member.userId)}
+                                    >
+                                      <Trash2 aria-hidden />
+                                    </Button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </ActivityPaged>
               )}
             </div>
           </section>
@@ -1171,54 +1182,56 @@ export const Team: React.FC = () => {
           {pendingInvitations.length > 0 && (
             <section className="flex flex-col gap-3">
               <h2 className="text-base font-semibold">Pending Invitations</h2>
-              <ul className="overflow-hidden rounded-lg border border-border">
-                {pendingInvitations.map((invitation) => (
-                  <li
-                    key={invitation.invitationId}
-                    className="flex min-h-[52px] flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border/60 px-4 py-2 text-sm transition-colors last:border-0 hover:bg-surface-2"
-                  >
-                    <div className="min-w-0 flex-1 basis-52">
-                      <p className="truncate font-medium text-foreground">{invitation.inviteeEmail}</p>
-                      <p className="flex items-center gap-1 text-xs text-muted-foreground">
-                        <Clock className="h-3 w-3 shrink-0" aria-hidden />
-                        <span className="truncate">
-                          Expires {INVITATION_DATE_FORMATTER.format(new Date(invitation.expiresAt))}
-                        </span>
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      {getRoleBadge(invitation.role)}
-                      <StatusPill tone="warning">Pending</StatusPill>
-                      <div className="flex items-center gap-1">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className={ROW_ICON_BUTTON}
-                          aria-label={`Copy invitation link for ${invitation.inviteeEmail}`}
-                          title="Copy invitation link"
-                          onClick={() => copyInviteLink(invitation.token, invitation.invitationId)}
-                        >
-                          {copiedLink === invitation.invitationId
-                            ? <Check className="text-success" aria-hidden />
-                            : <Copy aria-hidden />}
-                        </Button>
-                        {canManageMembers && (
+              <ActivityPaged pages={invitationPages} what={INVITATION_PAGE_WORDS} dayPicker={false} className="overflow-hidden rounded-lg border border-border">
+                <ul>
+                  {invitationPages.shown.map((invitation) => (
+                    <li
+                      key={invitation.invitationId}
+                      className="flex min-h-[52px] flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border/60 px-4 py-2 text-sm transition-colors last:border-0 hover:bg-surface-2"
+                    >
+                      <div className="min-w-0 flex-1 basis-52">
+                        <p className="truncate font-medium text-foreground">{invitation.inviteeEmail}</p>
+                        <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                          <Clock className="h-3 w-3 shrink-0" aria-hidden />
+                          <span className="truncate">
+                            Expires {INVITATION_DATE_FORMATTER.format(new Date(invitation.expiresAt))}
+                          </span>
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        {getRoleBadge(invitation.role)}
+                        <StatusPill tone="warning">Pending</StatusPill>
+                        <div className="flex items-center gap-1">
                           <Button
                             variant="ghost"
                             size="sm"
-                            aria-label={`Cancel invitation for ${invitation.inviteeEmail}`}
-                            title="Cancel invitation"
-                            className={cn(ROW_ICON_BUTTON, DANGER_ICON_BUTTON)}
-                            onClick={() => setCancelInviteId(invitation.invitationId)}
+                            className={ROW_ICON_BUTTON}
+                            aria-label={`Copy invitation link for ${invitation.inviteeEmail}`}
+                            title="Copy invitation link"
+                            onClick={() => copyInviteLink(invitation.token, invitation.invitationId)}
                           >
-                            <X aria-hidden />
+                            {copiedLink === invitation.invitationId
+                              ? <Check className="text-success" aria-hidden />
+                              : <Copy aria-hidden />}
                           </Button>
-                        )}
+                          {canManageMembers && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              aria-label={`Cancel invitation for ${invitation.inviteeEmail}`}
+                              title="Cancel invitation"
+                              className={cn(ROW_ICON_BUTTON, DANGER_ICON_BUTTON)}
+                              onClick={() => setCancelInviteId(invitation.invitationId)}
+                            >
+                              <X aria-hidden />
+                            </Button>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+                    </li>
+                  ))}
+                </ul>
+              </ActivityPaged>
             </section>
           )}
         </div>

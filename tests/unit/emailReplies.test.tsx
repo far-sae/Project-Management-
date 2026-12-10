@@ -1,7 +1,7 @@
 // The Replies tab: who answered, what they answered, and where to find them.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { buildReplies, realReplies, type RepliedCampaign, type RepliedMessage, type ReplyEvent } from '@/lib/email/replies';
 
@@ -147,6 +147,32 @@ describe('Replies tab', () => {
     expect(within(auto).getByText('Automatic answer')).toBeTruthy();
     expect(within(auto).getByText('Not a lead in the CRM')).toBeTruthy();
     expect(screen.getByText('1 reply, and 1 automatic answer')).toBeTruthy();
+  });
+
+  it('shows 25 replies at a time, newest first, with a day to choose', async () => {
+    // One reply a day at noon, 1 to 30 December.
+    h.tables = {
+      email_inbox_events: Array.from({ length: 30 }, (_, i) => ({
+        id: `e${i + 1}`, kind: 'reply', address: `person${String(i + 1).padStart(2, '0')}@harbour.example`, account_id: 'box1',
+        message_id: `m${i + 1}`, created_at: new Date(2026, 11, i + 1, 12, 0).toISOString(),
+      })).reverse(),
+      email_messages: Array.from({ length: 30 }, (_, i) => ({ id: `m${i + 1}`, campaign_id: 'c1', contact_id: null, to_name: null })),
+      email_campaigns: [{ id: 'c1', name: 'Autumn offer', subject: 'A thought', kind: 'bulk', workspace_id: 'w' }],
+      email_accounts: [{ id: 'box1', label: 'Sales', from_email: 'sales@northwind.example' }],
+    };
+    show();
+    await screen.findByText('person30@harbour.example');
+    const rows = () => screen.getAllByRole('listitem');
+    expect(rows()).toHaveLength(25);
+    // Counted over all of them, not only the page on screen.
+    expect(screen.getByText('30 replies')).toBeTruthy();
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Pages of replies' })).getByRole('button', { name: /Next/ }));
+    expect(rows().map((r) => r.querySelector('.truncate')?.textContent)).toEqual([
+      'person05@harbour.example', 'person04@harbour.example', 'person03@harbour.example', 'person02@harbour.example', 'person01@harbour.example',
+    ]);
+    fireEvent.change(screen.getByLabelText('Show a day'), { target: { value: '2026-12-07' } });
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].textContent).toContain('person07@harbour.example');
   });
 
   it('says how replies get here when there are none', async () => {

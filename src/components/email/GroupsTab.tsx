@@ -17,6 +17,8 @@ import { LoadFailure } from './LoadFailure';
 import { format } from 'date-fns';
 import { listGroups, saveGroup, deleteGroup, listProspects } from '@/services/supabase/emailAudience';
 import type { EmailGroup } from '@/lib/email/types';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
+import { usePagedList } from '@/hooks/usePagedList';
 
 interface GroupsTabProps {
   orgId: string;
@@ -29,6 +31,9 @@ interface GroupFormState {
 }
 
 const EMPTY_GROUP_FORM: GroupFormState = { name: '', angle: '' };
+
+/** Groups have no day worth choosing (they are listed by name): pages only. */
+const WORDS = { pagesLabel: 'Pages of groups', nothingOn: () => '' };
 
 export const GroupsTab: React.FC<GroupsTabProps> = ({ orgId, workspaceId }) => {
   const [groups, setGroups] = useState<EmailGroup[]>([]);
@@ -97,6 +102,7 @@ export const GroupsTab: React.FC<GroupsTabProps> = ({ orgId, workspaceId }) => {
     () => groups.filter((g) => !g.angle.trim()).length,
     [groups],
   );
+  const pages = usePagedList(groups, { key: `${orgId}|${workspaceId ?? ''}` });
 
   const openCreate = () => {
     setEditingId(null);
@@ -208,65 +214,67 @@ export const GroupsTab: React.FC<GroupsTabProps> = ({ orgId, workspaceId }) => {
               </p>
             </div>
           ) : (
-            <div className="space-y-2">
-              {groups.map((group) => {
-                const count = memberCounts[group.id] ?? 0;
-                return (
-                  <div
-                    key={group.id}
-                    className="flex items-start justify-between gap-4 p-3 bg-secondary/40 border border-border rounded-lg"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <p className="text-sm font-medium text-foreground truncate">{group.name}</p>
-                        <Badge variant="outline">
-                          {count} prospect{count === 1 ? '' : 's'}
-                        </Badge>
-                      </div>
-                      {group.angle.trim() ? (
-                        <p className="text-sm text-muted-foreground mt-1 whitespace-pre-line">
-                          {group.angle}
+            <ActivityPaged pages={pages} what={WORDS} dayPicker={false} inset={false}>
+              <div className="space-y-2">
+                {pages.shown.map((group) => {
+                  const count = memberCounts[group.id] ?? 0;
+                  return (
+                    <div
+                      key={group.id}
+                      className="flex items-start justify-between gap-4 p-3 bg-secondary/40 border border-border rounded-lg"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="text-sm font-medium text-foreground truncate">{group.name}</p>
+                          <Badge variant="outline">
+                            {count} prospect{count === 1 ? '' : 's'}
+                          </Badge>
+                        </div>
+                        {group.angle.trim() ? (
+                          <p className="text-sm text-muted-foreground mt-1 whitespace-pre-line">
+                            {group.angle}
+                          </p>
+                        ) : (
+                          <p className="text-sm text-muted-foreground mt-1 italic">No angle yet</p>
+                        )}
+                        <p className="text-xs text-muted-foreground mt-1">
+                          Updated {format(group.updatedAt, 'MMM d, yyyy')}
                         </p>
-                      ) : (
-                        <p className="text-sm text-muted-foreground mt-1 italic">No angle yet</p>
-                      )}
-                      <p className="text-xs text-muted-foreground mt-1">
-                        Updated {format(group.updatedAt, 'MMM d, yyyy')}
-                      </p>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          aria-label={`Add a category of prospects to ${group.name}`}
+                          onClick={() => setFillingGroup(group)}
+                        >
+                          <Plus className="w-4 h-4" /> Add a category
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Edit ${group.name}`}
+                          onClick={() => openEdit(group)}
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Delete ${group.name}`}
+                          disabled={deletingId === group.id}
+                          onClick={() => handleDelete(group)}
+                        >
+                          {deletingId === group.id
+                            ? <Loader2 className="w-4 h-4 animate-spin" />
+                            : <Trash2 className="w-4 h-4 text-red-600" />}
+                        </Button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        aria-label={`Add a category of prospects to ${group.name}`}
-                        onClick={() => setFillingGroup(group)}
-                      >
-                        <Plus className="w-4 h-4" /> Add a category
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Edit ${group.name}`}
-                        onClick={() => openEdit(group)}
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Delete ${group.name}`}
-                        disabled={deletingId === group.id}
-                        onClick={() => handleDelete(group)}
-                      >
-                        {deletingId === group.id
-                          ? <Loader2 className="w-4 h-4 animate-spin" />
-                          : <Trash2 className="w-4 h-4 text-red-600" />}
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            </ActivityPaged>
           )}
         </CardContent>
       </Card>

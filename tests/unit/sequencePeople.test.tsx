@@ -66,6 +66,22 @@ describe('the People tab', () => {
     expect(within(sam).getByText(/Dec 10/)).toBeTruthy();
   });
 
+  it('shows 25 people at a time, with no day to choose, and starts again at page 1 on another tab', () => {
+    const many = Array.from({ length: 30 }, (_, i) => person(`m${i}`, `Person ${String(i + 1).padStart(2, '0')}`));
+    show({ enrollments: many });
+    const rows = () => screen.getAllByRole('row').slice(1);
+    expect(rows()).toHaveLength(25);
+    expect(screen.queryByLabelText('Show a day')).toBeNull();
+    // The tabs still count everybody.
+    expect(screen.getByRole('tab', { name: 'All 30' })).toBeTruthy();
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Pages of people' })).getByRole('button', { name: /Next/ }));
+    expect(rows()).toHaveLength(5);
+    expect(rows()[0].textContent).toContain('Person 26');
+    fireEvent.click(screen.getByRole('tab', { name: 'Active 30' }));
+    expect(rows()).toHaveLength(25);
+    expect(rows()[0].textContent).toContain('Person 01');
+  });
+
   it('pauses, picks up and removes the people ticked', async () => {
     const props = show();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Pick Sam' }));

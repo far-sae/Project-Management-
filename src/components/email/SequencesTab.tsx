@@ -1,5 +1,5 @@
 import { publicMessage } from '@/lib/publicError';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -23,6 +23,10 @@ import {
 import type { EmailSequence, SequenceStatus } from '@/lib/email/types';
 import { percent } from '@/lib/email/sequenceView';
 import { SequenceEditor } from './SequenceEditor';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
+import { usePagedList } from '@/hooks/usePagedList';
+
+const PAGE_WORDS = { pagesLabel: 'Pages of sequences', nothingOn: (day: string) => `No sequence was made on ${day}.` };
 
 interface SequencesTabProps {
   orgId: string;
@@ -121,6 +125,12 @@ export const SequencesTab: React.FC<SequencesTabProps> = ({ orgId, workspaceId }
   }, [orgId, workspaceId]);
 
   useEffect(() => { void load(); }, [load]);
+
+  // What the search finds, newest first (as listSequences reads them), a page at a time,
+  // with the day a sequence was made to choose.
+  const term = search.trim().toLowerCase();
+  const found = useMemo(() => sequences.filter((s) => s.name.toLowerCase().includes(term)), [sequences, term]);
+  const pages = usePagedList(found, { key: `${orgId}|${workspaceId ?? ''}|${term}`, at: (s) => s.createdAt, size: 25 });
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -233,62 +243,64 @@ export const SequencesTab: React.FC<SequencesTabProps> = ({ orgId, workspaceId }
               <p className="text-sm">Create one to send a first message and the follow-ups after it.</p>
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-lg border border-border">
-              <table className="w-full text-sm">
-                <thead className="bg-secondary/40 text-xs text-muted-foreground">
-                  <tr>
-                    <th scope="col" className="px-3 py-2 text-left font-medium">Name</th>
-                    <th scope="col" className="px-3 py-2 text-left font-medium">Status</th>
-                    {['Steps', 'Active', 'Paused', 'Finished', 'Bounced', 'Replied', 'Open rate', 'Click rate', 'Reply rate'].map((h) => (
-                      <th key={h} scope="col" className="px-3 py-2 text-right font-medium whitespace-nowrap">{h}</th>
-                    ))}
-                    <th scope="col" className="px-3 py-2 text-right font-medium">On</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {sequences.filter((sequence) => sequence.name.toLowerCase().includes(search.trim().toLowerCase())).map((sequence) => {
-                    const n = stats[sequence.id] ?? EMPTY_STATS;
-                    const delivered = n.delivered || n.sent;
-                    return (
-                      <tr
-                        key={sequence.id}
-                        className="cursor-pointer hover:bg-secondary/40"
-                        onClick={() => setOpenId(sequence.id)}
-                      >
-                        <td className="px-3 py-2.5">
-                          <button
-                            type="button"
-                            className="text-left font-medium text-foreground hover:underline"
-                            onClick={(e) => { e.stopPropagation(); setOpenId(sequence.id); }}
-                          >
-                            {sequence.name}
-                          </button>
-                          <p className="text-xs text-muted-foreground">Made {format(sequence.createdAt, 'MMM d, yyyy')}</p>
-                        </td>
-                        <td className="px-3 py-2.5">{sequenceStatusBadge(sequence.status)}</td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">{n.steps}</td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">{n.active}</td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">{n.paused}</td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">{n.finished}</td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">{n.bounced}</td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">{n.replied}</td>
-                        <td className="px-3 py-2.5 text-right tabular-nums" title="Opened by a person, out of the emails that arrived">{percent(n.opened, delivered)}</td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">{percent(n.clicked, delivered)}</td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">{percent(n.repliedMessages, delivered)}</td>
-                        <td className="px-3 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
-                          <Switch
-                            aria-label={`${sequence.name} on`}
-                            checked={sequence.status === 'active'}
-                            disabled={switching === sequence.id || sequence.status === 'archived'}
-                            onCheckedChange={(on) => void handleSwitch(sequence, on)}
-                          />
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <ActivityPaged pages={pages} what={PAGE_WORDS} inset={false}>
+              <div className="overflow-x-auto rounded-lg border border-border">
+                <table className="w-full text-sm">
+                  <thead className="bg-secondary/40 text-xs text-muted-foreground">
+                    <tr>
+                      <th scope="col" className="px-3 py-2 text-left font-medium">Name</th>
+                      <th scope="col" className="px-3 py-2 text-left font-medium">Status</th>
+                      {['Steps', 'Active', 'Paused', 'Finished', 'Bounced', 'Replied', 'Open rate', 'Click rate', 'Reply rate'].map((h) => (
+                        <th key={h} scope="col" className="px-3 py-2 text-right font-medium whitespace-nowrap">{h}</th>
+                      ))}
+                      <th scope="col" className="px-3 py-2 text-right font-medium">On</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {pages.shown.map((sequence) => {
+                      const n = stats[sequence.id] ?? EMPTY_STATS;
+                      const delivered = n.delivered || n.sent;
+                      return (
+                        <tr
+                          key={sequence.id}
+                          className="cursor-pointer hover:bg-secondary/40"
+                          onClick={() => setOpenId(sequence.id)}
+                        >
+                          <td className="px-3 py-2.5">
+                            <button
+                              type="button"
+                              className="text-left font-medium text-foreground hover:underline"
+                              onClick={(e) => { e.stopPropagation(); setOpenId(sequence.id); }}
+                            >
+                              {sequence.name}
+                            </button>
+                            <p className="text-xs text-muted-foreground">Made {format(sequence.createdAt, 'MMM d, yyyy')}</p>
+                          </td>
+                          <td className="px-3 py-2.5">{sequenceStatusBadge(sequence.status)}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{n.steps}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{n.active}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{n.paused}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{n.finished}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{n.bounced}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{n.replied}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums" title="Opened by a person, out of the emails that arrived">{percent(n.opened, delivered)}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{percent(n.clicked, delivered)}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{percent(n.repliedMessages, delivered)}</td>
+                          <td className="px-3 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
+                            <Switch
+                              aria-label={`${sequence.name} on`}
+                              checked={sequence.status === 'active'}
+                              disabled={switching === sequence.id || sequence.status === 'archived'}
+                              onCheckedChange={(on) => void handleSwitch(sequence, on)}
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </ActivityPaged>
           )}
         </CardContent>
       </Card>
