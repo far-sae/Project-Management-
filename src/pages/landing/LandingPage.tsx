@@ -8,6 +8,7 @@ import FeaturesSection from "@/components/landing/FeaturesSection";
 import PricingSection from "@/components/landing/PricingSection";
 import ControlSection from "@/components/landing/ControlSection";
 import FaqSection from "@/components/landing/FaqSection";
+import ContactSection from "@/components/landing/ContactSection";
 import CTASection from "@/components/landing/CTASection";
 import Footer from "@/components/landing/Footer";
 
@@ -40,6 +41,7 @@ const LandingPage = () => {
         <ControlSection />
         <PricingSection />
         <FaqSection />
+        <ContactSection />
         <CTASection />
       </main>
       <Footer />

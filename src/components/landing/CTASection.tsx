@@ -4,13 +4,14 @@ import { Link } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import { FREE_PLAN_SUMMARY } from "@/types/subscription";
 import { PILL, WRAP } from "@/components/landing/palette";
-import { useInViewOnce } from "@/components/landing/useInViewOnce";
+import { useInView } from "@/components/landing/useInView";
 
-// The last part of the homepage. It comes in when the visitor scrolls to it:
-// the box rises and fades in, then its words and buttons follow one after the
-// other, and the soft circles behind them keep drifting slowly. It plays once.
-// Somebody who asked for less motion gets the box at once, with a plain fade
-// and still circles (the rule in index.css, and the motion-reduce classes here).
+// The last part of the homepage. Every time the visitor scrolls to it, the box
+// pops up from the screen: it rises from below and grows to its size with a
+// little bounce (.cta-pop in index.css), then its words and buttons follow one
+// after the other, and the soft circles behind them drift slowly. Scrolled
+// away and back, it plays again. Somebody who asked for less motion gets a
+// plain fade and still circles (index.css, and the motion-reduce classes here).
 
 /** One piece of the box coming in after the box itself: faded and a little lower until then. */
 const piece = (seen: boolean, delay: string) => cn(
@@ -20,7 +21,7 @@ const piece = (seen: boolean, delay: string) => cn(
 );
 
 const CTASection = () => {
-  const { ref, seen } = useInViewOnce<HTMLDivElement>();
+  const { ref, seen } = useInView<HTMLDivElement>();
   // The circles move only once the box is on screen.
   const drifting = seen ? "[animation-play-state:running]" : "[animation-play-state:paused]";
 
@@ -29,11 +30,7 @@ const CTASection = () => {
       <div
         ref={ref}
         data-visible={seen ? "true" : "false"}
-        className={cn(
-          "relative overflow-hidden rounded-[2rem] bg-primary px-6 py-16 text-center text-primary-foreground sm:px-10 sm:py-24",
-          "transition-[opacity,transform] duration-700 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transform-none motion-reduce:duration-200",
-          seen ? "translate-y-0 scale-100 opacity-100" : "translate-y-10 scale-[0.96] opacity-0",
-        )}
+        className="cta-pop relative overflow-hidden rounded-[2rem] bg-primary px-6 py-16 text-center text-primary-foreground sm:px-10 sm:py-24"
       >
         <span aria-hidden="true" className={cn("pointer-events-none absolute -left-24 -top-24 h-72 w-72 rounded-full bg-primary-foreground/10 [animation:landing-drift_16s_ease-in-out_infinite_alternate]", drifting)} />
         <span aria-hidden="true" className={cn("pointer-events-none absolute -bottom-32 -right-16 h-96 w-96 rounded-full bg-primary-foreground/10 [animation:landing-drift_22s_ease-in-out_infinite_alternate-reverse]", drifting)} />

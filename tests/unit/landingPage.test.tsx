@@ -44,6 +44,9 @@ describe('the homepage', () => {
   it('has one main heading and sends a visitor to sign up or to log in', () => {
     show();
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    // What the product is, in plain words: everything in one app.
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Run your whole business in one app.');
+    expect(page()).not.toContain('Win the client');
     const signUp = screen.getAllByRole('link', { name: /start free/i });
     expect(signUp.length).toBeGreaterThan(1);
     for (const link of signUp) expect(link.getAttribute('href')).toBe('/signup');
@@ -58,7 +61,7 @@ describe('the homepage', () => {
     const parts = within(menu).getAllByRole('link')
       .map((link) => link.getAttribute('href') ?? '')
       .filter((href) => href.startsWith('/#'));
-    expect(parts).toEqual(expect.arrayContaining(['/#product', '/#how', '/#pricing', '/#faq']));
+    expect(parts).toEqual(expect.arrayContaining(['/#product', '/#how', '/#pricing', '/#faq', '/#contact']));
     for (const href of parts) {
       expect(document.getElementById(href.slice(2)), href).not.toBeNull();
     }
@@ -192,6 +195,16 @@ describe('the homepage', () => {
     const { tiers, currencySymbol } = DEFAULT_PRICING;
     expect(pricing.textContent).toContain(`${currencySymbol}${tiers.basic.yearly}`);
     expect(pricing.textContent).toContain('a year');
+  });
+
+  it('says "2 months free" for yearly only because a year costs ten months, on every plan', () => {
+    show();
+    const pricing = document.getElementById('pricing') as HTMLElement;
+    expect(pricing.textContent).toContain('Yearly (2 months free)');
+    expect(pricing.textContent).not.toContain('about 2 months');
+    for (const tier of Object.values(DEFAULT_PRICING.tiers) as Array<{ monthly: number; yearly: number }>) {
+      if (tier.monthly > 0) expect(tier.yearly).toBe(tier.monthly * 10);
+    }
   });
 
   it('promises nothing that is not true', () => {
@@ -337,6 +350,69 @@ describe('the look of the homepage', () => {
   });
 });
 
+describe('the message form on the homepage', () => {
+  const form = () => within(document.getElementById('contact') as HTMLElement);
+  const fill = () => {
+    fireEvent.change(form().getByLabelText('Your name'), { target: { value: 'Elena Rossi' } });
+    fireEvent.change(form().getByLabelText('Email'), { target: { value: 'elena@northwind.example' } });
+    fireEvent.change(form().getByLabelText('Company (optional)'), { target: { value: 'Northwind Studio' } });
+    fireEvent.change(form().getByLabelText('Message'), { target: { value: 'Do you have a plan for 12 people?' } });
+  };
+  afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+  it('asks for a name, an email and a message, with a field only robots fill', () => {
+    show();
+    expect(form().getByRole('heading', { name: 'Send us a message' })).toBeTruthy();
+    expect((form().getByLabelText('Your name') as HTMLInputElement).required).toBe(true);
+    expect((form().getByLabelText('Email') as HTMLInputElement).type).toBe('email');
+    expect((form().getByLabelText('Message') as HTMLTextAreaElement).required).toBe(true);
+    const trap = document.querySelector('#contact input[name="website"]') as HTMLInputElement;
+    expect(trap.tabIndex).toBe(-1);
+    expect(trap.closest('[aria-hidden="true"]')).not.toBeNull();
+  });
+
+  it('sends the message to our own lead form, and says thank you', async () => {
+    vi.stubEnv('VITE_CONTACT_FORM_ID', '7c9e6679-7425-40de-944b-e07fc1f90ae7');
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true, thankYou: 'Thanks, we will reply soon.' }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    show();
+    fill();
+    fireEvent.click(form().getByRole('button', { name: 'Send message' }));
+    expect(await form().findByText('Thanks, we will reply soon.')).toBeTruthy();
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('/api/lead-form?id=7c9e6679-7425-40de-944b-e07fc1f90ae7');
+    expect(JSON.parse(String(init.body))).toEqual({
+      name: 'Elena Rossi', email: 'elena@northwind.example', company: 'Northwind Studio', message: 'Do you have a plan for 12 people?', website: '',
+    });
+  });
+
+  it('says what went wrong in plain words, and keeps what was typed', async () => {
+    vi.stubEnv('VITE_CONTACT_FORM_ID', '7c9e6679-7425-40de-944b-e07fc1f90ae7');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'Please enter a valid email address.' }), { status: 400 })));
+    show();
+    fill();
+    fireEvent.click(form().getByRole('button', { name: 'Send message' }));
+    expect((await form().findByRole('alert')).textContent).toBe('Please enter a valid email address.');
+    expect((form().getByLabelText('Message') as HTMLTextAreaElement).value).toBe('Do you have a plan for 12 people?');
+  });
+
+  it('with no lead form to send to, opens an email to us with the message in it', async () => {
+    vi.stubEnv('VITE_CONTACT_FORM_ID', '');
+    const open = vi.fn();
+    vi.stubGlobal('open', open);
+    show();
+    fill();
+    fireEvent.click(form().getByRole('button', { name: 'Send message' }));
+    expect(await form().findByText(/Your email app opened with your message/)).toBeTruthy();
+    const url = String(open.mock.calls[0][0]);
+    expect(url.startsWith('mailto:info@securovix.com?')).toBe(true);
+    const body = decodeURIComponent(url.split('body=')[1]);
+    expect(body).toContain('Do you have a plan for 12 people?');
+    expect(body).toContain('Elena Rossi');
+    expect(body).toContain('Northwind Studio');
+  });
+});
+
 describe('the last part of the homepage', () => {
   const box = () => document.querySelector('#cta [data-visible]') as HTMLElement;
 
@@ -346,7 +422,7 @@ describe('the last part of the homepage', () => {
     expect(box().textContent).toContain('Start on the free plan.');
   });
 
-  it('comes in when the visitor scrolls to it, once; the plans do the same when they are scrolled to', () => {
+  it('pops up from the screen, and does it again every time the visitor scrolls back to it', () => {
     // Each part of the page that comes in has a watcher of its own, on its own element.
     type Entries = Array<{ isIntersecting: boolean }>;
     const watchers: Array<{ tell: (entries: Entries) => void; on: Element | null }> = [];
@@ -375,8 +451,15 @@ describe('the last part of the homepage', () => {
       expect(box().getAttribute('data-visible')).toBe('false');
       scrollTo(inCta, true);
       expect(box().getAttribute('data-visible')).toBe('true');
-      // It does not play again when the visitor scrolls past once more.
-      expect(stop).toHaveBeenCalled();
+      // Away and back: it goes again, every time.
+      scrollTo(inCta, false);
+      expect(box().getAttribute('data-visible')).toBe('false');
+      scrollTo(inCta, true);
+      expect(box().getAttribute('data-visible')).toBe('true');
+      // The plans still come in once and stay.
+      scrollTo(arePlans, false);
+      expect(plans()).toEqual(['true', 'true', 'true', 'true']);
+      expect(box().className).toContain('cta-pop');
     } finally {
       vi.unstubAllGlobals();
     }

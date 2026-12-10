@@ -1,6 +1,5 @@
 import { Link } from "react-router-dom";
 import { TaskCalendarLogo } from "@/components/brand/TaskCalendarLogo";
-import { LEGAL_CONTACT_EMAIL } from "@/lib/legalBrand";
 
 const Footer = () => {
   return (
@@ -36,10 +35,7 @@ const Footer = () => {
                 </Link>
               </li>
               <li>
-                <a
-                  href={`mailto:${LEGAL_CONTACT_EMAIL}`}
-                  className="hover:text-foreground transition-colors"
-                >
+                <a href="/#contact" className="hover:text-foreground transition-colors">
                   Contact
                 </a>
               </li>

@@ -946,6 +946,31 @@ html.app-shell body {
   }
 }
 
+/* Homepage: the orange box of the last part pops up from the screen each time
+   it is scrolled to: from below and smaller, up and to its size, with a small
+   bounce at the end. Only transform and opacity. Less motion: a plain fade. */
+.cta-pop {
+  transition:
+    opacity 450ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 850ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.cta-pop[data-visible="false"] {
+  opacity: 0;
+  transform: translate3d(0, 6rem, 0) scale(0.84);
+}
+.cta-pop[data-visible="true"] {
+  opacity: 1;
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cta-pop {
+    transition: opacity 200ms ease;
+  }
+  .cta-pop[data-visible="false"] {
+    transform: none;
+  }
+}
+
 @keyframes landing-float {
   0%,
   100% {

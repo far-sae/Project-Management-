@@ -46,8 +46,8 @@ export const AuthShell: React.FC<{
       <aside className="relative hidden min-w-0 py-6 pr-6 lg:block" aria-label="What TaskCalendar is">
         <div className={cn('relative flex h-full flex-col justify-center overflow-hidden rounded-[2.5rem] p-10 transition-colors duration-500 xl:p-14', hue.wash)}>
           <p className="max-w-xl text-3xl font-semibold leading-[1.1] tracking-tight text-foreground xl:text-4xl">
-            Win the client. Do the work.{' '}
-            <span className={cn('transition-colors duration-500', hue.ink)}>Get paid.</span>
+            Run your whole business{' '}
+            <span className={cn('transition-colors duration-500', hue.ink)}>in one app.</span>
           </p>
           <ul className="mt-5 flex flex-col gap-2 text-sm text-foreground">
             {[FREE_PLAN_SUMMARY, 'No card needed', 'Projects, CRM, agreements, invoices, email, calls, social media and HR in one app'].map((point) => (

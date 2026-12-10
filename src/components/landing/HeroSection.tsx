@@ -25,11 +25,11 @@ const HeroSection = () => {
       >
         <div className="min-w-0 lg:self-center lg:py-6">
           <h1 className="text-[2.6rem] font-semibold leading-[1.04] tracking-[-0.035em] text-foreground sm:text-6xl lg:text-[3.25rem] xl:text-6xl 2xl:text-7xl">
-            Win the client.
+            Run your{" "}
             <br />
-            Do the work.
+            whole business{" "}
             <br />
-            <span className={cn("transition-colors duration-500", hue.ink)}>Get paid.</span>
+            <span className={cn("transition-colors duration-500", hue.ink)}>in one app.</span>
           </h1>
 
           <p className="mt-5 max-w-xl text-lg leading-relaxed text-muted-foreground sm:text-xl">

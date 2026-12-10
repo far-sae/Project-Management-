@@ -155,7 +155,7 @@ const PricingSection = () => {
               <span className={cn("absolute left-0.5 top-0.5 h-6 w-6 rounded-full bg-background shadow-soft transition-transform duration-150 ease-out", yearly && "translate-x-5")} />
             </button>
             <span className={cn("text-base", yearly ? "font-semibold text-foreground" : "text-muted-foreground")}>
-              Yearly <span className="font-normal text-muted-foreground">(about 2 months free)</span>
+              Yearly <span className="font-normal text-muted-foreground">(2 months free)</span>
             </span>
           </div>
 

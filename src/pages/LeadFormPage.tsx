@@ -1,4 +1,5 @@
 import { publicMessage } from '@/lib/publicError';
+import { askLeadForm, leadFormEndpoint } from '@/lib/leadFormSend';
 import React, { useEffect, useId, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { CheckCircle2, Loader2 } from 'lucide-react';
@@ -17,27 +18,8 @@ import {
  * shows inside their own website. It talks to /api/lead-form only.
  */
 
-const endpoint = (formId: string) => `/api/lead-form?id=${encodeURIComponent(formId)}`;
-
-async function ask<T>(url: string, init?: RequestInit): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(url, { ...init, cache: 'no-store' });
-  } catch {
-    throw new Error(FORM_FAILED_MESSAGE);
-  }
-  let reply: unknown = null;
-  try {
-    reply = await response.json();
-  } catch {
-    reply = null;
-  }
-  if (!response.ok) {
-    const sentence = (reply as { error?: unknown } | null)?.error;
-    throw new Error(typeof sentence === 'string' && sentence.trim() ? sentence : FORM_FAILED_MESSAGE);
-  }
-  return reply as T;
-}
+const endpoint = leadFormEndpoint;
+const ask = askLeadForm;
 
 export const LeadFormPage: React.FC = () => {
   const { formId = '' } = useParams();
