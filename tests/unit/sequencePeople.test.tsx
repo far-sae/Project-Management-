@@ -1,10 +1,19 @@
 import React from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { SequencePeople } from '@/components/email/SequencePeople';
 import type { EmailEnrollment } from '@/lib/email/types';
 
-afterEach(cleanup);
+// The clock stands still: a step due on 10 December is "Dec 10" on any day the tests run
+// (on 10 December itself the page says the time instead).
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-01T10:00:00Z'));
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 const person = (id: string, name: string, over: Partial<EmailEnrollment> = {}): EmailEnrollment => ({
   id, sequenceId: 's1', organizationId: 'o1', contactId: null, toEmail: `${name.toLowerCase().split(' ')[0]}@northwind.example`,
