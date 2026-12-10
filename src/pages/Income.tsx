@@ -26,7 +26,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useOrganization } from '@/context/OrganizationContext';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
 import { useCrmContacts } from '@/hooks/useCrmHub';
+import { usePagedList } from '@/hooks/usePagedList';
+import { dayBounds } from '@/lib/activityPages';
 import { useOrgCurrency } from '@/hooks/useOrgCurrency';
 import { useSignroom } from '@/hooks/useSignroom';
 import { formatCurrency } from '@/lib/crmCurrency';
@@ -41,6 +44,12 @@ import { deleteIncomeEntry, listIncomeEntries } from '@/services/supabase/income
 import type { CrmAccountPayment, CrmClientAccount } from '@/types/crmHub';
 
 const SOURCE_TONE: Record<IncomeSource, StatusTone> = { invoice: 'info', service: 'neutral', other: 'success' };
+/** Rows of a table on one page. */
+const INCOME_PAGE_SIZE = 25;
+const RECEIVED_WORDS = { pagesLabel: 'Pages of income', nothingOn: (day: string) => `Nothing came in on ${day}.` };
+const UPCOMING_WORDS = { pagesLabel: 'Pages of invoices to be paid', nothingOn: () => '' };
+/** A plain day ("2026-11-12") as the start of that day, for the day to choose. */
+const startOfDay = (ymd: string): Date => dayBounds(ymd)?.from ?? new Date(NaN);
 const SELECT = 'h-11 md:h-8 rounded-md border border-input bg-background px-2 text-sm';
 const money = (amount: number, currency: string): string => formatCurrency(amount, currency, { maximumFractionDigits: 2 });
 
@@ -142,6 +151,15 @@ const IncomeBody: React.FC<{
       return !words || `${row.title} ${row.who} ${row.reference} ${row.method}`.toLowerCase().includes(words);
     });
   }, [received, year, source, search]);
+  // The tables a page at a time. What came in is newest first with a day to
+  // choose; what is still to come is by due date, pages only. The figures at
+  // the top and the counts on the tabs take every row, not only the page.
+  const receivedPages = usePagedList(shown, {
+    key: `${workspaceId}|${year}|${source}|${search.trim().toLowerCase()}`,
+    at: (row) => startOfDay(row.date.slice(0, 10)),
+    size: INCOME_PAGE_SIZE,
+  });
+  const upcomingPages = usePagedList(upcoming, { key: workspaceId, size: INCOME_PAGE_SIZE });
 
   const entryById = useMemo(() => new Map(entries.map((entry) => [entry.id, entry])), [entries]);
   const thisYear = Number(today.slice(0, 4));
@@ -235,7 +253,8 @@ const IncomeBody: React.FC<{
                 : `Nothing matches in ${year}.`}
             </EmptyState>
           ) : (
-            <div className="overflow-x-auto rounded-lg border border-border">
+            <ActivityPaged pages={receivedPages} what={RECEIVED_WORDS} className="overflow-hidden rounded-lg border border-border">
+            <div className="overflow-x-auto">
               <table className="w-full min-w-[56rem] text-sm" aria-label={`Money received in ${year}`}>
                 <thead>
                   <tr className={HEAD_ROW}>
@@ -250,10 +269,11 @@ const IncomeBody: React.FC<{
                   </tr>
                 </thead>
                 <tbody>
-                  {shown.map((row) => <ReceivedLine key={row.id} row={row} entry={row.entryId ? entryById.get(row.entryId) : undefined} onEdit={(entry) => setEditing({ entry })} onRemove={setRemoving} />)}
+                  {receivedPages.shown.map((row) => <ReceivedLine key={row.id} row={row} entry={row.entryId ? entryById.get(row.entryId) : undefined} onEdit={(entry) => setEditing({ entry })} onRemove={setRemoving} />)}
                 </tbody>
               </table>
             </div>
+            </ActivityPaged>
           )}
         </TabsContent>
 
@@ -266,7 +286,8 @@ const IncomeBody: React.FC<{
               No invoice is waiting to be paid. When you issue an invoice, what it is for shows here until it is paid.
             </EmptyState>
           ) : (
-            <div className="overflow-x-auto rounded-lg border border-border">
+            <ActivityPaged pages={upcomingPages} what={UPCOMING_WORDS} dayPicker={false} className="overflow-hidden rounded-lg border border-border">
+            <div className="overflow-x-auto">
               <table className="w-full min-w-[44rem] text-sm" aria-label="Money still to come">
                 <thead>
                   <tr className={HEAD_ROW}>
@@ -278,7 +299,7 @@ const IncomeBody: React.FC<{
                   </tr>
                 </thead>
                 <tbody>
-                  {upcoming.map((row) => (
+                  {upcomingPages.shown.map((row) => (
                     <tr key={row.id} className={ROW} aria-label={`${row.number}, ${row.who}`}>
                       <td className={TD}><Link to={row.href} className="font-medium tabular-nums text-foreground hover:underline">{row.number}</Link></td>
                       <td className={TD}>{row.who || <span className="text-muted-foreground">—</span>}</td>
@@ -290,6 +311,7 @@ const IncomeBody: React.FC<{
                 </tbody>
               </table>
             </div>
+            </ActivityPaged>
           )}
         </TabsContent>
       </Tabs>

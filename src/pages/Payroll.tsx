@@ -44,6 +44,14 @@ import {
 import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { usePartOpen } from '@/hooks/usePartOpen';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
+import { usePagedList } from '@/hooks/usePagedList';
+
+/** The words around the list of pay runs (ten to a page, as the other short lists). */
+const RUN_WORDS = { pagesLabel: 'Pages of pay runs', nothingOn: (day: string) => `No pay run ends on ${day}.` };
+/** Payslips on one page: a table, so more. */
+const PAYSLIP_PAGE_SIZE = 25;
+const PAYSLIP_WORDS = { pagesLabel: 'Pages of payslips', nothingOn: () => '' };
 
 const statusBadge = (s: PayrollStatus) => {
   if (s === 'paid') return <StatusPill tone="success">Paid</StatusPill>;
@@ -263,6 +271,9 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
     [scoped, items, inScope],
   );
   const shownTotals = useMemo(() => (scoped ? computeRunTotals(shownItems) : null), [scoped, shownItems]);
+  // The payslips table a page at a time (a list of people: no day to choose).
+  // Totals, checks, the payslip PDFs and the payment list take every payslip shown, not only the page.
+  const payslipPages = usePagedList(shownItems, { key: `${runId}|${hrScope.label ?? ''}`, size: PAYSLIP_PAGE_SIZE });
 
   // As payroll tools do: the run before to compare with, checks before finalising, and the cost to the company.
   const extras = usePayRunExtras(run, runs);
@@ -590,6 +601,7 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
             </p>
           </div>
         ) : (
+          <ActivityPaged pages={payslipPages} what={PAYSLIP_WORDS} dayPicker={false}>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[880px] text-left text-sm">
               <thead>
@@ -608,7 +620,7 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
                 </tr>
               </thead>
               <tbody>
-                {shownItems.map((i) => (
+                {payslipPages.shown.map((i) => (
                   <tr
                     key={i.itemId}
                     className="h-12 border-b border-border/60 transition-colors last:border-0 hover:bg-surface-2"
@@ -668,6 +680,7 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
               </tbody>
             </table>
           </div>
+          </ActivityPaged>
         )}
       </div>
 
@@ -971,6 +984,12 @@ export const Payroll: React.FC<{
       ),
     [runs],
   );
+  // The runs ten to a page, newest first, with a day to choose: the day a
+  // run's period ends, as it is shown.
+  const runPages = usePagedList(sortedRuns, {
+    key: `${organizationId ?? ''}|${hrScope.label ?? ''}`,
+    at: (r) => runDay(r.periodEnd),
+  });
 
   const renderRunRow = (r: PayrollRun) => {
     const net = netFor(r);
@@ -1056,7 +1075,9 @@ export const Payroll: React.FC<{
                 </p>
               </div>
             ) : (
-              <ul>{sortedRuns.map(renderRunRow)}</ul>
+              <ActivityPaged pages={runPages} what={RUN_WORDS}>
+                <ul>{runPages.shown.map(renderRunRow)}</ul>
+              </ActivityPaged>
             )}
           </div>
         </>

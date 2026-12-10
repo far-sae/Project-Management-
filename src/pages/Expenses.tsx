@@ -46,6 +46,10 @@ import {
   ALL_TIME,
   inRange,
 } from '@/components/common/DateRangeFilter';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
+import { usePagedList } from '@/hooks/usePagedList';
+
+const EXPENSE_WORDS = { pagesLabel: 'Pages of expenses', nothingOn: (day: string) => `No expense on ${day}.` };
 
 const CATEGORIES = ['Materials', 'Tools', 'Fuel', 'Travel', 'Subcontractor', 'Other'];
 
@@ -187,6 +191,20 @@ export const Expenses: React.FC<{
     () => expenseTotals(visible, orgCurrency).map((g) => [g.currency, g.amount] as const),
     [visible, orgCurrency],
   );
+
+  // The list a page at a time (ten boxes), newest first by the day the money
+  // was spent, with a day to choose. The totals above count every expense the
+  // filters let through, not only the page on screen.
+  const newestFirst = useMemo(
+    () => [...visible].sort((a, b) =>
+      b.incurredOn.getTime() - a.incurredOn.getTime() || (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0)),
+    [visible],
+  );
+  const rangeKey = dateRange.start && dateRange.end ? `${dateRange.start.getTime()}..${dateRange.end.getTime()}` : 'all';
+  const pages = usePagedList(newestFirst, {
+    key: `${organizationId ?? ''}|${tab}|${statusFilter}|${rangeKey}|${hrScope.label ?? ''}`,
+    at: (e) => e.incurredOn,
+  });
 
   const resetForm = () => {
     // New expenses pre-fill the org's preferred currency. Editing an existing
@@ -489,7 +507,9 @@ export const Expenses: React.FC<{
               </CardContent>
             </Card>
           ) : (
-            <div className="space-y-3">{visible.map(renderCard)}</div>
+            <ActivityPaged pages={pages} what={EXPENSE_WORDS} inset={false}>
+              <div className="space-y-3 py-3">{pages.shown.map(renderCard)}</div>
+            </ActivityPaged>
           )}
         </div>
         </div>

@@ -41,6 +41,15 @@ import {
   DateRangeValue,
   ALL_TIME,
 } from '@/components/common/DateRangeFilter';
+import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
+import { usePagedList } from '@/hooks/usePagedList';
+import { dayBounds } from '@/lib/activityPages';
+
+/** Time entries on one page: a table, so more than the usual ten. */
+const ENTRY_PAGE_SIZE = 25;
+const ENTRY_WORDS = { pagesLabel: 'Pages of time entries', nothingOn: (day: string) => `No time entry on ${day}.` };
+/** Newest shift first. */
+const newestFirst = (a: TimeEntry, b: TimeEntry) => b.clockedInAt.getTime() - a.clockedInAt.getTime();
 
 /** Live counter for the currently-open entry. */
 const LiveDuration: React.FC<{ start: Date }> = ({ start }) => {
@@ -155,6 +164,18 @@ export const TimeTracking: React.FC<{
     () => listedTeamEntries.filter(inPickedDays),
     [listedTeamEntries, inPickedDays],
   );
+  // Long lists a page at a time, newest first, with a day to choose. A shift
+  // belongs to the day it started on the company clock, as it is shown.
+  // The totals above add up every entry, not only the page on screen.
+  const entryDay = useMemo(
+    () => (e: TimeEntry) => dayBounds(ymdInZone(e.clockedInAt, timeZone))?.from ?? e.clockedInAt,
+    [timeZone],
+  );
+  const listKey = `${organization?.organizationId ?? ''}|${hrScope.label ?? ''}|${rangeDays ? `${rangeDays.from}..${rangeDays.to}` : 'all'}|${timeZone}`;
+  const sortedOwnEntries = useMemo(() => [...filteredOwnEntries].sort(newestFirst), [filteredOwnEntries]);
+  const sortedEntries = useMemo(() => [...filteredEntries].sort(newestFirst), [filteredEntries]);
+  const ownPages = usePagedList(sortedOwnEntries, { key: `me|${listKey}`, at: entryDay, size: ENTRY_PAGE_SIZE });
+  const teamPages = usePagedList(sortedEntries, { key: `team|${listKey}`, at: entryDay, size: ENTRY_PAGE_SIZE });
   const [editing, setEditing] = useState<TimeEntry | null>(null);
   const [editForm, setEditForm] = useState({
     clockedInAt: '',
@@ -517,20 +538,22 @@ export const TimeTracking: React.FC<{
                         : 'No time entries in this date range.'}
                     </p>
                   ) : (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left">
-                        <thead className="h-10 bg-surface-2 text-xs font-medium text-muted-foreground border-b border-border">
-                          <tr>
-                            <th className="px-4 py-2 font-medium">Member</th>
-                            <th className="px-4 py-2 font-medium">Clock in</th>
-                            <th className="px-4 py-2 font-medium">Clock out</th>
-                            <th className="px-4 py-2 font-medium">Duration</th>
-                            <th className="px-4 py-2 text-right font-medium">Actions</th>
-                          </tr>
-                        </thead>
-                        <tbody>{filteredOwnEntries.map(renderEntryRow)}</tbody>
-                      </table>
-                    </div>
+                    <ActivityPaged pages={ownPages} what={ENTRY_WORDS}>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left">
+                          <thead className="h-10 bg-surface-2 text-xs font-medium text-muted-foreground border-b border-border">
+                            <tr>
+                              <th className="px-4 py-2 font-medium">Member</th>
+                              <th className="px-4 py-2 font-medium">Clock in</th>
+                              <th className="px-4 py-2 font-medium">Clock out</th>
+                              <th className="px-4 py-2 font-medium">Duration</th>
+                              <th className="px-4 py-2 text-right font-medium">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody>{ownPages.shown.map(renderEntryRow)}</tbody>
+                        </table>
+                      </div>
+                    </ActivityPaged>
                   )}
                 </CardContent>
               </Card>
@@ -610,20 +633,22 @@ export const TimeTracking: React.FC<{
                           : 'No entries in this date range.'}
                       </p>
                     ) : (
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left">
-                          <thead className="h-10 bg-surface-2 text-xs font-medium text-muted-foreground border-b border-border">
-                            <tr>
-                              <th className="px-4 py-2 font-medium">Member</th>
-                              <th className="px-4 py-2 font-medium">Clock in</th>
-                              <th className="px-4 py-2 font-medium">Clock out</th>
-                              <th className="px-4 py-2 font-medium">Duration</th>
-                              <th className="px-4 py-2 text-right font-medium">Actions</th>
-                            </tr>
-                          </thead>
-                          <tbody>{filteredEntries.map(renderEntryRow)}</tbody>
-                        </table>
-                      </div>
+                      <ActivityPaged pages={teamPages} what={ENTRY_WORDS}>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left">
+                            <thead className="h-10 bg-surface-2 text-xs font-medium text-muted-foreground border-b border-border">
+                              <tr>
+                                <th className="px-4 py-2 font-medium">Member</th>
+                                <th className="px-4 py-2 font-medium">Clock in</th>
+                                <th className="px-4 py-2 font-medium">Clock out</th>
+                                <th className="px-4 py-2 font-medium">Duration</th>
+                                <th className="px-4 py-2 text-right font-medium">Actions</th>
+                              </tr>
+                            </thead>
+                            <tbody>{teamPages.shown.map(renderEntryRow)}</tbody>
+                          </table>
+                        </div>
+                      </ActivityPaged>
                     )}
                   </CardContent>
                 </Card>

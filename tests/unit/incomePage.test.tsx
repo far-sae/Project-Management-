@@ -149,6 +149,65 @@ describe('what is still to come', () => {
   });
 });
 
+// A long list: 25 to a page, newest first, with a day to choose for what came
+// in. The figures at the top still add up everything, not only the page on screen.
+describe('long lists a page at a time', () => {
+  // £10 of other income on each of 1 to 28 November: with the £100 service
+  // payment (12 Nov) and £50 on an invoice (5 Nov), 30 amounts.
+  const daily = Array.from({ length: 28 }, (_, i): IncomeEntry => ({
+    ...cashSale, id: `d${i + 1}`, title: `Sale ${String(i + 1).padStart(2, '0')}`, amount: 10,
+    receivedOn: `2026-11-${String(i + 1).padStart(2, '0')}`,
+  }));
+  const rows = (name: string) => within(screen.getByRole('table', { name })).getAllByRole('row').slice(1);
+
+  it('what came in: 25 rows, newest first, Next shows the rest, and the totals count all 30', async () => {
+    h.listIncomeEntries.mockResolvedValue({ entries: daily, ready: true });
+    await show();
+    await screen.findByRole('table', { name: 'Money received in 2026' });
+    expect(rows('Money received in 2026')).toHaveLength(25);
+    expect(rows('Money received in 2026')[0].textContent).toContain('Sale 28');
+    expect(screen.getByRole('tab', { name: /^Received/ }).textContent).toContain('30');
+    await waitFor(() => expect(stat('Received this month')).toContain('£430'));
+    expect(screen.getByText('Page 1 of 2')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Next/ }));
+    expect(rows('Money received in 2026')).toHaveLength(5);
+    expect(rows('Money received in 2026')[4].textContent).toContain('Sale 01');
+    expect(stat('Received this month')).toContain('£430');
+  });
+
+  it('what came in: "Show a day" shows only that day', async () => {
+    h.listIncomeEntries.mockResolvedValue({ entries: daily, ready: true });
+    await show();
+    await screen.findByRole('table', { name: 'Money received in 2026' });
+    fireEvent.change(screen.getByLabelText('Show a day'), { target: { value: '2026-11-12' } });
+    const day = rows('Money received in 2026').map((r) => within(r).getAllByRole('cell')[1].textContent);
+    expect(day.sort()).toEqual(['Sale 12', 'Website care']);
+    expect(screen.queryByRole('navigation', { name: 'Pages of income' })).toBeNull();
+    expect(stat('Received this month')).toContain('£430');
+  });
+
+  it('what is still to come: 25 invoices to a page, no day to choose, all counted at the top', async () => {
+    const many = Array.from({ length: 30 }, (_, i) => issued({
+      id: `u${i + 1}`, number: `INV-${String(i + 1).padStart(4, '0')}`, dueDate: `2026-12-${String(i + 1).padStart(2, '0')}`,
+    }));
+    h.call.mockImplementation(async (path: string) => {
+      if (path === 'billing') return many;
+      if (path === 'clients') return [customer()];
+      throw new Error(`unexpected ${path}`);
+    });
+    await show();
+    await waitFor(() => expect(stat('Upcoming')).toContain('30 invoices issued, not paid yet'));
+    openTab(/^Upcoming/);
+    await screen.findByRole('table', { name: 'Money still to come' });
+    expect(rows('Money still to come')).toHaveLength(25);
+    expect(screen.queryByLabelText('Show a day')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Next/ }));
+    expect(rows('Money still to come')).toHaveLength(5);
+    expect(rows('Money still to come')[4].textContent).toContain('INV-0030');
+    expect(stat('Upcoming')).toContain('30 invoices issued, not paid yet');
+  });
+});
+
 describe('adding income that has no invoice', () => {
   const openDialog = async () => {
     await show();

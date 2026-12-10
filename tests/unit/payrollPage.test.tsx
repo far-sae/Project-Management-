@@ -190,6 +190,67 @@ describe('Payroll page', () => {
   });
 });
 
+// Long lists: the runs ten to a page with a day to choose (the day a run's
+// period ends), and a run's payslips 25 to a page. Totals and the files made
+// from a run still take every payslip, not only the page on screen.
+describe('Payroll: long lists a page at a time', () => {
+  const figure = (label: string) =>
+    screen.getAllByText(label).find((el) => el.tagName === 'DT')?.nextElementSibling?.textContent;
+  // Plain days are kept as midnight UTC.
+  const plainRun = (n: number, end: string) => ({
+    ...run(`r${n}`, 'paid', end, 100 * n),
+    periodStart: new Date(`${end}T00:00:00Z`), periodEnd: new Date(`${end}T00:00:00Z`), createdAt: new Date(`${end}T00:00:00Z`),
+  });
+  const person = (n: number) => ({
+    ...alice(), itemId: `i${n}`, userId: `u${n}`, userName: `Person ${String(n).padStart(2, '0')}`, jobTitle: null, netPay: 100,
+  });
+
+  it('shows ten runs, newest first, and Next shows the rest', () => {
+    // Twelve runs, one ending on each of 1 to 12 October.
+    h.runs = Array.from({ length: 12 }, (_, i) => plainRun(i + 1, `2026-10-${String(i + 1).padStart(2, '0')}`));
+    render(<Payroll />);
+    expect(screen.getAllByRole('listitem')).toHaveLength(10);
+    expect(screen.getAllByRole('listitem')[0].textContent).toContain('Oct 12, 2026');
+    expect(within(screen.getAllByRole('listitem')[0]).getByText('$1200.00')).toBeTruthy();
+    expect(screen.getByText('Page 1 of 2')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Next/ }));
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    expect(screen.getAllByRole('listitem')[1].textContent).toContain('Oct 1, 2026');
+  });
+
+  it('"Show a day" shows the runs whose period ends that day', () => {
+    h.runs = Array.from({ length: 12 }, (_, i) => plainRun(i + 1, `2026-10-${String(i + 1).padStart(2, '0')}`));
+    render(<Payroll />);
+    fireEvent.change(screen.getByLabelText('Show a day'), { target: { value: '2026-10-03' } });
+    const rows = screen.getAllByRole('listitem');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).toContain('Oct 3, 2026');
+    expect(within(rows[0]).getByText('$300.00')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Show a day'), { target: { value: '2026-10-20' } });
+    expect(screen.getByText('No pay run ends on 20 Oct 2026.')).toBeTruthy();
+  });
+
+  it("a run's payslips show 25 to a page, and its totals and files still take everyone", async () => {
+    h.items = Array.from({ length: 30 }, (_, i) => person(i + 1));
+    render(<Payroll />);
+    fireEvent.click(within(screen.getAllByRole('listitem')[0]).getByRole('button'));
+    const payslipRows = () => within(screen.getByRole('table')).getAllByRole('row').slice(1);
+    expect(payslipRows()).toHaveLength(25);
+    // A list of people has no day to choose.
+    expect(screen.queryByLabelText('Show a day')).toBeNull();
+    expect(screen.getByText('Page 1 of 2')).toBeTruthy();
+    expect(figure('People paid')).toBe('30');
+    expect(screen.getByTestId('payroll-figures').textContent).toBe('r1 30 true');
+    fireEvent.click(screen.getByRole('button', { name: /Next/ }));
+    expect(payslipRows()).toHaveLength(5);
+    expect(within(payslipRows()[4]).getByText('Person 30')).toBeTruthy();
+    expect(figure('People paid')).toBe('30');
+    fireEvent.click(screen.getByRole('button', { name: 'All payslips' }));
+    await waitFor(() => expect(h.payslipPdf).toHaveBeenCalledTimes(1));
+    expect(h.payslipPdf.mock.calls[0]![0]).toHaveLength(30);
+  });
+});
+
 describe('A pay run, run like payroll tools run it', () => {
   const openRun = () => {
     render(<Payroll />);

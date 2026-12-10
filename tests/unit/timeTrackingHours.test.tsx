@@ -111,6 +111,71 @@ describe('Time tracking hours', () => {
   });
 });
 
+// A long list of time entries: 25 to a page, newest first, with a day to
+// choose. The totals still add up every entry, not only the page on screen.
+describe('Time tracking: a long list of entries', () => {
+  // One hour a day for Sam, 1 to 30 November, 06:00–07:00 UTC (11:30 in Kolkata).
+  const month = Array.from({ length: 30 }, (_, i) => {
+    const start = new Date(Date.UTC(2026, 10, i + 1, 6, 0));
+    return {
+      entryId: `m${i + 1}`, organizationId: 'org1', userId: 'sam', userName: 'Sam', notes: null,
+      clockedInAt: start, clockedOutAt: new Date(start.getTime() + 3600_000),
+      durationSeconds: 3600, createdAt: start, updatedAt: start,
+    };
+  });
+  let before: { entries: unknown; ownEntries: unknown };
+  beforeEach(() => {
+    before = { entries: h.time.entries, ownEntries: h.time.ownEntries };
+    // Given oldest first: the page puts the newest first itself.
+    (h.time as { entries: unknown }).entries = month;
+  });
+  afterEach(() => {
+    (h.time as { entries: unknown }).entries = before.entries;
+    h.time.ownEntries = before.ownEntries as unknown[];
+  });
+  const rows = () => within(screen.getByRole('table')).getAllByRole('row').slice(1);
+
+  it('"Everyone" shows 25 entries, newest first, and Next shows the rest; the totals count all 30', () => {
+    render(<TimeTracking />);
+    openTab('Everyone');
+    expect(rows()).toHaveLength(25);
+    expect(within(rows()[0]).getByText('Nov 30, 11:30 AM')).toBeTruthy();
+    expect(screen.getByText('Page 1 of 2')).toBeTruthy();
+    const sam = within(screen.getByRole('list')).getAllByRole('listitem')[0];
+    expect(within(sam).getByText('30h 0m')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Next/ }));
+    expect(rows()).toHaveLength(5);
+    expect(within(rows()[4]).getByText('Nov 1, 11:30 AM')).toBeTruthy();
+    expect(within(within(screen.getByRole('list')).getAllByRole('listitem')[0]).getByText('30h 0m')).toBeTruthy();
+  });
+
+  it('"Show a day" shows only the entries of that day, on the company clock', () => {
+    render(<TimeTracking />);
+    openTab('Everyone');
+    fireEvent.change(screen.getByLabelText('Show a day'), { target: { value: '2026-11-05' } });
+    expect(rows()).toHaveLength(1);
+    expect(within(rows()[0]).getByText('Nov 5, 11:30 AM')).toBeTruthy();
+    expect(screen.queryByRole('navigation', { name: 'Pages of time entries' })).toBeNull();
+    // The totals are for the dates picked above, not for the day shown.
+    expect(within(within(screen.getByRole('list')).getAllByRole('listitem')[0]).getByText('30h 0m')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Show a day'), { target: { value: '2026-12-05' } });
+    expect(screen.getByText('No time entry on 5 Dec 2026.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all days' }));
+    expect(rows()).toHaveLength(25);
+  });
+
+  it('"My hours" has pages and a day to choose too', () => {
+    h.time.ownEntries = month;
+    render(<TimeTracking />);
+    expect(rows()).toHaveLength(25);
+    fireEvent.click(screen.getByRole('button', { name: /Next/ }));
+    expect(rows()).toHaveLength(5);
+    fireEvent.change(screen.getByLabelText('Show a day'), { target: { value: '2026-11-20' } });
+    expect(rows()).toHaveLength(1);
+    expect(within(rows()[0]).getByText('Nov 20, 11:30 AM')).toBeTruthy();
+  });
+});
+
 // Priya Nair left the company with her shift still open. She is never shown
 // as on the clock, and her open shift adds no hours.
 describe('Time tracking: somebody who left with a shift still open', () => {
