@@ -1,6 +1,6 @@
 import { setInternalsVisible } from '@/lib/publicError';
 import { APP_OWNERS, canSeeInternals } from '@/lib/platform';
-import React, { createContext, useContext, useState, useEffect, useMemo, ReactNode } from 'react';
+import React, { createContext, useCallback, useContext, useState, useEffect, useMemo, ReactNode } from 'react';
 import { useAuth } from './AuthContext';
 import { Organization, OrganizationMember } from '@/types/organization';
 import { getOrganization } from '@/services/supabase/organizations';
@@ -9,8 +9,9 @@ import { resolvePagePermissions, type BuiltinRole } from "@/lib/pagePermissions"
 import { type PageKey, type PageAccessLevel } from "@/lib/pageCatalog";
 import { givenIn, partOpenFor, type AccessArea, type AreaAccess, type MemberAccess } from '@/lib/memberAccess';
 import { loadMyAccess } from '@/services/supabase/memberAccess';
-import { adminHomeOf } from '@/lib/adminHome';
+import { adminHomeOf, adminReachOf } from '@/lib/adminHome';
 import { subscribeToPersonWorkspaces } from '@/services/supabase/hrWorkspaces';
+import { subscribeToAdminWorkspaces, type AdminWorkspace } from '@/services/supabase/adminWorkspaces';
 import { chosenCurrency, currencyToSave } from '@/lib/preferredCurrency';
 
 interface OrganizationContextType {
@@ -32,6 +33,14 @@ interface OrganizationContextType {
    * Org admin who is not placed yet). See src/lib/adminHome.ts.
    */
   homeWorkspaceId: string | null;
+  /**
+   * Every workspace an Org admin opens: their own, the ones they made and the
+   * ones the owner gave them. Null for everybody who has no fence (the owner,
+   * members). An empty list is an Org admin who was given nothing.
+   */
+  adminWorkspaceIds: string[] | null;
+  /** Reads the workspaces of the Org admin again (after they made one). */
+  refreshAdminWorkspaces: () => void;
   /** Current user's effective access to a page: 'none' | 'view' | 'edit'.
    *  Owner is always 'edit'; otherwise driven by the assigned custom role, or
    *  the built-in role's today-equivalent surface. Does NOT include the plan
@@ -279,22 +288,43 @@ export const OrganizationProvider: React.FC<{ children: ReactNode; }> = ({ child
   }, [organizationId, memberId]);
   const accessLoading = accessKey !== null && accessFor !== accessKey;
 
-  // An Org admin runs one workspace. Read again whenever somebody is placed or moved.
-  const [homeWorkspaceId, setHomeWorkspaceId] = useState<string | null>(null);
+  // The workspaces of an Org admin: where the owner put them, and what they made or were given.
+  // Read again whenever somebody is placed or moved, or a workspace is given or taken.
+  const [placedPeople, setPlacedPeople] = useState<Array<{ userId: string; workspaceId: string }> | null>(null);
+  const [givenWorkspaces, setGivenWorkspaces] = useState<AdminWorkspace[] | null>(null);
   const fencedId = role === 'admin' ? (user?.userId ?? null) : null;
+  const readGivenAgain = React.useRef<() => void>(() => undefined);
   useEffect(() => {
-    if (!organizationId || !fencedId) { setHomeWorkspaceId(null); return; }
-    let stop: (() => void) | undefined;
+    if (!organizationId || !fencedId) { setPlacedPeople(null); setGivenWorkspaces(null); return; }
+    let stopPlaced: (() => void) | undefined;
+    let stopGiven: (() => void) | undefined;
     try {
-      stop = subscribeToPersonWorkspaces(organizationId, (result) => {
-        setHomeWorkspaceId(adminHomeOf({ userId: fencedId, isOwner: false, isAdmin: true }, result.available ? result.assignments : null));
+      stopPlaced = subscribeToPersonWorkspaces(organizationId, (result) => {
+        setPlacedPeople(result.available ? result.assignments : null);
       });
     } catch {
       /* not known: the database still holds the fence */
     }
+    try {
+      const given = subscribeToAdminWorkspaces(organizationId, (result) => {
+        setGivenWorkspaces(result.available ? result.given : null);
+      });
+      stopGiven = given.stop;
+      readGivenAgain.current = given.again;
+    } catch {
+      /* not known: the database still holds the fence */
+    }
     // Stopping must never break the page that is closing.
-    return () => { try { stop?.(); } catch { /* nothing to stop */ } };
+    return () => {
+      readGivenAgain.current = () => undefined;
+      try { stopPlaced?.(); } catch { /* nothing to stop */ }
+      try { stopGiven?.(); } catch { /* nothing to stop */ }
+    };
   }, [organizationId, fencedId]);
+  const fencedWho = useMemo(() => ({ userId: fencedId, isOwner: false, isAdmin: true }), [fencedId]);
+  const homeWorkspaceId = useMemo(() => adminHomeOf(fencedWho, placedPeople), [fencedWho, placedPeople]);
+  const adminWorkspaceIds = useMemo(() => adminReachOf(fencedWho, placedPeople, givenWorkspaces), [fencedWho, placedPeople, givenWorkspaces]);
+  const refreshAdminWorkspaces = useCallback(() => readGivenAgain.current(), []);
   // A part of a page (a tab, a window or an action) the owner closed for this person.
   const partOpen = (key: string): boolean => {
     if (isOwner) return true;
@@ -421,6 +451,8 @@ export const OrganizationProvider: React.FC<{ children: ReactNode; }> = ({ child
       canManageBilling,
       canManageSettings,
       homeWorkspaceId,
+      adminWorkspaceIds,
+      refreshAdminWorkspaces,
       pageLevel,
       canAccessPage: (page: PageKey) => pageLevel(page) !== 'none',
       canEditPage: (page: PageKey) => pageLevel(page) === 'edit',
@@ -432,7 +464,7 @@ export const OrganizationProvider: React.FC<{ children: ReactNode; }> = ({ child
       hrAccess: (isOwner ? 'manage' : role === 'member' || role === 'admin' ? givenIn(access, 'hr') : 'none') as AreaAccess,
       partOpen,
     };
-  }, [organization, loading, error, isOwner, isAdmin, isViewer, canInviteMembers, canManageBilling, canManageSettings, role, user?.userId, access, accessLoading, homeWorkspaceId]);
+  }, [organization, loading, error, isOwner, isAdmin, isViewer, canInviteMembers, canManageBilling, canManageSettings, role, user?.userId, access, accessLoading, homeWorkspaceId, adminWorkspaceIds, refreshAdminWorkspaces]);
 
   return (
     <OrganizationContext.Provider value={value}>

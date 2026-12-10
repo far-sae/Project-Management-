@@ -17,14 +17,19 @@ import {
 // ✅ Static import — fixes dynamic/static conflict warning
 import { checkWorkspaceLimit } from "@/services/supabase/database";
 import { logger } from "@/lib/logger";
-import { withinFence } from "@/lib/adminHome";
+import { fenceOf, withinFence } from "@/lib/adminHome";
 
 export const useWorkspaces = () => {
   const { user } = useAuth();
-  const { organization, homeWorkspaceId } = useOrganization();
+  const org = useOrganization();
+  const { organization } = org;
+  const refreshAdminWorkspaces = org.refreshAdminWorkspaces;
   const [allWorkspaces, setWorkspaces] = useState<Workspace[]>([]);
-  // An Org admin who runs one workspace has that workspace alone in every list.
-  const workspaces = useMemo(() => withinFence(allWorkspaces, homeWorkspaceId), [allWorkspaces, homeWorkspaceId]);
+  // An Org admin has their own workspaces alone in every list.
+  const fence = fenceOf(org);
+  const fenceKey = fence ? fence.join(",") : null;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the list of ids is compared by what is in it
+  const workspaces = useMemo(() => withinFence(allWorkspaces, fence), [allWorkspaces, fenceKey]);
   const [loading, setLoading] = useState(true);
   /**
    * The organisation the list in `workspaces` was read for, or null before any
@@ -101,10 +106,12 @@ export const useWorkspaces = () => {
       if (ws) {
         const list = await getOrganizationWorkspaces(orgId);
         setWorkspaces(list);
+        // A workspace an Org admin makes is theirs: read their workspaces again so it shows at once.
+        refreshAdminWorkspaces?.();
       }
       return ws;
     },
-    [orgId, user],
+    [orgId, user, refreshAdminWorkspaces],
   );
 
   const editWorkspace = useCallback(

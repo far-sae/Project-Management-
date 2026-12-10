@@ -20,6 +20,7 @@ import {
   useSelectedWorkspace,
 } from '@/hooks/useSelectedWorkspace';
 import { useOrganization } from '@/context/OrganizationContext';
+import { fenceOf } from '@/lib/adminHome';
 import { useProjects } from '@/hooks/useProjects';
 import { useWorkspaces } from '@/hooks/useWorkspaces';
 import { useNavigate } from 'react-router-dom';
@@ -44,7 +45,11 @@ export const WorkspaceSwitcher: React.FC<WorkspaceSwitcherProps> = ({
 
   const { workspaces, selectedId, selected, isAll, isUnassigned, select, workspacesKnown } =
     useSelectedWorkspace();
-  const { isAdmin: isOrgAdminOrOwner, homeWorkspaceId } = useOrganization();
+  const org = useOrganization();
+  const { isAdmin: isOrgAdminOrOwner } = org;
+  // An Org admin with one workspace is always in it: "All workspaces" would be the same thing.
+  const fence = fenceOf(org);
+  const oneWorkspaceOnly = fence !== null && fence.length === 1;
   const { projects, loading: projectsLoading } = useProjects();
   const { addWorkspace } = useWorkspaces();
   const navigate = useNavigate();
@@ -143,7 +148,7 @@ export const WorkspaceSwitcher: React.FC<WorkspaceSwitcherProps> = ({
           >
             <DropdownMenuLabel>Switch workspace</DropdownMenuLabel>
             <DropdownMenuSeparator />
-            {!homeWorkspaceId && (
+            {!oneWorkspaceOnly && (
               <>
                 <DropdownMenuItem onSelect={() => select(ALL_WORKSPACES_ID)}>
                   <LayoutGrid className="w-4 h-4 mr-2" />

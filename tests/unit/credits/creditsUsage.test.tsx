@@ -89,6 +89,17 @@ describe('where the credits went', () => {
     expect(screen.queryByText(/credits bought/)).toBeNull();
   });
 
+  it('an Org admin with several workspaces reads the use of all of them; with none, it still says whose figures these are', async () => {
+    answers(usage({ used: 300, bought: 0, workspaceId: '0a000000-0000-4000-8000-000000000001', workspaceIds: ['0a000000-0000-4000-8000-000000000001', '0a000000-0000-4000-8000-000000000002'] }));
+    const page = show();
+    expect(await screen.findByText(/credits used in the workspaces you run/)).toBeTruthy();
+    page.unmount();
+    answers(usage({ used: 0, bought: 0, workspaceId: null, workspaceIds: [] }));
+    show();
+    expect(await screen.findByText(/credits used in the workspaces you run/)).toBeTruthy();
+    expect(screen.queryByText(/credits bought/)).toBeNull();
+  });
+
   it('says nothing about a workspace to the owner, who reads the whole team', async () => {
     answers(usage());
     show();

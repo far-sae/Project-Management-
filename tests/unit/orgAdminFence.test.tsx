@@ -6,7 +6,7 @@ import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import type { Workspace } from '@/types/workspace';
-import { adminHomeOf, insideFence, withinFence } from '@/lib/adminHome';
+import { adminHomeOf, adminReachOf, insideFence, reachesPlaced, withinFence } from '@/lib/adminHome';
 
 const ALL = '__ALL_WORKSPACES__';
 const state = vi.hoisted(() => ({
@@ -86,5 +86,94 @@ describe('the chosen workspace of a placed Org admin', () => {
     expect(result.current.selectedId).toBe(ALL);
     act(() => result.current.select('ws-b'));
     expect(result.current.selectedId).toBe('ws-b');
+  });
+});
+
+// Since 272 an Org admin opens several workspaces: their own, the ones they
+// made and the ones the owner gave them.
+describe('every workspace an Org admin opens', () => {
+  const placed = [{ userId: 'tom', workspaceId: 'ws-a' }, { userId: 'sam', workspaceId: 'ws-b' }];
+  const tom = { userId: 'tom', isOwner: false, isAdmin: true };
+
+  it('is their own workspace and the ones given to them, each once', () => {
+    expect(adminReachOf(tom, placed, [{ userId: 'tom', workspaceId: 'ws-c' }, { userId: 'tom', workspaceId: 'ws-a' }, { userId: 'priya', workspaceId: 'ws-b' }])).toEqual(['ws-a', 'ws-c']);
+  });
+
+  it('is none at all for an Org admin who was given nothing: fenced, not free', () => {
+    const priya = { userId: 'priya', isOwner: false, isAdmin: true };
+    expect(adminReachOf(priya, placed, [])).toEqual([]);
+    expect(withinFence([{ workspaceId: 'ws-a' }], [])).toEqual([]);
+    expect(insideFence([], 'ws-a')).toBe(false);
+  });
+
+  it('nobody else has a fence', () => {
+    expect(adminReachOf({ userId: 'tom', isOwner: true, isAdmin: true }, placed, [])).toBeNull();
+    expect(adminReachOf({ userId: 'sam', isOwner: false, isAdmin: false }, placed, [{ userId: 'sam', workspaceId: 'ws-c' }])).toBeNull();
+    expect(adminReachOf({ userId: null, isOwner: false, isAdmin: true }, placed, [])).toBeNull();
+  });
+
+  it('on a database older than 272 the rule of before holds: the one workspace, or all of them when put nowhere', () => {
+    expect(adminReachOf(tom, placed, null)).toEqual(['ws-a']);
+    expect(adminReachOf({ userId: 'priya', isOwner: false, isAdmin: true }, placed, null)).toBeNull();
+    expect(adminReachOf(tom, null, null)).toBeNull();
+  });
+
+  it('keeps what is in any of those workspaces', () => {
+    const list = [{ workspaceId: 'ws-a', n: 1 }, { workspaceId: 'ws-b', n: 2 }, { workspaceId: null, n: 3 }, { workspaceId: 'ws-c', n: 4 }];
+    expect(withinFence(list, ['ws-a', 'ws-c']).map((x) => x.n)).toEqual([1, 4]);
+    expect(insideFence(['ws-a', 'ws-c'], 'ws-c')).toBe(true);
+    expect(insideFence(['ws-a', 'ws-c'], 'ws-b')).toBe(false);
+    expect(insideFence(['ws-a'], null)).toBe(false);
+    // Somebody who is put in no workspace yet is still an Org admin's to place.
+    expect(reachesPlaced(['ws-a'], null)).toBe(true);
+    expect(reachesPlaced(['ws-a'], 'ws-a')).toBe(true);
+    expect(reachesPlaced(['ws-a'], 'ws-b')).toBe(false);
+    expect(reachesPlaced(null, 'ws-b')).toBe(true);
+  });
+});
+
+describe('the chosen workspace of an Org admin with several workspaces', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    state.auth = { user: { userId: 'tom' }, loading: false };
+    state.org = { loading: false, organization: { organizationId: 'o1' }, homeWorkspaceId: 'ws-a', adminWorkspaceIds: ['ws-a', 'ws-c'] } as typeof state.org;
+    // The list is already kept to their workspaces (useWorkspaces).
+    state.ws = { workspaces: [workspace('ws-a'), workspace('ws-c')], loading: false, DEFAULT_WORKSPACE_ID: 'ws-a', listOrgId: 'o1', refresh: async () => {} };
+  });
+
+  it('can be any of theirs, and "All workspaces" (which is all of theirs)', () => {
+    const { result } = renderHook(() => useWorkspaceScope(), { wrapper });
+    expect(result.current.selectedId).toBe(ALL);
+    act(() => result.current.select('ws-c'));
+    expect(result.current.selectedId).toBe('ws-c');
+    act(() => result.current.select('ws-a'));
+    expect(result.current.selectedId).toBe('ws-a');
+    act(() => result.current.select(ALL));
+    expect(result.current.isAll).toBe(true);
+  });
+
+  it('cannot be a workspace that is not theirs', () => {
+    const { result } = renderHook(() => useWorkspaceScope(), { wrapper });
+    act(() => result.current.select('ws-c'));
+    act(() => result.current.select('ws-b'));
+    expect(result.current.selectedId).toBe('ws-c');
+  });
+
+  it('with one workspace only, it is that one, as before', () => {
+    state.org = { ...state.org, adminWorkspaceIds: ['ws-c'] } as typeof state.org;
+    state.ws = { ...state.ws, workspaces: [workspace('ws-c')] };
+    const { result } = renderHook(() => useWorkspaceScope(), { wrapper });
+    expect(result.current.selectedId).toBe('ws-c');
+    act(() => result.current.select(ALL));
+    expect(result.current.selectedId).toBe('ws-c');
+  });
+
+  it('given nothing: no workspace is chosen and none can be', () => {
+    state.org = { ...state.org, homeWorkspaceId: null, adminWorkspaceIds: [] } as typeof state.org;
+    state.ws = { ...state.ws, workspaces: [] };
+    const { result } = renderHook(() => useWorkspaceScope(), { wrapper });
+    expect(result.current.selectedId).toBe(ALL);
+    act(() => result.current.select('ws-b'));
+    expect(result.current.selectedId).toBe(ALL);
   });
 });

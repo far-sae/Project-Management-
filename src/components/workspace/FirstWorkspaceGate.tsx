@@ -7,6 +7,7 @@ import { Boxes, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
+import { fenceOf } from '@/lib/adminHome';
 import { useWorkspaceScope } from '@/context/WorkspaceContext';
 import { publicMessage } from '@/lib/publicError';
 import { WORKSPACE_NAME_MAX, isPlaceholderWorkspaceName, workspaceToName } from '@/lib/workspaceDisplay';
@@ -17,7 +18,8 @@ import { Label } from '@/components/ui/label';
 
 export const FirstWorkspaceGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { workspaces, workspacesKnown, select, refreshWorkspaces } = useWorkspaceScope();
-  const { organization, isAdmin } = useOrganization();
+  const org = useOrganization();
+  const { organization, isAdmin } = org;
   const { signOut } = useAuth();
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -32,7 +34,9 @@ export const FirstWorkspaceGate: React.FC<{ children: React.ReactNode }> = ({ ch
   const unnamed = none ? null : workspaceToName(workspaces);
   // Only the people who can make or rename a workspace are asked. A member is
   // never locked out of the app waiting for somebody else to do it.
-  if (!isAdmin || (!none && !unnamed)) return <>{children}</>;
+  // An Org admin sees their own workspaces only: an empty list does not mean the team has none, so
+  // they are not asked to make the team's first one (they can make their own from the menu).
+  if (!isAdmin || fenceOf(org) !== null || (!none && !unnamed)) return <>{children}</>;
 
   const typed = name.trim();
   const ownName = typed !== '' && !isPlaceholderWorkspaceName(typed);

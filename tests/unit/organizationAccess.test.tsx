@@ -3,7 +3,7 @@
 // and admins need no row, and no page decides before the answer is there.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const h = vi.hoisted(() => ({
   user: { userId: 'u-junaid', organizationId: 'org-1' } as { userId: string; organizationId: string } | null,
@@ -12,11 +12,20 @@ const h = vi.hoisted(() => ({
   /** Who is in which workspace (the Team page), as the database has it. */
   placed: [] as Array<{ userId: string; workspaceId: string }>,
   placedKnown: true,
+  /** What Org admins made or were given (272); `givenKnown` false is a database older than that. */
+  given: [] as Array<{ userId: string; workspaceId: string }>,
+  givenKnown: true,
 }));
 
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => ({ user: h.user, loading: false }) }));
 vi.mock('@/services/supabase/organizations', () => ({ getOrganization: async () => h.org }));
 vi.mock('@/services/supabase/memberAccess', () => ({ loadMyAccess: h.loadMyAccess }));
+vi.mock('@/services/supabase/adminWorkspaces', () => ({
+  subscribeToAdminWorkspaces: (_org: string, tell: (r: { available: boolean; given: Array<{ userId: string; workspaceId: string }> }) => void) => {
+    tell({ available: h.givenKnown, given: h.given });
+    return { stop: () => undefined, again: () => tell({ available: h.givenKnown, given: h.given }) };
+  },
+}));
 vi.mock('@/services/supabase/hrWorkspaces', () => ({
   subscribeToPersonWorkspaces: (_org: string, tell: (r: { available: boolean; assignments: Array<{ userId: string; workspaceId: string }> }) => void) => {
     tell({ available: h.placedKnown, assignments: h.placed });
@@ -65,6 +74,8 @@ beforeEach(() => {
   h.loadMyAccess.mockReset().mockResolvedValue({});
   h.placed = [];
   h.placedKnown = true;
+  h.given = [];
+  h.givenKnown = true;
 });
 afterEach(cleanup);
 
@@ -97,6 +108,50 @@ describe('the one workspace an Org admin runs', () => {
     cleanup();
     h.user = { userId: 'u-owner', organizationId: 'org-1' };
     await home('null');
+  });
+});
+
+describe('every workspace an Org admin opens', () => {
+  const ReachProbe: React.FC = () => {
+    const { adminWorkspaceIds, refreshAdminWorkspaces } = useOrganization();
+    return <button data-testid="reach" onClick={refreshAdminWorkspaces}>{adminWorkspaceIds === null ? 'no fence' : `[${adminWorkspaceIds.join(',')}]`}</button>;
+  };
+  const reach = async (expected: string) => {
+    render(<OrganizationProvider><ReachProbe /></OrganizationProvider>);
+    await waitFor(() => expect(screen.getByTestId('reach').textContent).toBe(expected));
+  };
+
+  it('is their own workspace and the ones they made or were given', async () => {
+    h.user = { userId: 'u-admin', organizationId: 'org-1' };
+    h.placed = [{ userId: 'u-admin', workspaceId: 'ws-a' }];
+    h.given = [{ userId: 'u-admin', workspaceId: 'ws-c' }, { userId: 'u-other', workspaceId: 'ws-b' }];
+    await reach('[ws-a,ws-c]');
+  });
+
+  it('is none for an Org admin who was given nothing, and is read again when they make a workspace', async () => {
+    h.user = { userId: 'u-admin', organizationId: 'org-1' };
+    await reach('[]');
+    h.given = [{ userId: 'u-admin', workspaceId: 'ws-new' }];
+    fireEvent.click(screen.getByTestId('reach'));
+    await waitFor(() => expect(screen.getByTestId('reach').textContent).toBe('[ws-new]'));
+  });
+
+  it('on a database older than 272: the one workspace, or no fence when put nowhere', async () => {
+    h.user = { userId: 'u-admin', organizationId: 'org-1' };
+    h.givenKnown = false;
+    h.placed = [{ userId: 'u-admin', workspaceId: 'ws-a' }];
+    await reach('[ws-a]');
+    cleanup();
+    h.placed = [];
+    await reach('no fence');
+  });
+
+  it('the owner and a member have no fence', async () => {
+    h.given = [{ userId: 'u-junaid', workspaceId: 'ws-c' }];
+    await reach('no fence');
+    cleanup();
+    h.user = { userId: 'u-owner', organizationId: 'org-1' };
+    await reach('no fence');
   });
 });
 

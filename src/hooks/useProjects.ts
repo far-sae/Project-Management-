@@ -11,13 +11,16 @@ import {
 } from "@/services/supabase/database";
 import { Project, CreateProjectInput, UpdateProjectInput } from "@/types";
 import { PROJECTS_CHANGED_EVENT } from "@/services/supabase/projectMove";
-import { withinFence } from "@/lib/adminHome";
+import { fenceOf, withinFence } from "@/lib/adminHome";
 // ── Limit error is identifiable by this prefix ───────────────────────
 export const LIMIT_ERROR_PREFIX = "LIMIT_REACHED:";
 
 export const useProjects = () => {
   const { user, ensureValidSession } = useAuth();
-  const { organization, homeWorkspaceId } = useOrganization();
+  const org = useOrganization();
+  const { organization } = org;
+  const fence = fenceOf(org);
+  const fenceKey = fence ? fence.join(",") : null;
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -222,10 +225,11 @@ export const useProjects = () => {
     return () => window.removeEventListener(PROJECTS_CHANGED_EVENT, onProjectsChanged);
   }, [refreshProjects, user, effectiveOrgId]);
 
-  const fencedProjects = useMemo(() => withinFence(projects, homeWorkspaceId), [projects, homeWorkspaceId]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the list of ids is compared by what is in it
+  const fencedProjects = useMemo(() => withinFence(projects, fence), [projects, fenceKey]);
 
   return {
-    // An Org admin who runs one workspace has the projects of that workspace alone.
+    // An Org admin has the projects of their own workspaces alone.
     projects: fencedProjects,
     loading,
     error,

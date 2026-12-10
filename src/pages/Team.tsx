@@ -16,7 +16,9 @@ import { loadOrgAccess, type OrgAccess } from '@/services/supabase/memberAccess'
 import { removeOrganizationMember, setOrgMemberRole } from '@/services/supabase/organizations';
 import { removeProjectMember, upsertProjectMember, type ProjectRole } from '@/services/supabase/projectMembers';
 import { canMovePersonBetweenProjects, canPlacePeopleInWorkspaces, canRemoveFromOrganization, orgRoleChoices, type OrgRole, canPlacePerson } from '@/lib/adminPowers';
-import { insideFence } from '@/lib/adminHome';
+import { fenceOf, reachesPlaced } from '@/lib/adminHome';
+import { AdminWorkspaces } from '@/components/team/AdminWorkspaces';
+import { listAdminWorkspaces, setAdminWorkspaces, type AdminWorkspace } from '@/services/supabase/adminWorkspaces';
 import { useHrWorkspacePeople } from '@/hooks/useHrWorkspacePeople';
 import { PersonWorkspaceSelect } from '@/components/team/PersonWorkspaceSelect';
 import type { Organization } from '@/types/organization';
@@ -159,7 +161,10 @@ const MemberRoleSelect: React.FC<{
 
 export const Team: React.FC = () => {
   const { user } = useAuth();
-  const { organization, refreshOrganization, isAdmin, isOwner, canAccessPage, homeWorkspaceId } = useOrganization();
+  const org = useOrganization();
+  const { organization, refreshOrganization, isAdmin, isOwner, canAccessPage } = org;
+  // The workspaces the signed-in Org admin opens (null: no fence).
+  const fence = fenceOf(org);
   // The owner can close "Invite people" for one person (Team page, "Pages").
   const partOpen = usePartOpen();
   const mayInvite = partOpen('team_invite');
@@ -167,6 +172,31 @@ export const Team: React.FC = () => {
   // Which workspace each person is in (hr_person_workspaces): the owner and Org admins move people here.
   const placeScope = useHrWorkspacePeople();
   const showWorkspaceColumn = canPlacePeopleInWorkspaces(runner) && placeScope.available;
+  // What Org admins made or were given (272), for the owner, who gives and takes workspaces here.
+  // Null while it is not known, or on a database older than 272.
+  const [adminGiven, setAdminGiven] = useState<AdminWorkspace[] | null>(null);
+  const ownerOrgId = isOwner ? (organization?.organizationId ?? null) : null;
+  const readAdminGiven = useCallback(async () => {
+    if (!ownerOrgId) { setAdminGiven(null); return; }
+    try {
+      const result = await listAdminWorkspaces(ownerOrgId);
+      setAdminGiven(result.available ? result.given : null);
+    } catch {
+      setAdminGiven(null);
+    }
+  }, [ownerOrgId]);
+  useEffect(() => { void readAdminGiven(); }, [readAdminGiven]);
+  const saveAdminWorkspaces = async (person: { userId: string; displayName?: string; email?: string }, workspaceIds: string[]) => {
+    if (!ownerOrgId) return;
+    try {
+      await setAdminWorkspaces(ownerOrgId, person.userId, workspaceIds, user?.userId ?? null);
+      await readAdminGiven();
+      toast.success(`Workspaces of ${person.displayName || person.email || 'this person'} saved`);
+    } catch (err) {
+      toast.error(publicMessage(err, 'The workspaces could not be saved. Please try again.'));
+      throw err;
+    }
+  };
   const { projects, refreshProjects } = useProjects();
   // The pages chosen for each person (the "Pages" button on the row of a member, an admin or a viewer). The owner
   // chooses everything; an admin may set only the AI switches of a member or a viewer, and only those they have.
@@ -506,8 +536,8 @@ export const Team: React.FC = () => {
     (m) => m.status !== 'removed'
       && m.userId !== effectiveOwnerId
       && !inProjectIds.has(m.userId)
-      // An Org admin who runs one workspace adds its people, and people who are in no workspace yet.
-      && insideFence(homeWorkspaceId, placeScope.workspaceOf(m.userId) ?? homeWorkspaceId),
+      // An Org admin adds the people of their workspaces, and people who are in no workspace yet.
+      && reachesPlaced(fence, placeScope.workspaceOf(m.userId)),
   );
 
   const pendingInvitations = invitations.filter(
@@ -952,8 +982,8 @@ export const Team: React.FC = () => {
                         const isSelf = member.userId === user?.userId;
                         const isOwnerRow = member.role === 'owner';
                         const inOrg = !!organization && (organization.members ?? []).some((m) => m.userId === member.userId);
-                        // An Org admin who runs one workspace changes its own people only (268): somebody of another workspace is shown, not changed.
-                        const ofAnotherWorkspace = !insideFence(homeWorkspaceId, placeScope.workspaceOf(member.userId) ?? homeWorkspaceId);
+                        // An Org admin changes the people of their own workspaces only (268, 272): somebody of another workspace is shown, not changed.
+                        const ofAnotherWorkspace = !reachesPlaced(fence, placeScope.workspaceOf(member.userId));
                         const roleChoices = inOrg && !ofAnotherWorkspace
                           ? orgRoleChoices(runner, { userId: member.userId, role: orgRoleOf(member.userId) ?? undefined }, organization?.ownerId)
                           : null;
@@ -1048,8 +1078,8 @@ export const Team: React.FC = () => {
                                 {inOrg ? (() => {
                                   const placedIn = placeScope.workspaceOf(member.userId);
                                   const rowRole = orgRoleOf(member.userId) ?? undefined;
-                                  // Only the owner places an Org admin, and an Org admin places people in their own workspace.
-                                  const mayPlace = canPlacePerson(runner, { userId: member.userId, role: rowRole }) && insideFence(homeWorkspaceId, placedIn ?? homeWorkspaceId);
+                                  // Only the owner places an Org admin, and an Org admin places people in their own workspaces.
+                                  const mayPlace = canPlacePerson(runner, { userId: member.userId, role: rowRole }) && reachesPlaced(fence, placedIn);
                                   return mayPlace ? (
                                     <>
                                       <PersonWorkspaceSelect
@@ -1058,11 +1088,19 @@ export const Team: React.FC = () => {
                                         workspaces={allWorkspaces ?? []}
                                         onChange={(workspaceId) => void placeInWorkspace(member, workspaceId)}
                                       />
-                                      {isOwner && rowRole === 'admin' && (
+                                      {isOwner && rowRole === 'admin' && (adminGiven ? (
+                                        <AdminWorkspaces
+                                          name={member.displayName || member.email || 'this person'}
+                                          workspaces={allWorkspaces ?? []}
+                                          home={placedIn}
+                                          given={adminGiven.filter((g) => g.userId === member.userId).map((g) => g.workspaceId)}
+                                          onSave={(workspaceIds) => saveAdminWorkspaces(member, workspaceIds)}
+                                        />
+                                      ) : (
                                         <p className="mt-1 max-w-40 text-xs text-muted-foreground">
                                           {placedIn ? 'Org admin of this workspace only.' : 'Sees every workspace until you choose one.'}
                                         </p>
-                                      )}
+                                      ))}
                                     </>
                                   ) : (
                                     <span className="text-xs text-muted-foreground">

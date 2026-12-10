@@ -10,6 +10,7 @@ import { useWorkspaces } from "@/hooks/useWorkspaces";
 import { useProjects } from "@/hooks/useProjects";
 import { useAuth } from "@/context/AuthContext";
 import { useOrganization } from "@/context/OrganizationContext";
+import { fenceOf } from "@/lib/adminHome";
 import type { Workspace } from "@/types/workspace";
 import type { PageKey } from "@/lib/pageCatalog";
 import { isPlaceholderWorkspaceName } from "@/lib/workspaceDisplay";
@@ -109,11 +110,16 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const { workspaces, loading, DEFAULT_WORKSPACE_ID, listOrgId, refresh } = useWorkspaces();
   const { projects } = useProjects();
   const { user, loading: authLoading } = useAuth();
-  const { loading: orgLoading, organization, homeWorkspaceId } = useOrganization();
+  const org = useOrganization();
+  const { loading: orgLoading, organization } = org;
   const [chosen, setId] = useState<string>(() => readStored() || ALL_WORKSPACES_ID);
-  // An Org admin who runs one workspace is always in it: never in another one, never in "All workspaces".
-  const home = homeWorkspaceId ?? null;
-  const id = home ?? chosen;
+  // The workspaces an Org admin opens (null: no fence). With one workspace they are always in it: never
+  // in another one, never in "All workspaces". With several they choose among theirs, and "All
+  // workspaces" is all of theirs (the lists are kept to them already). With none, nothing can be chosen.
+  const fence = fenceOf(org);
+  const fenceKey = fence ? fence.join(",") : null;
+  const home = fence && fence.length === 1 ? fence[0] : null;
+  const id = home ?? (fence && chosen !== ALL_WORKSPACES_ID && !fence.includes(chosen) ? ALL_WORKSPACES_ID : chosen);
 
   // The list can be trusted only when it was read for the organisation the
   // person is in now. Everything that acts on "this workspace is not in the
@@ -156,6 +162,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const select = useCallback((asked: string) => {
     if (home) return;
     const newId = withoutUnassigned(asked) ?? ALL_WORKSPACES_ID;
+    // A workspace that is not theirs cannot be chosen.
+    if (fence && newId !== ALL_WORKSPACES_ID && !fence.includes(newId)) return;
     setId(newId);
     writeStored(newId);
     try {
@@ -163,7 +171,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     } catch {
       /* ignore */
     }
-  }, [home]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the list of ids is compared by what is in it
+  }, [home, fenceKey]);
 
   const selected = useMemo<Workspace | null>(() => {
     if (id === ALL_WORKSPACES_ID) return null;

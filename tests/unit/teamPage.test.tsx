@@ -20,6 +20,8 @@ const h = vi.hoisted(() => ({
   removeProjectMember: vi.fn(),
   removeOrganizationMember: vi.fn(),
   hr: { available: false, assign: vi.fn(), where: new Map<string, string>() },
+  /** The workspaces Org admins made or were given (272). `available` false: a database older than that. */
+  adminWs: { available: false, given: [] as Array<{ userId: string; workspaceId: string }>, list: vi.fn(), set: vi.fn() },
   closed: new Set<string>(),
   features: new Set<string>(['crm', 'email_campaigns', 'team_collaboration']),
   internals: { visible: true },
@@ -123,6 +125,10 @@ vi.mock('@/services/supabase/projectMembers', () => ({
   moveProjectMember: vi.fn(),
   removeProjectMember: h.removeProjectMember,
 }));
+vi.mock('@/services/supabase/adminWorkspaces', () => ({
+  listAdminWorkspaces: (...a: unknown[]) => h.adminWs.list(...a),
+  setAdminWorkspaces: (...a: unknown[]) => h.adminWs.set(...a),
+}));
 vi.mock('@/hooks/useHrWorkspacePeople', () => ({
   useHrWorkspacePeople: () => ({
     available: h.hr.available,
@@ -164,6 +170,10 @@ beforeEach(() => {
   h.saveAdminPages.mockReset().mockResolvedValue(undefined);
   h.isOwner = true;
   h.userId = 'me';
+  h.adminWs.available = false;
+  h.adminWs.given = [];
+  h.adminWs.list.mockReset().mockImplementation(async () => ({ available: h.adminWs.available, given: h.adminWs.given }));
+  h.adminWs.set.mockReset().mockResolvedValue(true);
   h.setOrgMemberRole.mockReset().mockResolvedValue(undefined);
   h.removeProjectMember.mockReset().mockResolvedValue(undefined);
   h.removeOrganizationMember.mockReset().mockResolvedValue({ projects: 1, ownedProjectsTransferred: 0, tasksUnassigned: 0, invitationsCancelled: 0 });
@@ -770,6 +780,91 @@ describe('Team page for an Org admin', () => {
     renderTeam();
     await screen.findByText('Alice');
     expect(screen.queryByRole('columnheader', { name: 'Workspace' })).toBeNull();
+  });
+});
+
+describe('the workspaces of an Org admin, given by the owner', () => {
+  beforeEach(() => {
+    h.hr.available = true;
+    h.hr.where = new Map([['tom', 'w']]);
+    h.adminWs.available = true;
+  });
+  afterEach(() => {
+    h.hr.available = false;
+    h.hr.where = new Map();
+  });
+
+  it('says which workspaces an Org admin opens, and lets the owner give another one', async () => {
+    renderTeam();
+    await screen.findByText('Tom');
+    const row = rowOf('Tom');
+    expect(await within(row).findByText('Opens Studio.')).toBeTruthy();
+    fireEvent.click(within(row).getByRole('button', { name: 'Workspaces for Tom' }));
+    const dialog = await screen.findByRole('dialog');
+    // Their own workspace is theirs already: it is set in the Workspace column, not here.
+    const own = within(dialog).getByRole('checkbox', { name: /Studio/ }) as HTMLInputElement;
+    expect(own.checked).toBe(true);
+    expect(own.disabled).toBe(true);
+    const shop = within(dialog).getByRole('checkbox', { name: /Shop/ }) as HTMLInputElement;
+    expect(shop.checked).toBe(false);
+    fireEvent.click(shop);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.adminWs.set).toHaveBeenCalledWith('org1', 'tom', ['w2'], 'me'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(h.toast.success).toHaveBeenCalled();
+  });
+
+  it('shows what was given already, and takes it back', async () => {
+    h.adminWs.given = [{ userId: 'tom', workspaceId: 'w2' }];
+    renderTeam();
+    await screen.findByText('Tom');
+    expect(await within(rowOf('Tom')).findByText('Opens Studio and Shop.')).toBeTruthy();
+    fireEvent.click(within(rowOf('Tom')).getByRole('button', { name: 'Workspaces for Tom' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Shop/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.adminWs.set).toHaveBeenCalledWith('org1', 'tom', [], 'me'));
+  });
+
+  it('an Org admin who was given nothing opens no workspace, and the row says so', async () => {
+    h.hr.where = new Map();
+    renderTeam();
+    await screen.findByText('Tom');
+    expect(await within(rowOf('Tom')).findByText('Opens no workspace yet.')).toBeTruthy();
+  });
+
+  it('is only on the row of an Org admin, and only for the owner', async () => {
+    renderTeam();
+    await screen.findByText('Alice');
+    await within(rowOf('Tom')).findByRole('button', { name: 'Workspaces for Tom' });
+    expect(within(rowOf('Alice')).queryByRole('button', { name: /^Workspaces for/ })).toBeNull();
+    cleanup();
+    h.isOwner = false;
+    h.userId = 'priya';
+    renderTeam();
+    await screen.findByText('Tom');
+    expect(screen.queryByRole('button', { name: /^Workspaces for/ })).toBeNull();
+    expect(h.adminWs.list).toHaveBeenCalledTimes(1);
+  });
+
+  it('on a database older than 272 the row says what it said before', async () => {
+    h.adminWs.available = false;
+    renderTeam();
+    await screen.findByText('Tom');
+    expect(await within(rowOf('Tom')).findByText('Org admin of this workspace only.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Workspaces for/ })).toBeNull();
+  });
+
+  it('never shows a raw error when it cannot be saved', async () => {
+    h.adminWs.set.mockRejectedValue(new Error('new row violates row-level security policy for table "org_admin_workspaces"'));
+    renderTeam();
+    await screen.findByText('Tom');
+    fireEvent.click(await within(rowOf('Tom')).findByRole('button', { name: 'Workspaces for Tom' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Shop/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalled());
+    expect(JSON.stringify(h.toast.error.mock.calls)).not.toContain('row-level security');
   });
 });
 
