@@ -62,13 +62,11 @@ export const TimeFixHistory: React.FC<TimeFixHistoryProps> = ({ organizationId, 
       <p className="border-b border-border/60 px-4 py-2 text-xs text-muted-foreground">
         The asks to fix a clock-in or clock-out time that were put right, and who marked each one done.
       </p>
-      <div className="border-b border-border/60 px-4 py-2">
-        <NameSearch value={query} onChange={setQuery} />
-      </div>
-      {found.length === 0 ? (
-        <p className="px-4 py-8 text-center text-sm text-muted-foreground">{NOBODY_FOUND}</p>
-      ) : (
-      <ActivityPaged pages={pages} what={WORDS}>
+      {/* The name to find and the dates, on one line. */}
+      <ActivityPaged pages={pages} what={WORDS} tools={<NameSearch value={query} onChange={setQuery} />}>
+        {found.length === 0 ? (
+          <p className="px-4 py-8 text-center text-sm text-muted-foreground">{NOBODY_FOUND}</p>
+        ) : (
         <ul className="divide-y divide-border/60">
           {pages.shown.map((r) => (
             <li key={r.id} className="space-y-1 px-4 py-3 text-sm">
@@ -83,8 +81,8 @@ export const TimeFixHistory: React.FC<TimeFixHistoryProps> = ({ organizationId, 
             </li>
           ))}
         </ul>
+        )}
       </ActivityPaged>
-      )}
     </section>
   );
 };

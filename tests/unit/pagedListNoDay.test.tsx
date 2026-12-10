@@ -1,6 +1,6 @@
 // A long list that has no day to choose (people, balances): pages only.
 import React from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
 import { usePagedList } from '@/hooks/usePagedList';
@@ -57,5 +57,82 @@ describe('a list with days ahead (holidays, leave, pay runs)', () => {
     expect(box.max).toBe('');
     fireEvent.change(box, { target: { value: '2099-12-25' } });
     expect(screen.getAllByRole('listitem')).toHaveLength(1);
+  });
+});
+
+describe('quick dates beside the search: today, the last 7 or 30 days, or a day of your own', () => {
+  // Days back from Thursday 10 December 2026, noon.
+  const NOW = new Date(2026, 11, 10, 12, 0);
+  const rows = [0, 1, 6, 7, 20, 40].map((back) => ({ id: `r${back}`, on: new Date(2026, 11, 10 - back, 9, 0) }));
+  const ahead = [0, 3, 6, 7, 25, 45].map((fwd) => ({ id: `a${fwd}`, on: new Date(2026, 11, 10 + fwd, 9, 0) }));
+
+  const List: React.FC<{ list: typeof rows; futureDays?: boolean }> = ({ list, futureDays }) => {
+    const pages = usePagedList(list, { key: 'quick', at: (r) => r.on });
+    return (
+      <ActivityPaged
+        pages={pages} futureDays={futureDays} what={{ pagesLabel: 'Pages', nothingOn: (d) => `Nothing on ${d}.` }}
+        tools={<input aria-label="Search by name" />}
+      >
+        <ul>{pages.shown.map((r) => <li key={r.id}>{r.id}</li>)}</ul>
+      </ActivityPaged>
+    );
+  };
+  const ids = () => screen.queryAllByRole('listitem').map((li) => li.textContent);
+  const choose = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+
+  it('the search and the dates are on one line', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    try {
+      render(<List list={rows} />);
+      const bar = screen.getByLabelText('Search by name').parentElement as HTMLElement;
+      expect(bar.contains(screen.getByLabelText('Show a day'))).toBe(true);
+      expect(bar.contains(screen.getByRole('button', { name: 'Last 7 days' }))).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('looking back: today, the last 7 days, the last 30 days, all, and a chosen day', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    try {
+      render(<List list={rows} />);
+      expect(ids()).toHaveLength(6);
+      choose('Today');
+      expect(ids()).toEqual(['r0']);
+      expect(screen.getByRole('button', { name: 'Today' }).getAttribute('aria-pressed')).toBe('true');
+      choose('Last 7 days');
+      expect(ids()).toEqual(['r0', 'r1', 'r6']);
+      choose('Last 30 days');
+      expect(ids()).toEqual(['r0', 'r1', 'r6', 'r7', 'r20']);
+      fireEvent.change(screen.getByLabelText('Show a day'), { target: { value: '2026-12-03' } });
+      expect(ids()).toEqual(['r7']);
+      expect(screen.getByRole('button', { name: 'Last 30 days' }).getAttribute('aria-pressed')).toBe('false');
+      choose('All');
+      expect(ids()).toHaveLength(6);
+      expect((screen.getByLabelText('Show a day') as HTMLInputElement).value).toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a list with days ahead looks forward instead, and says when nothing is in the time chosen', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    try {
+      render(<List list={ahead} futureDays />);
+      expect(screen.queryByRole('button', { name: 'Last 7 days' })).toBeNull();
+      choose('7 days ahead');
+      expect(ids()).toEqual(['a0', 'a3', 'a6']);
+      choose('30 days ahead');
+      expect(ids()).toEqual(['a0', 'a3', 'a6', 'a7', 'a25']);
+      cleanup();
+      render(<List list={[{ id: 'old', on: new Date(2026, 0, 1) }]} />);
+      choose('Today');
+      expect(screen.getByText('Nothing today.')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

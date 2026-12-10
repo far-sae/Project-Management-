@@ -56,13 +56,11 @@ export const FormerStaffList: React.FC<{
   }
   return (
     <div className={TABLE_BOX}>
-      <div className="border-b border-border/60 px-4 py-2">
-        <NameSearch value={query} onChange={setQuery} />
-      </div>
+      {/* The name to find and the dates, on one line. */}
+      <ActivityPaged pages={pages} what={PAGE_WORDS} tools={<NameSearch value={query} onChange={setQuery} />}>
       {sorted.length === 0 ? (
         <p className="px-4 py-8 text-center text-sm text-muted-foreground">{NOBODY_FOUND}</p>
       ) : (
-      <ActivityPaged pages={pages} what={PAGE_WORDS}>
       <div className="overflow-x-auto">
         <table aria-label="Former staff" className="w-full min-w-[720px] text-left text-sm">
           <thead>
@@ -94,8 +92,8 @@ export const FormerStaffList: React.FC<{
           </tbody>
         </table>
       </div>
-      </ActivityPaged>
       )}
+      </ActivityPaged>
     </div>
   );
 };
