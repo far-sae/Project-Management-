@@ -32,6 +32,12 @@ export type PerfSnapshot = { postId: string; day: string; views: number; reach: 
 
 export type TypeRow = { type: PostType | 'reel'; name: string; posts: number; avgViews: number; avgEngagement: number; rate: number | null };
 
+/** One platform's posts of the chosen days, added up. */
+export type PlatformRow = { platform: string; posts: number; views: number; reach: number; engagement: number; rate: number | null };
+
+/** The same figures for the same number of days just before the chosen ones. */
+export type Before = { days: number; posts: number; views: number; reach: number; engagement: number };
+
 export type Performance = {
   /** Posts went out in the chosen days (on the chosen platform). */
   any: boolean;
@@ -42,6 +48,12 @@ export type Performance = {
   totals: { posts: number; views: number; reach: number; engagement: number; rate: number | null; saves: number; shares: number; follows: number; impressions: number };
   reels: { count: number; views: number; avgViews: number; avgWatchSeconds: number | null; rate: number | null; best: PerfPost[]; weakest: PerfPost[] };
   types: TypeRow[];
+  /** The best posts of the chosen days, the most views first (the people reached where a platform gives no views). */
+  top: PerfPost[];
+  /** The platforms side by side, the most views first. */
+  byPlatform: PlatformRow[];
+  /** The same number of days just before, to compare the totals with. */
+  before: Before;
   overTime: { grouped: 'day' | 'week'; days: Array<{ key: string; label: string; views: number }>; any: boolean };
   byWeekday: Array<{ label: string; posts: number; avgViews: number }>;
   byHour: Array<{ hour: number; posts: number; avgViews: number }>;
@@ -53,6 +65,8 @@ const DAY_MS = 86_400_000;
 export const WEAK_AFTER_MS = 2 * DAY_MS;
 /** How many reels the best and the weakest lists hold. */
 export const REELS_LISTED = 3;
+/** How many posts the top posts list holds. */
+export const TOP_LISTED = 10;
 
 /** Likes, comments, shares and saves: the people who did something. */
 export const engagementOf = (p: PerfPost): number => p.likes + p.comments + p.shares + p.saves;
@@ -121,6 +135,27 @@ export function performance(all: PerfPost[], snapshots: PerfSnapshot[], span: Sp
     .sort((a, b) => a.views - b.views)
     .slice(0, REELS_LISTED);
 
+  // The best posts of these days, of every kind.
+  const top = [...posts].sort((a, b) => scoreOf(b) - scoreOf(a)).slice(0, TOP_LISTED);
+
+  // The platforms side by side.
+  const platforms = new Map<string, PerfPost[]>();
+  for (const post of posts) {
+    const list = platforms.get(post.platform);
+    if (list) list.push(post); else platforms.set(post.platform, [post]);
+  }
+  const byPlatform: PlatformRow[] = [...platforms].map(([name, of]) => ({
+    platform: name, posts: of.length, views: sum(of, (x) => x.views), reach: sum(of, (x) => x.reach), engagement: sum(of, engagementOf), rate: rateOf(of),
+  })).sort((a, b) => b.views - a.views || b.reach - a.reach);
+
+  // The same length of time just before, to compare with.
+  const length = to - from;
+  const earlier = onPlatform.filter((x) => x.postedAt !== null && x.postedAt.getTime() >= from - length && x.postedAt.getTime() < from);
+  const before: Before = {
+    days: Math.max(1, Math.round(length / DAY_MS)),
+    posts: earlier.length, views: sum(earlier, (x) => x.views), reach: sum(earlier, (x) => x.reach), engagement: sum(earlier, engagementOf),
+  };
+
   // The kinds of post side by side, the one with the most views first.
   const types: TypeRow[] = TYPE_ORDER.map(({ type, name, has }) => {
     const of = posts.filter((p) => has(p.postType));
@@ -182,10 +217,27 @@ export function performance(all: PerfPost[], snapshots: PerfSnapshot[], span: Sp
       weakest,
     },
     types,
+    top,
+    byPlatform,
+    before,
     overTime: { grouped, days: overDays, any: overDays.some((d) => d.views > 0) },
     byWeekday,
     byHour,
   };
+}
+
+/**
+ * A total against the same number of days just before: "Up 12% on the 30
+ * days before", "Down 5% ...", "Same as ...", or "Nothing in ..." when there
+ * was nothing then to compare with.
+ */
+export function changeText(now: number, before: number, days: number): { text: string; tone: 'up' | 'down' | 'same' } {
+  const span = days === 1 ? 'the day before' : `the ${days} days before`;
+  if (before <= 0) return { text: `Nothing in ${span}`, tone: 'same' };
+  const change = Math.round(((now - before) / before) * 100);
+  if (change > 0) return { text: `Up ${change.toLocaleString()}% on ${span}`, tone: 'up' };
+  if (change < 0) return { text: `Down ${Math.abs(change).toLocaleString()}% on ${span}`, tone: 'down' };
+  return { text: `Same as ${span}`, tone: 'same' };
 }
 
 /** Seconds as people say them: "6.5 s", "2 min 5 s", "3 h 20 min". */

@@ -125,6 +125,60 @@ describe('how the posts did', () => {
   });
 });
 
+describe('more ways to read the numbers', () => {
+  // The 30 days before the default span (26 Sep to 24 Oct): views 2,845, reach 2,290, engagement 123.
+  const BEFORE: PerfPost[] = [
+    perf('o1', { caption: 'Autumn check-ups', views: 2000, reach: 1500, likes: 100, postedAt: new Date('2026-10-10T18:00:00') }),
+    perf('o2', { platform: 'tiktok', accountId: 'tt', postType: 'short', caption: 'Floss or not', views: 845, reach: 790, likes: 23, postedAt: new Date('2026-10-01T18:00:00') }),
+  ];
+  const trendIn = (region: HTMLElement, label: string) =>
+    within(region).getByText(label, { selector: 'dt' }).parentElement?.querySelector('[data-trend]')?.textContent;
+
+  it('lists the top posts of these days, the most views first, with what each brought and a link', () => {
+    show({ performance: { posts: [...POSTS, ...BEFORE], snapshots: SNAPS } });
+    const top = part('Top posts');
+    const rows = within(top).getAllByRole('row').slice(1);
+    expect(rows.map((r) => within(r).getAllByRole('cell')[0].textContent)).toEqual(['Three brushing mistakes', 'Meet Sam', 'Post c1', 'Before and after', 'Opening hours']);
+    expect(rows[0].textContent).toContain('Instagram');
+    expect(rows[0].textContent).toContain('4,000');
+    expect(rows[0].textContent).toContain('300');
+    expect(within(rows[3]).getByRole('link', { name: /Open “Before and after” on TikTok/ }).getAttribute('href')).toBe('https://www.tiktok.com/@harbourdental/video/1');
+    // Only posts of the chosen days: nothing from October.
+    expect(top.textContent).not.toContain('Autumn check-ups');
+  });
+
+  it('shows each total against the same number of days just before', () => {
+    show({ performance: { posts: [...POSTS, ...BEFORE], snapshots: SNAPS } });
+    const totals = part('How your posts did');
+    expect(trendIn(totals, 'Total views')).toBe('Up 100% on the 30 days before');
+    expect(trendIn(totals, 'Total reach')).toBe('Up 100% on the 30 days before');
+    expect(trendIn(totals, 'Engagement')).toBe('Up 300% on the 30 days before');
+    // The note that was there stays.
+    expect(within(totals).getByText('People who saw a post')).toBeTruthy();
+  });
+
+  it('says so when nothing went out in the days before, and down when it fell', () => {
+    show();
+    expect(trendIn(part('How your posts did'), 'Total views')).toBe('Nothing in the 30 days before');
+    cleanup();
+    const bigger = [perf('o3', { views: 11_380, reach: 9160, likes: 984, postedAt: new Date('2026-10-10T18:00:00') })];
+    show({ performance: { posts: [...POSTS, ...bigger], snapshots: SNAPS } });
+    expect(trendIn(part('How your posts did'), 'Total views')).toBe('Down 50% on the 30 days before');
+  });
+
+  it('puts the platforms side by side, and hides that when one platform is chosen', () => {
+    show();
+    const box = part('By platform results');
+    const row = (name: string) => within(box).getByRole('row', { name });
+    expect(within(row('Instagram')).getAllByRole('cell').map((c) => c.textContent)).toEqual(['4', '5,090', '4,580', '452', expect.stringMatching(/%$/)]);
+    expect(within(row('TikTok')).getAllByRole('cell').map((c) => c.textContent)).toEqual(['1', '600', '0', '40', expect.any(String)]);
+    // The platform with the most views first.
+    expect(within(box).getAllByRole('row').slice(1).map((r) => r.getAttribute('aria-label'))).toEqual(['Instagram', 'TikTok']);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Platform' }), { target: { value: 'instagram' } });
+    expect(screen.queryByRole('region', { name: 'By platform results' })).toBeNull();
+  });
+});
+
 describe('how time and shares are written', () => {
   it('writes watch time the way people say it', () => {
     expect(watchTime(5.6)).toBe('5.6 s');

@@ -6,6 +6,8 @@ export interface StatItem {
   value: React.ReactNode;
   /** Small line under the value. */
   note?: React.ReactNode;
+  /** A second small line: how the figure moved ("Up 12% on the 30 days before"). */
+  trend?: { text: string; tone: 'up' | 'down' | 'same' };
   tone?: 'default' | 'danger' | 'success' | 'muted';
 }
 
@@ -33,6 +35,14 @@ export const StatStrip: React.FC<{ items: StatItem[]; className?: string }> = ({
             {item.value}
           </dd>
           {item.note && <dd className="truncate text-xs text-muted-foreground">{item.note}</dd>}
+          {item.trend && (
+            <dd
+              data-trend={item.trend.tone}
+              className={cn('truncate text-xs', item.trend.tone === 'up' ? 'text-success' : item.trend.tone === 'down' ? 'text-destructive' : 'text-muted-foreground')}
+            >
+              {item.trend.text}
+            </dd>
+          )}
         </div>
       ))}
     </dl>

@@ -7,7 +7,7 @@ import { ExternalLink, Loader2, RefreshCw } from 'lucide-react';
 import { StatStrip } from '@/components/common/StatStrip';
 import { Button } from '@/components/ui/button';
 import { Columns } from '@/components/social/Columns';
-import { performance, percent, watchTime, type PerfPost, type PerfSnapshot } from '@/lib/socialPerformance';
+import { changeText, engagementOf, performance, percent, watchTime, type PerfPost, type PerfSnapshot } from '@/lib/socialPerformance';
 import type { Span } from '@/lib/socialInsights';
 import { cn } from '@/lib/utils';
 import type { SocialAccount } from '@/types/social';
@@ -126,9 +126,9 @@ export const SocialPerformance: React.FC<Props> = ({ data, failed = false, accou
           <p className={cn(CARD, EMPTY)}>None of your pages&apos; posts went out in these days. Choose other dates.</p>
         ) : (
           <StatStrip items={[
-            { label: 'Total views', value: n(p.totals.views), note: p.totals.impressions > 0 ? `${n(p.totals.impressions)} impressions` : undefined },
-            { label: 'Total reach', value: n(p.totals.reach), note: 'People who saw a post' },
-            { label: 'Engagement', value: n(p.totals.engagement), note: 'Likes, comments, shares and saves' },
+            { label: 'Total views', value: n(p.totals.views), note: p.totals.impressions > 0 ? `${n(p.totals.impressions)} impressions` : undefined, trend: changeText(p.totals.views, p.before.views, p.before.days) },
+            { label: 'Total reach', value: n(p.totals.reach), note: 'People who saw a post', trend: changeText(p.totals.reach, p.before.reach, p.before.days) },
+            { label: 'Engagement', value: n(p.totals.engagement), note: 'Likes, comments, shares and saves', trend: changeText(p.totals.engagement, p.before.engagement, p.before.days) },
             { label: 'Engagement rate', value: percent(p.totals.rate), note: 'Engagement for each person reached' },
             { label: 'Saved', value: n(p.totals.saves) },
             { label: 'Shared', value: n(p.totals.shares) },
@@ -139,6 +139,76 @@ export const SocialPerformance: React.FC<Props> = ({ data, failed = false, accou
 
       {p?.any && (
         <>
+          <section aria-label="Top posts" className={CARD}>
+            <h3 className={CARD_HEAD}>Top posts <span className="font-normal text-muted-foreground">· the most views in these days</span></h3>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] text-left text-sm">
+                <thead>
+                  <tr className="h-9 border-b border-border text-xs text-muted-foreground">
+                    <th scope="col" className="px-4 font-medium">Post</th>
+                    <th scope="col" className="px-4 font-medium">Platform</th>
+                    <th scope="col" className="px-4 font-medium">Posted</th>
+                    <th scope="col" className="px-4 text-right font-medium">Views</th>
+                    <th scope="col" className="px-4 text-right font-medium">Engagement</th>
+                    <th scope="col" className="px-4"><span className="sr-only">Open</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {p.top.map((post) => (
+                    <tr key={post.id} className="border-b border-border/60 last:border-0">
+                      <td className="max-w-[22rem] truncate px-4 py-2.5" title={post.caption}>{post.caption || 'No caption'}</td>
+                      <td className="whitespace-nowrap px-4 py-2.5">{platformName(post.platform)}</td>
+                      <td className="whitespace-nowrap px-4 py-2.5 tabular-nums text-muted-foreground">{post.postedAt ? post.postedAt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '—'}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums">{n(post.views > 0 ? post.views : post.reach)}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums">{n(engagementOf(post))}</td>
+                      <td className="px-4 py-2.5 text-right">
+                        {post.url && (
+                          <a
+                            href={post.url} target="_blank" rel="noopener noreferrer"
+                            aria-label={`Open “${post.caption || 'this post'}” on ${platformName(post.platform)}`}
+                            className="inline-flex items-center text-muted-foreground hover:text-foreground"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                          </a>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {!platform && p.byPlatform.length > 0 && (
+            <section aria-label="By platform results" className={CARD}>
+              <h3 className={CARD_HEAD}>By platform</h3>
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="h-9 border-b border-border text-xs text-muted-foreground">
+                    <th scope="col" className="px-4 font-medium">Platform</th>
+                    <th scope="col" className="px-4 text-right font-medium">Posts</th>
+                    <th scope="col" className="px-4 text-right font-medium">Views</th>
+                    <th scope="col" className="px-4 text-right font-medium">Reach</th>
+                    <th scope="col" className="px-4 text-right font-medium">Engagement</th>
+                    <th scope="col" className="px-4 text-right font-medium">Engagement rate</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {p.byPlatform.map((row) => (
+                    <tr key={row.platform} aria-label={platformName(row.platform)} className="border-b border-border/60 last:border-0">
+                      <th scope="row" className="whitespace-nowrap px-4 py-2.5 font-medium">{platformName(row.platform)}</th>
+                      <td className="px-4 py-2.5 text-right tabular-nums">{n(row.posts)}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums">{n(row.views)}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums">{n(row.reach)}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums">{n(row.engagement)}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums">{percent(row.rate)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          )}
+
           <section aria-label="Reels and short videos" className={CARD}>
             <h3 className={CARD_HEAD}>Reels and short videos</h3>
             {p.reels.count === 0 ? (
