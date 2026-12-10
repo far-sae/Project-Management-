@@ -141,7 +141,7 @@ export const EditorFieldsStep: React.FC<EditorFieldsStepProps> = ({ draft, updat
               onPlace={place}
             />
 
-            <aside className="flex flex-col gap-3 rounded-lg border border-border p-3 lg:col-span-2 xl:sticky xl:top-4 xl:col-span-1" aria-label="Field inspector">
+            <aside className="flex flex-col gap-3 rounded-lg border border-border p-3 lg:col-span-2 xl:sticky xl:top-[calc(var(--crm-bar,0px)_+_1rem)] xl:col-span-1" aria-label="Field inspector">
               <h3 className="text-sm font-semibold">Field inspector</h3>
               {active ? (
                 <>

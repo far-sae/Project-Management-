@@ -314,7 +314,7 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
       />
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[20rem_minmax(0,1fr)]">
-        <div className="flex flex-col gap-4 lg:sticky lg:top-0 lg:max-h-[calc(100vh-1.5rem)] lg:overflow-y-auto lg:pr-1">
+        <div className="flex flex-col gap-4 lg:sticky lg:top-[var(--crm-bar,0px)] lg:max-h-[calc(100vh_-_1.5rem_-_var(--crm-bar,0px))] lg:overflow-y-auto lg:pr-1">
           <SavedSearches organizationId={organizationId} workspaceId={workspaceId} phoneCheck={phoneCheck} current={nothingToSearch ? null : filtersNow} onLoad={(filters) => { setForm(filtersToForm(filters)); setProblem(null); }} />
           <FilterPanel
             source="pdl" form={form} onChange={(patch) => setForm((old) => ({ ...old, ...patch }))}

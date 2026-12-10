@@ -381,7 +381,7 @@ export const AgreementTextEditor: React.FC<Props> = ({ value, onChange, disabled
   return (
     <div className={cn('flex min-w-0 flex-col rounded-md border border-input bg-background focus-within:ring-2 focus-within:ring-ring', className)}>
       {/* The toolbar stays at the top of the screen while a long document scrolls under it. */}
-      <div role="toolbar" aria-label="Document formatting" className="sticky top-0 z-10 flex flex-nowrap items-center gap-0.5 overflow-x-auto rounded-t-md border-b border-border bg-background px-1 py-1">
+      <div role="toolbar" aria-label="Document formatting" className="sticky top-[var(--crm-bar,0px)] z-10 flex flex-nowrap items-center gap-0.5 overflow-x-auto rounded-t-md border-b border-border bg-background px-1 py-1">
         <Tool label="Undo" icon={<Undo2 />} onClick={() => exec('undo')} disabled={disabled} />
         <Tool label="Redo" icon={<Redo2 />} onClick={() => exec('redo')} disabled={disabled} />
         <Divider />

@@ -283,7 +283,7 @@ const Settings: React.FC<{
             <PreviewCard
               workspaceId={workspaceId}
               body={() => brandingBody(form, workspace.branding)}
-              className={section === 'look' ? 'xl:sticky xl:top-0' : undefined}
+              className={section === 'look' ? 'xl:sticky xl:top-[var(--crm-bar,0px)]' : undefined}
             />
           )}
         </div>

@@ -69,8 +69,12 @@ const CrmLayoutInner: React.FC = () => {
   }
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col overflow-clip">
-      <div className="flex items-end justify-between gap-3 border-b border-border px-4 lg:px-6">
+    // --crm-bar: how tall the row of tabs is. What a CRM page keeps in view while it scrolls (a toolbar, a
+    // preview) starts that far down, under the row and not behind it.
+    <div className="flex min-w-0 flex-1 flex-col overflow-clip [--crm-bar:2.5rem]">
+      {/* The row of tabs stays at the top, whole, while the page scrolls under it. It used to move up with the
+          page: a small scroll cut the top off the credits, the workspace and the clock. */}
+      <div className="sticky top-0 z-20 flex items-end justify-between gap-3 border-b border-border bg-background px-4 lg:px-6">
         <nav aria-label="CRM sections" className="-mb-px flex min-w-0 items-stretch gap-1 overflow-x-auto">
           {tabs.map(({ to, label }) => (
             <NavLink

@@ -133,7 +133,7 @@ export const EditorDocumentStep: React.FC<EditorDocumentStepProps> = ({
           <div className={workspaceId ? 'grid items-start gap-5 xl:grid-cols-2' : 'flex flex-col gap-3'}>
           <div
             data-testid="agreement-side"
-            className="contents xl:sticky xl:top-4 xl:col-start-2 xl:row-start-1 xl:flex xl:max-h-[calc(100vh-2rem)] xl:min-w-0 xl:flex-col xl:gap-5 xl:overflow-y-auto"
+            className="contents xl:sticky xl:top-[calc(var(--crm-bar,0px)_+_1rem)] xl:col-start-2 xl:row-start-1 xl:flex xl:max-h-[calc(100vh_-_2rem_-_var(--crm-bar,0px))] xl:min-w-0 xl:flex-col xl:gap-5 xl:overflow-y-auto"
           >
             <div className="order-1 min-w-0 empty:hidden xl:order-none">
               <BlanksPanel content={draft.content} onFill={onText} disabled={busy} />
