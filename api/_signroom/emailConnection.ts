@@ -8,6 +8,7 @@ import type { Store } from "./store.js";
 import { setupSentence } from "./setupMessages.js";
 import { minutes, refuseVerdict, spend as realSpend, UNAVAILABLE_MESSAGE, workspaceLimitKey } from "./host/rateLimit.js";
 import { isOwnOrigin } from "./host/origin.js";
+import { platformApps } from "./platformEmailApp.js";
 import { decryptPassword, encryptPassword, KEY_UNAVAILABLE_MESSAGE } from "./mailbox/crypto.js";
 import { buildTestEmail } from "./mailbox/content.js";
 import { mapSmtpError, scrubForLog } from "./mailbox/errors.js";
@@ -203,6 +204,8 @@ export type EmailConnectionFullView = (EmailConnectionView | OAuthView) & {
   smtpKeptVerified: boolean;
   callbackUri: string;
   available: boolean;
+  /** Which providers a customer signs in with by address alone (the site's own app is set up). */
+  platformApps: { google: boolean; microsoft: boolean };
 };
 
 async function fullView(d: MailDeps, workspaceId: string, origin: string): Promise<EmailConnectionFullView> {
@@ -210,10 +213,11 @@ async function fullView(d: MailDeps, workspaceId: string, origin: string): Promi
   const mailbox = await d.store.getMailbox(workspaceId);
   const callbackUri = isOwnOrigin(origin) ? redirectUriFor(origin) : "";
   const available = !!d.key;
+  const sites = platformApps(d.env ?? process.env);
   // Without the key nothing can be decrypted, so nothing goes from the workspace's own mailbox.
   const platform = <V extends EmailConnectionView | OAuthView>(v: V): V => (available ? v : { ...v, mode: "platform" });
-  if (oauth) return { ...platform(oauthView(oauth, d.key ?? null)), smtpKept: !!mailbox, smtpKeptVerified: !!mailbox?.verified_at && available, callbackUri, available };
-  return { ...platform(viewOf(mailbox)), smtpKept: false, smtpKeptVerified: false, callbackUri, available };
+  if (oauth) return { ...platform(oauthView(oauth, d.key ?? null)), smtpKept: !!mailbox, smtpKeptVerified: !!mailbox?.verified_at && available, callbackUri, available, platformApps: sites };
+  return { ...platform(viewOf(mailbox)), smtpKept: false, smtpKeptVerified: false, callbackUri, available, platformApps: sites };
 }
 
 async function run(d: MailDeps, ws: Workspace, user: SignedInUser, action: EmailAction, body: Body, held: Held, origin: string): Promise<unknown> {

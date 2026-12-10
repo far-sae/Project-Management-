@@ -8,6 +8,7 @@ import type { EmailOAuth } from "./store.js";
 import { refuseVerdict, spend as realSpend, workspaceLimitKey } from "./host/rateLimit.js";
 import { isOwnOrigin } from "./host/origin.js";
 import { decryptPassword, encryptPassword, KEY_UNAVAILABLE_MESSAGE } from "./mailbox/crypto.js";
+import { PLATFORM_CLIENT, PLATFORM_OFF_MESSAGE, platformApp, type PlatformApp } from "./platformEmailApp.js";
 import {
   authorizeUrl,
   CALLBACK_PATH,
@@ -74,6 +75,8 @@ export type OAuthView = {
   status: "configured" | "authenticated" | "verified";
   mode: "live" | "platform";
   email: string;
+  /** Signs in with the site's own app: the customer only gave their address. */
+  platform: boolean;
   clientId: string;
   tenant: string;
   hasClientSecret: boolean;
@@ -89,7 +92,31 @@ const nowIso = (d: MailDeps) => new Date(nowMs(d)).toISOString();
 /** What each ciphertext is bound to: the workspace id, with a prefix so a secret and a verifier never decrypt as each other. */
 const secretsAad = (workspaceId: string) => "oauth:" + workspaceId;
 const verifierAad = (workspaceId: string) => "oauth-state:" + workspaceId;
-const appOf = (c: EmailOAuth): OAuthApp => ({ provider: c.provider, clientId: c.clientId, tenant: c.tenant });
+/** Whether the connection signs in with the site's own app (saved by address alone) rather than the workspace's. */
+const usesSiteApp = (c: Pick<EmailOAuth, "clientId">): boolean => c.clientId === PLATFORM_CLIENT;
+
+/** The site's app for this connection, or a plain refusal when it is not set up (now). */
+function siteApp(d: MailDeps, provider: "google" | "microsoft"): PlatformApp {
+  const app = platformApp(provider, d.env ?? process.env);
+  if (!app) throw new AppError(PLATFORM_OFF_MESSAGE, 503);
+  return app;
+}
+
+/** The app a sign-in or a renewal goes through: the workspace's own, or the site's. */
+function appOf(d: MailDeps, c: EmailOAuth): OAuthApp {
+  if (!usesSiteApp(c)) return { provider: c.provider, clientId: c.clientId, tenant: c.tenant };
+  const app = siteApp(d, c.provider);
+  return { provider: c.provider, clientId: app.clientId, tenant: app.tenant };
+}
+
+/**
+ * The secrets a request to the provider needs. With the site's app, its secret
+ * is added here, from the environment, for this request only: what is stored
+ * with the workspace never holds it.
+ */
+function withAppSecret(d: MailDeps, c: EmailOAuth, stored: Secrets): Secrets {
+  return usesSiteApp(c) ? { ...stored, clientSecret: siteApp(d, c.provider).clientSecret } : stored;
+}
 
 function needKey(d: MailDeps): Buffer {
   if (!d.key) throw new AppError(KEY_UNAVAILABLE_MESSAGE, 503);
@@ -124,9 +151,11 @@ export function oauthView(c: EmailOAuth, key: Buffer | null): OAuthView {
     status: c.status === "reconnect" ? "configured" : c.status,
     mode: c.status === "verified" ? "live" : "platform",
     email: c.email,
-    clientId: c.clientId,
-    tenant: c.tenant,
-    hasClientSecret: !!secrets?.clientSecret,
+    platform: usesSiteApp(c),
+    // The site's app is not the customer's to see.
+    clientId: usesSiteApp(c) ? "" : c.clientId,
+    tenant: usesSiteApp(c) ? "" : c.tenant,
+    hasClientSecret: usesSiteApp(c) || !!secrets?.clientSecret,
     ...(c.verifiedAt ? { verifiedAt: c.verifiedAt } : {}),
     ...(c.lastTestAt ? { lastTestAt: c.lastTestAt } : {}),
     ...(c.lastError ? { lastError: c.lastError } : {}),
@@ -144,6 +173,25 @@ export async function saveOAuth(d: MailDeps, ws: Workspace, b: Body): Promise<OA
   const provider = String(b.provider);
   if (provider !== "google" && provider !== "microsoft") throw new AppError("Choose a supported email provider.", 400);
   const address = email(b.email);
+  if (b.platform === true) {
+    // The site's app: only the address is the customer's. Refused before anything is written when it is not set up.
+    const app = siteApp(d, provider);
+    const key = needKey(d);
+    const old = await d.store.getEmailOAuth(ws.id);
+    const c: EmailOAuth = {
+      workspaceId: ws.id,
+      id: randomUUID(),
+      revision: (old?.revision || 0) + 1,
+      provider,
+      email: address,
+      clientId: PLATFORM_CLIENT,
+      tenant: app.tenant,
+      secretsEnc: sealSecrets(key, ws.id, {}),
+      status: "configured",
+    };
+    await d.store.replaceEmailOAuth(c);
+    return oauthView(c, key);
+  }
   const typedSecret = b.clientSecret ? String(b.clientSecret) : undefined;
   if ((typedSecret?.length || 0) > MAX_SECRET) throw new AppError(TOO_LONG_MESSAGE, 400);
   const clientId = text(b.clientId, 300);
@@ -187,7 +235,7 @@ export async function startAuthorization(d: MailDeps, ws: Workspace, userId: str
   const browser = newSecret();
   const state = newSecret();
   const verifier = randomBytes(48).toString("base64url");
-  const url = authorizeUrl(appOf(c), redirectUri, state, verifier);
+  const url = authorizeUrl(appOf(d, c), redirectUri, state, verifier);
   await d.store.insertOAuthState({
     digest: sha(state),
     browserDigest: sha(browser),
@@ -230,7 +278,7 @@ export async function finishAuthorization(
   let tokens: Awaited<ReturnType<typeof exchangeCode>>;
   let address: string;
   try {
-    tokens = await exchangeCode(d.fetch, appOf(c), stored, q.code, a.redirectUri, verifier);
+    tokens = await exchangeCode(d.fetch, appOf(d, c), withAppSecret(d, c, stored), q.code, a.redirectUri, verifier);
     address = await signedInAddress(d.fetch, c.provider, tokens.accessToken);
   } catch (e) {
     // A raw fetch error may carry a URL; only our own sentence leaves here.
@@ -288,7 +336,7 @@ export async function accessFor(d: MailDeps, c: EmailOAuth): Promise<string> {
     throw new AppError(RECONNECT_MESSAGE, 409);
   }
   if (stored.accessToken && (stored.expires || 0) > nowMs(d) + 60_000) return stored.accessToken;
-  const renewal = await renewAccess(d.fetch, appOf(c), stored);
+  const renewal = await renewAccess(d.fetch, appOf(d, c), withAppSecret(d, c, stored));
   if (renewal.kind === "refused") {
     await markReconnect(d, c);
     throw new AppError(RECONNECT_MESSAGE, 409);

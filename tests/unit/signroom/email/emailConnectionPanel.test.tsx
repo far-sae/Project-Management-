@@ -399,6 +399,47 @@ describe('connecting with a password', () => {
   });
 });
 
+describe('signing in with the site\'s own app (nothing to register)', () => {
+  const siteOn = { ...none, platformApps: { microsoft: true, google: true } };
+
+  it('asks only for the address, then sends the browser to Microsoft', async () => {
+    serve(siteOn, {
+      save: (body) => { current = signIn('microsoft', { email: String(body.email), clientId: '', tenant: '', platform: true, platformApps: siteOn.platformApps }); return { verified: false, view: current }; },
+      authorize: () => ({ url: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=abc' }),
+    });
+    await open();
+    click(/Microsoft 365 sign-in/);
+    expect(screen.queryByLabelText('Client ID')).toBeNull();
+    expect(screen.queryByLabelText('Redirect address to register')).toBeNull();
+    expect(screen.queryByLabelText('Microsoft tenant ID or domain')).toBeNull();
+    click('Sign in with Microsoft');
+    expect(await alertText()).toBe('Enter your work email address.');
+    expect(posts()).toEqual([]);
+    type('Work email address', ADDRESS);
+    click('Sign in with Microsoft');
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=abc'));
+    expect(bodyOf('save')).toEqual({ provider: 'microsoft', email: ADDRESS, platform: true });
+    expect(bodyOf('authorize')).toEqual({});
+    expectProductNameOnly();
+  });
+
+  it('still lets someone with their own app type its details', async () => {
+    serve(siteOn);
+    await open();
+    click(/Microsoft 365 sign-in/);
+    click('Use my own Microsoft app');
+    expect(screen.getByLabelText('Client ID')).toBeTruthy();
+    expect(screen.getByLabelText('Microsoft tenant ID or domain')).toBeTruthy();
+  });
+
+  it('opens on the app details when the workspace already uses its own app', async () => {
+    serve({ ...signIn('microsoft'), platformApps: siteOn.platformApps });
+    await open();
+    click('Change details');
+    expect((screen.getByLabelText('Client ID') as HTMLInputElement).value).toBe('client-123');
+  });
+});
+
 describe('connecting with Google sign-in', () => {
   it('saves the app details, then sends the browser to Google', async () => {
     serve(none, {

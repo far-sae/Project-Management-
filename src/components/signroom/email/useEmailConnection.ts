@@ -6,7 +6,7 @@ import {
   NOT_CHECKED_MESSAGE, PROVIDER_NAME, SIGN_IN_PAGE_MESSAGE, appBody, disconnectedSentence, safeSignInUrl, sentenceOf,
   smtpBody, statusOf,
   type AppForm, type AuthorizeReply, type DisconnectReply, type EmailConnectionView, type SaveReply, type SmtpForm,
-  type TestReply, type VerifyReply,
+  type SignInProvider, type TestReply, type VerifyReply,
 } from '@/lib/signroom/emailConnection';
 
 export type EmailAction = 'save' | 'test' | 'disconnect' | 'verify' | 'authorize' | 'confirm';
@@ -33,6 +33,8 @@ export interface EmailConnection {
   saveApp: (form: AppForm) => Promise<boolean>;
   /** Sends the browser to the provider's sign-in page. */
   authorize: () => Promise<void>;
+  /** With the site's own app: saves the address, then sends the browser to the provider's sign-in page. */
+  signInWithSite: (provider: SignInProvider, address: string) => Promise<void>;
   sendTest: () => Promise<boolean>;
   verify: () => Promise<boolean>;
   confirm: (code: string) => Promise<boolean>;
@@ -125,6 +127,13 @@ export function useEmailConnection(readOnly: boolean): EmailConnection {
     return true;
   };
 
+  const signInWithSite = async (provider: SignInProvider, address: string) => {
+    const saved = await run<SaveReply>('save', { provider, email: address.trim(), platform: true });
+    if (!saved) return;
+    if (saved.view) adopt(saved.view);
+    await authorize();
+  };
+
   const authorize = async () => {
     const reply = await run<AuthorizeReply>('authorize');
     if (!reply) return;
@@ -177,6 +186,6 @@ export function useEmailConnection(readOnly: boolean): EmailConnection {
   return {
     view, loadError, loadStatus, busy, error, notice,
     reload: () => load(false), say, refuse,
-    saveSmtp, saveApp, authorize, sendTest, verify, confirm, disconnect,
+    saveSmtp, saveApp, authorize, signInWithSite, sendTest, verify, confirm, disconnect,
   };
 }

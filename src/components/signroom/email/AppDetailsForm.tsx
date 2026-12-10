@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { FIELD } from '@/components/signroom/billing/shared';
 import {
-  PROVIDER_NAME, appFormOf, appProblem, isSignIn, keepsClientSecret,
+  PROVIDER_NAME, appFormOf, appProblem, isSignIn, keepsClientSecret, siteSignInProblem,
   type AppForm, type EmailConnectionView, type SignInProvider,
 } from '@/lib/signroom/emailConnection';
 import { BusyButton, HELP, PAIR, Step } from './parts';
@@ -18,13 +18,64 @@ const REGISTER: Record<SignInProvider, string> = {
   microsoft: 'In Microsoft Entra, register an application with the delegated permissions Mail.Send and User.Read, plus offline access.',
 };
 
-export const AppDetailsForm: React.FC<{
+type Props = {
   view: EmailConnectionView;
   provider: SignInProvider;
   connection: EmailConnection;
   onSaved: () => void;
   onBack?: () => void;
-}> = ({ view, provider, connection, onSaved, onBack }) => {
+};
+
+/**
+ * Step 2. With the site's own app set up, the customer only types their
+ * address and signs in. A workspace that already uses its own app, or asks
+ * for it, gets the app details form.
+ */
+export const AppDetailsForm: React.FC<Props> = (props) => {
+  const { view, provider } = props;
+  const ownAlready = !!view.configured && view.provider === provider && !view.platform && !!view.clientId;
+  const [own, setOwn] = useState(ownAlready);
+  if (view.platformApps?.[provider] && !own) return <SiteSignIn {...props} onOwnApp={() => setOwn(true)} />;
+  return <OwnAppForm {...props} />;
+};
+
+/** Sign in with the site's own app: the work address, and one button. */
+const SiteSignIn: React.FC<Props & { onOwnApp: () => void }> = ({ view, provider, connection, onBack, onOwnApp }) => {
+  const id = useId();
+  const name = PROVIDER_NAME[provider];
+  const [address, setAddress] = useState(() => (view.provider === provider ? view.email ?? '' : ''));
+  const locked = connection.busy !== null;
+  const go = async () => {
+    const problem = siteSignInProblem(address);
+    if (problem) { connection.refuse(problem); return; }
+    await connection.signInWithSite(provider, address);
+  };
+  return (
+    <Step title={`Sign in with ${name}`} step={{ n: 2, of: 5 }} next={`Next: ${name} asks you to sign in and allow sending.`}>
+      <form className="flex flex-col gap-3" noValidate onSubmit={(event) => { event.preventDefault(); void go(); }}>
+        <div className={FIELD}>
+          <Label htmlFor={`${id}-email`}>Work email address</Label>
+          <Input
+            id={`${id}-email`} type="email" maxLength={254} autoComplete="email" disabled={locked}
+            placeholder="you@yourcompany.com" value={address} onChange={(e) => setAddress(e.target.value)}
+          />
+          <p className={HELP}>Your emails will come from this address. You sign in with exactly this address at {name}, never here.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <BusyButton type="submit" working={connection.busy === 'save' || connection.busy === 'authorize'} disabled={locked}>
+            Sign in with {name}
+          </BusyButton>
+          {onBack && <Button type="button" variant="ghost" disabled={locked} onClick={onBack}>Back</Button>}
+        </div>
+        <Button type="button" variant="link" className="h-auto self-start p-0 text-xs text-muted-foreground" disabled={locked} onClick={onOwnApp}>
+          Use my own {name} app
+        </Button>
+      </form>
+    </Step>
+  );
+};
+
+const OwnAppForm: React.FC<Props> = ({ view, provider, connection, onSaved, onBack }) => {
   const id = useId();
   const [form, setForm] = useState<AppForm>(() => appFormOf(view, provider));
   const name = PROVIDER_NAME[provider];

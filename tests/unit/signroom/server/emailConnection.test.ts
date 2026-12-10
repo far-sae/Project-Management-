@@ -84,7 +84,7 @@ describe("the SMTP mailbox", () => {
     expect(view).toMatchObject({ provider: "smtp", status: "verified", mode: "live", email: "you@acme.test", host: "smtp.gmail.com", port: 465, username: "you@acme.test", preset: "gmail", security: "tls", callbackUri: CALLBACK, smtpKept: false, smtpKeptVerified: false, available: true });
     expect(JSON.stringify(view).toLowerCase()).not.toContain("password");
     expect(JSON.stringify(view)).not.toContain("app-password-1");
-    expect(await act(setup(), "view")).toEqual({ configured: false, provider: "smtp", status: "none", mode: "platform", smtpKept: false, smtpKeptVerified: false, callbackUri: CALLBACK, available: true });
+    expect(await act(setup(), "view")).toEqual({ configured: false, provider: "smtp", status: "none", mode: "platform", smtpKept: false, smtpKeptVerified: false, callbackUri: CALLBACK, available: true, platformApps: { google: false, microsoft: false } });
   });
 
   it("a save without a password keeps the stored one only for the same server and user", async () => {

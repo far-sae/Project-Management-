@@ -40,6 +40,10 @@ export interface EmailConnectionView {
   lastError?: string;
   /** The redirect address to register with Google or Microsoft. Empty when the site's address is not a known one. */
   callbackUri?: string;
+  /** Google or Microsoft sign-in with the site's own app: the customer only gave their address. */
+  platform?: boolean;
+  /** Which providers a customer signs in with by address alone (the site's own app is set up). */
+  platformApps?: { google: boolean; microsoft: boolean };
   /** A password connection is stored behind the Google or Microsoft one. */
   smtpKept?: boolean;
   /** …and it is verified, so it can send. */
@@ -294,6 +298,13 @@ export function appProblem(form: AppForm): string | null {
   if (form.provider === 'microsoft' && !validTenant(tenantOf(form))) return MESSAGES.tenant;
   if (!form.clientId.trim()) return MESSAGES.clientId;
   return null;
+}
+
+/** Why an address cannot be used to sign in with the site's app, or null. */
+export function siteSignInProblem(address: string): string | null {
+  const a = address.trim();
+  if (!a) return 'Enter your work email address.';
+  return validEmail(a) ? null : MESSAGES.email;
 }
 
 /** `POST email-connection/save` for Google or Microsoft. An empty client secret keeps the saved one. */

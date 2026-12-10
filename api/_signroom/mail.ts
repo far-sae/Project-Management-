@@ -61,6 +61,8 @@ export type MailDeps = {
   imap?: ImapReader;
   /** Whether the workspace's team is on Advanced or Premium; read from the database when omitted (tests pass a fake). */
   paidPlan?: (workspaceId: string) => Promise<boolean>;
+  /** The server's settings, for the site's own Google and Microsoft apps (platformEmailApp.ts); process.env when omitted. */
+  env?: Record<string, string | undefined>;
 };
 
 export type Mail = {
