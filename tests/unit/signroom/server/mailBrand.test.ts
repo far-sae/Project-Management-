@@ -51,7 +51,7 @@ const INVOICE = { to: "elena@rossi.example", subject: "Invoice INV-1", text: "Yo
 describe("whose email it is", () => {
   it("an email to a lead is outreach, a code or a booking is the app's own, anything else is a document", () => {
     for (const purpose of ["lead-email", "meeting-invite", "automation"]) expect(brandKindOf(purpose), purpose).toBe("outreach");
-    for (const purpose of ["otp", "billing-otp", "test", "booking-note", "booking-confirmation", "notice"]) expect(brandKindOf(purpose), purpose).toBe("service");
+    for (const purpose of ["otp", "billing-otp", "test", "booking-note", "booking-confirmation", "booking-reminder", "notice"]) expect(brandKindOf(purpose), purpose).toBe("service");
     for (const purpose of ["invite", "reminder", "completion", "invoice", "receipt", "something-new"]) expect(brandKindOf(purpose), purpose).toBe("document");
   });
 });

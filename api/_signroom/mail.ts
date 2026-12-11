@@ -500,7 +500,7 @@ async function settingsForSending(d: MailDeps, workspaceId: string): Promise<Crm
  * the notes a person gets about their own booking or agreement, and a
  * booking's confirmation. They go out in TaskCalendar's layout.
  */
-const SERVICE_PURPOSES = ["otp", "billing-otp", "test", "booking-note", "booking-confirmation", "notice"];
+const SERVICE_PURPOSES = ["otp", "billing-otp", "test", "booking-note", "booking-confirmation", "booking-reminder", "notice"];
 
 /**
  * Whose email it is, for TaskCalendar's own mark (../_lib/appBrand):
