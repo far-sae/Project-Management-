@@ -13,8 +13,8 @@ import {
 import { Button } from '@/components/ui/button';
 import { publicMessage } from '@/lib/publicError';
 import { cancelBookingFromCrm, listLeadBookings, type Booking } from '@/services/supabase/crmHub/booking';
+import { BookingAnswers, BookingWhere, JoinBookingButton, canJoin } from '@/components/booking/BookingParts';
 import { rangeWords } from '../../../api/_booking/shared/slots';
-import { isMeetingLink } from '../../../api/_booking/shared/types';
 
 interface Props {
   workspaceId: string;
@@ -76,21 +76,14 @@ export const LeadBookings: React.FC<Props> = ({ workspaceId, leadId, onChanged }
             <div className="min-w-0 text-sm">
               <p className="font-medium">{b.title}</p>
               <p className="text-muted-foreground">{when(b)}</p>
-              <p className="text-muted-foreground">
-                {b.locationKind === 'phone'
-                  ? `Phone call${b.phone ? `: ${b.phone}` : ''}`
-                  : isMeetingLink(b.locationDetail)
-                    ? <a href={b.locationDetail} target="_blank" rel="noopener noreferrer" className="break-all text-primary hover:underline">{b.locationDetail}</a>
-                    : 'Video call'}
-              </p>
-              {b.answers.map((a, i) => (
-                <p key={i} className="mt-1.5 whitespace-pre-line">
-                  <span className="block text-xs font-medium text-muted-foreground">{a.question}</span>
-                  {a.answer}
-                </p>
-              ))}
+              <p className="text-muted-foreground"><BookingWhere booking={b} /></p>
+              <BookingAnswers answers={b.answers} className="mt-1.5" />
             </div>
-            <Button variant="ghost" size="sm" className="shrink-0 text-destructive hover:text-destructive" onClick={() => setCancelling(b)}>Cancel</Button>
+            <div className="flex shrink-0 items-center gap-2">
+              {/* A video call in TaskCalendar: the person joins its room from here. */}
+              {canJoin(b) && <JoinBookingButton booking={b} />}
+              <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => setCancelling(b)}>Cancel</Button>
+            </div>
           </li>
         ))}
       </ul>

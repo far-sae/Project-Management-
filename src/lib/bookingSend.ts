@@ -48,8 +48,12 @@ export const moveBooking = (token: string, start: string, timeZone: string): Pro
 export const cancelBooking = (token: string): Promise<ChangeReply> => ask<ChangeReply>(endpoint('cancel', { token }), post({}));
 
 /** Where the meeting happens, in a few words. */
-export const whereWords = (booking: Pick<BookingView, 'location' | 'hostName'>): string =>
-  booking.location === 'phone' ? `Phone call. ${booking.hostName || 'We'} will ring you.` : 'Video call, on the link below.';
+export const whereWords = (booking: Pick<BookingView, 'location' | 'hostName'> & { link?: string | null }): string => {
+  if (booking.location === 'phone') return `Phone call. ${booking.hostName || 'We'} will ring you.`;
+  // A video call in TaskCalendar has a join link of its own; without one (the call could not be set up) it is sent later.
+  if (booking.location === 'video') return booking.link ? 'Video call. Open the link below to join.' : 'Video call. The link will be sent to you.';
+  return 'Video call, on the link below.';
+};
 
 /** The calendar file of a booking, built in the browser for "Add to calendar". */
 export function bookingCalendarFile(booking: BookingView, now: Date = new Date()): { name: string; content: string } {
@@ -63,7 +67,7 @@ export function bookingCalendarFile(booking: BookingView, now: Date = new Date()
       durationMinutes: booking.durationMinutes,
       title,
       description: booking.link ? `Join: ${booking.link}` : whereWords(booking),
-      location: booking.link ?? 'Phone call',
+      location: booking.link ?? (booking.location === 'phone' ? 'Phone call' : 'Video call'),
       cancelled: booking.status === 'cancelled',
       now,
     }),

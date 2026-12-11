@@ -17,6 +17,8 @@ export type BookingWords = {
   when: string;
   /** Where the meeting happens, as one sentence. */
   where: string;
+  /** The join link of a video call in TaskCalendar: our own link, so the page version may make a button of it. */
+  joinUrl?: string;
 };
 
 const esc = (value: string): string =>
@@ -61,12 +63,19 @@ export function bookerText(p: BookingWords, manageUrl: string | null): string {
 export function bookerHtml(p: BookingWords, manageUrl: string | null): string {
   const name = firstName(p.bookerName);
   const line = (words: string, style = "margin:0 0 16px;font-size:15px;line-height:1.6;color:#1f2937"): string => `<p style="${style}">${esc(words)}</p>`;
-  const button =
-    p.kind !== "cancelled" && manageUrl
-      ? `<tr><td style="padding:20px 28px 8px">
-<a href="${esc(manageUrl)}" style="display:inline-block;background:#1a73e8;color:#ffffff;text-decoration:none;font-size:15px;font-weight:bold;padding:12px 26px;border-radius:8px">Change or cancel</a>
+  // With a video call, joining is the main thing to do; changing the meeting is the second.
+  const join = p.kind !== "cancelled" && p.joinUrl ? p.joinUrl : null;
+  const main = "display:inline-block;background:#1a73e8;color:#ffffff;text-decoration:none;font-size:15px;font-weight:bold;padding:12px 26px;border-radius:8px";
+  const second = "display:inline-block;color:#1a73e8;text-decoration:underline;font-size:14px;padding:12px 0";
+  const buttons = [
+    ...(join ? [`<a href="${esc(join)}" style="${main}">Join the video call</a>`] : []),
+    ...(p.kind !== "cancelled" && manageUrl ? [`<a href="${esc(manageUrl)}" style="${join ? second : main}">Change or cancel</a>`] : []),
+  ];
+  const button = buttons.length
+    ? `<tr><td style="padding:20px 28px 8px">
+${buttons.join("\n&nbsp;&nbsp;\n")}
 </td></tr>`
-      : "";
+    : "";
   const foot = p.kind === "cancelled" ? "The calendar file with this email takes the meeting out of your calendar." : "The calendar file with this email adds the meeting to your calendar.";
   return `<!doctype html><html><body style="margin:0;padding:0;background:#f3f4f6">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f6;padding:24px 12px">
@@ -97,6 +106,8 @@ export type HostNote = BookingWords & {
   answers: Array<{ question: string; answer: string }>;
   /** The lead's page in the CRM, or null when there is none. */
   leadUrl: string | null;
+  /** Where the person joins the video call themself (the booking in their calendar), or null. */
+  hostJoinUrl?: string | null;
   /** Who cancelled, for a cancelled meeting. */
   cancelledBy?: "booker" | "host";
 };
@@ -117,7 +128,11 @@ export function hostText(p: HostNote): string {
           ? `The meeting with ${p.bookerName} was cancelled from the CRM.`
           : `${p.bookerName} cancelled their meeting with you.`;
   const lines = [opening, "", p.title, p.when];
-  if (p.kind !== "cancelled") lines.push(p.where);
+  if (p.kind !== "cancelled") {
+    // The guest's own link is theirs: the person joins from the app, signed in.
+    lines.push(p.hostJoinUrl ? "Where: a video call in TaskCalendar." : p.where);
+    if (p.hostJoinUrl) lines.push(`Join the video call: ${p.hostJoinUrl}`);
+  }
   lines.push("", `Email: ${p.bookerEmail}`);
   if (p.bookerPhone) lines.push(`Phone: ${p.bookerPhone}`);
   if (p.kind === "booked" && p.answers.length) {

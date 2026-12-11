@@ -9,7 +9,8 @@ import { systemLookup } from "./_signroom/mailbox/ssrf.js";
 import { nodemailerTransport } from "./_signroom/mailbox/transport.js";
 import { supabaseStore as documentsStore } from "./_signroom/store.js";
 import { needsSignIn, route as realBookingRoute, type BookingCall, type BookingDeps, type BookingMailer, type BookingResult } from "./_booking/router.js";
-import { BOOKING_FAILED_MESSAGE } from "./_booking/shared/types.js";
+import { videoSigner } from "./_booking/invite.js";
+import { ANSWERS_BYTES_MAX, BOOKING_FAILED_MESSAGE } from "./_booking/shared/types.js";
 import { supabaseStore as bookingStore } from "./_booking/store.js";
 import { route as realRoute, type FormRequest, type FormResult, type LeadFormDeps } from "./_leadForm/router.js";
 import { FORM_FAILED_MESSAGE } from "./_leadForm/shared/types.js";
@@ -26,11 +27,16 @@ import { supabaseStore } from "./_leadForm/store.js";
  *
  * Booking pages come in through the same door (?booking=<action>): a visitor
  * reads a person's page and its free times and books one. That hands out the
- * page's words and the start of each free time, and nothing else.
+ * page's words, its fields and the start of each free time, and nothing else.
  */
 export const config = { maxDuration: 60 };
 
 export const MAX_BODY_BYTES = 12_000;
+/**
+ * A booking can carry more: the answers to up to eight questions of the page's
+ * owner, in any alphabet (ANSWERS_BYTES_MAX), besides the name and the rest.
+ */
+export const MAX_BOOKING_BODY_BYTES = ANSWERS_BYTES_MAX + 12_000;
 
 export type BookingHandlerDeps = {
   route: (deps: BookingDeps, r: BookingCall) => Promise<BookingResult>;
@@ -85,13 +91,13 @@ export function leadFormHandler(d: LeadFormHandlerDeps) {
       res.status(204).end();
       return;
     }
-    const length = Number(first(req.headers["content-length"]) || 0);
-    if (length > MAX_BODY_BYTES) {
-      res.status(413).json({ error: FORM_FAILED_MESSAGE });
-      return;
-    }
     // A booking page shares this function (every function slot is in use): ?booking=<action>.
     const bookingAction = first((req.query ?? {}).booking);
+    const length = Number(first(req.headers["content-length"]) || 0);
+    if (length > (bookingAction ? MAX_BOOKING_BODY_BYTES : MAX_BODY_BYTES)) {
+      res.status(413).json({ error: bookingAction ? BOOKING_FAILED_MESSAGE : FORM_FAILED_MESSAGE });
+      return;
+    }
     if (bookingAction) {
       await bookingRequest(d.booking, bookingAction, req, res);
       return;
@@ -206,6 +212,9 @@ function buildBookingDeps(): BookingDeps | null {
     // With neither the app's sender nor a key for the workspace's own mailbox, nothing could go out.
     mail: canSend(mail) || mail.key ? mailer : null,
     site: siteOrigin() ?? "https://taskcalendar.co.uk",
+    // The same secret the call server (Supabase function call-guest) checks join links with. Read by name, kept
+    // inside the signer, never logged. Without it a video call in TaskCalendar is not offered.
+    video: videoSigner(process.env.CALL_INVITE_SECRET),
   };
 }
 

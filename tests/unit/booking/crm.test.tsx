@@ -12,9 +12,12 @@ const h = vi.hoisted(() => ({
   myBookingLink: vi.fn(),
   toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), message: vi.fn() }),
   auth: { user: { userId: 'u1' } },
+  call: { state: { status: 'idle' }, actions: { startMeeting: vi.fn() } },
 }));
 
 vi.mock('sonner', () => ({ toast: h.toast }));
+// The app's calls: only "Join" on a video booking reaches for them.
+vi.mock('@/hooks/useCall', () => ({ useCall: () => h.call }));
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => h.auth }));
 vi.mock('@/services/supabase/config', () => ({ supabase: {} }));
 vi.mock('@/services/supabase/crmHub/booking', async (original) => ({
@@ -67,6 +70,33 @@ describe('booked meetings on a lead’s page', () => {
     ]);
     render(<LeadBookings workspaceId="ws-1" leadId="lead-1" />);
     expect((await screen.findAllByRole('link')).map((a) => a.getAttribute('href'))).toEqual(['https://meet.example/sam']);
+  });
+
+  it('joins the room of a video call in TaskCalendar, and shows every answer of a longer form', async () => {
+    h.listLeadBookings.mockResolvedValue([
+      booking({
+        locationKind: 'video', roomName: 'crm:ws-1:room-1', meetingId: 'meeting-1', joinUrl: 'https://taskcalendar.co.uk/m/abc-defg-hij',
+        answers: [{ question: 'Company', answer: 'Harbour Dental' }, { question: 'Your budget?', answer: 'Under 1,000' }, { question: 'Is this your first visit?', answer: 'Yes' }],
+      }),
+    ]);
+    render(<LeadBookings workspaceId="ws-1" leadId="lead-1" />);
+    expect(await screen.findByText('Video call in TaskCalendar')).toBeTruthy();
+    for (const words of ['Company', 'Harbour Dental', 'Your budget?', 'Under 1,000', 'Is this your first visit?', 'Yes']) expect(screen.getByText(words)).toBeTruthy();
+    // The guest's own link is the guest's: the person joins the room itself.
+    expect(screen.queryByRole('link')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Join' }));
+    expect(h.call.actions.startMeeting).toHaveBeenCalledWith({ type: 'meeting', targetId: 'meeting-1', label: 'Intro call: Elena Rossi', roomName: 'crm:ws-1:room-1' }, 'video');
+  });
+
+  it('offers nothing to join for a video call that has no room, or a room that is not one', async () => {
+    h.listLeadBookings.mockResolvedValue([
+      booking({ id: 'b1', locationKind: 'video', roomName: null }),
+      booking({ id: 'b2', locationKind: 'video', roomName: 'project:123' }),
+      booking({ id: 'b3', locationKind: 'phone', roomName: 'crm:ws-1:room-1' }),
+    ]);
+    render(<LeadBookings workspaceId="ws-1" leadId="lead-1" />);
+    await screen.findAllByText('Intro call');
+    expect(screen.queryByRole('button', { name: 'Join' })).toBeNull();
   });
 
   it('cancels after a yes, says whether the lead was told, and reads the page again', async () => {

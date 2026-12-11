@@ -5,10 +5,26 @@
 // The page follows the selected workspace. It is saved by the person
 // themself; nobody else can change it. The meetings booked on it are listed
 // at the bottom and can be cancelled from there.
+//
+// The person who sends the link chooses, like an appointment schedule:
+//   - when: weekly hours, dates off, extra dates with their own hours, how
+//     far apart the start times are, and the most bookings in a day;
+//   - what people fill in: which fields are required, optional or hidden,
+//     and up to eight questions of their own (components/booking/FormBuilder);
+//   - where: a phone call, their own meeting link, or a video call in
+//     TaskCalendar with a join link of its own for every booking. That last
+//     one is offered only when the server can sign such links.
+//
+// What migration 281 added is offered only when the database has it; before
+// that the page works as it did, and the people who run the site are told.
 import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
-import { Check, Copy, ExternalLink, Loader2, Plus, X } from 'lucide-react';
+import { ExternalLink, Loader2, Plus, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
+import { BookingAnswers, JoinBookingButton, canJoin } from '@/components/booking/BookingParts';
+import { DateChoices, datesProblem, nextStretch } from '@/components/booking/DateChoices';
+import { FormBuilder } from '@/components/booking/FormBuilder';
+import { ShareBox } from '@/components/booking/ShareBox';
 import { TimePicker } from '@/components/booking/TimePicker';
 import { PageHeader } from '@/components/common/PageHeader';
 import { SetupHint } from '@/components/common/SetupHint';
@@ -25,15 +41,18 @@ import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
 import { useSelectedWorkspace } from '@/hooks/useSelectedWorkspace';
+import { useInternalsVisible } from '@/hooks/useInternalsVisible';
 import { fromChoices, timeZones } from '@/lib/crmEmail';
 import { publicMessage } from '@/lib/publicError';
 import {
-  BOOKING_NOT_SET_UP_MESSAGE, bookingUrl, cancelBookingFromCrm, getMyBookingPage, listUpcomingBookings, newBookingPage, saveBookingPage,
+  BOOKING_NEWER_MESSAGE, BOOKING_NOT_SET_UP_MESSAGE, VIDEO_SETUP_MESSAGE, bookingOptions, bookingUrl, cancelBookingFromCrm, getMyBookingPage, listUpcomingBookings,
+  newBookingPage, saveBookingPage,
   type Booking, type BookingPage, type BookingPageInput,
 } from '@/services/supabase/crmHub/booking';
-import { cleanHours, clockOf, freeSlots, minutesOf, rangeWords } from '../../../api/_booking/shared/slots';
+import { cleanForm, formProblem } from '../../../api/_booking/shared/form';
+import { cleanDaysOff, cleanExtraDays, cleanHours, freeSlots, rangeWords, slotStep } from '../../../api/_booking/shared/slots';
 import {
-  INTRO_MAX, LINK_MAX, MEETING_LENGTHS, QUESTION_MAX, QUESTIONS_AT_MOST, RANGES_PER_DAY, SLUG_MESSAGE, SLUG_RULE, TITLE_MAX, bookingPath, isMeetingLink, slugFrom,
+  INTRO_MAX, LINK_MAX, MEETING_LENGTHS, RANGES_PER_DAY, SLOT_STEPS, SLUG_MESSAGE, SLUG_RULE, TITLE_MAX, bookingPath, isMeetingLink, locationKindOf, slugFrom,
   type DayRange, type MeetingLength,
 } from '../../../api/_booking/shared/types';
 
@@ -51,6 +70,8 @@ const NOTICES: Array<{ minutes: number; label: string }> = [
   { minutes: 480, label: '8 hours' }, { minutes: 1440, label: '1 day' }, { minutes: 2880, label: '2 days' }, { minutes: 4320, label: '3 days' },
 ];
 const AHEAD = [7, 14, 30, 60, 90];
+/** The choices for the most bookings in a day; no limit is the empty choice. */
+const DAILY = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20];
 
 export const LINK_MESSAGE = 'Enter your meeting link, starting with https://';
 
@@ -68,15 +89,10 @@ const Section: React.FC<{ title: string; description?: React.ReactNode; children
 /** A saved page as the form holds it: every field in the form's own order, without the id. */
 const inputOf = (page: BookingPage): BookingPageInput => ({
   slug: page.slug, enabled: page.enabled, title: page.title, intro: page.intro, durationMinutes: page.durationMinutes, timeZone: page.timeZone, hours: page.hours,
-  bufferMinutes: page.bufferMinutes, noticeMinutes: page.noticeMinutes, maxDays: page.maxDays, questions: page.questions, locationKind: page.locationKind,
+  bufferMinutes: page.bufferMinutes, noticeMinutes: page.noticeMinutes, maxDays: page.maxDays, stepMinutes: page.stepMinutes, dailyMax: page.dailyMax,
+  daysOff: page.daysOff, extraDays: page.extraDays, form: page.form, locationKind: page.locationKind,
   locationDetail: page.locationDetail, confirmEmail: page.confirmEmail, notifyEmail: page.notifyEmail,
 });
-
-/** The stretch "More hours" adds after the last one: an hour later, two hours long, so the two do not run into one. */
-export function nextStretch(last: DayRange): DayRange {
-  const from = Math.min((minutesOf(last.to) ?? 17 * 60) + 60, 21 * 60);
-  return { from: clockOf(from), to: clockOf(Math.min(from + 120, 23 * 60 + 45)) };
-}
 
 const browserTimeZone = (): string => {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; }
@@ -92,12 +108,16 @@ export const CrmBookingPage: React.FC = () => {
   const userId = user?.userId ?? null;
 
   const [ready, setReady] = useState(true);
+  /** False while the database does not have what migration 281 added: the form builder, the dates and video calls are then not offered. */
+  const [extras, setExtras] = useState(true);
+  /** True when the server can sign the join link of a video call (it has CALL_INVITE_SECRET). */
+  const [videoReady, setVideoReady] = useState(false);
+  const internals = useInternalsVisible();
   const [loading, setLoading] = useState(true);
   const [saved, setSaved] = useState<BookingPage | null>(null);
   const [form, setForm] = useState<BookingPageInput | null>(null);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [cancelling, setCancelling] = useState<Booking | null>(null);
   const [cancelBusy, setCancelBusy] = useState(false);
@@ -112,6 +132,7 @@ export const CrmBookingPage: React.FC = () => {
     try {
       const [got, booked] = await Promise.all([getMyBookingPage(workspaceId, userId), listUpcomingBookings(workspaceId)]);
       setReady(got.ready);
+      setExtras(got.extras !== false);
       setSaved(got.page);
       if (got.page) {
         setForm(inputOf(got.page));
@@ -128,6 +149,13 @@ export const CrmBookingPage: React.FC = () => {
 
   // Another workspace: its own page.
   useEffect(() => { void load(); }, [load]);
+
+  // Whether this server can make the join link of a video call. Asked once; it is the same for every workspace.
+  useEffect(() => {
+    let live = true;
+    void bookingOptions().then((options) => { if (live) setVideoReady(options.video); });
+    return () => { live = false; };
+  }, []);
 
   const set = <K extends keyof BookingPageInput>(key: K, value: BookingPageInput[K]) => setForm((old) => (old ? { ...old, [key]: value } : old));
 
@@ -154,10 +182,14 @@ export const CrmBookingPage: React.FC = () => {
     if (!form || !workspaceId || !organizationId || !userId) return;
     if (!slugOk) { setProblem(SLUG_MESSAGE); return; }
     if (!linkOk) { setProblem(LINK_MESSAGE); return; }
+    const wrong = formProblem(form.form) ?? datesProblem(form.daysOff, form.extraDays);
+    if (wrong) { setProblem(wrong); return; }
     setSaving(true);
     setProblem(null);
     try {
-      const page = await saveBookingPage({ organizationId, workspaceId, userId }, saved?.id ?? null, { ...form, hours: cleanHours(form.hours) });
+      // What is saved is what is kept: hours joined, dates in order, questions trimmed, empty choices gone.
+      const clean = { ...form, hours: cleanHours(form.hours), daysOff: cleanDaysOff(form.daysOff), extraDays: cleanExtraDays(form.extraDays), form: cleanForm(form.form) };
+      const page = await saveBookingPage({ organizationId, workspaceId, userId }, saved?.id ?? null, clean, extras);
       setSaved(page);
       setForm(inputOf(page));
       toast.success(page.enabled ? 'Saved. Your booking page is on.' : 'Saved. Switch the page on when you are ready.');
@@ -169,16 +201,6 @@ export const CrmBookingPage: React.FC = () => {
   };
 
   const link = saved ? bookingUrl(saved.slug) : '';
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(link);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // The clipboard is blocked here: hand the link over so it can be copied by hand.
-      toast.message('Your booking link', { description: link, duration: 60_000 });
-    }
-  };
 
   const cancel = async () => {
     if (!cancelling) return;
@@ -196,11 +218,13 @@ export const CrmBookingPage: React.FC = () => {
   };
 
   // What a visitor would be offered with these settings, before anything busy is taken out.
+  // Worked out again only when one of the settings it depends on changes: typing a title or a question leaves the times alone.
+  const { timeZone, hours, durationMinutes, bufferMinutes, noticeMinutes, maxDays, stepMinutes, dailyMax, daysOff, extraDays } = form ?? ({} as Partial<BookingPageInput>);
   const preview = useMemo(() => {
-    if (!form) return [];
-    const rules = { timeZone: form.timeZone, hours: form.hours, durationMinutes: form.durationMinutes, bufferMinutes: form.bufferMinutes, noticeMinutes: form.noticeMinutes, maxDays: form.maxDays };
+    if (!timeZone || !hours || !durationMinutes) return [];
+    const rules = { timeZone, hours, durationMinutes, bufferMinutes: bufferMinutes ?? 0, noticeMinutes: noticeMinutes ?? 0, maxDays: maxDays ?? 30, stepMinutes, dailyMax, daysOff, extraDays };
     return freeSlots(rules, [], new Date()).map((ms) => new Date(ms).toISOString());
-  }, [form]);
+  }, [timeZone, hours, durationMinutes, bufferMinutes, noticeMinutes, maxDays, stepMinutes, dailyMax, daysOff, extraDays]);
   const [previewZone, setPreviewZone] = useState(browserTimeZone);
   const [previewPick, setPreviewPick] = useState<string | null>(null);
 
@@ -219,17 +243,10 @@ export const CrmBookingPage: React.FC = () => {
               <span className="font-medium text-foreground">{selected?.name ?? 'this workspace'}</span>.
             </>
           }
-          actions={saved && (
-            <>
-              <Button variant="outline" onClick={() => void copy()}>
-                {copied ? <Check aria-hidden /> : <Copy aria-hidden />}{copied ? 'Copied' : 'Copy link'}
-              </Button>
-              {saved.enabled && (
-                <Button asChild variant="outline">
-                  <a href={bookingPath(saved.slug)} target="_blank" rel="noopener noreferrer"><ExternalLink aria-hidden />Open page</a>
-                </Button>
-              )}
-            </>
+          actions={saved?.enabled && (
+            <Button asChild variant="outline">
+              <a href={bookingPath(saved.slug)} target="_blank" rel="noopener noreferrer"><ExternalLink aria-hidden />Open page</a>
+            </Button>
           )}
         />
 
@@ -243,6 +260,11 @@ export const CrmBookingPage: React.FC = () => {
           </div>
         ) : (
           <form className="flex flex-col gap-6" onSubmit={(e) => { e.preventDefault(); void save(); }} noValidate>
+            {!extras && internals && (
+              <p role="note" className="max-w-3xl rounded-lg border border-border bg-muted/40 p-4 text-sm text-muted-foreground">
+                <SetupHint>{BOOKING_NEWER_MESSAGE}</SetupHint>
+              </p>
+            )}
             <Section title="Your link" description="Send it in an email, or copy it from a lead's page. Nobody can book while the page is off.">
               <div className="flex flex-col gap-4 p-4">
                 <div className="flex items-center justify-between gap-3">
@@ -276,6 +298,12 @@ export const CrmBookingPage: React.FC = () => {
               </div>
             </Section>
 
+            {saved && (
+              <Section title="Share" description="Send your link to the people you want to meet.">
+                <ShareBox link={link} enabled={saved.enabled} title={saved.title} hostName={user?.displayName ?? ''} />
+              </Section>
+            )}
+
             <Section title="What people see">
               <div className="flex flex-col gap-4 p-4">
                 <div className={FIELD}>
@@ -299,11 +327,31 @@ export const CrmBookingPage: React.FC = () => {
                 </div>
                 <div className={FIELD}>
                   <Label htmlFor={`${id}-where`}>Where it happens</Label>
-                  <select id={`${id}-where`} className={SELECT} value={form.locationKind} onChange={(e) => set('locationKind', e.target.value === 'link' ? 'link' : 'phone')}>
+                  <select id={`${id}-where`} className={SELECT} value={form.locationKind} onChange={(e) => set('locationKind', locationKindOf(e.target.value))}>
                     <option value="phone">A phone call: I ring them</option>
                     <option value="link">My own meeting link</option>
+                    {/* Offered only when the server can make the join links; a page that already uses it keeps showing it. */}
+                    {extras && (videoReady || form.locationKind === 'video') && <option value="video">A video call in TaskCalendar</option>}
                   </select>
+                  {extras && !videoReady && form.locationKind !== 'video' && internals && (
+                    <p className="text-xs text-muted-foreground"><SetupHint>{`To offer "A video call in TaskCalendar" here: ${VIDEO_SETUP_MESSAGE}`}</SetupHint></p>
+                  )}
                 </div>
+                {form.locationKind === 'video' && (
+                  <p className="text-pretty text-xs text-muted-foreground sm:col-span-2">
+                    {videoReady ? (
+                      <>
+                        Every booking gets its own video room and its own join link. The person who books gets the link after they book: on the page, in the confirmation
+                        email and in the calendar file. You join from your calendar, the lead&apos;s page or the list below, and you let them in. The link works until a
+                        day after the meeting starts.
+                      </>
+                    ) : (
+                      <SetupHint other="Video calls are not switched on right now: people who book get no join link. Please contact support, or choose another place.">
+                        {VIDEO_SETUP_MESSAGE} Until then people who book get no join link.
+                      </SetupHint>
+                    )}
+                  </p>
+                )}
                 {form.locationKind === 'link' && (
                   <div className={`${FIELD} sm:col-span-2`}>
                     <Label htmlFor={`${id}-link`}>Meeting link</Label>
@@ -334,6 +382,26 @@ export const CrmBookingPage: React.FC = () => {
                     {(AHEAD.includes(form.maxDays) ? AHEAD : [...AHEAD, form.maxDays].sort((a, b) => a - b)).map((d) => <option key={d} value={d}>{d} days</option>)}
                   </select>
                 </div>
+                {extras && (
+                  <>
+                    <div className={FIELD}>
+                      <Label htmlFor={`${id}-step`}>Start times every</Label>
+                      <select id={`${id}-step`} className={SELECT} value={form.stepMinutes ?? ''} onChange={(e) => set('stepMinutes', e.target.value ? Number(e.target.value) : null)}>
+                        <option value="">Automatic ({slotStep(form.durationMinutes)} minutes)</option>
+                        {SLOT_STEPS.map((m) => <option key={m} value={m}>{m} minutes</option>)}
+                      </select>
+                      <p className="text-xs text-muted-foreground">How far apart the times people can pick are: 09:00, 09:15, 09:30…</p>
+                    </div>
+                    <div className={FIELD}>
+                      <Label htmlFor={`${id}-daily`}>Most bookings in a day</Label>
+                      <select id={`${id}-daily`} className={SELECT} value={form.dailyMax ?? ''} onChange={(e) => set('dailyMax', e.target.value ? Number(e.target.value) : null)}>
+                        <option value="">No limit</option>
+                        {(form.dailyMax === null || DAILY.includes(form.dailyMax) ? DAILY : [...DAILY, form.dailyMax].sort((a, b) => a - b)).map((n) => <option key={n} value={n}>{n}</option>)}
+                      </select>
+                      <p className="text-xs text-muted-foreground">Once a day has this many, its other times are not shown.</p>
+                    </div>
+                  </>
+                )}
               </div>
             </Section>
 
@@ -388,22 +456,25 @@ export const CrmBookingPage: React.FC = () => {
               </div>
             </Section>
 
-            <Section title="Your questions" description="Up to three things to ask before the meeting. Name, email and phone are always asked.">
-              <div className="flex flex-col gap-2 p-4">
-                {form.questions.map((question, i) => (
-                  <div key={i} className="flex max-w-xl items-center gap-2">
-                    <Input aria-label={`Question ${i + 1}`} maxLength={QUESTION_MAX} value={question} onChange={(e) => set('questions', form.questions.map((q, k) => (k === i ? e.target.value : q)))} placeholder="What would you like to talk about?" />
-                    <Button type="button" variant="ghost" size="icon" aria-label={`Remove question ${i + 1}`} onClick={() => set('questions', form.questions.filter((_, k) => k !== i))}>
-                      <X aria-hidden />
-                    </Button>
-                  </div>
-                ))}
-                {form.questions.length < QUESTIONS_AT_MOST && (
-                  <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => set('questions', [...form.questions, ''])}>
-                    <Plus aria-hidden />Add a question
-                  </Button>
-                )}
-              </div>
+            {extras && (
+              <Section title="Dates" description="Days you are away, and single dates you open. Your weekly hours stay as they are.">
+                <DateChoices
+                  daysOff={form.daysOff}
+                  extraDays={form.extraDays}
+                  onDaysOff={(next) => set('daysOff', next)}
+                  onExtraDays={(next) => set('extraDays', next)}
+                  timeZone={form.timeZone}
+                />
+              </Section>
+            )}
+
+            <Section
+              title="What people fill in"
+              description={extras
+                ? 'You choose what people must tell you before the meeting, and what they may skip.'
+                : 'Up to three things to ask before the meeting. Name, email and phone are always asked.'}
+            >
+              <FormBuilder form={form.form} onChange={(next) => set('form', next)} location={form.locationKind} plain={!extras} />
             </Section>
 
             <Section title="Emails" description="Nothing is emailed to people who book unless you switch it on here.">
@@ -474,9 +545,17 @@ export const CrmBookingPage: React.FC = () => {
                           {b.name} <span className="font-normal text-muted-foreground">· {b.title}{b.userId !== userId && hostOf(b.userId) ? ` · with ${hostOf(b.userId)}` : ''}</span>
                         </p>
                         <p className="text-xs text-muted-foreground">{rangeWords(b.startsAt.getTime(), Math.round((b.endsAt.getTime() - b.startsAt.getTime()) / 60_000), form.timeZone)}</p>
-                        <p className="truncate text-xs text-muted-foreground">{b.email}{b.phone ? ` · ${b.phone}` : ''}</p>
+                        <p className="truncate text-xs text-muted-foreground">{b.email}{b.phone ? ` · ${b.phone}` : ''}{b.locationKind === 'video' ? ' · Video call in TaskCalendar' : ''}</p>
+                        {b.answers.length > 0 && (
+                          <details className="mt-1">
+                            <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">Their answers ({b.answers.length})</summary>
+                            <BookingAnswers answers={b.answers} className="mt-1.5" />
+                          </details>
+                        )}
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
+                        {/* A video call in TaskCalendar: the person joins its room from here. */}
+                        {canJoin(b) && <JoinBookingButton booking={b} />}
                         {b.contactId && <Button asChild variant="outline" size="sm"><Link to={`/crm/contacts/${b.contactId}`}>Open lead</Link></Button>}
                         <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => setCancelling(b)}>Cancel</Button>
                       </div>
