@@ -4,6 +4,7 @@
 // what goes on each payslip. Nothing here works out tax: the amounts are the
 // ones on the run.
 import type { PayLine } from '@/lib/payLines';
+import { ESTIMATE_LABEL, ESTIMATE_NOTE_PAYSLIP, PARTNER_FILING_COUNTRIES, filingStateFor } from '@/lib/payrollFiling';
 import type { PayrollItem, PayrollRun } from '@/services/supabase/payroll';
 
 export interface RunCheck {
@@ -130,14 +131,23 @@ export function runSummary(items: PayrollItem[], linesByItem?: Map<string, PayLi
 const cell = (v: string): string => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 const monthText = (d: Date): string => d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
-/** One row for each person paid on the run: the net pay, the payment reference and the last digits of the bank account on file. */
-export function paymentListCsv(run: PayrollRun, items: PayrollItem[], profiles: PayProfile[] = []): string {
-  const rows = [['Name', 'Amount', 'Currency', 'Reference', 'Pay date', 'Bank account']];
+/**
+ * One row for each person paid on the run: the net pay, the payment reference
+ * and the last digits of the bank account on file. The last column says on
+ * every row whether the pay is an estimate or filed by a payroll partner for
+ * the employer's country (lib/payrollFiling.ts).
+ */
+export function paymentListCsv(
+  run: PayrollRun, items: PayrollItem[], profiles: PayProfile[] = [], country?: string | null,
+  partnerCountries: ReadonlySet<string> = PARTNER_FILING_COUNTRIES,
+): string {
+  const rows = [['Name', 'Amount', 'Currency', 'Reference', 'Pay date', 'Bank account', 'Filing status']];
   const reference = `Pay ${monthText(run.periodEnd)}`;
+  const filing = filingStateFor(country, partnerCountries) === 'estimate' ? ESTIMATE_LABEL : 'Filed by a licensed payroll partner';
   for (const i of items) {
     if (i.netPay <= 0) continue;
     const last4 = profiles.find((p) => p.userId === i.userId)?.bankLast4;
-    rows.push([nameOf(i), i.netPay.toFixed(2), i.currency, reference, run.payDate ? isoDay(run.payDate) : '', last4 ? `****${last4}` : '']);
+    rows.push([nameOf(i), i.netPay.toFixed(2), i.currency, reference, run.payDate ? isoDay(run.payDate) : '', last4 ? `****${last4}` : '', filing]);
   }
   return rows.map((r) => r.map(cell).join(',')).join('\r\n');
 }
@@ -165,6 +175,8 @@ export interface Payslip {
   employer: PayslipLine[];
   ytd: { gross: number; tax: number; net: number } | null;
   notes: string | null;
+  /** "Estimate — not filed with the tax office" and its one line; null once a payroll partner files for the country. */
+  filing?: { label: string; note: string } | null;
 }
 
 /** What goes on one person's payslip, in the order payslips print it: earnings, deductions, reimbursements, net pay, employer contributions, year to date. */
@@ -175,6 +187,10 @@ export function payslipOf(input: {
   lines: PayLine[];
   profile: Omit<PayProfile, 'userId'> | null;
   ytd: { gross: number; tax: number; net: number } | null;
+  /** The employer's country (the organisation's). */
+  country?: string | null;
+  /** The countries a payroll partner files for, when it is not the usual list. */
+  partnerCountries?: ReadonlySet<string>;
 }): Payslip {
   const { run, item: i, lines, profile } = input;
   const earnings: PayslipLine[] = [];
@@ -221,6 +237,7 @@ export function payslipOf(input: {
     employer: lines.filter((l) => l.kind === 'employer' && l.amount > 0).map((l) => ({ label: l.label, amount: l.amount })),
     ytd: input.ytd,
     notes: i.notes?.trim() || null,
+    filing: filingStateFor(input.country, input.partnerCountries) === 'estimate' ? { label: ESTIMATE_LABEL, note: ESTIMATE_NOTE_PAYSLIP } : null,
   };
 }
 

@@ -178,12 +178,12 @@ describe('the year-to-date file', () => {
     await waitFor(() => expect(h.saveTextFile).toHaveBeenCalledTimes(1));
     expect(h.yearLinePayslips).toHaveBeenCalledWith('org-1', run, '07-01');
     const [name, text] = h.saveTextFile.mock.calls[0] as [string, string];
-    expect(name).toBe('pay-year-to-date-2026-08-31.csv');
+    expect(name).toBe('pay-year-to-date-2026-08-31-estimate.csv'); // nothing is filed with the tax office: the name says so
     const lines = text.split('\r\n');
     expect(lines[0]).toBe('Employee,Pay date,Pay year,Gross pay,Gross pay YTD,Tax,Tax YTD,Net pay,EOBI (employee),EOBI (employee) YTD,Provident fund (employee),Provident fund (employee) YTD,EOBI (employer),EOBI (employer) YTD');
     expect(lines[1]).toBe('Elena Rossi,2026-08-31,2026/27,3200.00,6200.00,440.00,840.00,2760.00,10.00,20.00,160.00,160.00,50.00,50.00');
     expect(lines[2].startsWith('Tom Okafor,2026-08-31,2026/27,2000.00,2000.00,200.00,200.00,1800.00,0.00,0.00')).toBe(true);
-    expect(h.toast.success).toHaveBeenCalledWith('Year to date file made for 2 employees.');
+    expect(h.toast.success).toHaveBeenCalledWith('Year to date file made for 2 employees. Estimate — not filed with the tax office.');
   });
 
   it('is not offered while the lines are not switched on, and says so without set-up words', async () => {

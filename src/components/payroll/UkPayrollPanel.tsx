@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { publicMessage } from '@/lib/publicError';
+import { estimateFileName, filingNotice } from '@/lib/payrollFiling';
 import { saveTextFile } from '@/lib/signroom/billingCsv';
 import { EMPTY_UK_FIGURES, NI_CATEGORIES, employeeYtdCsv, taxYearOf, ukDeductions, type UkAmount, type UkFigures } from '@/lib/ukPayroll';
 import type { PayrollItem, PayrollRun } from '@/services/supabase/payroll';
@@ -48,6 +49,9 @@ const GROUPS: Array<{ title: string; note?: string; fields: Array<{ key: UkAmoun
 ];
 
 type Form = Record<UkAmount, string> & { payrollId: string; niCategory: string };
+
+/** These are the United Kingdom's figures: the country the filing label goes by. */
+const UK = 'GB';
 
 const formOf = (f: UkFigures): Form => {
   const out = { payrollId: f.payrollId, niCategory: f.niCategory || 'A' } as Form;
@@ -116,13 +120,15 @@ export const UkPayrollPanel: React.FC<Props> = ({ run, items, canEdit, money, on
   const year = taxYearOf(payDay);
 
   const mayExport = usePartOpen()('action_export'); // the owner can close Export and download for one person
+  // Until a payroll partner files for the United Kingdom, the file is an estimate and says so.
+  const filing = filingNotice(UK);
   const download = async () => {
     setExporting(true);
     try {
       const all = await yearPayslips(run.organizationId, run);
       const own = items.map((item) => ukPayslipOf(run, item, byItem.get(item.itemId)));
-      saveTextFile(`employee-ytd-${payDay}.csv`, employeeYtdCsv(own, all));
-      toast.success(`Employee YTD file made for ${items.length} ${items.length === 1 ? 'employee' : 'employees'}.`);
+      saveTextFile(estimateFileName(`employee-ytd-${payDay}.csv`, UK), employeeYtdCsv(own, all));
+      toast.success(`Employee YTD file made for ${items.length} ${items.length === 1 ? 'employee' : 'employees'}.${filing ? ` ${filing.label}.` : ''}`);
     } catch (error) {
       toast.error(publicMessage(error, 'The file could not be made. Please try again.'));
     } finally {
@@ -137,6 +143,7 @@ export const UkPayrollPanel: React.FC<Props> = ({ run, items, canEdit, money, on
           <h2 className="text-sm font-semibold text-foreground">UK payroll figures</h2>
           <p className="text-xs text-muted-foreground">
             National Insurance, pension, loans and statutory pay for each payslip, typed in from your payroll calculation. The file adds them up over the tax year {year.label}.
+            {filing && ` The file is an estimate: it is not filed with HMRC.`}
           </p>
         </div>
         {mayExport && (
