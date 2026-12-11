@@ -54,6 +54,19 @@ vi.mock('@/services/supabase/social', () => ({
   uploadSocialMedia: vi.fn(), removeSocialMedia: vi.fn(), createSocialPosts: vi.fn(),
 }));
 
+// The Studio has its own tests (aiStudio.test.tsx): here a stand-in only presses "Open in New post".
+vi.mock('@/components/social/AiStudio', async () => {
+  const { createElement: el } = await import('react');
+  const AiStudio = (p: { onOpenComposer: (start: unknown) => void }) => el('button', {
+    type: 'button',
+    onClick: () => p.onOpenComposer({
+      written: { title: 'Harbour Dental whitening offer', text: 'Book before Christmas.', tags: [], hashtags: ['smile'] },
+      media: null, accountIds: ['ig'],
+    }),
+  }, 'Stand-in: open in New post');
+  return { AiStudio, default: AiStudio };
+});
+
 import { SocialMedia } from '@/pages/SocialMedia';
 import { setInternalsVisible } from '@/lib/publicError';
 
@@ -422,6 +435,29 @@ describe('the other tabs', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Refresh numbers' }));
     await waitFor(() => expect(h.toast.error).toHaveBeenCalled());
     expect(String(h.toast.error.mock.calls.at(-1)?.[0])).not.toMatch(/claim_social|function|exist/);
+  });
+
+  it('AI Studio opens New post already filled in, and New post opens empty again afterwards', async () => {
+    await show();
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toContain('AI Studio');
+    open('AI Studio');
+    fireEvent.click(await screen.findByRole('button', { name: 'Stand-in: open in New post' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New post' }));
+    expect((dialog.getByLabelText('Title') as HTMLInputElement).value).toBe('Harbour Dental whitening offer');
+    expect((dialog.getByLabelText('Hashtags') as HTMLInputElement).value).toBe('#smile');
+    expect((dialog.getByRole('checkbox', { name: /^Post to YouTube / }) as HTMLInputElement).checked).toBe(false);
+    expect((dialog.getByRole('checkbox', { name: /^Post to Instagram / }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New post' })).toBeNull());
+    fireEvent.click(screen.getAllByRole('button', { name: 'New post' })[0]);
+    const again = within(await screen.findByRole('dialog', { name: 'New post' }));
+    expect((again.getByLabelText('Title') as HTMLInputElement).value).toBe('');
+  });
+
+  it('has no AI Studio for a person who may not make posts', async () => {
+    who.social = 'none';
+    await show();
+    expect(screen.queryByRole('tab', { name: 'AI Studio' })).toBeNull();
   });
 });
 

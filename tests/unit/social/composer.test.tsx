@@ -383,3 +383,59 @@ describe('more options for each platform', () => {
     expect(of('fb')).toMatchObject({ placement: 'reels' });
   });
 });
+
+describe('opened from the AI Studio, already filled in', () => {
+  const STUDIO_VIDEO: PostMedia = { url: 'https://abc.supabase.co/storage/v1/object/public/social-media/ws-1/studio-job-1.mp4', kind: 'video', mime: 'video/mp4', bytes: 0, name: 'studio-job-1.mp4' };
+  const start = {
+    written: {
+      title: 'Kestrel Gym open day', text: 'Come and try a class for free on Saturday.', tags: ['gym', 'open day'], hashtags: ['fitness', 'kestrelgym'],
+      youtube: { madeForKids: false, categoryId: '17' }, x: { text: 'Free class at Kestrel Gym on Saturday.' },
+    },
+    media: STUDIO_VIDEO,
+    accountIds: ['yt', 'x'],
+  };
+  const showStarted = (s: typeof start | null = start) => render(
+    <SocialComposer open start={s} onOpenChange={onOpenChange} organizationId="org-1" workspaceId="ws-1" userId="u1" accounts={ALL} onPosted={onPosted} onAddAccount={onAddAccount} />,
+  );
+
+  it('shows the words, the hashtags, the tags and the made video, going to the accounts ticked in the Studio', () => {
+    showStarted();
+    expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Kestrel Gym open day');
+    expect((screen.getByLabelText('Text') as HTMLTextAreaElement).value).toBe('Come and try a class for free on Saturday.');
+    expect((screen.getByLabelText('Tags') as HTMLInputElement).value).toBe('gym, open day');
+    expect((screen.getByLabelText('Hashtags') as HTMLInputElement).value).toBe('#fitness #kestrelgym');
+    expect(screen.getByText('studio-job-1.mp4')).toBeTruthy();
+    expect(screen.getByText('Video')).toBeTruthy();
+    expect((within(part('YouTube')).getAllByRole('checkbox')[0] as HTMLInputElement).checked).toBe(true);
+    expect((within(part('X')).getAllByRole('checkbox')[0] as HTMLInputElement).checked).toBe(true);
+    expect((within(part('TikTok')).getAllByRole('checkbox')[0] as HTMLInputElement).checked).toBe(false);
+    // The platforms' own extras: YouTube's answers and X's short text.
+    expect((within(part('YouTube')).getByRole('radio', { name: 'No, it is not made for kids' }) as HTMLInputElement).checked).toBe(true);
+    expect((within(part('X')).getByLabelText('X text') as HTMLTextAreaElement).value).toBe('Free class at Kestrel Gym on Saturday.');
+  });
+
+  it('posts it with the made video when pressed, and only then', async () => {
+    showStarted();
+    expect(h.createSocialPosts).not.toHaveBeenCalled();
+    fireEvent.click(postButton());
+    await waitFor(() => expect(h.createSocialPosts).toHaveBeenCalled());
+    const sent = h.createSocialPosts.mock.calls[0]![0] as unknown as { media: PostMedia; posts: Array<{ accountId: string }> };
+    expect(sent.media).toEqual(STUDIO_VIDEO);
+    expect(sent.posts.map((p) => p.accountId)).toEqual(['yt', 'x']);
+  });
+
+  it('does not delete the Studio’s file when it is taken off the post', () => {
+    showStarted();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the file' }));
+    expect(h.removeSocialMedia).not.toHaveBeenCalled();
+    expect(screen.queryByText('studio-job-1.mp4')).toBeNull();
+  });
+
+  it('with no start, opens empty as before', () => {
+    showStarted(null);
+    expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('');
+    for (const name of ['YouTube', 'TikTok', 'Instagram', 'Facebook', 'X']) {
+      expect((within(part(name)).getAllByRole('checkbox')[0] as HTMLInputElement).checked).toBe(true);
+    }
+  });
+});
