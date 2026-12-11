@@ -2,9 +2,10 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { useOrganization } from "@/context/OrganizationContext";
 import {
-  getOrganizationTasks,
+  fetchOrganizationTasks,
   getTasksAssignedToUser,
 } from "@/services/supabase/database";
+import { publicMessage } from "@/lib/publicError";
 import { Task } from "@/types";
 import { TASKS_CHANGED_EVENT } from "@/services/supabase/taskMove";
 
@@ -13,6 +14,8 @@ export const useAllTasks = () => {
   const { organization } = useOrganization();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
+  /** Plain words when the tasks could not be read; null otherwise. */
+  const [error, setError] = useState<string | null>(null);
 
   const orgId = useMemo(
     () =>
@@ -37,19 +40,22 @@ export const useAllTasks = () => {
     try {
       const [orgTasks, assignedTasks] = await Promise.all([
         orgId && !orgId.startsWith("local-")
-          ? getOrganizationTasks(orgId)
+          ? fetchOrganizationTasks(orgId)
           : Promise.resolve([]),
         getTasksAssignedToUser(user.userId), // ← no orgId needed anymore
       ]);
 
-      const merged = [...orgTasks, ...assignedTasks].filter(
-        (t, i, arr) => arr.findIndex((x) => x.taskId === t.taskId) === i,
-      );
+      const byId = new Map<string, Task>();
+      for (const t of [...orgTasks, ...assignedTasks]) {
+        if (!byId.has(t.taskId)) byId.set(t.taskId, t);
+      }
 
-      setTasks(merged);
+      setTasks([...byId.values()]);
+      setError(null);
       readFor.current = scope;
     } catch (err) {
       console.error("❌ useAllTasks error:", err);
+      setError(publicMessage(err, "Tasks could not be loaded. Please try again."));
       if (readFor.current !== scope) setTasks([]);
     } finally {
       setLoading(false);
@@ -103,6 +109,7 @@ export const useAllTasks = () => {
     upcomingTasks,
     overdueTasks,
     loading,
+    error,
     refresh,
   };
 };

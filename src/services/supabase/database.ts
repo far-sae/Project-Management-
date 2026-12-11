@@ -12,6 +12,7 @@ import {
   CommentAttachment,
   PRIORITY_COLORS,
   GlobalComment,
+  KanbanColumn,
 } from "@/types";
 import { ActivityEvent, CreateActivityInput } from "@/types/activity";
 import {
@@ -20,6 +21,7 @@ import {
   CreateNotificationResult,
 } from "@/types/notification";
 import { logger } from "@/lib/logger";
+import { isCompletedTaskStatus } from "@/lib/kanbanTaskColumn";
 import {
   getUserNotificationPreferences,
   isInAppNotificationAllowed,
@@ -1225,21 +1227,45 @@ export const getProjectTasks = async (
   return tasks;
 };
 
+const ORG_TASK_PAGE = 1000;
+
+/** Every task of an organisation, read 1,000 at a time (the database gives
+ *  at most 1,000 rows a reply). A failed read throws, so a page can say so
+ *  instead of showing zeros. */
+export const fetchOrganizationTasks = async (
+  organizationId: string,
+): Promise<Task[]> => {
+  const rows: Record<string, any>[] = [];
+  for (let from = 0; ; from += ORG_TASK_PAGE) {
+    const { data, error } = await supabase
+      .from("tasks")
+      .select("*")
+      .eq("organization_id", organizationId)
+      .order("due_date", { ascending: true })
+      .order("task_id", { ascending: true })
+      .range(from, from + ORG_TASK_PAGE - 1);
+    if (error) throw error;
+    const page = (data || []) as Record<string, any>[];
+    rows.push(...page);
+    if (page.length < ORG_TASK_PAGE) break;
+  }
+  return rows.map(mapOrganizationTask);
+};
+
+/** Same as fetchOrganizationTasks, but a failed read gives an empty list. */
 export const getOrganizationTasks = async (
   organizationId: string,
 ): Promise<Task[]> => {
-  const { data, error } = await supabase
-    .from("tasks")
-    .select("*")
-    .eq("organization_id", organizationId)
-    .order("due_date", { ascending: true });
-
-  if (error) {
+  try {
+    return await fetchOrganizationTasks(organizationId);
+  } catch (error) {
     logger.error("Failed to get organization tasks:", error);
     return [];
   }
+};
 
-  return (data || []).map((task) => ({
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const mapOrganizationTask = (task: Record<string, any>): Task => ({
     taskId: task.task_id,
     projectId: task.project_id,
     organizationId: task.organization_id,
@@ -1271,7 +1297,30 @@ export const getOrganizationTasks = async (
     sourceClientId: task.source_client_id ?? null,
     sourceCrmDealId: (task as { source_crm_deal_id?: string | null }).source_crm_deal_id ?? null,
     sourceCrmContactId: (task as { source_crm_contact_id?: string | null }).source_crm_contact_id ?? null,
-  })) as Task[];
+  }) as Task;
+
+/** True when the status is one of the task's own board Done columns. A board
+ *  that cannot be read counts only the built-in "done". */
+const isDoneOnTaskBoard = async (taskId: string, status: string): Promise<boolean> => {
+  if (status === "done") return true;
+  try {
+    const { data: task } = await supabase
+      .from("tasks")
+      .select("project_id")
+      .eq("task_id", taskId)
+      .maybeSingle();
+    const projectId = (task as { project_id?: string } | null)?.project_id;
+    if (!projectId) return false;
+    const { data: project } = await supabase
+      .from("projects")
+      .select("columns")
+      .eq("project_id", projectId)
+      .maybeSingle();
+    const columns = (project as { columns?: KanbanColumn[] | null } | null)?.columns;
+    return Array.isArray(columns) && isCompletedTaskStatus(status, columns);
+  } catch {
+    return false;
+  }
 };
 
 export const updateTask = async (
@@ -1288,8 +1337,9 @@ export const updateTask = async (
     updateData.description = input.description;
   if (input.status !== undefined) {
     updateData.status = input.status;
-    updateData.completed_at =
-      input.status === "done" ? new Date().toISOString() : null;
+    updateData.completed_at = (await isDoneOnTaskBoard(taskId, input.status))
+      ? new Date().toISOString()
+      : null;
   }
   if (input.priority !== undefined) {
     updateData.priority = input.priority;
