@@ -444,6 +444,31 @@ export function reminderStore(sb: SupabaseClient): ReminderStore {
       });
     },
 
+    // ── HR: the clock, documents, pay day ──
+    async openShifts(before, limit) {
+      const found = rowsIfThere("open shifts", await sb.from("time_entries").select("entry_id, user_id, organization_id, clocked_in_at").is("clocked_out_at", null).lte("clocked_in_at", before).order("clocked_in_at", { ascending: false }).limit(limit));
+      return found.filter((s) => orNull(s.user_id)).map((s) => ({ id: text(s.entry_id), userId: text(s.user_id), organizationId: text(s.organization_id), clockedInAt: text(s.clocked_in_at) }));
+    },
+
+    async documentsExpiring(organizationId, from, until, userId) {
+      let q = sb.from("employee_documents").select("id, title, user_id, organization_id, expires_on").eq("organization_id", organizationId).gte("expires_on", from).lte("expires_on", until);
+      if (userId) q = q.eq("user_id", userId);
+      const found = rowsIfThere("documents", await q.order("expires_on", { ascending: true }).limit(500));
+      if (found.length === 0) return [];
+      // Whose document it is, by the name the team knows them under. Only read for somebody who sees other people's documents.
+      const names = new Map<string, string>();
+      if (!userId) {
+        const [org] = rows("organisation", await sb.from("organizations").select("members").eq("organization_id", organizationId).limit(1));
+        for (const m of Array.isArray(org?.members) ? (org.members as Row[]) : []) names.set(text(m?.userId), text(m?.displayName).trim() || text(m?.name).trim());
+      }
+      return found.map((d) => ({ id: text(d.id), title: text(d.title), userId: text(d.user_id), personName: names.get(text(d.user_id)) ?? "", organizationId: text(d.organization_id), expiresOn: text(d.expires_on).slice(0, 10) }));
+    },
+
+    async draftPayRuns(organizationId, from, until) {
+      const found = rowsIfThere("pay runs", await sb.from("payroll_runs").select("run_id, organization_id, period_start, period_end, pay_date").eq("organization_id", organizationId).eq("status", "draft").gte("pay_date", from).lte("pay_date", until).limit(50));
+      return found.map((r) => ({ id: text(r.run_id), organizationId: text(r.organization_id), periodStart: text(r.period_start).slice(0, 10), periodEnd: text(r.period_end).slice(0, 10), payDate: text(r.pay_date).slice(0, 10) }));
+    },
+
     // ── phone numbers and the plan ──
     async numbersToWatch(until, limit) {
       const found = rowsIfThere("phone numbers", await sb.from("org_phone_numbers").select("id, organization_id, number, country, status, paid_until, unpaid_since").in("status", ["active", "unpaid"]).lte("paid_until", until).order("paid_until", { ascending: true }).limit(limit));

@@ -1,6 +1,7 @@
 import { claimReminder, MORNING, notifyPerson, opens, opensCrm, plain, usesPage, type Notice, type Reach, type ReminderBase, type ReminderContext, type ReminderPerson } from "./core.js";
 import { FOLLOW_UPS_PAGE, followUpLink, leadLink, type CrmReads } from "./crm.js";
 import { FOLLOW_UP_DUE, followUpTitle, type FollowUp, type FollowUpReads } from "./followUps.js";
+import { documentPart, payDayPart, type HrDayReads } from "./hr.js";
 import { moneyPart, type MoneyReads } from "./money.js";
 import { groupOf, type NoticeItem } from "./shared/types.js";
 import { approvalsWaitingPart, hrWaitingPart, postsWaitingPart, type WaitingReads } from "./waiting.js";
@@ -91,7 +92,7 @@ export interface DayReads {
   sequenceTasks(userId: string, until: string, limit: number): Promise<DaySequenceTask[]>;
 }
 
-type Store = ReminderBase & DayReads & FollowUpReads & CrmReads & WaitingReads & MoneyReads;
+type Store = ReminderBase & DayReads & FollowUpReads & CrmReads & WaitingReads & MoneyReads & HrDayReads;
 
 // ── words ───────────────────────────────────────────────────────────────
 
@@ -259,7 +260,7 @@ export const sequencePart: DayPart<Store> = async ({ ctx, person, reach, today }
  * here to put something else in it. After the person's own day come the
  * things that wait for their yes (waiting.ts).
  */
-export const DAY_PARTS: Array<DayPart<Store>> = [taskPart, followUpPart, meetingPart, sequencePart, hrWaitingPart, approvalsWaitingPart, postsWaitingPart, moneyPart];
+export const DAY_PARTS: Array<DayPart<Store>> = [taskPart, followUpPart, meetingPart, sequencePart, hrWaitingPart, approvalsWaitingPart, postsWaitingPart, moneyPart, documentPart, payDayPart];
 
 // ── the pass ────────────────────────────────────────────────────────────
 

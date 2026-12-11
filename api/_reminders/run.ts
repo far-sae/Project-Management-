@@ -2,6 +2,7 @@ import { remindNumbers, remindPlans } from "./billing.js";
 import { reminderContext, type ReminderContext } from "./core.js";
 import { remindColdDeals } from "./deals.js";
 import { remindFollowUps } from "./followUps.js";
+import { remindOpenShifts } from "./hr.js";
 import { nudgeNewLeads, nudgeUnansweredReplies, tellLeadReplies } from "./leads.js";
 import { remindMeetings } from "./meetings.js";
 import { runMorning } from "./morning.js";
@@ -35,6 +36,7 @@ export const REMINDER_JOBS: ReminderJob[] = [
   { name: "morning", run: runMorning },
   { name: "follow-ups", run: remindFollowUps },
   { name: "meetings", run: remindMeetings },
+  { name: "open shifts", run: remindOpenShifts },
   { name: "unanswered replies", run: nudgeUnansweredReplies },
   { name: "new leads", run: nudgeNewLeads },
   { name: "cold deals", run: remindColdDeals },

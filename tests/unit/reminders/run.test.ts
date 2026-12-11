@@ -89,6 +89,6 @@ describe("one pass over every reminder", () => {
   });
 
   it("has every reminder on its list, the urgent ones first", () => {
-    expect(REMINDER_JOBS.map((j) => j.name)).toEqual(["lead replies", "morning", "follow-ups", "meetings", "unanswered replies", "new leads", "cold deals", "phone numbers", "plans"]);
+    expect(REMINDER_JOBS.map((j) => j.name)).toEqual(["lead replies", "morning", "follow-ups", "meetings", "open shifts", "unanswered replies", "new leads", "cold deals", "phone numbers", "plans"]);
   });
 });

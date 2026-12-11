@@ -4,6 +4,7 @@ import type { NoticeRow } from "./core.js";
 import type { LeadInfo } from "./crm.js";
 import type { OpenDeal } from "./deals.js";
 import type { FollowUp } from "./followUps.js";
+import type { DraftPayRun, ExpiringDocument, OpenShift } from "./hr.js";
 import type { LeadReply, LeadTouch } from "./leads.js";
 import type { BillingPlan, ClientAccount } from "./money.js";
 import type { CollectionPayment } from "./shared/collections.js";
@@ -65,6 +66,12 @@ export type FakeReminderStore = ReminderStore & {
   seedPayment(p: CollectionPayment): void;
   /** A billing plan as it stands for the month the test asks about. */
   seedPlan(p: Partial<BillingPlan> & { name: string; workspaceId: string; expectedMinor: number }): BillingPlan;
+  /** A shift on the clock. `clockedOutAt` null: still open. */
+  seedShift(s: { id?: string; userId: string; organizationId: string; clockedInAt: string; clockedOutAt?: string | null }): { id: string; clockedOutAt: string | null };
+  /** An HR document with an expiry date. */
+  seedDocument(d: Partial<ExpiringDocument> & { title: string; userId: string; organizationId: string; expiresOn: string }): ExpiringDocument;
+  /** A pay run. Only a draft is ever mentioned. */
+  seedPayRun(r: Partial<DraftPayRun> & { organizationId: string; payDate: string; status?: string }): DraftPayRun & { status: string };
   /** One of a team's own phone numbers, with the wallet it is paid from. */
   seedNumber(n: Partial<NumberDue> & { number: string; organizationId: string; paidUntil: string }): NumberDue;
   /** The plan an organisation's owner holds, as the app stores it. */
@@ -105,6 +112,9 @@ export function fakeReminderStore(): FakeReminderStore {
   const accounts: SeededAccount[] = [];
   const payments: CollectionPayment[] = [];
   const plans: BillingPlan[] = [];
+  const shifts: Array<OpenShift & { clockedOutAt: string | null }> = [];
+  const documents: ExpiringDocument[] = [];
+  const payRuns: Array<DraftPayRun & { status: string }> = [];
   const numbers: NumberDue[] = [];
   const subscriptions: SubscriptionInfo[] = [];
   const hrRequests: SeededHrRequest[] = [];
@@ -176,6 +186,21 @@ export function fakeReminderStore(): FakeReminderStore {
     seedPlan(p) {
       const row: BillingPlan = { id: randomUUID(), clientName: "", currency: "GBP", recordedMinor: 0, invoiced: false, ...p };
       plans.push(row);
+      return row;
+    },
+    seedShift(s) {
+      const row = { id: randomUUID(), clockedOutAt: null, ...s };
+      shifts.push(row);
+      return row;
+    },
+    seedDocument(d) {
+      const row: ExpiringDocument = { id: randomUUID(), personName: "", ...d };
+      documents.push(row);
+      return row;
+    },
+    seedPayRun(r) {
+      const row = { id: randomUUID(), periodStart: "2026-12-01", periodEnd: "2026-12-31", status: "draft", ...r };
+      payRuns.push(row);
       return row;
     },
     seedNumber(n) {
@@ -330,6 +355,23 @@ export function fakeReminderStore(): FakeReminderStore {
     async billingPlans(workspaceIds) {
       check("billingPlans");
       return plans.filter((p) => workspaceIds.includes(p.workspaceId)).map(clone);
+    },
+
+    // ── HR: the clock, documents, pay day ──
+    async openShifts(before, limit) {
+      check("openShifts");
+      return shifts
+        .filter((s) => s.clockedOutAt === null && Date.parse(s.clockedInAt) <= Date.parse(before))
+        .sort(byTime((s) => s.clockedInAt)).reverse().slice(0, limit)
+        .map(({ clockedOutAt: _c, ...s }) => clone(s));
+    },
+    async documentsExpiring(organizationId, from, until, userId) {
+      check("documentsExpiring");
+      return documents.filter((d) => d.organizationId === organizationId && d.expiresOn >= from && d.expiresOn <= until && (!userId || d.userId === userId)).map(clone);
+    },
+    async draftPayRuns(organizationId, from, until) {
+      check("draftPayRuns");
+      return payRuns.filter((r) => r.organizationId === organizationId && r.status === "draft" && r.payDate >= from && r.payDate <= until).map(({ status: _s, ...r }) => clone(r));
     },
 
     // ── phone numbers and the plan ──
