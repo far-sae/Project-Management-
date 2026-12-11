@@ -71,8 +71,8 @@ const LEDGER_MAX = 5000;
  * none is there, "interested" is not known and the board shows a dash.
  */
 export const REPLY_LABEL_SOURCES = [
-  { table: "crm_email_replies", contact: "contact_id", column: "label" },
-  { table: "email_messages", contact: "contact_id", column: "reply_label" },
+  // 276_email_reply_labels.sql: one row for each labelled reply, of a campaign or of the CRM.
+  { table: "email_reply_labels", contact: "contact_id", column: "label" },
 ] as const;
 export const INTERESTED_LABEL = "interested";
 

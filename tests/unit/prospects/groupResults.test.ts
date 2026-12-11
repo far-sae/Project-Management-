@@ -141,13 +141,12 @@ describe("reading the board from the database", () => {
     const db = fakeDb((call) => {
       if (call.table === "crm_lead_searches") return { data: SEARCHES };
       if (call.table === "crm_contacts") return { data: [{ id: "a1", lead_search_id: S1 }, { id: "a2", lead_search_id: S1 }] };
-      // Campaign emails carry no label here: that place is skipped, and the other one is used.
-      if (call.table === "email_messages" && has(call, "eq", "reply_label")) return { error: { code: "42703", message: "column email_messages.reply_label does not exist" } };
       if (call.table === "email_messages") return { data: [{ contact_id: "a1", replied_at: "2026-12-09T10:00:00Z" }, { contact_id: "a2", replied_at: null }] };
       if (call.table === "crm_lead_emails") return { data: [{ contact_id: "a2", replied_at: null }] };
       if (call.table === "crm_meetings") return { data: [{ contact_id: "a1" }] };
       if (call.table === "crm_deals") return { data: [] };
-      if (call.table === "crm_email_replies") return { data: [{ contact_id: "a1" }] };
+      // The labels on replies (276): one table for campaign and CRM replies alike.
+      if (call.table === "email_reply_labels") return has(call, "eq", "label", "interested") ? { data: [{ contact_id: "a1" }] } : { data: [{ contact_id: "a1" }, { contact_id: "a2" }] };
       if (call.table === "credit_ledger") {
         if (!has(call, "like", "ref", "leads-auto:%")) return { data: [] };
         return { data: [
@@ -189,7 +188,7 @@ describe("reading the board from the database", () => {
     const noLabels = fakeDb((call) => {
       if (call.table === "crm_lead_searches") return { data: SEARCHES };
       if (call.table === "crm_contacts") return { data: [{ id: "a1", lead_search_id: S1 }] };
-      if (call.table === "crm_email_replies" || (call.table === "email_messages" && has(call, "eq", "reply_label"))) return { error: { code: "42703", message: "column does not exist" } };
+      if (call.table === "email_reply_labels") return { error: { code: "42P01", message: 'relation "email_reply_labels" does not exist' } };
       return { data: [] };
     });
     expect((await supabaseGroupsStore(noLabels.sb).resultRows(ORG, WS)).interested).toBeNull();
