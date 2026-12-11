@@ -259,6 +259,20 @@ describe("sendViaProvider", () => {
     expect(pdfBody.trim().split("\r\n").every((l) => l.length <= 76)).toBe(true);
     expect(Buffer.from(pdfBody.replace(/\s+/g, ""), "base64").equals(Buffer.from(pdf))).toBe(true);
   });
+  it("sends a calendar file as text/calendar, through Gmail and through Graph", async () => {
+    const ics = new Uint8Array(Buffer.from("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"));
+    const g = fake(() => json({ id: "g1" }));
+    await sendViaProvider(g.f, "google", "T", from, { ...m, attachments: [{ filename: "Intro call.ics", content: ics, contentType: "text/calendar" }] }, "d1");
+    const raw = Buffer.from(JSON.parse(String(g.calls[0].init.body)).raw, "base64url").toString();
+    expect(raw).toContain('Content-Type: text/calendar; charset=UTF-8; name="Intro call.ics"');
+    expect(raw).toContain('Content-Disposition: attachment; filename="Intro call.ics"');
+    expect(raw).not.toContain("application/pdf");
+    const o = fake(() => new Response(null, { status: 202 }));
+    await sendViaProvider(o.f, "microsoft", "T", from, { ...m, attachments: [{ filename: "Intro call.ics", content: ics, contentType: "text/calendar" }] }, "d1");
+    expect(JSON.parse(String(o.calls[0].init.body)).message.attachments).toEqual([
+      { "@odata.type": "#microsoft.graph.fileAttachment", name: "Intro call.ics", contentType: "text/calendar", contentBytes: Buffer.from(ics).toString("base64") },
+    ]);
+  });
   it("sends a Graph message with the PDF as a file attachment", async () => {
     const { f, calls } = fake(() => new Response(null, { status: 202 }));
     const pdf = new Uint8Array([37, 80, 68, 70, 1, 2, 3]);

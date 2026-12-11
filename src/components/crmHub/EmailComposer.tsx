@@ -6,8 +6,9 @@ import { Loader2, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { signroomClient } from '@/services/signroom/client';
 import {
-  DEFAULT_EMAIL, fillTemplate, leftBlanks, unfillTemplate, type EmailTemplateKind,
+  BOOKING_LINK, DEFAULT_EMAIL, fillTemplate, leaveOut, leftBlanks, unfillTemplate, usesBookingLink, type EmailTemplateKind,
 } from '@/lib/crmEmailTemplates';
+import { useMyBookingLinkState } from '@/hooks/useMyBookingLink';
 import { errorSentence } from '@/lib/signroom/billing';
 import {
   createEmailTemplate, listEmailTemplates, type CrmEmailTemplate,
@@ -70,7 +71,22 @@ export const EmailComposer: React.FC<Props> = ({
       .catch(() => undefined);
     return () => { alive = false; };
   }, [client, given.company, workspaceId]);
-  const values = useMemo(() => (given.company || !ours ? given : { ...given, company: ours }), [given, ours]);
+  // The sender's own booking link, for {{booking_link}} in an email to a lead or a meeting invite.
+  const booking = useMyBookingLinkState(workspaceId, usesBookingLink(kind));
+  const values = useMemo(() => {
+    const known = given.company || !ours ? given : { ...given, company: ours };
+    return booking.link ? { ...known, [BOOKING_LINK]: booking.link } : known;
+  }, [given, ours, booking.link]);
+  /** A template's words, filled in. For somebody with no booking page the line that offers the link is left out. */
+  const fill = (text: string, where: 'subject' | 'body'): string =>
+    fillTemplate(booking.known && !booking.link ? leaveOut(text, BOOKING_LINK, { wholeLine: where === 'body' }) : text, values);
+  // The link is known a moment after the window opens: a {{booking_link}} already in the email is settled then.
+  useEffect(() => {
+    if (!booking.known) return;
+    const waiting = /\{\{\s*booking_link\s*\}\}/;
+    if (waiting.test(value.subject) || waiting.test(value.body)) onChange({ subject: fill(value.subject, 'subject'), body: fill(value.body, 'body') });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [booking.known, booking.link]);
 
   const [templates, setTemplates] = useState<CrmEmailTemplate[] | null>(null);
   const [templateId, setTemplateId] = useState('');
@@ -96,11 +112,11 @@ export const EmailComposer: React.FC<Props> = ({
     setTemplateId(next === NO_TEMPLATE ? '' : next);
     setByAi(false);
     if (next === NO_TEMPLATE) {
-      onChange(start ? { subject: fillTemplate(start.subject, values), body: fillTemplate(start.body, values) } : startEmail(kind, values));
+      onChange(start ? { subject: fill(start.subject, 'subject'), body: fill(start.body, 'body') } : startEmail(kind, values));
       return;
     }
     const t = templates?.find((x) => x.id === next);
-    if (t) onChange({ subject: fillTemplate(t.subject, values).slice(0, subjectMax), body: fillTemplate(t.body, values).slice(0, bodyMax) });
+    if (t) onChange({ subject: fill(t.subject, 'subject').slice(0, subjectMax), body: fill(t.body, 'body').slice(0, bodyMax) });
   };
 
   const writeWithAi = async () => {

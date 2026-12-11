@@ -88,8 +88,12 @@ export type Mail = {
   fromMailbox?: MailboxRef;
   /** Lines that go last, after the signature (an agent email's opt-out lines). */
   footer?: string;
-  /** PDFs that go with the email, on every route. Names are cleaned here (pdfFilename). */
-  attachments?: { filename: string; content: Uint8Array }[];
+  /**
+   * The files that go with the email, on every route: PDFs, or a calendar file
+   * (`contentType: "text/calendar"`, a booking's .ics). Names are cleaned here
+   * (pdfFilename, calendarFilename).
+   */
+  attachments?: { filename: string; content: Uint8Array; contentType?: "text/calendar" }[];
 };
 
 /**
@@ -107,7 +111,24 @@ export function pdfFilename(name: string): string {
   return (base || "document") + ".pdf";
 }
 
-const filesOf = (mail: Mail) => (mail.attachments ?? []).map((a) => ({ filename: pdfFilename(a.filename), content: a.content }));
+/** A calendar file's name as it goes out: the same clean letters as a PDF's, always ending in .ics. */
+export function calendarFilename(name: string): string {
+  const base = name
+    .replace(/[^A-Za-z0-9 ._-]/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/\.ics$/i, "")
+    .replace(/^[\s.]+|[\s.]+$/g, "")
+    .slice(0, 116)
+    .trim();
+  return (base || "meeting") + ".ics";
+}
+
+const filesOf = (mail: Mail): { filename: string; content: Uint8Array; contentType?: "text/calendar" }[] =>
+  (mail.attachments ?? []).map((a) =>
+    a.contentType === "text/calendar"
+      ? { filename: calendarFilename(a.filename), content: a.content, contentType: "text/calendar" as const }
+      : { filename: pdfFilename(a.filename), content: a.content },
+  );
 
 /**
  * The value written to sr_deliveries.route for mail sent by the platform
@@ -284,7 +305,7 @@ async function viaMailbox(d: MailDeps, ws: Workspace, mail: Mail, row: MailboxRo
       subject: mail.subject,
       text: mail.text,
       html: mail.html ?? htmlOf(mail.text),
-      attachments: filesOf(mail).map((a) => ({ filename: a.filename, content: Buffer.from(a.content), contentType: "application/pdf" as const })),
+      attachments: filesOf(mail).map((a) => ({ filename: a.filename, content: Buffer.from(a.content), contentType: a.contentType ?? ("application/pdf" as const) })),
       // An email to a lead asks for its answer in this very mailbox, where the CRM reads it.
       ...(mail.lead ? { replyTo: row.from_email } : {}),
     });
@@ -343,7 +364,9 @@ async function viaResend(d: MailDeps, ws: Workspace, mail: Mail, from: string, d
         subject: mail.subject,
         text: mail.text,
         html: mail.html ?? htmlOf(mail.text),
-        ...(files.length ? { attachments: files.map((a) => ({ filename: a.filename, content: Buffer.from(a.content).toString("base64") })) } : {}),
+        ...(files.length
+          ? { attachments: files.map((a) => ({ filename: a.filename, content: Buffer.from(a.content).toString("base64"), ...(a.contentType ? { content_type: a.contentType } : {}) })) }
+          : {}),
       }),
       signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
     });

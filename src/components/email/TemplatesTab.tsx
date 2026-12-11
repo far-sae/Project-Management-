@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/dialog';
 import { Loader2, RefreshCw, Plus, Save, Pencil, Trash2, FileText, PenLine, Info } from 'lucide-react';
 import { toast } from 'sonner';
+import { BOOKING_LINK_FIELD } from '@/lib/email/bookingLink';
 import { loadFailureMessage } from '@/lib/email/schemaErrors';
 import { LoadFailure } from './LoadFailure';
 import { format } from 'date-fns';
@@ -54,6 +55,8 @@ const EMPTY_TEMPLATE_FORM: TemplateFormState = { name: '', subject: '', bodyHtml
 const TEMPLATE_MERGE_FIELDS = [
   'first_name', 'last_name', 'full_name', 'email',
   'job_title', 'pain_point', 'angle', 'group_name',
+  // The booking link of whoever sends the campaign. For a sender with no booking page it becomes nothing.
+  BOOKING_LINK_FIELD,
 ];
 
 /** Strips tags for the one-line preview under the name. */

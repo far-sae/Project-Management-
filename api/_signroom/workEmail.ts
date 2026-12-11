@@ -208,8 +208,8 @@ const CRLF = "\r\n";
 const wrapped = (data: Uint8Array | string) =>
   (typeof data === "string" ? b64(data) : Buffer.from(data).toString("base64")).match(/.{1,76}/g)?.join(CRLF) || "";
 
-/** A PDF to go with a message. mail.ts has already cleaned its name (pdfFilename). */
-export type PdfAttachment = { filename: string; content: Uint8Array };
+/** A PDF to go with a message, or a calendar file when it says so. mail.ts has already cleaned its name (pdfFilename, calendarFilename). */
+export type PdfAttachment = { filename: string; content: Uint8Array; contentType?: "text/calendar" };
 export type ProviderMessage = { to: string; subject: string; text: string; html?: string; replyTo: string; attachments?: PdfAttachment[] };
 
 /** Only the characters a clean file name may hold, so nothing can break out of a quoted MIME parameter. */
@@ -260,7 +260,7 @@ function rawMessage(from: { name: string; address: string }, m: ProviderMessage,
     const filename = safeName(file.filename);
     lines.push(
       `--${boundary}`,
-      `Content-Type: application/pdf; name="${filename}"`,
+      `Content-Type: ${file.contentType === "text/calendar" ? "text/calendar; charset=UTF-8" : "application/pdf"}; name="${filename}"`,
       `Content-Disposition: attachment; filename="${filename}"`,
       "Content-Transfer-Encoding: base64",
       "",
@@ -297,7 +297,7 @@ export async function sendViaProvider(
                   attachments: m.attachments.map((file) => ({
                     "@odata.type": "#microsoft.graph.fileAttachment",
                     name: safeName(file.filename),
-                    contentType: "application/pdf",
+                    contentType: file.contentType ?? "application/pdf",
                     contentBytes: Buffer.from(file.content).toString("base64"),
                   })),
                 }

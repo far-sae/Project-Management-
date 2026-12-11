@@ -42,6 +42,8 @@ import type {
   SequenceStatus, SequenceStepKind,
 } from '@/lib/email/types';
 import { AudiencePicker, type AudienceSelection } from './AudiencePicker';
+import { useMyBookingLink } from '@/hooks/useMyBookingLink';
+import { withBookingField, withBookingLink } from '@/lib/email/bookingLink';
 import { RichTextEditor } from './RichTextEditor';
 import { stopReasonLabel } from './EnrollmentTable';
 import { SequencePeople } from './SequencePeople';
@@ -461,7 +463,14 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
    */
   const [setup, setSetup] = useState<Readiness | null>(null);
   const [suppressions, setSuppressions] = useState<EmailSuppression[]>([]);
-  const [audience, setAudience] = useState<AudienceSelection>(EMPTY_AUDIENCE);
+  const [chosenAudience, setAudience] = useState<AudienceSelection>(EMPTY_AUDIENCE);
+  // {{booking_link}}: the booking link of the person enrolling, carried by every person enrolled like a
+  // first name is. Somebody with no booking page has none: the word is then not offered.
+  const bookingLink = useMyBookingLink(workspaceId);
+  const audience = useMemo(
+    () => (bookingLink ? { ...chosenAudience, recipients: withBookingLink(chosenAudience.recipients, bookingLink) } : chosenAudience),
+    [chosenAudience, bookingLink],
+  );
   /**
    * Bumped after enrolling so the picker remounts and forgets what was chosen.
    * Leaving the last batch selected under an Enroll button is how the same
@@ -542,11 +551,11 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
     ];
     if (audience.mode === 'csv') {
       const base = ['first_name', 'last_name', 'full_name', 'email'];
-      return [...base, ...audience.csvColumns.filter((c) => !base.includes(c))];
+      return withBookingField([...base, ...audience.csvColumns.filter((c) => !base.includes(c))], bookingLink);
     }
-    if (audience.mode === 'paste') return ['email'];
-    return contactFields;
-  }, [audience.mode, audience.csvColumns]);
+    if (audience.mode === 'paste') return withBookingField(['email'], bookingLink);
+    return withBookingField(contactFields, bookingLink);
+  }, [audience.mode, audience.csvColumns, bookingLink]);
 
   /** A step already sent to somebody. Its wording is fixed — including the
    *  subject people have already received — so nothing here edits it. */
