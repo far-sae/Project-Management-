@@ -3,7 +3,7 @@ import { publicMessage } from '@/lib/publicError';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useId } from 'react';
 import {
   Task, TaskPriority, KanbanColumn, DEFAULT_COLUMNS, PRIORITY_COLORS,
-  CreateTaskInput, TaskAssignee, Project, TaskComment,
+  CreateTaskInput, TaskAssignee, Project, TaskComment, TaskAttachment,
 } from '@/types';
 import {
   Dialog, DialogClose, DialogContent, DialogTitle,
@@ -63,6 +63,7 @@ import {
   notifyTaskCommentMentions,
   subscribeToComments,
   upsertCommentDraft,
+  updateTask,
   verifyTaskLockPin,
 } from '@/services/supabase/database';
 import { dispatchNotificationsRefresh } from '@/lib/notificationEvents';
@@ -190,6 +191,10 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [commentTimeSpentMinutes, setCommentTimeSpentMinutes] = useState<number | ''>('');
   const [showTimeSpent, setShowTimeSpent] = useState(false);
   const [commentLoading, setCommentLoading] = useState(false);
+  /** The task's own files once one was attached here, until the task itself is read again. */
+  const [taskFiles, setTaskFiles] = useState<TaskAttachment[] | null>(null);
+  const [attachingFiles, setAttachingFiles] = useState(false);
+  const taskFileInputRef = useRef<HTMLInputElement>(null);
   const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
   const [taskComments, setTaskComments] = useState<TaskComment[]>([]);
   /** False until the first realtime snapshot arrives — drives the skeleton. */
@@ -1223,6 +1228,51 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       ? '⌘'
       : 'Ctrl';
 
+  // The task was read again (or another task opened): its own list is the true one.
+  useEffect(() => {
+    setTaskFiles(null);
+  }, [task?.taskId, task?.attachments]);
+
+  /**
+   * "Attach" in Attachments: the files go on the task itself, never into a
+   * comment (Attach in the comment box is for that). Uploaded first, then the
+   * task's list is saved once with them added.
+   */
+  const handleAttachToTask = useCallback(async (list: FileList | null) => {
+    if (readOnlyTask || !task || !user || !list || list.length === 0) return;
+    const files = Array.from(list);
+    setAttachingFiles(true);
+    const toastId = toast.loading(files.length === 1 ? 'Attaching the file…' : `Attaching ${files.length} files…`);
+    try {
+      const added: TaskAttachment[] = [];
+      for (const file of files) {
+        if (file.size > MAX_FILE_SIZE) {
+          toast.error(`${file.name} is over the 500 MB limit`);
+          continue;
+        }
+        const up = await uploadCommentAttachment(file, task.taskId, orgId, {
+          projectId,
+          userId: user.userId,
+          userName: user.displayName || 'Unknown',
+        });
+        added.push({ ...up, uploadedBy: user.userId, uploadedAt: new Date(), size: file.size });
+      }
+      if (added.length === 0) {
+        toast.success('Nothing was attached.', { id: toastId });
+        return;
+      }
+      const next = [...(taskFiles ?? task.attachments ?? []), ...added];
+      await updateTask(task.taskId, { attachments: next }, orgId);
+      setTaskFiles(next);
+      toast.success(added.length === 1 ? 'File attached to the task' : `${added.length} files attached to the task`, { id: toastId });
+    } catch {
+      toast.error('The files could not be attached. Please try again.', { id: toastId });
+    } finally {
+      setAttachingFiles(false);
+      if (taskFileInputRef.current) taskFileInputRef.current.value = '';
+    }
+  }, [readOnlyTask, task, user, orgId, projectId, taskFiles, MAX_FILE_SIZE]);
+
   /** Files from the task itself plus everything attached in comments. */
   const allAttachments = useMemo(() => {
     const seen = new Set<string>();
@@ -1233,10 +1283,10 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       seen.add(key);
       list.push(a);
     };
-    for (const a of task?.attachments ?? []) push(a);
+    for (const a of taskFiles ?? task?.attachments ?? []) push(a);
     for (const c of taskComments) for (const a of c.attachments ?? []) push(a);
     return list;
-  }, [task?.attachments, taskComments]);
+  }, [taskFiles, task?.attachments, taskComments]);
 
   const commentCount = taskComments.length;
 
@@ -1958,7 +2008,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 </div>
               </section>
 
-              {/* Attachments (everything uploaded on this task's comments) */}
+              {/* Attachments: the task's own files (Attach here), and the files of its comments. */}
               {isEditing && task && (
                 <section className="space-y-2" aria-labelledby={ids.attachmentsHeading}>
                   <div className="flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1">
@@ -1970,26 +2020,35 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                     )}
                     <span className="flex-1" aria-hidden />
                     {!readOnlyTask && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          setActiveTab('comments');
-                          commentFileInputRef.current?.click();
-                        }}
-                        className={inlineGhostButton}
-                      >
-                        <Paperclip className="!size-3.5" aria-hidden />
-                        Attach
-                      </Button>
+                      <>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          aria-label="Attach files to this task"
+                          disabled={attachingFiles}
+                          onClick={() => taskFileInputRef.current?.click()}
+                          className={inlineGhostButton}
+                        >
+                          {attachingFiles ? <Loader2 className="!size-3.5 animate-spin" aria-hidden /> : <Paperclip className="!size-3.5" aria-hidden />}
+                          Attach
+                        </Button>
+                        <input
+                          ref={taskFileInputRef}
+                          type="file"
+                          multiple
+                          className="hidden"
+                          aria-label="Files for this task"
+                          onChange={(e) => void handleAttachToTask(e.target.files)}
+                        />
+                      </>
                     )}
                   </div>
                   {!commentsLoaded ? (
                     <div className="h-8 w-40 rounded-md bg-secondary motion-safe:animate-pulse" role="status" aria-label="Loading attachments" />
                   ) : allAttachments.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
-                      No files yet{readOnlyTask ? '.' : ' — attach them to a comment.'}
+                      No files yet{readOnlyTask ? '.' : ' — attach them here, or to a comment.'}
                     </p>
                   ) : (
                     <AttachmentChips attachments={allAttachments} />
