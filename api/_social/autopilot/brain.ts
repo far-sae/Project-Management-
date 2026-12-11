@@ -16,7 +16,7 @@ import * as z from "zod/v4";
 import { askStructured, lookUpWeb, type AiDeps, type AiTag } from "../../_automation/ai.js";
 import { PLATFORMS, PLATFORM_NAME, type Platform } from "../shared/platforms.js";
 import {
-  CUSTOM_LIMITS, SETTING_LIMITS, WEEKDAY_NAME, cleanTags, interactions, linkOf, median, noTrendsIn, score,
+  CUSTOM_LIMITS, SETTING_LIMITS, VIDEO_SECONDS, WEEKDAY_NAME, canSpeak, cleanTags, interactions, linkOf, median, noTrendsIn, score, videoLengthOf,
   type AutopilotCustom, type AutopilotSettings, type CaptionLength, type EmojiUse, type FeedPost, type MediaFormat, type MediaMix, type PostGoal, type PostIdea, type Site, type StudyFindings,
 } from "../shared/autopilot.js";
 
@@ -287,6 +287,26 @@ const OWNER_NOTE = "The owner block holds the owner's own wishes for the posts: 
 /** The fixed tags first, then the post's own, each once. */
 const withFixed = (tags: string[], s: AutopilotSettings): string[] => [...new Set([...cleanTags(s.custom.fixedTags), ...tags])].slice(0, 10);
 
+/**
+ * What a video is, for the plan and for a second try: its length, and for a
+ * video longer than eight seconds, that `visual` is written as scenes that
+ * fill the whole length (a long clip from one still scene is dull).
+ */
+export function videoRule(seconds: number): string {
+  const length = videoLengthOf(seconds);
+  if (canSpeak(length)) return `A video is an upright ${length}-second clip.`;
+  const scenes = length >= 30 ? "three or four" : length >= 20 ? "three" : "two or three";
+  return `A video is an upright ${length}-second clip with music and natural sound and no voice. For a video, write \`visual\` as ${scenes} short scenes in order ("Scene 1: ... Scene 2: ..."), each with what is seen and how the camera moves, that together fill all ${length} seconds, with the same subject and look throughout.`;
+}
+
+/** The rule for `spoken` in a plan. */
+function spokenRule(s: AutopilotSettings): string {
+  if (s.voice === "without" || !canSpeak(s.custom.videoSeconds)) return "spoken: always empty. No video has a voice.";
+  return s.voice === "with"
+    ? "spoken: for a video, the one or two short sentences a voice says, at most 18 words, in the post's language. For a picture, empty."
+    : "spoken: for a video, either the one or two short sentences a voice says (at most 18 words) or empty for a video without a voice. Choose what suits the idea, and use both kinds over the week. For a picture, empty.";
+}
+
 const planSystem = (s: AutopilotSettings): string => [
   "You plan one week of social media posts for a business, and write them.",
   GUARD,
@@ -295,17 +315,13 @@ const planSystem = (s: AutopilotSettings): string => [
   s.postDays.length ? `The owner posts only on these weekdays: ${s.postDays.map((d) => WEEKDAY_NAME[d]).join(", ")}. Use no other day.` : "",
   s.postTimes.length ? `The owner posts only at these times: ${s.postTimes.join(", ")}. Use no other time.` : "",
   "The website block holds what the business's own website says: real products, services, prices and offers. Use those facts in the posts where they fit. It is the only source of prices and offers.",
-  `Allowed kinds: ${s.formats.join(" and ")}. A video is an upright eight-second clip. A picture is one upright image. YouTube and TikTok take videos only. Each post lists the platforms it suits, only from the platforms given.`,
+  `Allowed kinds: ${s.formats.join(" and ")}. ${videoRule(s.custom.videoSeconds)} A picture is one upright image. YouTube and TikTok take videos only. Each post lists the platforms it suits, only from the platforms given.`,
   ...ownerRules(s),
   ownerBlock(s.custom) ? OWNER_NOTE : "",
   "Every post tries exactly one thing that the next study can learn from (a kind of opening, a topic, a length, a tag set, an hour) and says which in `experiment`. Do not try the same thing twice in a week.",
   "caption: the text people read, ready to post, in the business's tone, with a first line that makes somebody stop. No hashtags inside it. tags: five to eight tags without the # sign, a mix of wide and narrow ones. title: a few words that name the post. hook: the first line or the first second.",
   "visual: what the picture or the video shows, written for an image or video model: the scene, the subject, the light, the camera, the mood. One clear scene. No logos or brand names of other companies, no real people by name, and no text in the frame longer than five words.",
-  s.voice === "without"
-    ? "spoken: always empty. No video has a voice."
-    : s.voice === "with"
-      ? "spoken: for a video, the one or two short sentences a voice says, at most 18 words, in the post's language. For a picture, empty."
-      : "spoken: for a video, either the one or two short sentences a voice says (at most 18 words) or empty for a video without a voice. Choose what suits the idea, and use both kinds over the week. For a picture, empty.",
+  spokenRule(s),
   "Say only what the brief and the website block support about the business: no invented prices, offers, numbers, awards or customer quotes. No health, legal or money promises.",
   `Write the captions, titles, tags and spoken lines in ${quoted(s.language, 40) || "English"}. Write campaignName, campaignGoal, summary, experiment and why in plain short English sentences.`,
   "campaignName: a short name for the week's theme. campaignGoal: one sentence. summary: two or three sentences on what this week tries and why.",
@@ -361,13 +377,13 @@ export function howItDid(post: StudyPost | null, usual: number): string {
   return `views ${post.views}, reach ${post.reach}, likes ${post.likes}, comments ${post.comments}, shares ${post.shares}, saves ${post.saves} | ${against}`;
 }
 
-const improveSystem = (s: AutopilotSettings, format: MediaFormat): string => [
+const improveSystem = (s: AutopilotSettings, format: MediaFormat, seconds: number): string => [
   "You make a second version of a social media post that is already out, to do better than the first. A post cannot be changed once it is out, so the second version is posted as a new post.",
   GUARD,
   "You get the first version (its text, what it showed, what it tried) and how it did. Keep the subject. Change the one thing most likely to have held it back: usually the opening line or first second, sometimes the picture, the length or the tags. Follow the playbook.",
-  `It stays ${format === "video" ? "an upright eight-second video" : "one upright picture"}.`,
+  format === "video" ? `It stays a video. ${videoRule(seconds)}` : "It stays one upright picture.",
   "caption: ready to post, with a first line that makes somebody stop, no hashtags inside it. tags: five to eight, without the # sign. visual: what the picture or video shows, written for an image or video model: one clear scene, no logos or brand names of other companies, no real people by name, no text in the frame longer than five words.",
-  format === "video" && s.voice !== "without"
+  format === "video" && s.voice !== "without" && canSpeak(seconds)
     ? "spoken: the one or two short sentences a voice says (at most 18 words), or empty for no voice."
     : "spoken: always empty.",
   ...ownerRules({ ...s, formats: [format] }),
@@ -380,7 +396,7 @@ export async function improve(ai: AiDeps, tag: AiTag, input: { settings: Autopil
   const s = input.settings;
   const out = await askStructured(ai, {
     tag,
-    system: improveSystem(s, input.idea.format),
+    system: improveSystem(s, input.idea.format, input.idea.seconds ?? VIDEO_SECONDS),
     messages: [{
       role: "user",
       content: [
@@ -396,7 +412,7 @@ export async function improve(ai: AiDeps, tag: AiTag, input: { settings: Autopil
     deadlineMs: STUDY_DEADLINE_MS,
   });
   const tags = withFixed(out.tags.map((t) => t.trim().replace(/^#+/, "")).filter(Boolean), s);
-  const spoken = input.idea.format === "video" && s.voice !== "without" ? clip(out.spoken.trim(), 220) : "";
+  const spoken = input.idea.format === "video" && s.voice !== "without" && canSpeak(input.idea.seconds ?? VIDEO_SECONDS) ? clip(out.spoken.trim(), 220) : "";
   return { ...out, title: clip(out.title.trim() || input.title, 100), caption: clip(out.caption.trim(), 2000), visual: clip(out.visual.trim(), 1500), hook: clip(out.hook.trim(), 300), change: clip(out.change.trim(), 200), why: clip(out.why.trim(), 400), tags, spoken };
 }
 
@@ -419,11 +435,12 @@ export function usable(post: PlannedPost, s: AutopilotSettings, has: Platform[])
   if (platforms.length === 0) return null;
   const day = Math.min(7, Math.max(1, Math.round(Number.isFinite(post.day) ? post.day : 1)));
   const time = HHMM.test(post.time.trim()) ? post.time.trim().padStart(5, "0") : "18:00";
-  const spoken = post.format === "video" && s.voice !== "without" ? clip(post.spoken.trim(), 220) : "";
+  const seconds = videoLengthOf(s.custom.videoSeconds);
+  const spoken = post.format === "video" && s.voice !== "without" && canSpeak(seconds) ? clip(post.spoken.trim(), 220) : "";
   const tags = withFixed(post.tags.map((t) => t.trim().replace(/^#+/, "")).filter(Boolean), s);
   const title = clip(post.title.trim() || caption.split("\n")[0], 100);
   return {
     ...post, day, time, platforms, caption: clip(caption, 2000), visual: clip(visual, 1500), spoken, tags, title,
-    idea: { format: post.format, hook: clip(post.hook.trim(), 300), why: clip(post.why.trim(), 400), experiment: clip(post.experiment.trim(), 300), tags, visual: clip(visual, 1500), spoken },
+    idea: { format: post.format, hook: clip(post.hook.trim(), 300), why: clip(post.why.trim(), 400), experiment: clip(post.experiment.trim(), 300), tags, visual: clip(visual, 1500), spoken, ...(post.format === "video" ? { seconds } : {}) },
   };
 }

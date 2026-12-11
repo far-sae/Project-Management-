@@ -7,13 +7,24 @@
  * the file is fetched and kept in our own storage straight away.
  *
  * Pictures: `muse_image`, as a JPEG (Instagram takes no other kind), upright.
- * Videos:   `veo3.1_fast`, upright, eight seconds, with or without sound. With
- *           sound the model speaks the line it is given in the prompt.
+ * Videos:   up to eight seconds `veo3.1_fast`, upright, 4, 6 or 8 seconds,
+ *           with or without sound. With sound the model speaks the line it is
+ *           given in the prompt.
+ *           Longer, up to thirty seconds: `kling_4`, upright at 720p, any whole
+ *           second from 3 to 30. It always makes sound (music, natural sound)
+ *           and has no switch for it; it is never asked to speak.
+ *           (Fields as in docs.dev.runwayml.com/api.md, read 2026-12-11: for
+ *           kling_4 text_to_video takes model, promptText (up to 26,000
+ *           characters), ratio, duration 3-30, references, referenceVideos and
+ *           hdr; no audio, seed or negative prompt.)
+ *
+ * When our account at the maker has no credit left it refuses the request;
+ * that is told apart ("no credit") so the job waits instead of failing.
  *
  * What the maker answers is never passed on as it is: a failure becomes one
  * plain sentence, and a log line carries a status only.
  */
-import { VIDEO_SECONDS } from "../shared/autopilot.js";
+import { VIDEO_SECONDS, VOICE_MAX_SECONDS, videoLengthOf } from "../shared/autopilot.js";
 
 type Env = Record<string, string | undefined>;
 export type MakerDeps = { fetch: typeof fetch; env: Env };
@@ -32,6 +43,12 @@ export const IMAGE_RATIO = "1344:1792";
 export const VIDEO_RATIO = "1080:1920";
 export const IMAGE_PROMPT_MAX = 4000;
 export const VIDEO_PROMPT_MAX = 1000;
+/** The model for videos longer than eight seconds. */
+export const KLING_MODEL = "kling_4";
+/** Upright at 720p: the price the owner chose (15.7 of the maker's credits a second; 1080p is 23.5). */
+export const KLING_RATIO = "720:1280";
+/** The maker takes much more; scenes for thirty seconds need no more than this. */
+export const KLING_PROMPT_MAX = 2500;
 
 const cut = (value: string, max: number): string => (value.length > max ? value.slice(0, max) : value);
 
@@ -45,23 +62,36 @@ export const imageRequest = (prompt: string): MakeRequest => ({
 
 /**
  * The words of a video's prompt: what is seen, then what is said. Without a
- * voice the model is told so in words too, or it makes people talk anyway.
+ * voice the model is told so in words too, or it makes people talk anyway. A
+ * video longer than eight seconds never has a voice (its model cannot be
+ * switched to speak a line well): `spoken` is left out.
  */
-export function videoPrompt(visual: string, spoken: string): string {
-  const said = spoken.trim().replace(/["“”]/g, "'");
-  const tail = said ? ` A clear voice says: "${said}"` : " No speech and no voice-over.";
-  return cut(visual.trim(), VIDEO_PROMPT_MAX - tail.length) + tail;
+export function videoPrompt(visual: string, spoken: string, seconds: number = VIDEO_SECONDS): string {
+  const long = videoLengthOf(seconds) > VOICE_MAX_SECONDS;
+  const said = long ? "" : spoken.trim().replace(/["“”]/g, "'");
+  const tail = said ? ` A clear voice says: "${said}"` : long ? " Natural sound and music. No speech and no voice-over." : " No speech and no voice-over.";
+  return cut(visual.trim(), (long ? KLING_PROMPT_MAX : VIDEO_PROMPT_MAX) - tail.length) + tail;
 }
 
-/** What is sent to have a video made. `prompt` is the whole prompt (see `videoPrompt`). */
-export const videoRequest = (prompt: string, withVoice: boolean): MakeRequest => ({
-  path: "/v1/text_to_video",
-  body: { model: VIDEO_MODEL, promptText: cut(prompt.trim(), VIDEO_PROMPT_MAX), ratio: VIDEO_RATIO, duration: VIDEO_SECONDS, audio: withVoice },
-});
+/**
+ * What is sent to have a video made. `prompt` is the whole prompt (see `videoPrompt`).
+ * Eight seconds or less: `veo3.1_fast` (4, 6 or 8 seconds), `withVoice` switches
+ * the sound. Longer: `kling_4`, which always has sound.
+ */
+export function videoRequest(prompt: string, withVoice: boolean, seconds: number = VIDEO_SECONDS): MakeRequest {
+  const length = videoLengthOf(seconds);
+  if (length > VOICE_MAX_SECONDS) {
+    return { path: "/v1/text_to_video", body: { model: KLING_MODEL, promptText: cut(prompt.trim(), KLING_PROMPT_MAX), ratio: KLING_RATIO, duration: length } };
+  }
+  return { path: "/v1/text_to_video", body: { model: VIDEO_MODEL, promptText: cut(prompt.trim(), VIDEO_PROMPT_MAX), ratio: VIDEO_RATIO, duration: length, audio: withVoice } };
+}
 
-/** Why the maker gave nothing. `refused`: it will not make this (its own rules). `failed`: anything else. */
+/**
+ * Why the maker gave nothing. `refused`: it will not make this (its own rules).
+ * `no credit`: our account at the maker has no credit left. `failed`: anything else.
+ */
 export class MakerError extends Error {
-  constructor(public kind: "off" | "refused" | "failed") {
+  constructor(public kind: "off" | "refused" | "no credit" | "failed") {
     super(kind);
     this.name = "MakerError";
   }
@@ -93,6 +123,9 @@ export async function startMaking(d: MakerDeps, request: MakeRequest): Promise<s
   const id = typeof answer.json.id === "string" ? answer.json.id : "";
   if (answer.status >= 200 && answer.status < 300 && TASK_ID.test(id)) return id;
   console.error("[autopilot] the maker did not start", answer.status);
+  // Our account there has no credit left. The maker's own words are only looked at, never passed on.
+  // (Its documentation names no code for this; it answers with a refusal that speaks of credits.)
+  if ([400, 402, 403, 429].includes(answer.status) && /credit/i.test(String(answer.json.error ?? answer.json.message ?? ""))) throw new MakerError("no credit");
   // A request it will never take (its rules, a bad prompt) is not worth asking again.
   throw new MakerError(answer.status === 400 || answer.status === 422 ? "refused" : "failed");
 }
@@ -131,7 +164,7 @@ export async function taskState(d: MakerDeps, taskId: string): Promise<TaskState
 
 export type MadeFile = { bytes: Uint8Array; mime: string };
 
-/** The largest file that is fetched: an eight-second video is a few megabytes. */
+/** The largest file that is fetched: a thirty-second video at 720p is some tens of megabytes. */
 export const MADE_FILE_MAX = 80 * 1024 * 1024;
 
 /** Fetches the finished file from the maker's own address (the only kind of address `taskState` returns). */

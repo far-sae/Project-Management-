@@ -8,7 +8,7 @@ import { MediaThumb } from '@/components/social/PostPreview';
 import { publicText } from '@/lib/publicError';
 import { cn } from '@/lib/utils';
 import type { MediaJob } from '@/services/social/autopilot';
-import type { AutopilotMode, MediaFormat } from '../../../api/_social/shared/autopilot';
+import { MAKER_NO_CREDIT, MEDIA_PAUSED_BODY, MEDIA_PAUSED_TITLE, type AutopilotMode, type MediaFormat } from '../../../api/_social/shared/autopilot';
 import { PLATFORM_NAME, isPlatform } from '../../../api/_social/shared/platforms';
 import type { SocialAccount, SocialContent } from '@/types/social';
 
@@ -18,7 +18,7 @@ export type Idea = { id: string; posts: SocialContent[]; first: SocialContent };
 /** Where one idea is. `since`: when its file was asked for, or when the maker started on it. */
 export type Step =
   | { kind: 'making'; format: MediaFormat; since: string }
-  | { kind: 'waiting'; format: MediaFormat; since: string; again: boolean }
+  | { kind: 'waiting'; format: MediaFormat; since: string; again: boolean; paused?: boolean }
   | { kind: 'ready' }
   | { kind: 'planned'; at: Date | null }
   | { kind: 'failed'; reason: string };
@@ -43,7 +43,11 @@ export function stepOf(idea: Idea, jobs: MediaJob[]): Step | null {
   const job = latestJob(idea.id, jobs);
   const format = first.idea?.format ?? job?.kind ?? 'image';
   if (job?.status === 'running') return { kind: 'making', format, since: job.updatedAt || job.createdAt };
-  return { kind: 'waiting', format, since: job?.createdAt || first.createdAt.toISOString(), again: (job?.attempts ?? 0) > 0 };
+  return {
+    kind: 'waiting', format, since: job?.createdAt || first.createdAt.toISOString(), again: (job?.attempts ?? 0) > 0,
+    // The maker has no credit just now: it waits, and carries on by itself.
+    ...(job?.error === MAKER_NO_CREDIT ? { paused: true } : {}),
+  };
 }
 
 /** The ideas at their steps, what is being made first. */
@@ -74,7 +78,7 @@ const thing = (format: MediaFormat): string => (format === 'video' ? 'video' : '
 function pill(step: Step, when: (d: Date | null) => string): { tone: StatusTone; text: string; pulse: boolean } {
   switch (step.kind) {
     case 'making': return { tone: 'info', text: `Making the ${thing(step.format)}`, pulse: true };
-    case 'waiting': return { tone: 'muted', text: 'Waiting in line', pulse: true };
+    case 'waiting': return step.paused ? { tone: 'warning', text: 'Paused', pulse: false } : { tone: 'muted', text: 'Waiting in line', pulse: true };
     case 'ready': return { tone: 'warning', text: 'Ready – waits for your yes', pulse: false };
     case 'planned': return { tone: 'success', text: `Planned for ${when(step.at)}`, pulse: false };
     case 'failed': return { tone: 'danger', text: 'Failed', pulse: false };
@@ -84,7 +88,7 @@ function pill(step: Step, when: (d: Date | null) => string): { tone: StatusTone;
 function detail(step: Step, now: number): string {
   switch (step.kind) {
     case 'making': return `Started ${ago(step.since, now)}. ${step.format === 'video' ? 'A video takes a few minutes.' : 'A picture takes about a minute.'}`;
-    case 'waiting': return step.again
+    case 'waiting': return step.paused ? `${MEDIA_PAUSED_TITLE}. ${MEDIA_PAUSED_BODY}` : step.again
       ? `The first try did not work, so it tries again. Asked ${ago(step.since, now)}.`
       : `In line for the ${thing(step.format)} maker. Asked ${ago(step.since, now)}.`;
     case 'failed': return `Failed: ${step.reason}`;
@@ -117,9 +121,6 @@ interface Props {
   ideas: Idea[];
   media: MediaJob[];
   mode: AutopilotMode;
-  canEdit: boolean;
-  /** A post is being written right now ("Make one post now"), of this kind. */
-  writing: MediaFormat | null;
   accounts: Map<string, SocialAccount>;
   /** The buttons of one idea at its step. */
   actions: (idea: Idea, step: Step) => React.ReactNode;
@@ -132,7 +133,7 @@ interface Props {
 const CARD = 'rounded-lg border border-border bg-card';
 const HEAD = 'border-b border-border px-4 py-3';
 
-export const AutopilotLive: React.FC<Props> = ({ ideas, media, mode, canEdit, writing, accounts, actions, when, live, now }) => {
+export const AutopilotLive: React.FC<Props> = ({ ideas, media, mode, accounts, actions, when, live, now }) => {
   const rows = liveIdeas(ideas, media);
   const lastStep = (step: Step | null): string => (step?.kind === 'planned' || (mode === 'auto' && step?.kind !== 'ready') ? 'Planned' : 'Your yes');
 
@@ -142,24 +143,13 @@ export const AutopilotLive: React.FC<Props> = ({ ideas, media, mode, canEdit, wr
         <h3 className="text-sm font-semibold">Being made now{rows.length > 0 ? ` (${rows.length})` : ''}</h3>
         {live && <p className="text-xs text-muted-foreground">Updates by itself.</p>}
       </div>
-      {rows.length === 0 && !writing ? (
+      {rows.length === 0 ? (
         <p className="px-4 py-6 text-sm text-muted-foreground">
           {mode === 'off' ? 'Nothing here. Switch the autopilot on below.'
-            : `Nothing is being made right now. New posts appear here after the next plan${canEdit ? ', or press Make one post now' : ''}.`}
+            : 'Nothing is being made right now. New posts appear here after the next plan.'}
         </p>
       ) : (
         <ul className="divide-y divide-border">
-          {writing && (
-            <li aria-label={`A new ${writing === 'video' ? 'reel' : 'picture'}`} className="flex flex-wrap gap-3 px-4 py-3">
-              <div className="h-20 w-16 shrink-0 animate-pulse rounded-md border border-border bg-muted" aria-hidden />
-              <div className="min-w-0 flex-1">
-                <p className="font-medium text-foreground">A new {writing === 'video' ? 'reel' : 'picture'}</p>
-                <p className="mt-0.5 text-sm text-muted-foreground">It writes the post and what the {thing(writing)} shows. This takes a minute or two.</p>
-                <Steps format={writing} at={0} last={mode === 'auto' ? 'Planned' : 'Your yes'} failed={false} />
-              </div>
-              <div className="flex shrink-0 items-start"><StatusPill tone="info" pulse>Writing</StatusPill></div>
-            </li>
-          )}
           {rows.map(({ idea, step }) => {
             const post = idea.first;
             const format = post.idea?.format ?? (step.kind === 'making' || step.kind === 'waiting' ? step.format : post.media?.kind === 'video' ? 'video' : 'image');
