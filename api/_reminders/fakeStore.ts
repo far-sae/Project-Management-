@@ -4,6 +4,8 @@ import type { LeadInfo } from "./crm.js";
 import type { OpenDeal } from "./deals.js";
 import type { FollowUp } from "./followUps.js";
 import type { LeadReply, LeadTouch } from "./leads.js";
+import type { BillingPlan, ClientAccount } from "./money.js";
+import type { CollectionPayment } from "./shared/collections.js";
 import type { DayBooking, DayCrmMeeting, DayProject, DaySequenceTask, DayTask } from "./morning.js";
 import { reachFrom } from "./reach.js";
 import type { ReminderStore } from "./store.js";
@@ -27,6 +29,7 @@ type SeededSequenceTask = DaySequenceTask & { assignedTo: string; status: string
 type SeededReply = LeadReply & { recorded: string };
 type SeededLead = LeadInfo & { leadStatus: string; lastContactedAt: string | null };
 type SeededDeal = OpenDeal & { ownerId: string; status: string };
+type SeededAccount = Omit<ClientAccount, "leadName" | "leadOwnerId">;
 type SeededHrRequest = HrWaiting & { organizationId: string; createdAt: string; open: boolean };
 export type SeededPost = {
   id: string; title: string; status: string; organizationId: string; workspaceId: string; createdBy: string | null; accountId: string | null;
@@ -56,6 +59,11 @@ export type FakeReminderStore = ReminderStore & {
   setApprovals(workspaceId: string, count: number, since?: string): void;
   /** An HR request: leave, a clock-out, a time to fix or an expense. `open: false` once it is decided. */
   seedHrRequest(r: { kind: HrWaiting["kind"]; userId: string; organizationId: string; createdAt: string; open?: boolean }): { open: boolean };
+  /** A service of a client on the Accounts page. Its lead (name and owner) is read from the seeded lead `contactId`. */
+  seedAccount(a: Partial<SeededAccount> & { serviceName: string; organizationId: string; workspaceId: string; contactId: string; agreedAmount: number }): SeededAccount;
+  seedPayment(p: CollectionPayment): void;
+  /** A billing plan as it stands for the month the test asks about. */
+  seedPlan(p: Partial<BillingPlan> & { name: string; workspaceId: string; expectedMinor: number }): BillingPlan;
   /** A social post. `updatedAt` is when its status last changed. */
   seedPost(p: Partial<SeededPost> & { organizationId: string; workspaceId: string; status: string }): SeededPost;
   seedReply(r: Partial<SeededReply> & { organizationId: string; at: string }): SeededReply;
@@ -89,6 +97,9 @@ export function fakeReminderStore(): FakeReminderStore {
   const bookings: SeededBooking[] = [];
   const sequenceTasks: SeededSequenceTask[] = [];
   const approvals = new Map<string, { count: number; since: string }>();
+  const accounts: SeededAccount[] = [];
+  const payments: CollectionPayment[] = [];
+  const plans: BillingPlan[] = [];
   const hrRequests: SeededHrRequest[] = [];
   const posts: SeededPost[] = [];
   const replies: SeededReply[] = [];
@@ -149,6 +160,17 @@ export function fakeReminderStore(): FakeReminderStore {
       return row;
     },
     setApprovals(workspaceId, count, since = "2000-01-01T00:00:00.000Z") { approvals.set(workspaceId, { count, since }); },
+    seedAccount(a) {
+      const row: SeededAccount = { id: randomUUID(), billingType: "monthly", openingPaid: 0, serviceStart: null, serviceEnd: null, dueDay: null, dueDate: null, currency: "", ...a };
+      accounts.push(row);
+      return row;
+    },
+    seedPayment(p) { payments.push(clone(p)); },
+    seedPlan(p) {
+      const row: BillingPlan = { id: randomUUID(), clientName: "", currency: "GBP", recordedMinor: 0, invoiced: false, ...p };
+      plans.push(row);
+      return row;
+    },
     seedHrRequest(r) {
       const row: SeededHrRequest = { open: true, ...r };
       hrRequests.push(row);
@@ -188,9 +210,9 @@ export function fakeReminderStore(): FakeReminderStore {
       log.push({ kind, subjectId, userId, slot });
       return true;
     },
-    async claimed(kind, subjectIds, slot) {
+    async claimed(kind, subjectIds, slot, userId) {
       check("claimed");
-      return [...new Set(log.filter((l) => l.kind === kind && subjectIds.includes(l.subjectId) && (!slot || l.slot === slot)).map((l) => l.subjectId))];
+      return [...new Set(log.filter((l) => l.kind === kind && subjectIds.includes(l.subjectId) && (!slot || l.slot === slot) && (!userId || l.userId === userId)).map((l) => l.subjectId))];
     },
     async people(userIds) {
       check("people");
@@ -271,6 +293,26 @@ export function fakeReminderStore(): FakeReminderStore {
     async crmMeetings(userId, from, until) {
       check("crmMeetings");
       return meetings.filter((m) => m.createdBy === userId && !m.cancelled && !m.booked && between(m.startsAt, from, until)).map(({ createdBy: _c, cancelled: _x, booked: _b, ...m }) => clone(m));
+    },
+
+    // ── money not received ──
+    async clientAccounts(workspaceIds, leadOwnerId) {
+      check("clientAccounts");
+      return accounts
+        .filter((a) => workspaceIds.includes(a.workspaceId))
+        .map((a) => {
+          const lead = leads.find((l) => l.id === a.contactId);
+          return { ...clone(a), leadName: lead?.name ?? "", leadOwnerId: lead?.ownerId ?? null };
+        })
+        .filter((a) => !leadOwnerId || a.leadOwnerId === leadOwnerId);
+    },
+    async accountPayments(accountIds) {
+      check("accountPayments");
+      return payments.filter((p) => accountIds.includes(p.accountId)).map(clone);
+    },
+    async billingPlans(workspaceIds) {
+      check("billingPlans");
+      return plans.filter((p) => workspaceIds.includes(p.workspaceId)).map(clone);
     },
 
     // ── meetings planned by hand ──

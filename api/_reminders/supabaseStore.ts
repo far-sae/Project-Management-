@@ -5,6 +5,10 @@ import { orgRoleOf } from "../_signroom/context.js";
 import type { LeadInfo } from "./crm.js";
 import type { FollowUp } from "./followUps.js";
 import type { LeadReply, LeadTouch } from "./leads.js";
+import type { ClientAccount } from "./money.js";
+import type { CollectionPayment } from "./shared/collections.js";
+import { projectYear } from "../_signroom/shared/accounts.js";
+import type { ClientProject } from "../_signroom/shared/types.js";
 import type { DayTask } from "./morning.js";
 import { reachFrom } from "./reach.js";
 import type { ReminderStore } from "./store.js";
@@ -47,6 +51,13 @@ function rows(what: string, answer: Answer): Row[] {
 function rowsIfThere(what: string, answer: Answer): Row[] {
   if (answer.error && notThere(answer.error)) return [];
   return rows(what, answer);
+}
+
+/** A list in pieces small enough for one "in (…)" of a query. */
+function chunks<T>(list: T[], size = 150): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
 }
 
 /** How many rows there are for each value of a column. */
@@ -104,10 +115,11 @@ export function reminderStore(sb: SupabaseClient): ReminderStore {
       return r.data === true;
     },
 
-    async claimed(kind, subjectIds, slot) {
+    async claimed(kind, subjectIds, slot, userId) {
       if (subjectIds.length === 0) return [];
       let q = sb.from("reminder_log").select("subject_id").eq("kind", kind).in("subject_id", subjectIds);
       if (slot) q = q.eq("slot", slot);
+      if (userId) q = q.eq("user_id", userId);
       const found = rows("claimed", await q);
       return [...new Set(found.map((r) => text(r.subject_id)))];
     },
@@ -357,6 +369,78 @@ export function reminderStore(sb: SupabaseClient): ReminderStore {
         return q.order("created_at", { ascending: true }).limit(limit);
       });
       return rows("new leads", answer as Answer).map(leadOf);
+    },
+
+    // ── money not received ──
+    async clientAccounts(workspaceIds, leadOwnerId) {
+      if (workspaceIds.length === 0) return [];
+      // A database from before the Accounts page (166) or its due days (210) has nothing to remind about.
+      const found = rowsIfThere("client accounts", await sb.from("crm_client_accounts")
+        .select("id, organization_id, workspace_id, contact_id, service_name, billing_type, agreed_amount, opening_paid, service_start, service_end, due_day, due_date, currency")
+        .in("workspace_id", workspaceIds).order("created_at", { ascending: true }).limit(1000));
+      if (found.length === 0) return [];
+      const leads = new Map<string, Row>();
+      for (const ids of chunks([...new Set(found.map((a) => text(a.contact_id)).filter(Boolean))])) {
+        for (const l of rows("account leads", await sb.from("crm_contacts").select("id, first_name, last_name, owner_id").in("id", ids))) leads.set(text(l.id), l);
+      }
+      const out: ClientAccount[] = [];
+      for (const a of found) {
+        const lead = leads.get(text(a.contact_id));
+        if (leadOwnerId && orNull(lead?.owner_id) !== leadOwnerId) continue;
+        out.push({
+          id: text(a.id), organizationId: text(a.organization_id), workspaceId: text(a.workspace_id), contactId: text(a.contact_id), serviceName: text(a.service_name),
+          billingType: a.billing_type === "monthly" ? "monthly" : "one_time", agreedAmount: Number(a.agreed_amount) || 0, openingPaid: Number(a.opening_paid) || 0,
+          serviceStart: orNull(a.service_start), serviceEnd: orNull(a.service_end), dueDay: typeof a.due_day === "number" ? a.due_day : null, dueDate: orNull(a.due_date),
+          currency: text(a.currency), leadName: lead ? leadName(lead) : "", leadOwnerId: orNull(lead?.owner_id),
+        });
+      }
+      return out;
+    },
+
+    async accountPayments(accountIds) {
+      const out: CollectionPayment[] = [];
+      for (const ids of chunks(accountIds)) {
+        for (const p of rowsIfThere("account payments", await sb.from("crm_account_payments").select("account_id, amount, paid_on, billing_month").in("account_id", ids).limit(5000))) {
+          out.push({ accountId: text(p.account_id), amount: Number(p.amount) || 0, paidOn: text(p.paid_on), billingMonth: orNull(p.billing_month) });
+        }
+      }
+      return out;
+    },
+
+    async billingPlans(workspaceIds, month) {
+      if (workspaceIds.length === 0 || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return [];
+      const plans = rowsIfThere("billing plans", await sb.from("sr_projects")
+        .select("id, workspace_id, client_id, name, billing_type, currency, monthly_fee_minor, start_month, end_month, monthly_entries")
+        .in("workspace_id", workspaceIds).eq("status", "Active").eq("archived", false).limit(500));
+      if (plans.length === 0) return [];
+      const clients = new Map<string, string>();
+      for (const ids of chunks([...new Set(plans.map((p) => text(p.client_id)).filter(Boolean))])) {
+        for (const c of rowsIfThere("plan clients", await sb.from("sr_clients").select("id, name").in("id", ids))) clients.set(text(c.id), text(c.name));
+      }
+      // Invoices of these plans issued in that month: a draft and a voided one do not count.
+      const year = Number(month.slice(0, 4));
+      const m = Number(month.slice(5, 7));
+      const next = m === 12 ? `${year + 1}-01-01` : `${year}-${String(m + 1).padStart(2, "0")}-01`;
+      const invoiced = new Set<string>();
+      for (const ids of chunks(plans.map((p) => text(p.id)))) {
+        const issued = rowsIfThere("plan invoices", await sb.from("sr_invoices").select("project_id, status, currency").in("project_id", ids).gte("issue_date", `${month}-01`).lt("issue_date", next).limit(2000));
+        for (const i of issued) {
+          const plan = plans.find((p) => text(p.id) === text(i.project_id));
+          if (plan && i.status !== "Draft" && i.status !== "Voided" && text(i.currency) === text(plan.currency)) invoiced.add(text(i.project_id));
+        }
+      }
+      return plans.map((p) => {
+        // What the month should bring and what was written down for it by hand: the year overview's own sums.
+        const sums = projectYear({
+          id: text(p.id), currency: text(p.currency), billingType: p.billing_type, monthlyFeeMinor: Number(p.monthly_fee_minor) || 0,
+          startMonth: text(p.start_month), endMonth: text(p.end_month), monthlyEntries: p.monthly_entries && typeof p.monthly_entries === "object" ? p.monthly_entries : {},
+          annualTargetMinor: 0, contractValueMinor: 0,
+        } as ClientProject, [], year);
+        return {
+          id: text(p.id), name: text(p.name), clientName: clients.get(text(p.client_id)) ?? "", workspaceId: text(p.workspace_id), currency: text(p.currency),
+          expectedMinor: sums.expectedMonths[m - 1] ?? 0, recordedMinor: sums.months[m - 1] ?? 0, invoiced: invoiced.has(text(p.id)),
+        };
+      });
     },
 
     // ── meetings planned by hand ──

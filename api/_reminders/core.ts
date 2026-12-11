@@ -90,8 +90,8 @@ export interface ReminderBase {
   ready(): Promise<boolean>;
   /** Writes the log row. True only for the call that wrote it. */
   claim(kind: string, subjectId: string, userId: string, slot: string): Promise<boolean>;
-  /** Of these things, the ones that already have a row of this kind, for anybody. In any slot, or in the one given. */
-  claimed(kind: string, subjectIds: string[], slot?: string): Promise<string[]>;
+  /** Of these things, the ones that already have a row of this kind. In any slot, or in the one given; for anybody, or for the person given. */
+  claimed(kind: string, subjectIds: string[], slot?: string, userId?: string): Promise<string[]>;
   /** These people's time zones as stored and their switches. Somebody with no profile is simply absent. */
   people(userIds: string[]): Promise<Array<{ userId: string; timeZone: string | null; prefs: Record<string, unknown> }>>;
   /** The workspaces the person opens. */
