@@ -5,6 +5,7 @@ import React, { useEffect, useRef } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import { AlertCircle, Check, Loader2, Trash2, X } from 'lucide-react';
 import { agentOf } from '../../../api/_automation/shared/aiChat';
+import { EstimateTag } from '@/components/payroll/EstimateTag';
 import { Button } from '@/components/ui/button';
 import type { AgentRun } from '@/lib/aiChat/run';
 import { cn } from '@/lib/utils';
@@ -88,6 +89,7 @@ export const AgentPanel: React.FC<{ run: AgentRun; onClose: () => void }> = ({ r
                     {item.danger && <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden />}
                     {item.head}
                   </p>
+                  {item.kind === 'create_pay_run' && <EstimateTag state={item.filing} className="my-0.5" />}
                   {item.details.length > 0 && <p className="break-words text-xs text-muted-foreground">{item.details.join(' · ')}</p>}
                 </li>
               ))}

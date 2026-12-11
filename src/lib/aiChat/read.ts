@@ -4,6 +4,7 @@
 // for the AI, and the screen gets a step after each read ("Read 4 projects").
 // A read that fails is said in the steps; the agent goes on with what it has.
 import type { ProjectAiPriority } from '../../../api/_automation/shared/projectAi';
+import { filingStateFor } from '../../../api/_payroll/shared/filing';
 import { NEW_PROJECT_COLUMNS } from './plan';
 import type { AgentId, AiCtx, CtxHours, CtxLead, CtxPerson, CtxRights, TeamRole } from './types';
 
@@ -116,6 +117,8 @@ export type ReadEnv = {
   teamOwnerId?: string | null;
   /** The time zone the company saved for itself, or null when it follows each person's own. */
   companyTimeZone?: string | null;
+  /** The team's country (an ISO code such as "GB"): whether its payroll is an estimate or filed goes by it. */
+  country?: string | null;
 };
 
 // ── helpers ─────────────────────────────────────────────────────────────────
@@ -160,6 +163,7 @@ export function emptyCtx(env: ReadEnv): AiCtx {
     hours: [],
     invoices: [],
     currency: env.currency,
+    payFiling: filingStateFor(env.country),
     ...(env.teamOwnerId !== undefined ? { teamOwnerId: env.teamOwnerId } : {}),
     ...(env.companyTimeZone !== undefined ? { companyTimeZone: env.companyTimeZone } : {}),
   };

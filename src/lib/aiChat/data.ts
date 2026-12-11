@@ -3,6 +3,7 @@
 // uses in its plan and that src/lib/aiChat/plan.ts turns back into the thing.
 // No ids ever leave the page: the refs stand in for them.
 import { AI_DATA_CHARS_MAX, AI_DATA_LINE_MAX, AI_DATA_LINES_MAX, type AiDataSection } from '../../../api/_automation/shared/aiChat';
+import { PAY_FILING_SECTION, payFilingLines, speaksOfPay } from '../../../api/_payroll/shared/filing';
 import { isDoneColumn, leadName, TEAM_ROLE_NAME } from './plan';
 import type { AgentId, AiCtx } from './types';
 
@@ -161,8 +162,17 @@ const CLOSED_WORDS: Record<NonNullable<AiCtx['closed']>[number], string> = {
   projects: 'projects and tasks', crm: 'the CRM (leads and deals)', email: 'email', hr: "the team's leave and hours", invoices: 'invoices',
 };
 
-/** The data one agent's turn sends. */
+/**
+ * The data one agent's turn sends. An agent that may speak of pay (HR, Money,
+ * Reports) also reads whether the team's payroll is an estimate or filed by a
+ * partner; the server writes that part again from the team's country.
+ */
 export function dataFor(agent: AgentId, ctx: AiCtx): AiDataSection[] {
+  const sections = sectionsFor(agent, ctx);
+  return speaksOfPay(agent) ? [...sections, { name: PAY_FILING_SECTION, lines: payFilingLines(ctx.payFiling ?? 'estimate') }] : sections;
+}
+
+function sectionsFor(agent: AgentId, ctx: AiCtx): AiDataSection[] {
   const closed = new Set(ctx.closed ?? []);
   switch (agent) {
     case 'projects':

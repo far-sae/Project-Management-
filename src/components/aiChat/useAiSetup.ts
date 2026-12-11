@@ -126,6 +126,7 @@ export function useAiSetup(): AiSetup {
       currency,
       teamOwnerId: organization.ownerId ?? null,
       companyTimeZone: isValidTimeZone(organization.settings?.companyTimeZone) ? organization.settings.companyTimeZone : null,
+      country: organization.country ?? null,
     };
   };
 

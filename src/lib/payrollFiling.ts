@@ -8,23 +8,16 @@
 // estimate. This file is the one place that says which it is: when a partner
 // is connected for a country, add the country to PARTNER_FILING_COUNTRIES (or
 // pass the connected countries in) and every label follows.
+//
+// The list of countries, the state and the label live in
+// api/_payroll/shared/filing.ts, so the server (the AI agents) reads the very
+// same ones. This file adds the words only the screens use.
+import { ESTIMATE_LABEL, PARTNER_FILING_COUNTRIES, filingStateFor, type FilingState } from '../../api/_payroll/shared/filing';
 import { countryName } from '@/lib/countries';
 
-export type FilingState = 'estimate' | 'filed-by-partner';
+export { ESTIMATE_LABEL, PARTNER_FILING_COUNTRIES, filingStateFor };
+export type { FilingState };
 
-/**
- * The countries (ISO codes, as the organisation's country) where a licensed
- * payroll partner is connected and files for the employer. None yet.
- */
-export const PARTNER_FILING_COUNTRIES: ReadonlySet<string> = new Set<string>();
-
-export function filingStateFor(country: string | null | undefined, connected: ReadonlySet<string> = PARTNER_FILING_COUNTRIES): FilingState {
-  const code = (country ?? '').trim().toUpperCase();
-  return code && connected.has(code) ? 'filed-by-partner' : 'estimate';
-}
-
-/** What every pay run, payslip and payroll export says while nothing is filed. */
-export const ESTIMATE_LABEL = 'Estimate — not filed with the tax office';
 /** One line on what that means. */
 export const ESTIMATE_NOTE = 'The tax and deductions here are your own figures. Nothing has been sent to the tax office: you still file and pay it yourself.';
 /** The same for the person reading their own payslip. */

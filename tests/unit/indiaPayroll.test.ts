@@ -2,22 +2,59 @@
 // owner uploads on the government portals (PF ECR text file, ESI contribution
 // sheet). People and numbers are made up.
 import { describe, expect, it } from 'vitest';
+import * as XLSX from 'xlsx';
 import {
-  ECR_FIELDS, EMPTY_INDIA_FIGURES, ESI_HEADER, ESI_REASONS, INDIA_RULES, ecrProblems, ecrRowOf, esiContributionCsv, esiProblems, esiRowOf,
-  indiaRulesFor, pfEcrText, suggestEsi, suggestPf, wageMonthOf, type EcrRow, type EsiRow, type IndiaStaff,
+  ECR_FIELDS, EMPTY_INDIA_FIGURES, ESI_HEADER, ESI_REASONS, INDIA_RULES, dayInWords, ecrProblems, ecrRowOf, esiContributionCsv, esiContributionRows,
+  esiContributionXls, esiProblems, esiRowOf, indiaRulesFor, indiaRulesInWords, pfEcrText, suggestEsi, suggestPf, wageMonthOf,
+  type EcrRow, type EsiRow, type IndiaStaff,
 } from '@/lib/indiaPayroll';
 
 const rules = INDIA_RULES;
 
 describe('the rules in use', () => {
-  it('are one dated block, each with its source', () => {
+  it('are one dated block', () => {
     expect(rules.checkedOn).toBe('2026-12-11');
-    expect(rules.pf.wageCeiling).toBe(25000);
-    expect(rules.pf.employeePercent).toBe(12);
-    expect(rules.esi.employeePercent).toBe(0.75);
-    expect(rules.esi.employerPercent).toBe(3.25);
-    expect(rules.esi.wageLimit).toBe(21000);
-    for (const source of rules.sources) expect(source.url).toMatch(/^https:\/\//);
+    expect(rules.fromWageMonth).toBe('2026-10');
+    expect(rules.pf).toEqual({ wageCeiling: 25000, wageCeilingFrom: '2026-09-17', wageCeilingBefore: 15000, employeePercent: 12, epsPercent: 8.33, rounding: 'nearest-rupee' });
+    expect(rules.esi).toEqual({ employeePercent: 0.75, employerPercent: 3.25, rounding: 'next-higher-rupee', wageLimit: 21000, wageLimitDisability: 25000 });
+  });
+
+  it('every value has its source, the day it was checked and how it was confirmed', () => {
+    const values = ['fromWageMonth', ...Object.keys(rules.pf).map((key) => `pf.${key}`), ...Object.keys(rules.esi).map((key) => `esi.${key}`)];
+    for (const value of values) {
+      expect(rules.sources.filter((source) => source.values.includes(value)).length, value).toBeGreaterThan(0);
+    }
+    for (const source of rules.sources) {
+      // Official pages first: the Gazette of India and the Government's press office.
+      expect(source.url).toMatch(/^https:\/\/(egazette\.gov\.in|www\.pib\.gov\.in)\//);
+      for (const url of source.also ?? []) expect(url).toMatch(/^https:\/\//);
+      expect(source.checkedOn).toBe('2026-12-11');
+      expect(['official', 'two-sources']).toContain(source.confirmed);
+      // No source for a value that is not in the block.
+      for (const value of source.values) expect(values).toContain(value);
+    }
+    // The wage ceiling is the one the Government's press release names, too.
+    expect(rules.sources.find((source) => source.values.includes('pf.wageCeiling'))?.also).toContain('https://www.pib.gov.in/PressReleasePage.aspx?PRID=2313829');
+  });
+
+  it('are said in plain words for the screen: the limit, since when, and the day they were checked', () => {
+    expect(dayInWords('2026-09-17')).toBe('17 September 2026');
+    expect(dayInWords('2026-10')).toBe('October 2026');
+    const now = indiaRulesInWords('2026-11');
+    expect(now.suggested).toBe(true);
+    expect(now.lines[0]).toBe('PF is worked out on wages up to ₹25,000 a month (the limit since 17 September 2026): 12% from the employee and 12% from the employer, of which 8.33% goes to pension.');
+    expect(now.lines).toContain('ESI is 0.75% of wages from the employee, rounded up to the next rupee.');
+    expect(now.lines).toContain('Check with your accountant before filing.');
+    expect(now.lines.at(-1)).toBe('Rules last checked on 11 December 2026.');
+  });
+
+  it('say in one line why a month before October 2026 has no suggestion', () => {
+    for (const month of ['2026-09', '2026-08', '2025-03']) {
+      expect(indiaRulesInWords(month)).toEqual({
+        suggested: false,
+        lines: ['No suggested amounts for a pay period before October 2026: the PF wage limit was ₹15,000 a month until 16 September 2026, and September 2026 is split between the old limit and the new one. Type the figures from your own calculation.'],
+      });
+    }
   });
 
   it('are offered only for the wage months they are known for', () => {
@@ -173,6 +210,18 @@ describe('the ESI contribution file', () => {
     for (const cell of row.split(',')) expect(cell).not.toMatch(/^[=+\-@\t\r]/);
   });
 
+  it('gives the same rows as plain values, the heading first, for the Excel file', () => {
+    const rows = esiContributionRows([esi(), esi({ ipNumber: '5112345679', name: 'Arjun Mehta', days: 0, wages: 0, reasonCode: 2, lastWorkingDay: '2026-11-14' })]);
+    expect(rows).toEqual([
+      [...ESI_HEADER],
+      ['5112345678', 'Priya Nair', '26', '18000', '0', ''],
+      ['5112345679', 'Arjun Mehta', '0', '0', '2', '14/11/2026'],
+    ]);
+    // Never the start of a formula here either.
+    const evil = esiContributionRows([esi({ name: '=HYPERLINK("http://x.example","Priya")', ipNumber: '+5112345678' })])[1]!;
+    expect(evil).toEqual(['5112345678', 'HYPERLINKhttpxexamplePriya', '26', '18000', '0', '']);
+  });
+
   it('finds what ESIC would refuse', () => {
     expect(esiProblems([esi()])).toEqual([]);
     expect(esiProblems([])).toEqual(['Nobody on this run has ESI figures.']);
@@ -188,5 +237,68 @@ describe('the ESI contribution file', () => {
     const figures = { ...EMPTY_INDIA_FIGURES, esiDays: 26, esiWages: 18000, esiIpContribution: 135 };
     expect(esiRowOf('Priya Nair', staff, figures)).toEqual(esi());
     expect(esiRowOf('Priya Nair', { ...staff, esiApplicable: false }, figures)).toBeNull();
+  });
+});
+
+describe('the ESI contribution file as Excel 97-2003 (.xls)', () => {
+  const people = [
+    // An IP number that starts with zeros: as a number it would lose them.
+    esi({ ipNumber: '0012345678' }),
+    esi({ ipNumber: '5112345679', name: 'Arjun Mehta', days: 0, wages: 0, reasonCode: 2, lastWorkingDay: '2026-11-14' }),
+    esi({ ipNumber: '5112345680', name: 'Meera Pillai', days: 12.5, wages: 9000.5 }),
+  ];
+  const read = async (rows: EsiRow[]) => {
+    const bytes = await esiContributionXls(rows);
+    return { bytes, book: XLSX.read(bytes, { type: 'array', cellNF: true, cellFormula: true }) };
+  };
+  const cells = (sheet: XLSX.WorkSheet) => Object.keys(sheet).filter((key) => !key.startsWith('!')).map((key) => ({ at: key, ...(sheet[key] as XLSX.CellObject) }));
+
+  it('is a real Excel 97-2003 file, not text with another name', async () => {
+    const { bytes } = await read(people);
+    expect(bytes).toBeInstanceOf(Uint8Array);
+    // Every .xls starts with these eight bytes (the compound file that holds the workbook).
+    expect([...bytes.slice(0, 8)]).toEqual([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+  });
+
+  it('has one sheet, with ESIC’s six headings in the first row', async () => {
+    const { book } = await read(people);
+    expect(book.SheetNames).toEqual(['Sheet1']);
+    const sheet = book.Sheets.Sheet1!;
+    expect(sheet['!ref']).toBe('A1:F4');
+    expect(['A1', 'B1', 'C1', 'D1', 'E1', 'F1'].map((at) => (sheet[at] as XLSX.CellObject).v)).toEqual([...ESI_HEADER]);
+  });
+
+  it('keeps every cell as text, so an IP number keeps its zeros and all ten digits', async () => {
+    const { book } = await read(people);
+    const sheet = book.Sheets.Sheet1!;
+    for (const cell of cells(sheet)) {
+      expect(cell.t, cell.at).toBe('s'); // text, never a number or a date
+      expect(cell.z, cell.at).toBe('@'); // the "Text" format of Excel
+      expect(cell.f, cell.at).toBeUndefined(); // and never a formula
+    }
+    expect((sheet.A2 as XLSX.CellObject).v).toBe('0012345678');
+    expect((sheet.A3 as XLSX.CellObject).v).toBe('5112345679');
+  });
+
+  it('has the right values in each row: days, wages, reason code and the last working day as DD/MM/YYYY', async () => {
+    const { book } = await read(people);
+    const rows = XLSX.utils.sheet_to_json<string[]>(book.Sheets.Sheet1!, { header: 1, raw: true, defval: '' });
+    expect(rows.slice(1)).toEqual([
+      ['0012345678', 'Priya Nair', '26', '18000', '0', ''],
+      ['5112345679', 'Arjun Mehta', '0', '0', '2', '14/11/2026'],
+      ['5112345680', 'Meera Pillai', '13', '9000.50', '0', ''],
+    ]);
+    // A last working day that is not given is an empty cell.
+    expect(book.Sheets.Sheet1!.F2).toBeUndefined();
+  });
+
+  it('can never hold a formula, whatever a name looks like', async () => {
+    const { book } = await read([esi({ name: '=HYPERLINK("http://x.example","Priya")', ipNumber: '+5112345678' })]);
+    const sheet = book.Sheets.Sheet1!;
+    expect((sheet.B2 as XLSX.CellObject).v).toBe('HYPERLINKhttpxexamplePriya');
+    for (const cell of cells(sheet)) {
+      expect(cell.f).toBeUndefined();
+      expect(String(cell.v)).not.toMatch(/^[=+\-@\t\r]/);
+    }
   });
 });

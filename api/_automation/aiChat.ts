@@ -2,6 +2,7 @@ import * as z from "zod/v4";
 import { FREE, newRef } from "../_credits/credits.js";
 import type { CreditAction } from "../_credits/shared/actions.js";
 import { orgRoleOf, type OrgRole } from "../_signroom/context.js";
+import { filingStateFor, PAY_FILING_SECTION, payFilingLines, payFilingRule, payReplyChecked, speaksOfPay, type FilingState } from "../_payroll/shared/filing.js";
 import { AppError } from "../_signroom/errors.js";
 import { isUuid } from "../_signroom/validate.js";
 import { usesSocial } from "../_social/access.js";
@@ -588,15 +589,32 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 const weekdayOf = (day: string): string => WEEKDAYS[new Date(`${day}T12:00:00Z`).getUTCDay()];
 const addDays = (day: string, n: number): string => new Date(Date.parse(`${day}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
-/** What is known of the person beyond "a viewer": `media`, whether they may have a reel or a picture made (mediaOpen). */
-export type TurnRights = { media?: boolean };
+/**
+ * What is known of the turn beyond "a viewer": `media`, whether the person may
+ * have a reel or a picture made (mediaOpen); `payFiling`, whether the team's
+ * payroll is an estimate or filed by a partner (from the team's country; an
+ * estimate when it is not given).
+ */
+export type TurnRights = { media?: boolean; payFiling?: FilingState };
 
 export function systemOf(agent: AgentId, viewer: boolean, rights: TurnRights = {}): string {
   const name = agentOf(agent).name;
   const head = `You are the ${name} agent, one of the AI agents of a work app (projects, CRM, email, HR, invoices). ${AGENT_RULES[agent]}`;
   const media = agent === "email" && !viewer ? `\n\n${rights.media ? MEDIA_RULES.open : MEDIA_RULES.closed}` : "";
+  // The agents that speak of pay are told what the tax figures are: estimates, until a partner files for the country.
+  const pay = speaksOfPay(agent) ? `\n\n${payFilingRule(rights.payFiling ?? "estimate")}` : "";
   const look = viewer ? "\n\nThis person can only look at things in this team, not change them: plan no changes, only answer." : "";
-  return `${head}${media}${look}\n\n${COMMON}`;
+  return `${head}${media}${pay}${look}\n\n${COMMON}`;
+}
+
+/**
+ * The data of a turn with the filing state of the team's payroll in it, for
+ * the agents that speak of pay. The server writes it from the team's country:
+ * what the page sent under that name is never taken.
+ */
+export function withPayFiling(data: AiDataSection[], agent: AgentId, state: FilingState): AiDataSection[] {
+  const rest = data.filter((s) => s.name !== PAY_FILING_SECTION);
+  return speaksOfPay(agent) ? [...rest, { name: PAY_FILING_SECTION, lines: payFilingLines(state) }] : rest;
 }
 
 export function promptOf(input: Input, today: string): string {
@@ -664,6 +682,8 @@ export function checkedReply(raw: z.infer<typeof ReplySchema>, agent: AgentId, v
     // With nothing else planned, what the AI said was about the reel: the sentence takes its place.
     reply = actions.length > 0 && reply ? `${reply}\n\n${MEDIA_CLOSED_MESSAGE}` : MEDIA_CLOSED_MESSAGE;
   }
+  // An answer about pay never leaves a tax figure looking final or filed: the check does not wait for the AI to obey.
+  if (speaksOfPay(agent)) reply = payReplyChecked(reply, rights.payFiling ?? "estimate");
   if (question || viewer) return { reply, question, actions: [], dropped: dropped + actions.length };
   return { reply, question: null, actions, dropped };
 }
@@ -698,7 +718,9 @@ export async function aiTurn(deps: AutoDeps, user: SignedInUser, body: Record<st
 
   const viewer = role === "viewer";
   // A reel or a picture: only for somebody with the marketing agent and Social media. Decided here, never by the page's data.
-  const rights: TurnRights = { media: input.agent === "email" && mediaOpen(role, rows) };
+  // Whether payroll is an estimate or filed by a partner: from the team's own country, never from the page's data.
+  const payFiling = filingStateFor(typeof org?.country === "string" ? org.country : null);
+  const rights: TurnRights = { media: input.agent === "email" && mediaOpen(role, rows), payFiling };
   const today = dayIn(now, input.timeZone);
   const credits = deps.credits ?? FREE;
   const ref = newRef("ai-chat");
@@ -710,7 +732,7 @@ export async function aiTurn(deps: AutoDeps, user: SignedInUser, body: Record<st
       {
         tag: { workspaceId: workspaceId ?? "", feature: AI_CHAT_FEATURE, userId: user.id },
         system: systemOf(input.agent, viewer, rights),
-        messages: [{ role: "user", content: promptOf(input, today) }],
+        messages: [{ role: "user", content: promptOf({ ...input, data: withPayFiling(input.data, input.agent, payFiling) }, today) }],
         schema: sentShapeOf(input.agent, rights.media ? [] : ["make_media"]),
         accept: ReplySchema,
         effort: "medium",

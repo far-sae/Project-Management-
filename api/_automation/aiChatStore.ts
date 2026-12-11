@@ -1,8 +1,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { StoreError } from "../_signroom/errors.js";
 
-/** The organisation's row as the access check reads it (owner_id and the members list). */
-export type AiOrg = { owner_id?: unknown; members?: unknown };
+/**
+ * The organisation's row as the access check reads it (owner_id and the
+ * members list), and its country (an ISO code such as "GB"): whether its
+ * payroll is an estimate or filed by a partner goes by the country.
+ */
+export type AiOrg = { owner_id?: unknown; members?: unknown; country?: unknown };
 
 /**
  * What the AI page's server reads (with the service role) to decide whether a
@@ -19,6 +23,10 @@ export interface AiChatStore {
 
 type Row = Record<string, unknown>;
 
+/** The country column is not there (a database before migration 051): the team is read without it. */
+const noCountry = (e: { code?: string; message?: string }): boolean =>
+  e.code === "42703" || e.code === "PGRST204" || /column .*country.* does not exist|could not find the .*country.* column/i.test(e.message ?? "");
+
 /** The table is not there yet: nothing was closed for anybody. */
 const missing = (e: { code?: string; message?: string }): boolean =>
   e.code === "42P01" || e.code === "PGRST205" || /does not exist|could not find the table/i.test(e.message ?? "");
@@ -26,7 +34,9 @@ const missing = (e: { code?: string; message?: string }): boolean =>
 export function supabaseAiChatStore(sb: SupabaseClient): AiChatStore {
   return {
     async org(organizationId) {
-      const r = await sb.from("organizations").select("owner_id, members").eq("organization_id", organizationId).maybeSingle();
+      const read = (columns: string) => sb.from("organizations").select(columns).eq("organization_id", organizationId).maybeSingle();
+      let r = await read("owner_id, members, country");
+      if (r.error && noCountry(r.error)) r = await read("owner_id, members");
       if (r.error) throw new StoreError(r.error.message);
       return (r.data as AiOrg | null) ?? null;
     },

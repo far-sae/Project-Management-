@@ -23,11 +23,11 @@ import { usePartOpen } from '@/hooks/usePartOpen';
 import { usePayrollTaxAccess } from '@/hooks/usePayrollTaxAccess';
 import { useTaxWorkspace } from '@/hooks/useTaxWorkspace';
 import {
-  EMPTY_INDIA_FIGURES, EMPTY_INDIA_STAFF, ESI_REASONS, ecrProblems, ecrRowOf, esiContributionCsv, esiProblems, esiRowOf, indiaRulesFor,
-  indiaStaffProblems, pfEcrText, suggestEsi, suggestPf, wageMonthOf, type EcrRow, type EsiRow, type IndiaFigures, type IndiaStaff,
+  EMPTY_INDIA_FIGURES, EMPTY_INDIA_STAFF, ESI_REASONS, XLS_TYPE, ecrProblems, ecrRowOf, esiContributionXls, esiProblems, esiRowOf, indiaRulesFor,
+  indiaRulesInWords, indiaStaffProblems, pfEcrText, suggestEsi, suggestPf, wageMonthOf, type EcrRow, type EsiRow, type IndiaFigures, type IndiaStaff,
 } from '@/lib/indiaPayroll';
 import { publicMessage } from '@/lib/publicError';
-import { saveTextFile } from '@/lib/signroom/billingCsv';
+import { saveFile, saveTextFile } from '@/lib/signroom/billingCsv';
 import type { PayrollItem, PayrollRun } from '@/services/supabase/payroll';
 import { listIndiaRun, saveIndiaFigures, saveIndiaStaff } from '@/services/supabase/payrollIndia';
 import { listTaxEmployers } from '@/services/supabase/payrollTax';
@@ -96,6 +96,8 @@ export const IndiaPayrollPanel: React.FC<Props> = ({ run, items }) => {
   const [form, setForm] = useState<Form>(formOf(EMPTY_INDIA_FIGURES));
   const [saving, setSaving] = useState(false);
   const [problems, setProblems] = useState<{ file: string; list: string[] } | null>(null);
+  /** The Excel file is being made (the part that writes it is fetched when it is first asked for). */
+  const [makingEsi, setMakingEsi] = useState(false);
 
   const userIds = items.map((i) => i.userId).join(',');
   const load = useCallback(async () => {
@@ -145,6 +147,7 @@ export const IndiaPayrollPanel: React.FC<Props> = ({ run, items }) => {
 
   const wageMonth = wageMonthOf(run.periodEnd);
   const rules = indiaRulesFor(wageMonth);
+  const rulesInWords = indiaRulesInWords(wageMonth);
 
   const open = (item: PayrollItem) => {
     const kept = figures.get(item.itemId);
@@ -204,7 +207,8 @@ export const IndiaPayrollPanel: React.FC<Props> = ({ run, items }) => {
     saveTextFile(`pf-ecr-${wageMonth}.txt`, pfEcrText(rows), 'text/plain;charset=us-ascii');
     toast.success(`PF ECR file made for ${rows.length} ${rows.length === 1 ? 'member' : 'members'}.`);
   };
-  const downloadEsi = () => {
+  const downloadEsi = async () => {
+    if (makingEsi) return;
     const rows = esiRows();
     const found = esiProblems(rows);
     if (found.length > 0) {
@@ -212,8 +216,17 @@ export const IndiaPayrollPanel: React.FC<Props> = ({ run, items }) => {
       return;
     }
     setProblems(null);
-    saveTextFile(`esi-contribution-${wageMonth}.csv`, esiContributionCsv(rows));
-    toast.success(`ESI contribution file made for ${rows.length} ${rows.length === 1 ? 'person' : 'people'}.`);
+    setMakingEsi(true);
+    try {
+      // A real Excel 97-2003 workbook, every cell as text: the file the portal takes as it is.
+      const bytes = await esiContributionXls(rows);
+      saveFile(`esi-contribution-${wageMonth}.xls`, bytes, XLS_TYPE);
+      toast.success(`ESI contribution file made for ${rows.length} ${rows.length === 1 ? 'person' : 'people'}.`);
+    } catch (error) {
+      toast.error(publicMessage(error, 'The ESI file could not be made. Please try again.'));
+    } finally {
+      setMakingEsi(false);
+    }
   };
 
   return (
@@ -228,7 +241,9 @@ export const IndiaPayrollPanel: React.FC<Props> = ({ run, items }) => {
         {mayExport && ready && !loading && (
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" onClick={downloadEcr} disabled={items.length === 0}><Download aria-hidden />PF ECR file</Button>
-            <Button variant="outline" onClick={downloadEsi} disabled={items.length === 0}><Download aria-hidden />ESI contribution file</Button>
+            <Button variant="outline" onClick={() => void downloadEsi()} disabled={items.length === 0 || makingEsi}>
+              <Download aria-hidden />{makingEsi ? 'Making the file…' : 'ESI contribution file'}
+            </Button>
           </div>
         )}
       </div>
@@ -306,9 +321,9 @@ export const IndiaPayrollPanel: React.FC<Props> = ({ run, items }) => {
               portal (unifiedportal-emp.epfindia.gov.in), under Payments, in the ECR / return filing part, for this wage month. Then approve the return, prepare the challan and pay there.
             </p>
             <p>
-              <strong className="font-medium text-foreground">ESI contribution file:</strong> the six columns of ESIC’s monthly contribution template. ESIC takes an
-              Excel 97-2003 (.xls) sheet with every column as text: copy these rows into ESIC’s own template, save it as .xls and upload it on the ESIC employer
-              portal, in the monthly contribution of this month. The portal works out the contributions itself. Then create the challan and pay there.
+              <strong className="font-medium text-foreground">ESI contribution file:</strong> an Excel 97-2003 (.xls) sheet with the six columns of ESIC’s monthly
+              contribution template, every column as text. Upload this file on the ESIC employer portal, in the monthly contribution of this month. The portal
+              works out the contributions itself. Then create the challan and pay there.
             </p>
           </div>
         </>
@@ -357,20 +372,12 @@ export const IndiaPayrollPanel: React.FC<Props> = ({ run, items }) => {
             </fieldset>
 
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md bg-surface-2 px-3 py-2.5">
-              {rules ? (
-                <>
-                  <Button type="button" size="sm" variant="outline" onClick={useSuggested}>Use suggested amounts</Button>
-                  <p className="min-w-0 flex-1 basis-64 text-xs text-muted-foreground">
-                    <strong className="font-medium text-foreground">Suggested — check before filing.</strong>{' '}
-                    PF: {rules.pf.employeePercent}% of EPF wages up to {rupees(rules.pf.wageCeiling)} a month; {rules.pf.epsPercent}% of them to pension, the rest of the employer’s {rules.pf.employeePercent}% to PF.
-                    ESI: {rules.esi.employeePercent}% of wages, rounded up. EPF wages start from gross wages: lower them if basic pay and DA are less. Rules read on 11 Dec 2026.
-                  </p>
-                </>
-              ) : (
-                <p className="text-xs text-muted-foreground">
-                  No suggested amounts for a pay period before October 2026: the PF wage ceiling was different then. Type the figures from your own calculation.
-                </p>
-              )}
+              {/* The rule in plain words, from the dated block in lib/indiaPayroll.ts: the limit, since when, and the day it was last checked. */}
+              {rules && <Button type="button" size="sm" variant="outline" onClick={useSuggested}>Use suggested amounts</Button>}
+              <p role="note" aria-label="The rules the suggestion uses" className={rules ? 'min-w-0 flex-1 basis-64 text-xs text-muted-foreground' : 'text-xs text-muted-foreground'}>
+                {rules && <><strong className="font-medium text-foreground">Suggested — check before filing.</strong>{' '}</>}
+                {rulesInWords.lines.join(' ')}
+              </p>
             </div>
 
             <fieldset className="rounded-md border border-border p-3" disabled={!person.pfApplicable}>
