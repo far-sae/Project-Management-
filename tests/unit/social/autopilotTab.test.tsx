@@ -13,7 +13,7 @@ import { blocksOf } from '@/components/social/RichNote';
 import { setInternalsVisible } from '@/lib/publicError';
 
 const h = vi.hoisted(() => ({
-  load: vi.fn(), save: vi.fn(), ready: vi.fn(), run: vi.fn(), approve: vi.fn(),
+  load: vi.fn(), save: vi.fn(), ready: vi.fn(), run: vi.fn(), approve: vi.fn(), postNow: vi.fn(), publish: vi.fn(),
   remake: vi.fn(), improve: vi.fn(), learn: vi.fn(), saveText: vi.fn(), setMedia: vi.fn(), upload: vi.fn(), trends: vi.fn(),
   internals: { visible: false },
   credits: null as CreditsOverview | null,
@@ -25,10 +25,10 @@ vi.mock('@/hooks/useInternalsVisible', () => ({ useInternalsVisible: () => h.int
 vi.mock('@/hooks/useCredits', () => ({ useCredits: () => ({ credits: h.credits, drop: null, refresh: () => undefined }) }));
 vi.mock('@/services/social/autopilot', async (original) => ({
   ...(await original<typeof import('@/services/social/autopilot')>()),
-  loadAutopilot: h.load, saveAutopilot: h.save, autopilotReady: h.ready, runAutopilot: h.run, approveAutopilotPosts: h.approve,
+  loadAutopilot: h.load, saveAutopilot: h.save, autopilotReady: h.ready, runAutopilot: h.run, approveAutopilotPosts: h.approve, postAutopilotNow: h.postNow,
   remakeAutopilotMedia: h.remake, improveAutopilotPost: h.improve, learnFromWebsite: h.learn, saveAutopilotText: h.saveText, setAutopilotMedia: h.setMedia, refreshAutopilotTrends: h.trends,
 }));
-vi.mock('@/services/supabase/social', () => ({ uploadSocialMedia: h.upload }));
+vi.mock('@/services/supabase/social', () => ({ uploadSocialMedia: h.upload, runSocialPublish: h.publish }));
 
 import { Autopilot, monthlyMediaCeiling } from '@/components/social/Autopilot';
 import { ownFileProblem, toLocalInput } from '@/components/social/AutopilotEdit';
@@ -70,12 +70,14 @@ async function open(d: AutopilotData, props: { content?: SocialContent[]; canEdi
 }
 
 beforeEach(() => {
-  for (const f of [h.load, h.save, h.ready, h.run, h.approve, h.remake, h.improve, h.learn, h.saveText, h.setMedia, h.upload, h.trends, h.toast.success, h.toast.error, h.toast.warning, onChanged, onDelete]) f.mockReset();
+  for (const f of [h.load, h.save, h.ready, h.run, h.approve, h.postNow, h.publish, h.remake, h.improve, h.learn, h.saveText, h.setMedia, h.upload, h.trends, h.toast.success, h.toast.error, h.toast.warning, onChanged, onDelete]) f.mockReset();
   for (const f of [h.remake, h.improve, h.saveText, h.setMedia]) f.mockResolvedValue(undefined);
   h.ready.mockResolvedValue({ writing: true, media: true, posting: true });
   h.save.mockResolvedValue({ customKept: true });
   h.trends.mockResolvedValue(undefined);
   h.approve.mockResolvedValue(undefined);
+  h.postNow.mockResolvedValue(undefined);
+  h.publish.mockResolvedValue(undefined);
   h.internals.visible = false;
   h.credits = wallet();
 });
@@ -87,7 +89,8 @@ describe('the switch', () => {
     const head = screen.getByRole('region', { name: 'Autopilot' });
     expect(within(head).getByText('Off')).toBeTruthy();
     expect(within(head).getByText('The autopilot does nothing.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Run now' })).toBeNull();
+    // Run now is there even while it is off: pressing it offers to switch it on.
+    expect(screen.getByRole('button', { name: 'Run now' })).toBeTruthy();
     expect(screen.getByText('Nothing here. Switch the autopilot on below.')).toBeTruthy();
   });
 
@@ -720,6 +723,32 @@ describe('Run now', () => {
     expect(h.run.mock.calls.length).toBeLessThanOrEqual(8);
   });
 
+  it('while it is off, offers to switch it on (Ask me first) and then runs', async () => {
+    h.run.mockResolvedValue({ did: ['planned 4 posts'], next: '' });
+    const saved = settings({ mode: 'off', brief: 'Harbour Dental is a family dentist in Leeds.' });
+    await open(data({ settings: saved }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run now' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('Ask me first');
+    expect(dialog.textContent).toContain('waits for your yes');
+    expect(h.save).not.toHaveBeenCalled();
+    h.load.mockResolvedValue(data({ settings: { ...saved, mode: 'ask' } }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Switch on and run' }));
+    await waitFor(() => expect(h.save.mock.calls[0]?.[2]).toMatchObject({ mode: 'ask', brief: 'Harbour Dental is a family dentist in Leeds.' }));
+    await waitFor(() => expect(h.run).toHaveBeenCalledWith(WS));
+    expect(h.save.mock.invocationCallOrder[0]).toBeLessThan(h.run.mock.invocationCallOrder[0]);
+  });
+
+  it('while it is off and the business is not described yet, says what to fill in and runs nothing', async () => {
+    await open(data({ saved: false, settings: settings() }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run now' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('Say in a sentence or two what your business does');
+    expect(within(dialog).queryByRole('button', { name: 'Switch on and run' })).toBeNull();
+    expect(h.save).not.toHaveBeenCalled();
+    expect(h.run).not.toHaveBeenCalled();
+  });
+
   it('says so when nothing was due, and never shows a raw error', async () => {
     h.run.mockResolvedValue({ did: [], next: 'Nothing was due just now. The autopilot looks again every five minutes.' });
     await open(data());
@@ -779,3 +808,35 @@ describe('when the team is out of credits', () => {
 function figures(): Record<string, string | null | undefined> {
   return Object.fromEntries([...document.querySelectorAll('dl > div')].map((cell) => [cell.querySelector('dt')?.textContent, cell.querySelector('dd')?.textContent]));
 }
+
+describe('Post now', () => {
+  it('sends a post that waits for a yes right away', async () => {
+    await open(data(), { content: [post('w1')] });
+    fireEvent.click(screen.getByRole('button', { name: 'Post now Three brushing mistakes' }));
+    await waitFor(() => expect(h.postNow).toHaveBeenCalledTimes(1));
+    expect(h.postNow.mock.calls[0][0].map((p: { id: string }) => p.id)).toEqual(['w1']);
+    expect(h.postNow.mock.calls[0][1]).toBe('u1');
+    await waitFor(() => expect(h.publish).toHaveBeenCalled());
+    expect(h.toast.success).toHaveBeenCalledWith('Sending now. It is on your pages in a minute or two.');
+  });
+
+  it('sends a planned post now instead of at its time', async () => {
+    await open(data(), { content: [post('s1', { status: 'scheduled' })] });
+    fireEvent.click(screen.getByRole('button', { name: 'Post now Three brushing mistakes' }));
+    await waitFor(() => expect(h.postNow).toHaveBeenCalledTimes(1));
+    expect(h.postNow.mock.calls[0][0].map((p: { id: string }) => p.id)).toEqual(['s1']);
+  });
+
+  it('is not offered to people who cannot change the autopilot', async () => {
+    await open(data(), { content: [post('s1', { status: 'scheduled' })], canEdit: false });
+    expect(screen.queryByRole('button', { name: 'Post now Three brushing mistakes' })).toBeNull();
+  });
+
+  it('never shows a raw error', async () => {
+    h.postNow.mockRejectedValue(new Error('duplicate key value violates unique constraint'));
+    await open(data(), { content: [post('w1')] });
+    fireEvent.click(screen.getByRole('button', { name: 'Post now Three brushing mistakes' }));
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith('The post could not be sent just now. Please try again.'));
+    expect(h.publish).not.toHaveBeenCalled();
+  });
+});

@@ -29,7 +29,7 @@ vi.mock('@/services/supabase/config', () => ({
   },
 }));
 
-import { approveAutopilotPosts, saveAutopilot, saveAutopilotText, setAutopilotMedia, settingsOfRow } from '@/services/social/autopilot';
+import { approveAutopilotPosts, postAutopilotNow, saveAutopilot, saveAutopilotText, setAutopilotMedia, settingsOfRow } from '@/services/social/autopilot';
 import { DEFAULT_CUSTOM, DEFAULT_SETTINGS } from '../../../api/_social/shared/autopilot';
 
 const WS = '11111111-1111-4111-8111-111111111111';
@@ -90,6 +90,29 @@ describe('saying yes to a post it made', () => {
     expect(h.calls[0].values).toMatchObject({ status: 'scheduled', approved_by: 'u1' });
     // Only a post that still waits for a yes.
     expect(h.calls[0].filters).toEqual([['eq', 'id', 'p1'], ['eq', 'status', 'in_review']]);
+  });
+});
+
+describe('Post now', () => {
+  it('says yes to a waiting post and sets it for now; moves a planned post to now', async () => {
+    const now = new Date('2026-11-25T12:00:00Z');
+    await postAutopilotNow([{ id: 'p1', status: 'in_review' }, { id: 'p2', status: 'scheduled' }], 'u1', now);
+    expect(h.calls).toHaveLength(2);
+    expect(h.calls[0].values).toMatchObject({ status: 'scheduled', scheduled_at: '2026-11-25T12:00:00.000Z', approved_by: 'u1', approved_at: '2026-11-25T12:00:00.000Z', last_error: null });
+    expect(h.calls[0].filters).toEqual([['eq', 'id', 'p1'], ['eq', 'status', 'in_review']]);
+    // A planned post keeps who said yes to it; only its time changes.
+    expect(h.calls[1].values).toEqual({ scheduled_at: '2026-11-25T12:00:00.000Z' });
+    expect(h.calls[1].filters).toEqual([['eq', 'id', 'p2'], ['eq', 'status', 'scheduled']]);
+  });
+
+  it('leaves alone a post that is out already or being made', async () => {
+    await postAutopilotNow([{ id: 'p3', status: 'published' }, { id: 'p4', status: 'draft' }], 'u1');
+    expect(h.calls).toHaveLength(0);
+  });
+
+  it('says so in plain words when the database says no', async () => {
+    h.error = { message: 'permission denied for table social_content' };
+    await expect(postAutopilotNow([{ id: 'p1', status: 'in_review' }], 'u1')).rejects.toThrow('The post could not be sent just now. Please try again.');
   });
 });
 

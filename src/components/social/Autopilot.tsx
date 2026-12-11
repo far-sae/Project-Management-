@@ -1,7 +1,7 @@
 // The social media autopilot of one workspace: its switch, what it has
 // learned, the posts that wait for a yes, how its posts did, and its settings.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, ExternalLink, Loader2, Pencil, Play, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
+import { Check, ExternalLink, Loader2, Pencil, Play, RotateCcw, Send, Sparkles, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
@@ -27,8 +27,9 @@ import {
 } from '../../../api/_social/shared/autopilot';
 import { PLATFORM_NAME, isPlatform } from '../../../api/_social/shared/platforms';
 import {
-  approveAutopilotPosts, autopilotReady, improveAutopilotPost, learnFromWebsite, loadAutopilot, refreshAutopilotTrends, runAutopilot, saveAutopilot, type AutopilotData,
+  approveAutopilotPosts, autopilotReady, improveAutopilotPost, learnFromWebsite, loadAutopilot, postAutopilotNow, refreshAutopilotTrends, runAutopilot, saveAutopilot, type AutopilotData,
 } from '@/services/social/autopilot';
+import { runSocialPublish } from '@/services/supabase/social';
 import type { SocialAccount, SocialContent } from '@/types/social';
 
 interface Props {
@@ -109,6 +110,8 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
   /** What "Run now" has done so far, while it is still working; null when it is not running. */
   const [progress, setProgress] = useState<string[] | null>(null);
   const [confirmAuto, setConfirmAuto] = useState(false);
+  /** "Run now" was pressed while the autopilot is off: it offers to switch it on first. */
+  const [confirmSwitchOn, setConfirmSwitchOn] = useState(false);
   const [busyIdea, setBusyIdea] = useState<string | null>(null);
   /** The idea open in the "Change this post" window. */
   const [editing, setEditing] = useState<string | null>(null);
@@ -221,6 +224,47 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
     }
   };
 
+  /**
+   * "Run now" while the autopilot is off: it is switched on as "Ask me first"
+   * (with what is in the settings form), then it runs. Every post it makes
+   * still waits for a yes.
+   */
+  const switchOnAndRun = async () => {
+    if (!form) return;
+    setSaving(true);
+    try {
+      const saved = await saveAutopilot(organizationId, workspaceId, { ...form, mode: 'ask' }, userId, siteNotes !== null ? { siteNotes } : undefined);
+      setCustomLost(!saved.customKept);
+      setForm(null);
+      setSiteNotes(null);
+      setFormVersion((v) => v + 1);
+      await load();
+    } catch (error) {
+      toast.error(publicMessage(error, 'The autopilot could not be switched on. Please try again.'));
+      return;
+    } finally {
+      setSaving(false);
+      setConfirmSwitchOn(false);
+    }
+    await run();
+  };
+
+  /** Sends the posts of one idea now: approved if they wait for a yes, then handed to the sender at once. */
+  const postNow = async (idea: Idea) => {
+    setBusyIdea(idea.id);
+    try {
+      await postAutopilotNow(idea.posts, userId);
+      toast.success('Sending now. It is on your pages in a minute or two.');
+      onChanged();
+      // The sender reports back when it has finished (a video can take minutes): the lists are read again then.
+      void runSocialPublish().then(() => onChanged()).catch(() => undefined);
+    } catch (error) {
+      toast.error(publicMessage(error, 'The post could not be sent just now. Please try again.'));
+    } finally {
+      setBusyIdea(null);
+    }
+  };
+
   /** Reads the business's website and fills in the form from it. Nothing is saved until Save is pressed. */
   const readWebsite = async () => {
     if (!form) return;
@@ -298,7 +342,14 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
   const alerts = data.notes.filter((n) => n.kind === 'problem' && n.title !== NO_CREDITS_TITLE).slice(0, 3);
   const mediaCeiling = monthlyMediaCeiling(form, credits?.costs ?? {});
   const changed = JSON.stringify(form) !== JSON.stringify(data.settings) || !data.saved || siteNotes !== null;
+  /** What must be filled in before the autopilot can be switched on from "Run now". */
+  const switchOnProblems = settingProblems({ ...form, mode: 'ask' });
 
+  const postNowButton = (idea: Idea) => (
+    <Button size="sm" variant="outline" disabled={busyIdea !== null} onClick={() => void postNow(idea)} aria-label={`Post now ${idea.first.title}`}>
+      {busyIdea === idea.id ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}Post now
+    </Button>
+  );
   const editButton = (idea: Idea) => (
     <Button size="sm" variant="outline" disabled={busyIdea !== null} onClick={() => setEditing(idea.id)} aria-label={`Change ${idea.first.title}`}>
       <Pencil aria-hidden />Change
@@ -339,8 +390,8 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
           </p>
           <p className="mt-1 text-sm text-foreground">{MODE_HINT[mode]}</p>
         </div>
-        {canEdit && mode !== 'off' && (
-          <Button variant="outline" onClick={() => void run()} disabled={running}>
+        {canEdit && (
+          <Button variant="outline" onClick={() => { if (mode === 'off') setConfirmSwitchOn(true); else void run(); }} disabled={running || saving}>
             {running ? <Loader2 className="animate-spin" aria-hidden /> : <Play aria-hidden />}{running ? 'Working…' : 'Run now'}
           </Button>
         )}
@@ -411,6 +462,7 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
             {waiting.map((idea) => ideaRow(idea, (
               <>
                 {canEdit && editButton(idea)}
+                {canEdit && postNowButton(idea)}
                 <Button size="sm" disabled={busyIdea !== null} onClick={() => void approve(idea)} aria-label={`Approve ${idea.first.title}`}>
                   {busyIdea === idea.id ? <Loader2 className="animate-spin" aria-hidden /> : <Check aria-hidden />}Approve
                 </Button>
@@ -427,7 +479,7 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
         <section aria-label="Planned posts" className={CARD}>
           <h3 className={`${HEAD} text-sm font-semibold`}>Planned posts</h3>
           <ul className="divide-y divide-border">
-            {upcoming.map((idea) => ideaRow(idea, <><StatusPill tone="info">Goes out {when(idea.first.scheduledAt)}</StatusPill>{canEdit && editButton(idea)}</>))}
+            {upcoming.map((idea) => ideaRow(idea, <><StatusPill tone="info">Goes out {when(idea.first.scheduledAt)}</StatusPill>{canEdit && editButton(idea)}{canEdit && postNowButton(idea)}</>))}
             {making.map((idea) => ideaRow(idea, <StatusPill tone="muted" pulse>{idea.first.idea?.format === 'video' ? 'Video being made' : 'Picture being made'}</StatusPill>))}
             {stuck.map((idea) => ideaRow(idea, (
               <>{canEdit && editButton(idea)}<Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" disabled={busyIdea !== null} onClick={() => void remove(idea)} aria-label={`Delete ${idea.first.title}`}>
@@ -526,6 +578,35 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
         posts={editingPosts} workspaceId={workspaceId} accounts={accounts} canRemake={Boolean(ready?.media) && mode !== 'off'}
         onOpenChange={(open) => { if (!open) setEditing(null); }} onChanged={() => { void load(); onChanged(); }}
       />
+
+      <AlertDialog open={confirmSwitchOn} onOpenChange={(open) => { if (!open && !saving) setConfirmSwitchOn(false); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{switchOnProblems.length > 0 ? 'Fill in the settings first' : 'Switch the autopilot on and run it?'}</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              {switchOnProblems.length > 0 ? (
+                <div>
+                  <p>The autopilot is off. Before it can run, fill this in under Settings below:</p>
+                  <ul className="mt-2 list-disc pl-5">{switchOnProblems.map((p) => <li key={p}>{p}</li>)}</ul>
+                </div>
+              ) : (
+                <p>
+                  It switches to “Ask me first”: it plans the posts and makes the pictures and videos. Each post waits for your yes
+                  (or press Post now on it) before it goes out.
+                </p>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={saving}>{switchOnProblems.length > 0 ? 'Close' : 'Cancel'}</AlertDialogCancel>
+            {switchOnProblems.length === 0 && (
+              <AlertDialogAction disabled={saving} onClick={(e) => { e.preventDefault(); void switchOnAndRun(); }}>
+                {saving && <Loader2 className="animate-spin" aria-hidden />}Switch on and run
+              </AlertDialogAction>
+            )}
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={confirmAuto} onOpenChange={(open) => { if (!open && !saving) setConfirmAuto(false); }}>
         <AlertDialogContent>

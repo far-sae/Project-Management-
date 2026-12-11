@@ -185,6 +185,27 @@ export async function approveAutopilotPosts(posts: Array<{ id: string; scheduled
   }
 }
 
+/**
+ * "Post now": a post that waits for a yes is approved and set for now; a planned
+ * post is moved to now (who approved it stays). Posts that are out already or
+ * still being made are left alone. The caller then asks the server to send the
+ * due posts (runSocialPublish), so it does not wait for the five-minute run.
+ */
+export async function postAutopilotNow(posts: Array<{ id: string; status: string }>, userId?: string, now: Date = new Date()): Promise<void> {
+  const at = now.toISOString();
+  for (const post of posts) {
+    let result: { error: unknown } | null = null;
+    if (post.status === 'in_review') {
+      result = await supabase.from('social_content')
+        .update({ status: 'scheduled', scheduled_at: at, approved_by: userId ?? null, approved_at: at, last_error: null })
+        .eq('id', post.id).eq('status', 'in_review');
+    } else if (post.status === 'scheduled') {
+      result = await supabase.from('social_content').update({ scheduled_at: at }).eq('id', post.id).eq('status', 'scheduled');
+    }
+    if (result?.error) throw new Error('The post could not be sent just now. Please try again.');
+  }
+}
+
 /** Looks the latest trends up now, whatever their turn is. It takes a minute or two. */
 export const refreshAutopilotTrends = async (workspaceId: string): Promise<void> => {
   await call<{ ok: boolean }>('trends', { workspaceId });
