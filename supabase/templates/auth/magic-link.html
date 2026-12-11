@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark"><title>Sign in</title>
+<style>
+@media (max-width:620px){.tc-card{padding:24px 20px !important}}
+@media (prefers-color-scheme: dark){.tc-page{background:#111318 !important}.tc-name{color:#f3f4f6 !important}.tc-foot,.tc-foot a{color:#9ca3af !important}}
+</style></head>
+<body class="tc-page" style="margin:0;padding:0;background:#f3f4f6;-webkit-text-size-adjust:100%">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;mso-hide:all">Press the button to sign in. No password needed.&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;</div>
+<table role="presentation" class="tc-page" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f6"><tr><td align="center" style="padding:28px 12px">
+<!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#111827">
+<tr><td align="center" style="padding:0 4px 20px"><a href="https://taskcalendar.co.uk" style="text-decoration:none"><img src="https://taskcalendar.co.uk/logo.png" width="32" height="32" alt="TaskCalendar" style="display:inline-block;vertical-align:middle;border:0;border-radius:50%"><span class="tc-name" style="display:inline-block;vertical-align:middle;margin-left:10px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:18px;font-weight:700;color:#111827">TaskCalendar</span></a></td></tr>
+<tr><td class="tc-card" style="background:#ffffff;border:1px solid #e5e7eb;border-top:4px solid #0866FF;border-radius:12px;padding:32px 32px 28px;font-size:15px;line-height:1.6;color:#1f2937">
+<h1 style="margin:0 0 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:22px;line-height:1.3;font-weight:700;color:#111827">Sign in</h1>
+<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#111827">Press the button to sign in to TaskCalendar as <strong>{{ .Email }}</strong>. The link works once, for a short time.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin:24px 0 8px"><tr><td style="border-radius:8px;background:#0866FF"><a href="{{ .ConfirmationURL }}" style="display:inline-block;padding:12px 24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:20px;color:#ffffff;text-decoration:none;border-radius:8px">Sign in to TaskCalendar</a></td></tr></table>
+<p style="margin:0 0 4px;font-size:12px;line-height:1.5;color:#9ca3af">Button not working? Paste this link into your browser:<br><a href="{{ .ConfirmationURL }}" style="color:#6b7280;word-break:break-all">{{ .ConfirmationURL }}</a></p>
+<p style="margin:20px 0 0;font-size:13px;line-height:1.6;color:#6b7280">If you did not ask to sign in, ignore this email. Nobody can get in without this link.</p>
+</td></tr>
+<tr><td class="tc-foot" align="center" style="padding:20px 8px 0;font-size:12px;line-height:1.6;color:#6b7280">You are getting this email because of your TaskCalendar account.<br>Sent with TaskCalendar &middot; <a data-tc-brand="1" href="https://taskcalendar.co.uk" style="color:#6b7280;text-decoration:underline">taskcalendar.co.uk</a></td></tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr></table>
+</body></html>
