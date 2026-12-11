@@ -6,6 +6,7 @@
  *   POST run     owner or admin: one run for one workspace, now
  *   POST remake  owner or admin: make the picture or video of one idea again
  *   POST improve owner or admin: a second try for a post that is out
+ *   POST one     owner or admin: write one post (a picture or a reel) now, and start its file
  *   POST learn   owner or admin: read the business's website and propose the brief
  *   POST trends  owner or admin: look the latest trends up now
  *   POST numbers owner or admin: read the numbers of every connected page now
@@ -25,6 +26,8 @@ import { serviceOn } from "../service.js";
 import { makerOn } from "./runway.js";
 import { NUMBERS_BUDGET_MS, readDueNumbers, refreshNumbers, type NumbersStore } from "./numbers.js";
 import { TICK_BUDGET_MS, improvePost, refreshTrends, remake, runMedia, runNow, tick, type EngineDeps, type PilotStore, paidThinking } from "./engine.js";
+import { makeOne, type MadeOne } from "./engine.js";
+import type { MediaFormat } from "../shared/autopilot.js";
 
 export type PilotRouterDeps = {
   engine: EngineDeps;
@@ -59,6 +62,12 @@ export const NUMBERS_FAILED = "The numbers cannot be brought up to date just now
 export const numbersWait = (minutes: number): string =>
   `The numbers were brought up to date a few minutes ago. You can refresh them again in ${minutes === 1 ? "1 minute" : `${minutes} minutes`}.`;
 const ID = /^[A-Za-z0-9-]{1,64}$/;
+
+/** "Make one post now". */
+export const ONE_FAILED = "The autopilot could not write the post just now. Please try again.";
+export const ONE_NOTHING = "The autopilot could not write a post this time. Please try again.";
+export const noAccountFor = (format: MediaFormat): string =>
+  format === "image" ? "No connected account takes a picture. Connect one on the Accounts tab, or choose a reel." : "No connected account takes a video. Connect one on the Accounts tab.";
 
 export function pilotHandler(d: PilotRouterDeps) {
   const answer = routes(d);
@@ -184,6 +193,36 @@ function routes(d: PilotRouterDeps) {
       if (result.status === "wait") res.status(429).json({ error: numbersWait(result.minutes) });
       else if (result.status === "busy") res.status(409).json({ error: NUMBERS_BUSY });
       else res.status(200).json(result.read);
+      return;
+    }
+
+    if (route === "one" && req.method === "POST") {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const workspaceId = String(body.workspaceId ?? "");
+      const organizationId = UUID.test(workspaceId) ? await d.organizationOf(workspaceId) : null;
+      if (!organizationId || !(await d.isAdmin(organizationId, userId, workspaceId))) { res.status(403).json({ error: "Only the owner or an admin can do this." }); return; }
+      const format = body.format === "image" || body.format === "video" ? body.format : null;
+      if (!format) { res.status(400).json({ error: "Choose a picture or a reel." }); return; }
+      const row = await d.store.get(workspaceId);
+      if (!row || row.settings.mode === "off") { res.status(409).json({ error: SWITCH_ON_FIRST }); return; }
+      if (!d.engine.claude) { res.status(503).json({ error: "Writing is not switched on yet." }); return; }
+      let made: MadeOne;
+      try {
+        made = await makeOne(d.store, d.engine, row, format, userId);
+      } catch (e) {
+        if (!(e instanceof AiError)) throw e;
+        res.status(503).json({ error: ONE_FAILED });
+        return;
+      }
+      if (made.status === "no account") { res.status(409).json({ error: noAccountFor(format) }); return; }
+      if (made.status === "nothing") { res.status(422).json({ error: ONE_NOTHING }); return; }
+      // Start on the picture or video at once. When a timed run has the workspace just now, that run starts it.
+      const claimed = await d.store.claim(1, new Date(d.engine.now()), workspaceId);
+      if (claimed.length > 0) {
+        try { await runMedia(d.store, d.engine, claimed[0]); }
+        finally { await d.store.release(workspaceId, null).catch(() => undefined); }
+      }
+      res.status(200).json({ ok: true, title: made.title, format: made.format });
       return;
     }
 

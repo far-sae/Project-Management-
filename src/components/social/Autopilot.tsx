@@ -1,9 +1,10 @@
 // The social media autopilot of one workspace: its switch, what it has
 // learned, the posts that wait for a yes, how its posts did, and its settings.
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, ExternalLink, Loader2, Pencil, Play, RotateCcw, Send, Sparkles, Trash2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ExternalLink, Film, ImageIcon, Loader2, Pencil, Play, Plus, RotateCcw, Send, Sparkles, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -11,23 +12,23 @@ import {
 import { SetupHint } from '@/components/common/SetupHint';
 import { StatStrip } from '@/components/common/StatStrip';
 import { StatusPill, type StatusTone } from '@/components/common/StatusPill';
-import { MediaThumb } from '@/components/social/PostPreview';
 import { AutopilotEdit } from '@/components/social/AutopilotEdit';
+import { AutopilotLive, liveIdeas, stillMaking, type Idea, type Step } from '@/components/social/AutopilotLive';
 import { AutopilotLearned } from '@/components/social/AutopilotLearned';
 import { AutopilotSettingsForm } from '@/components/social/AutopilotSettingsForm';
 import { OutOfCreditsHint } from '@/components/credits/OutOfCreditsHint';
 import { useCredits } from '@/hooks/useCredits';
-import { publicMessage, publicText } from '@/lib/publicError';
+import { publicMessage } from '@/lib/publicError';
 import { wholeCredits, type CreditsOverview } from '@/services/credits';
 import { OUT_OF_CREDITS_MESSAGE } from '../../../api/_credits/shared/actions';
 import {
   MODE_HINT, MODE_NAME, NOTE_NAME, NO_CREDITS_SENTENCE, NO_CREDITS_TITLE, VERDICT_NAME, VIDEO_SECONDS,
   interactions, settingProblems, verdictOf,
-  type AutopilotMode, type AutopilotNote, type AutopilotReady, type AutopilotSettings, type Verdict,
+  type AutopilotMode, type AutopilotNote, type AutopilotReady, type AutopilotSettings, type MediaFormat, type Verdict,
 } from '../../../api/_social/shared/autopilot';
 import { PLATFORM_NAME, isPlatform } from '../../../api/_social/shared/platforms';
 import {
-  approveAutopilotPosts, autopilotReady, improveAutopilotPost, learnFromWebsite, loadAutopilot, postAutopilotNow, refreshAutopilotTrends, runAutopilot, saveAutopilot, type AutopilotData,
+  approveAutopilotPosts, autopilotReady, improveAutopilotPost, learnFromWebsite, loadAutopilot, makeOneAutopilotPost, postAutopilotNow, refreshAutopilotTrends, runAutopilot, saveAutopilot, type AutopilotData,
 } from '@/services/social/autopilot';
 import { runSocialPublish } from '@/services/supabase/social';
 import type { SocialAccount, SocialContent } from '@/types/social';
@@ -60,8 +61,14 @@ const when = (value: Date | string | null): string => {
   return date.toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 };
 
-/** The posts of one idea (one for each account), as one thing to say yes or no to. */
-type Idea = { id: string; posts: SocialContent[]; first: SocialContent };
+/** How often the list of what is being made is read again, while something is being made. */
+export const LIVE_EVERY_MS = 15_000;
+
+/** The kind "Make one post now" offers first: what the settings make, pictures unless it makes mostly or only videos. */
+export const firstFormat = (s: AutopilotSettings): MediaFormat =>
+  s.formats.includes('image') && !(s.formats.includes('video') && s.custom.mix === 'videos') ? 'image' : s.formats.includes('video') ? 'video' : 'image';
+
+const FORMAT_NAME: Record<MediaFormat, string> = { image: 'Picture', video: 'Reel (video)' };
 
 function ideasOf(posts: SocialContent[]): Idea[] {
   const groups = new Map<string, SocialContent[]>();
@@ -110,8 +117,14 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
   /** What "Run now" has done so far, while it is still working; null when it is not running. */
   const [progress, setProgress] = useState<string[] | null>(null);
   const [confirmAuto, setConfirmAuto] = useState(false);
-  /** "Run now" was pressed while the autopilot is off: it offers to switch it on first. */
-  const [confirmSwitchOn, setConfirmSwitchOn] = useState(false);
+  /**
+   * "Run now" or "Make one post now" was pressed while the autopilot is off: it
+   * offers to switch it on first, then does what was pressed. Null: no offer open.
+   */
+  const [switchOnFor, setSwitchOnFor] = useState<'run' | MediaFormat | null>(null);
+  /** "Make one post now" is writing a post of this kind. */
+  const [writing, setWriting] = useState<MediaFormat | null>(null);
+  const [oneMenu, setOneMenu] = useState(false);
   const [busyIdea, setBusyIdea] = useState<string | null>(null);
   /** The idea open in the "Change this post" window. */
   const [editing, setEditing] = useState<string | null>(null);
@@ -149,9 +162,28 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
   const accountName = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
   const own = useMemo(() => content.filter((c) => c.origin === 'autopilot'), [content]);
   const waiting = useMemo(() => ideasOf(own.filter((c) => c.status === 'in_review')), [own]);
-  const making = useMemo(() => ideasOf(own.filter((c) => c.status === 'draft' && !c.media && !c.lastError)), [own]);
-  const stuck = useMemo(() => ideasOf(own.filter((c) => c.status === 'draft' && Boolean(c.lastError))), [own]);
   const upcoming = useMemo(() => ideasOf(own.filter((c) => c.status === 'scheduled')), [own]);
+  /** Every idea of the autopilot that is not out yet, whatever its step. */
+  const notOut = useMemo(() => ideasOf(own.filter((c) => c.status === 'draft' || c.status === 'in_review' || c.status === 'scheduled')), [own]);
+  const liveRows = useMemo(() => liveIdeas(notOut, data?.media ?? []), [notOut, data]);
+  /**
+   * While a picture or video is being made, the list reads itself again: not
+   * while the autopilot is off (nothing moves then), when the maker is not
+   * switched on, or while the team cannot pay (the files wait for a top-up).
+   */
+  const live = Boolean(data) && data?.settings.mode !== 'off' && stillMaking(liveRows) && ready?.media !== false && !outOfCredits;
+  const changedRef = useRef(onChanged);
+  useEffect(() => { changedRef.current = onChanged; }, [onChanged]);
+  useEffect(() => {
+    if (!live) return undefined;
+    const timer = window.setInterval(() => {
+      // Only while somebody is looking at the tab.
+      if (document.visibilityState !== 'visible') return;
+      void load();
+      changedRef.current();
+    }, LIVE_EVERY_MS);
+    return () => window.clearInterval(timer);
+  }, [live, load]);
 
   const results = useMemo(() => {
     if (!data) return [];
@@ -225,11 +257,36 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
   };
 
   /**
-   * "Run now" while the autopilot is off: it is switched on as "Ask me first"
-   * (with what is in the settings form), then it runs. Every post it makes
-   * still waits for a yes.
+   * "Make one post now": one picture post or one reel, written now. While it
+   * is written the list shows it; then its picture or video is made, and the
+   * list follows it to the end.
    */
-  const switchOnAndRun = async () => {
+  const makeOne = async (format: MediaFormat) => {
+    setWriting(format);
+    try {
+      const made = await makeOneAutopilotPost(workspaceId, format);
+      toast.success(`Written: “${made.title}”. The ${made.format === 'video' ? 'video' : 'picture'} is being made now. You can watch it here.`);
+      await load();
+      onChanged();
+    } catch (error) {
+      toast.error(publicMessage(error, 'The post could not be made just now. Please try again.'));
+    } finally {
+      setWriting(null);
+    }
+  };
+
+  const chooseOne = (format: MediaFormat) => {
+    setOneMenu(false);
+    if (data?.settings.mode === 'off') setSwitchOnFor(format);
+    else void makeOne(format);
+  };
+
+  /**
+   * "Run now" or "Make one post now" while the autopilot is off: it is switched
+   * on as "Ask me first" (with what is in the settings form), then it does what
+   * was pressed. Every post it makes still waits for a yes.
+   */
+  const switchOnThen = async (then: 'run' | MediaFormat) => {
     if (!form) return;
     setSaving(true);
     try {
@@ -244,9 +301,10 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
       return;
     } finally {
       setSaving(false);
-      setConfirmSwitchOn(false);
+      setSwitchOnFor(null);
     }
-    await run();
+    if (then === 'run') await run();
+    else await makeOne(then);
   };
 
   /** Sends the posts of one idea now: approved if they wait for a yes, then handed to the sender at once. */
@@ -355,27 +413,56 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
       <Pencil aria-hidden />Change
     </Button>
   );
-  const allIdeas = [...waiting, ...upcoming, ...stuck];
-  const editingPosts = allIdeas.find((idea) => idea.id === editing)?.posts ?? null;
+  const deleteButton = (idea: Idea) => (
+    <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" disabled={busyIdea !== null} onClick={() => void remove(idea)} aria-label={`Delete ${idea.first.title}`}>
+      <Trash2 aria-hidden />Delete
+    </Button>
+  );
+  const editingPosts = notOut.find((idea) => idea.id === editing)?.posts ?? null;
 
-  const ideaRow = (idea: Idea, actions: React.ReactNode) => {
-    const post = idea.first;
-    const platforms = idea.posts.map((p) => { const a = accountName.get(p.accountId ?? ''); return a && isPlatform(a.provider) ? PLATFORM_NAME[a.provider] : 'Account'; });
-    return (
-      <li key={idea.id} className="flex flex-wrap gap-3 px-4 py-3" aria-label={post.title}>
-        <MediaThumb media={post.media} title={post.title} onOpen={() => { if (post.media) window.open(post.media.url, '_blank', 'noopener'); }} className="h-20 w-16 shrink-0" />
-        <div className="min-w-0 flex-1">
-          <p className="font-medium text-foreground">{post.title}</p>
-          <p className="mt-0.5 line-clamp-3 whitespace-pre-wrap text-sm text-muted-foreground">{post.body}</p>
-          <p className="mt-1 text-xs text-muted-foreground">{[...new Set(platforms)].join(', ')}{post.scheduledAt ? ` · ${when(post.scheduledAt)}` : ''}</p>
-          {post.idea?.experiment && <p className="mt-1 text-xs text-muted-foreground"><span className="font-medium text-foreground">It tries:</span> {post.idea.experiment}</p>}
-          {post.idea?.improves && <p className="mt-1 text-xs text-muted-foreground">A better version of “{post.idea.improves}”, which did weakly.</p>}
-          {post.lastError && <p className="mt-1 text-xs text-destructive">{publicText(post.lastError, 'This post has no picture or video.')}</p>}
-        </div>
-        <div className="flex shrink-0 items-start gap-2">{actions}</div>
-      </li>
-    );
+  /** The buttons of one idea at its step. Being made: none, it is not done yet. */
+  const actionsFor = (idea: Idea, step: Step): React.ReactNode => {
+    if (step.kind === 'ready') {
+      return (
+        <>
+          {canEdit && editButton(idea)}
+          {canEdit && postNowButton(idea)}
+          <Button size="sm" disabled={busyIdea !== null} onClick={() => void approve(idea)} aria-label={`Approve ${idea.first.title}`}>
+            {busyIdea === idea.id ? <Loader2 className="animate-spin" aria-hidden /> : <Check aria-hidden />}Approve
+          </Button>
+          {deleteButton(idea)}
+        </>
+      );
+    }
+    if (step.kind === 'planned') return <>{canEdit && editButton(idea)}{canEdit && postNowButton(idea)}</>;
+    // Failed: change it (have it made again, or put your own file on it), or delete it.
+    if (step.kind === 'failed') return <>{canEdit && editButton(idea)}{deleteButton(idea)}</>;
+    return null;
   };
+
+  const makeOneButton = canEdit && (
+    <Popover open={oneMenu} onOpenChange={setOneMenu}>
+      <PopoverTrigger asChild>
+        <Button disabled={running || saving || writing !== null}>
+          {writing ? <Loader2 className="animate-spin" aria-hidden /> : <Plus aria-hidden />}Make one post now
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-64 p-2">
+        <div role="menu" aria-label="Make one post now">
+          <p className="px-2 pb-2 pt-1 text-xs text-muted-foreground">One post, written and made now. What should it be?</p>
+          {[firstFormat(form), firstFormat(form) === 'image' ? 'video' as const : 'image' as const].map((format) => (
+            <button
+              key={format} type="button" role="menuitem" onClick={() => chooseOne(format)}
+              className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+            >
+              {format === 'video' ? <Film className="h-4 w-4 text-muted-foreground" aria-hidden /> : <ImageIcon className="h-4 w-4 text-muted-foreground" aria-hidden />}
+              {FORMAT_NAME[format]}
+            </button>
+          ))}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
 
   return (
     <div className="flex flex-col gap-4 pt-3">
@@ -391,9 +478,12 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
           <p className="mt-1 text-sm text-foreground">{MODE_HINT[mode]}</p>
         </div>
         {canEdit && (
-          <Button variant="outline" onClick={() => { if (mode === 'off') setConfirmSwitchOn(true); else void run(); }} disabled={running || saving}>
-            {running ? <Loader2 className="animate-spin" aria-hidden /> : <Play aria-hidden />}{running ? 'Working…' : 'Run now'}
-          </Button>
+          <div className="flex flex-wrap items-start gap-2">
+            <Button variant="outline" onClick={() => { if (mode === 'off') setSwitchOnFor('run'); else void run(); }} disabled={running || saving || writing !== null}>
+              {running ? <Loader2 className="animate-spin" aria-hidden /> : <Play aria-hidden />}{running ? 'Working…' : 'Run now'}
+            </Button>
+            {makeOneButton}
+          </div>
         )}
         {progress !== null && (
           <p role="status" className="basis-full text-sm text-muted-foreground">
@@ -448,47 +538,10 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
         </section>
       )}
 
-      <section aria-label="Waiting for your yes" className={CARD}>
-        <h3 className={`${HEAD} text-sm font-semibold`}>Waiting for your yes{waiting.length > 0 ? ` (${waiting.length})` : ''}</h3>
-        {waiting.length === 0 ? (
-          <p className="px-4 py-6 text-sm text-muted-foreground">
-            {mode === 'off' ? 'Nothing here. Switch the autopilot on below.'
-              : mode === 'auto' ? 'Nothing waits: posts go out at their time by themselves.'
-                : making.length > 0 ? 'Nothing yet. The posts below are getting their picture or video first.'
-                  : 'Nothing waits right now. New posts appear here after the next plan.'}
-          </p>
-        ) : (
-          <ul className="divide-y divide-border">
-            {waiting.map((idea) => ideaRow(idea, (
-              <>
-                {canEdit && editButton(idea)}
-                {canEdit && postNowButton(idea)}
-                <Button size="sm" disabled={busyIdea !== null} onClick={() => void approve(idea)} aria-label={`Approve ${idea.first.title}`}>
-                  {busyIdea === idea.id ? <Loader2 className="animate-spin" aria-hidden /> : <Check aria-hidden />}Approve
-                </Button>
-                <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" disabled={busyIdea !== null} onClick={() => void remove(idea)} aria-label={`Delete ${idea.first.title}`}>
-                  <Trash2 aria-hidden />Delete
-                </Button>
-              </>
-            )))}
-          </ul>
-        )}
-      </section>
-
-      {(making.length > 0 || stuck.length > 0 || upcoming.length > 0) && (
-        <section aria-label="Planned posts" className={CARD}>
-          <h3 className={`${HEAD} text-sm font-semibold`}>Planned posts</h3>
-          <ul className="divide-y divide-border">
-            {upcoming.map((idea) => ideaRow(idea, <><StatusPill tone="info">Goes out {when(idea.first.scheduledAt)}</StatusPill>{canEdit && editButton(idea)}{canEdit && postNowButton(idea)}</>))}
-            {making.map((idea) => ideaRow(idea, <StatusPill tone="muted" pulse>{idea.first.idea?.format === 'video' ? 'Video being made' : 'Picture being made'}</StatusPill>))}
-            {stuck.map((idea) => ideaRow(idea, (
-              <>{canEdit && editButton(idea)}<Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" disabled={busyIdea !== null} onClick={() => void remove(idea)} aria-label={`Delete ${idea.first.title}`}>
-                <Trash2 aria-hidden />Delete
-              </Button></>
-            )))}
-          </ul>
-        </section>
-      )}
+      <AutopilotLive
+        ideas={notOut} media={data.media} mode={mode} canEdit={canEdit} writing={writing} accounts={accountName}
+        actions={actionsFor} when={(d) => when(d)} live={live} now={Date.now()}
+      />
 
       <AutopilotLearned
         study={study} trends={trends} siteNotes={data.siteNotes} playbook={data.playbook}
@@ -579,19 +632,26 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
         onOpenChange={(open) => { if (!open) setEditing(null); }} onChanged={() => { void load(); onChanged(); }}
       />
 
-      <AlertDialog open={confirmSwitchOn} onOpenChange={(open) => { if (!open && !saving) setConfirmSwitchOn(false); }}>
+      <AlertDialog open={switchOnFor !== null} onOpenChange={(open) => { if (!open && !saving) setSwitchOnFor(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{switchOnProblems.length > 0 ? 'Fill in the settings first' : 'Switch the autopilot on and run it?'}</AlertDialogTitle>
+            <AlertDialogTitle>
+              {switchOnProblems.length > 0 ? 'Fill in the settings first' : switchOnFor === 'run' ? 'Switch the autopilot on and run it?' : 'Switch the autopilot on and make the post?'}
+            </AlertDialogTitle>
             <AlertDialogDescription asChild>
               {switchOnProblems.length > 0 ? (
                 <div>
-                  <p>The autopilot is off. Before it can run, fill this in under Settings below:</p>
+                  <p>The autopilot is off. Before it can {switchOnFor === 'run' ? 'run' : 'make a post'}, fill this in under Settings below:</p>
                   <ul className="mt-2 list-disc pl-5">{switchOnProblems.map((p) => <li key={p}>{p}</li>)}</ul>
                 </div>
-              ) : (
+              ) : switchOnFor === 'run' ? (
                 <p>
                   It switches to “Ask me first”: it plans the posts and makes the pictures and videos. Each post waits for your yes
+                  (or press Post now on it) before it goes out.
+                </p>
+              ) : (
+                <p>
+                  It switches to “Ask me first”: it writes the post and makes the {switchOnFor === 'video' ? 'video' : 'picture'}. The post waits for your yes
                   (or press Post now on it) before it goes out.
                 </p>
               )}
@@ -599,9 +659,9 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={saving}>{switchOnProblems.length > 0 ? 'Close' : 'Cancel'}</AlertDialogCancel>
-            {switchOnProblems.length === 0 && (
-              <AlertDialogAction disabled={saving} onClick={(e) => { e.preventDefault(); void switchOnAndRun(); }}>
-                {saving && <Loader2 className="animate-spin" aria-hidden />}Switch on and run
+            {switchOnProblems.length === 0 && switchOnFor !== null && (
+              <AlertDialogAction disabled={saving} onClick={(e) => { e.preventDefault(); void switchOnThen(switchOnFor); }}>
+                {saving && <Loader2 className="animate-spin" aria-hidden />}{switchOnFor === 'run' ? 'Switch on and run' : 'Switch on and make it'}
               </AlertDialogAction>
             )}
           </AlertDialogFooter>

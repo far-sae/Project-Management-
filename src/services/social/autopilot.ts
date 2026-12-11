@@ -56,6 +56,31 @@ export function browserZone(): string {
 
 export type AutopilotJobs = Record<JobStatus, number>;
 
+/** One picture or video the maker was asked for: the posts of one idea share it. */
+export type MediaJob = {
+  id: string;
+  groupId: string;
+  kind: MediaFormat;
+  status: JobStatus;
+  /** How often it was sent to the maker. */
+  attempts: number;
+  error: string;
+  /** When it was asked for, and when it last changed (a running job: when the maker started on it). */
+  createdAt: string;
+  updatedAt: string;
+};
+
+const JOB_STATUSES: JobStatus[] = ['waiting', 'running', 'done', 'failed'];
+
+/** The rows of social_media_jobs as the screen reads them. A row without its idea is left out. */
+export function mediaJobsOf(rows: Row[]): MediaJob[] {
+  return rows.filter((r) => text(r.post_group_id) !== '').map((r) => ({
+    id: text(r.id), groupId: text(r.post_group_id), kind: r.kind === 'video' ? 'video' : 'image',
+    status: JOB_STATUSES.includes(r.status as JobStatus) ? (r.status as JobStatus) : 'waiting',
+    attempts: Math.round(num(r.attempts)), error: text(r.error), createdAt: text(r.created_at), updatedAt: text(r.updated_at),
+  }));
+}
+
 export type AutopilotData = {
   /** False until the owner has saved the settings once. */
   saved: boolean;
@@ -66,6 +91,8 @@ export type AutopilotData = {
   notes: AutopilotNote[];
   feed: FeedPost[];
   jobs: AutopilotJobs;
+  /** The latest pictures and videos asked for, newest first: what each post's file is doing. */
+  media: MediaJob[];
   /** False when the saved row shows that the database cannot keep the newer options yet. */
   customReady: boolean;
 };
@@ -79,7 +106,7 @@ export async function loadAutopilot(workspaceId: string): Promise<AutopilotData>
     supabase.from('social_autopilot').select('*').eq('workspace_id', workspaceId).maybeSingle(),
     supabase.from('social_autopilot_notes').select('id, kind, title, body, data, created_at').eq('workspace_id', workspaceId).order('created_at', { ascending: false }).limit(40),
     supabase.from('social_feed_posts').select('*').eq('workspace_id', workspaceId).order('posted_at', { ascending: false, nullsFirst: false }).limit(200),
-    supabase.from('social_media_jobs').select('status').eq('workspace_id', workspaceId).order('updated_at', { ascending: false }).limit(500),
+    supabase.from('social_media_jobs').select('id, post_group_id, kind, status, attempts, error, created_at, updated_at').eq('workspace_id', workspaceId).order('updated_at', { ascending: false }).limit(500),
   ]);
   const error = settings.error ?? notes.error ?? feed.error ?? jobs.error;
   if (error) throw new Error(missing(error) ? AUTOPILOT_NOT_SET_UP_MESSAGE : AUTOPILOT_FAILED_MESSAGE);
@@ -105,6 +132,7 @@ export async function loadAutopilot(workspaceId: string): Promise<AutopilotData>
       views: num(p.views), likes: num(p.likes), comments: num(p.comments), shares: num(p.shares), saves: num(p.saves), reach: num(p.reach),
     })),
     jobs: count,
+    media: mediaJobsOf((jobs.data ?? []) as Row[]),
     // A row read with every column shows whether the newer column is there. Nothing saved yet: nothing to tell from.
     customReady: row === null || 'custom' in row,
   };
@@ -150,7 +178,7 @@ export async function saveAutopilot(organizationId: string, workspaceId: string,
   return { customKept };
 }
 
-async function call<T>(route: 'ready' | 'run' | 'remake' | 'improve' | 'learn' | 'trends', body?: unknown): Promise<T> {
+async function call<T>(route: 'ready' | 'run' | 'remake' | 'improve' | 'learn' | 'trends' | 'one', body?: unknown): Promise<T> {
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
   if (!token) throw new Error(SIGNED_OUT_MESSAGE);
@@ -218,6 +246,14 @@ export const learnFromWebsite = (workspaceId: string, website: string): Promise<
 export const remakeAutopilotMedia = async (workspaceId: string, groupId: string, change: string, spoken?: string): Promise<void> => {
   await call<{ ok: boolean }>('remake', { workspaceId, groupId, change, ...(spoken === undefined ? {} : { spoken }) });
 };
+
+/**
+ * "Make one post now": one picture post or one reel, written now like the
+ * week's plan writes its posts. Its picture or video is started at once. It
+ * takes a minute or two.
+ */
+export const makeOneAutopilotPost = (workspaceId: string, format: MediaFormat): Promise<{ ok: boolean; title: string; format: MediaFormat }> =>
+  call<{ ok: boolean; title: string; format: MediaFormat }>('one', { workspaceId, format });
 
 /** A second try for a post that is out: a better version, posted as a new post. */
 export const improveAutopilotPost = async (workspaceId: string, contentId: string): Promise<void> => {

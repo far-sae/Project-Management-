@@ -8,10 +8,10 @@ import { FeedError, feedItemOf, numbersOf, readFeed } from "../../../api/_social
 import { IMAGE_MODEL, MakerError, VIDEO_MODEL, imageRequest, makerOn, startMaking, taskState, videoPrompt, videoRequest } from "../../../api/_social/autopilot/runway";
 import { TRENDS_SEARCHES, ownerBlock, ownerRules, recordLines, usable, type PlannedPost, type StudyPost } from "../../../api/_social/autopilot/brain";
 import {
-  DAY_MS, HOUR_MS, MEDIA_REFUSED, NO_TRENDS_TITLE, fitSchedule, improvePost, localTime, nextThinking, optionsFor, refreshTrends, remake, runWorkspace, tick, weekdayIn,
+  DAY_MS, HOUR_MS, MEDIA_REFUSED, NO_TRENDS_TITLE, fitSchedule, improvePost, localTime, makeOne, nextThinking, optionsFor, refreshTrends, remake, runWorkspace, tick, weekdayIn,
   type EngineDeps, type JobRow, type NewNote, type NewPost, type PilotAccount, type PilotRow, type PilotStore,
 } from "../../../api/_social/autopilot/engine";
-import { BUSY, NOTHING_DUE, RUN_FAILED, SAVE_FIRST, SITE_UNREADABLE, SWITCH_ON_FIRST, TRENDS_FAILED, TRENDS_NOTHING, WRITING_OFF, pilotHandler } from "../../../api/_social/autopilot/router";
+import { BUSY, NOTHING_DUE, ONE_FAILED, ONE_NOTHING, RUN_FAILED, SAVE_FIRST, SITE_UNREADABLE, SWITCH_ON_FIRST, TRENDS_FAILED, TRENDS_NOTHING, WRITING_OFF, noAccountFor, pilotHandler } from "../../../api/_social/autopilot/router";
 import { sameFeedPost, settingsOf } from "../../../api/_social/autopilot/supabaseStore";
 import {
   DEFAULT_CUSTOM, DEFAULT_SETTINGS, cleanCustom, cleanDays, cleanTimes, jobCredits, linkOf, noTrendsIn, readTags, readTimes, settingProblems, siteOf, verdictOf,
@@ -1468,5 +1468,134 @@ describe("what the autopilot costs the team", () => {
     const charged = wallet.of("charge").map((e) => ("ref" in e ? e.ref : ""));
     expect(charged.length).toBeGreaterThan(0);
     expect(wallet.of("refund").map((e) => ("ref" in e ? e.ref : ""))).toEqual(charged);
+  });
+});
+
+// ── One post, made now ───────────────────────────────────────────────────
+
+describe("one post, made now when the owner asks", () => {
+  type Res = { code: number; body: unknown; status(n: number): Res; json(b: unknown): Res; setHeader(): void };
+  const res = (): Res => ({ code: 0, body: null, status(n) { this.code = n; return this; }, json(b) { this.body = b; return this; }, setHeader() {} });
+  const req = (body: unknown = {}) => ({ method: "POST", body, headers: { authorization: "" }, query: {} }) as never;
+  const handler = (w: World, admin = true) => pilotHandler({
+    engine: w.d, store: w.store, isWorker: () => false, userOf: async () => "user-1", organizationOf: async (id) => (id === WS ? ORG : null), isAdmin: async () => admin,
+  });
+
+  it("writes one picture post like the weekly plan does, for every account that takes a picture, and asks for its picture", async () => {
+    const c = fakeClaude();
+    const w = world({ claude: c.claude });
+    const result = await makeOne(w.store, w.d, w.row(), "image");
+    expect(result).toEqual({ status: "ok", title: "Meet the team", format: "image" });
+    // Instagram only: YouTube and TikTok take no pictures, and the Facebook page is not connected.
+    expect(w.k.posts.map((p) => [p.title, p.accountId, p.status])).toEqual([["Meet the team", "a1", "draft"]]);
+    expect(w.k.posts[0].scheduledAt).toBe("2026-11-27T12:15:00.000Z");
+    expect(w.k.jobs.map((j) => [j.kind, j.status, j.groupId])).toEqual([["image", "waiting", w.k.posts[0].groupId]]);
+    // Not a week's campaign: one post on its own.
+    expect(w.k.campaigns).toEqual([]);
+    expect(w.k.posts[0].campaignId).toBeNull();
+    // The same writing as the week's plan, asked for exactly one post of the chosen kind.
+    const ask = c.asked.find((a) => a.system.startsWith("You plan one week"));
+    expect(ask?.system).toContain("Plan exactly 1 post,");
+    expect(ask?.system).toContain("Allowed kinds: image.");
+    expect(w.k.notes.at(-1)).toMatchObject({ kind: "plan", title: "Made one post now: “Meet the team”" });
+    // The weekly plan's own time is not touched: the week is still planned at its turn.
+    expect(w.row().plannedAt).toBeNull();
+  });
+
+  it("makes a reel for every account that takes a video, with the voice when the settings allow one", async () => {
+    const w = world();
+    expect(await makeOne(w.store, w.d, w.row(), "video")).toEqual({ status: "ok", title: "Three brushing mistakes", format: "video" });
+    expect(w.k.posts.map((p) => p.accountId)).toEqual(["a1", "a2", "a3"]);
+    expect(w.k.jobs.map((j) => [j.kind, j.withVoice])).toEqual([["video", true]]);
+  });
+
+  it("may make a kind the week's plan does not use, when the owner asks for it", async () => {
+    const w = world({ settings: { formats: ["image"] } });
+    expect(await makeOne(w.store, w.d, w.row(), "video")).toMatchObject({ status: "ok", format: "video" });
+    expect(w.k.jobs.map((j) => j.kind)).toEqual(["video"]);
+  });
+
+  it("follows the switch: it waits for a yes, or is planned to go out by itself", async () => {
+    const ask = world();
+    await makeOne(ask.store, ask.d, ask.row(), "image");
+    await ask.run();
+    await ask.run();
+    expect(ask.k.posts.map((p) => p.status)).toEqual(["in_review"]);
+    const auto = world({ settings: { mode: "auto" } });
+    await makeOne(auto.store, auto.d, auto.row(), "image");
+    await auto.run();
+    await auto.run();
+    expect(auto.k.posts.map((p) => p.status)).toEqual(["scheduled"]);
+  });
+
+  it("asks nothing and charges nothing when no account takes that kind", async () => {
+    const c = fakeClaude();
+    const w = world({ claude: c.claude });
+    const wallet = fakeCredits();
+    w.d.credits = wallet.credits;
+    w.k.accounts = w.k.accounts.filter((a) => a.provider === "youtube");
+    expect(await makeOne(w.store, w.d, w.row(), "image")).toEqual({ status: "no account" });
+    expect(c.asked).toEqual([]);
+    expect(wallet.of("charge")).toEqual([]);
+    expect(w.k.posts).toEqual([]);
+  });
+
+  it("says so when the writing gave nothing that can be used", async () => {
+    const w = world({ claude: fakeClaude({ plan: { ...PLAN_REPLY, posts: [planned({ caption: "" })] } }).claude });
+    expect(await makeOne(w.store, w.d, w.row(), "video")).toEqual({ status: "nothing" });
+    expect(w.k.posts).toEqual([]);
+    expect(w.k.jobs).toEqual([]);
+  });
+
+  it("is charged as the week's plan is: research for the writing; the picture when it is started", async () => {
+    const w = world();
+    const wallet = fakeCredits();
+    w.d.credits = wallet.credits;
+    await makeOne(w.store, w.d, w.row(), "image");
+    expect(wallet.of("charge").map((e) => ("action" in e ? e.action : ""))).toEqual(["social_research"]);
+    await w.run();
+    expect(wallet.of("charge").map((e) => ("action" in e ? e.action : ""))).toContain("social_picture");
+  });
+
+  it("is made for the owner or an admin through the route, and its picture is started at once", async () => {
+    const w = world();
+    const member = res();
+    await handler(w, false)(req({ workspaceId: WS, format: "image" }), member as never, "one");
+    expect(member.code).toBe(403);
+    const out = res();
+    await handler(w)(req({ workspaceId: WS, format: "image" }), out as never, "one");
+    expect([out.code, out.body]).toEqual([200, { ok: true, title: "Meet the team", format: "image" }]);
+    expect(w.k.jobs.map((j) => j.status)).toEqual(["running"]);
+    expect((w.k.rows.get(WS) as { busy: boolean }).busy).toBe(false);
+  });
+
+  it("says in plain words why it could not: an odd kind, the switch is off, writing is off, the writing failed, no account, nothing usable, no credits", async () => {
+    const odd = res();
+    await handler(world())(req({ workspaceId: WS, format: "gif" }), odd as never, "one");
+    expect(odd.code).toBe(400);
+    const off = res();
+    await handler(world({ settings: { mode: "off" } }))(req({ workspaceId: WS, format: "image" }), off as never, "one");
+    expect(off).toMatchObject({ code: 409, body: { error: SWITCH_ON_FIRST } });
+    const mute = res();
+    await handler(world({ claude: null }))(req({ workspaceId: WS, format: "image" }), mute as never, "one");
+    expect(mute.code).toBe(503);
+    const failed = res();
+    await handler(world({ claude: fakeClaude({ fail: true }).claude }))(req({ workspaceId: WS, format: "image" }), failed as never, "one");
+    expect(failed).toMatchObject({ code: 503, body: { error: ONE_FAILED } });
+    const lonely = world();
+    lonely.k.accounts = lonely.k.accounts.filter((a) => a.provider === "youtube");
+    const none = res();
+    await handler(lonely)(req({ workspaceId: WS, format: "image" }), none as never, "one");
+    expect(none).toMatchObject({ code: 409, body: { error: noAccountFor("image") } });
+    expect(noAccountFor("image")).toBe("No connected account takes a picture. Connect one on the Accounts tab, or choose a reel.");
+    expect(noAccountFor("video")).toBe("No connected account takes a video. Connect one on the Accounts tab.");
+    const empty = res();
+    await handler(world({ claude: fakeClaude({ plan: { ...PLAN_REPLY, posts: [] } }).claude }))(req({ workspaceId: WS, format: "video" }), empty as never, "one");
+    expect(empty).toMatchObject({ code: 422, body: { error: ONE_NOTHING } });
+    const broke = world();
+    broke.d.credits = fakeCredits({ empty: true }).credits;
+    const spent = res();
+    await handler(broke)(req({ workspaceId: WS, format: "image" }), spent as never, "one");
+    expect(spent).toMatchObject({ code: 402, body: { error: OUT_OF_CREDITS_MESSAGE } });
   });
 });

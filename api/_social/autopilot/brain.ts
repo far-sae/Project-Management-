@@ -291,7 +291,7 @@ const planSystem = (s: AutopilotSettings): string => [
   "You plan one week of social media posts for a business, and write them.",
   GUARD,
   "Follow the playbook first: it is what this business's own numbers have shown. Use the trends where they fit the business. Where the two disagree, the playbook wins.",
-  `Plan exactly ${s.postsPerWeek} posts, spread over the next seven days (day 1 is tomorrow), at the hours the playbook names or, without one, at hours when people are on their phones. Times are local, as "HH:MM".`,
+  `Plan exactly ${s.postsPerWeek} ${s.postsPerWeek === 1 ? "post" : "posts"}, spread over the next seven days (day 1 is tomorrow), at the hours the playbook names or, without one, at hours when people are on their phones. Times are local, as "HH:MM".`,
   s.postDays.length ? `The owner posts only on these weekdays: ${s.postDays.map((d) => WEEKDAY_NAME[d]).join(", ")}. Use no other day.` : "",
   s.postTimes.length ? `The owner posts only at these times: ${s.postTimes.join(", ")}. Use no other time.` : "",
   "The website block holds what the business's own website says: real products, services, prices and offers. Use those facts in the posts where they fit. It is the only source of prices and offers.",
