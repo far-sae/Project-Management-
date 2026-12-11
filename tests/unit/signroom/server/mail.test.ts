@@ -70,6 +70,15 @@ describe("a PDF through Resend", () => {
     await sendMail(t.deps, w, MAIL);
     expect(JSON.parse(String(t.resend.calls[1].init.body))).not.toHaveProperty("attachments");
   });
+
+  it("sends a calendar file as a calendar file, with a clean .ics name", async () => {
+    const t = setup();
+    const w = await ws(t.store);
+    const ics = new Uint8Array(Buffer.from("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"));
+    await sendMail(t.deps, w, { ...MAIL, attachments: [{ filename: "Intro call: Sam/../x.pdf", content: ics, contentType: "text/calendar" }] });
+    const body = JSON.parse(String(t.resend.calls[0].init.body));
+    expect(body.attachments).toEqual([{ filename: "Intro call Sam..x.pdf.ics", content: Buffer.from(ics).toString("base64"), content_type: "text/calendar" }]);
+  });
 });
 
 describe("sendMail limits (per workspace)", () => {

@@ -44,7 +44,7 @@ export type OutgoingMail = {
   subject: string;
   text: string;
   html: string;
-  attachments: { filename: string; content: Buffer; contentType: "application/pdf" }[];
+  attachments: { filename: string; content: Buffer; contentType: "application/pdf" | "text/calendar" }[];
   /** Where an answer should go, when not to the sender's own address. */
   replyTo?: string;
 };
