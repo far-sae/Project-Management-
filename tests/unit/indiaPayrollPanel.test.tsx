@@ -3,6 +3,7 @@
 import React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import * as XLSX from 'xlsx';
 import { setInternalsVisible } from '@/lib/publicError';
 import { EMPTY_INDIA_FIGURES, type IndiaFigures, type IndiaStaff } from '@/lib/indiaPayroll';
 import type { PayrollItem, PayrollRun } from '@/services/supabase/payroll';
@@ -10,13 +11,20 @@ import type { PayrollItem, PayrollRun } from '@/services/supabase/payroll';
 const h = vi.hoisted(() => ({
   org: {} as Record<string, unknown>,
   workspace: {} as Record<string, unknown>,
-  listTaxEmployers: vi.fn(), listIndiaRun: vi.fn(), saveIndiaStaff: vi.fn(), saveIndiaFigures: vi.fn(), saveTextFile: vi.fn(),
+  listTaxEmployers: vi.fn(), listIndiaRun: vi.fn(), saveIndiaStaff: vi.fn(), saveIndiaFigures: vi.fn(), saveTextFile: vi.fn(), saveFile: vi.fn(),
+  esiXls: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn() },
 }));
 vi.mock('sonner', () => ({ toast: h.toast }));
 vi.mock('@/context/OrganizationContext', () => ({ useOrganization: () => h.org }));
 vi.mock('@/hooks/useSelectedWorkspace', () => ({ useSelectedWorkspace: () => h.workspace }));
-vi.mock('@/lib/signroom/billingCsv', () => ({ saveTextFile: h.saveTextFile }));
+vi.mock('@/lib/signroom/billingCsv', () => ({ saveTextFile: h.saveTextFile, saveFile: h.saveFile }));
+// The real maker of the Excel file, with a way for one test to make it fail or wait.
+vi.mock('@/lib/indiaPayroll', async (original) => {
+  const real = await original<typeof import('@/lib/indiaPayroll')>();
+  h.esiXls.mockImplementation(real.esiContributionXls);
+  return { ...real, esiContributionXls: (...args: Parameters<typeof real.esiContributionXls>) => h.esiXls(...args) };
+});
 vi.mock('@/services/supabase/payrollTax', async (original) => ({
   ...(await original<typeof import('@/services/supabase/payrollTax')>()), listTaxEmployers: h.listTaxEmployers,
 }));
@@ -58,7 +66,8 @@ beforeAll(() => {
   if (!('ResizeObserver' in globalThis)) (globalThis as Record<string, unknown>).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
 });
 beforeEach(() => {
-  for (const fn of [h.listTaxEmployers, h.listIndiaRun, h.saveIndiaStaff, h.saveIndiaFigures, h.saveTextFile, h.toast.success, h.toast.error]) fn.mockReset();
+  for (const fn of [h.listTaxEmployers, h.listIndiaRun, h.saveIndiaStaff, h.saveIndiaFigures, h.saveTextFile, h.saveFile, h.toast.success, h.toast.error]) fn.mockReset();
+  h.esiXls.mockClear();
   h.org = owner();
   h.workspace = scope(gym);
   h.listTaxEmployers.mockResolvedValue({ employers: [indiaEmployer], ready: true });
@@ -128,7 +137,13 @@ describe('typing a payslip’s India figures', () => {
     expect(value(dialog, 'Gross wages')).toBe('18000');
     expect(value(dialog, 'Employee PF (EE)')).toBe('');
     expect(within(dialog).getByText('Suggested — check before filing.')).toBeTruthy();
-    expect(dialog.textContent).toContain('Rules read on 11 Dec 2026');
+    // The rule in plain words, next to the button: the limit, since when, and the day the rules were checked.
+    const rule = within(dialog).getByRole('note', { name: 'The rules the suggestion uses' });
+    expect(rule.textContent).toContain('PF is worked out on wages up to ₹25,000 a month (the limit since 17 September 2026)');
+    expect(rule.textContent).toContain('12% from the employee and 12% from the employer, of which 8.33% goes to pension.');
+    expect(rule.textContent).toContain('ESI is 0.75% of wages from the employee, rounded up to the next rupee.');
+    expect(rule.textContent).toContain('Check with your accountant before filing.');
+    expect(rule.textContent).toContain('Rules last checked on 11 December 2026.');
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Use suggested amounts' }));
     expect(value(dialog, 'EPF wages')).toBe('18000');
@@ -154,7 +169,18 @@ describe('typing a payslip’s India figures', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add the India figures of Arjun Mehta' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).queryByRole('button', { name: 'Use suggested amounts' })).toBeNull();
-    expect(dialog.textContent).toContain('No suggested amounts for a pay period before October 2026');
+    // One line that says why.
+    expect(within(dialog).getByRole('note', { name: 'The rules the suggestion uses' }).textContent).toBe(
+      'No suggested amounts for a pay period before October 2026: the PF wage limit was ₹15,000 a month until 16 September 2026, and September 2026 is split between the old limit and the new one. Type the figures from your own calculation.',
+    );
+  });
+
+  it('offers none for September 2026 either: that month is split between the two limits', async () => {
+    await show({ run: { ...run, periodStart: new Date('2026-09-01T00:00:00Z'), periodEnd: new Date('2026-09-30T00:00:00Z') } as PayrollRun });
+    fireEvent.click(screen.getByRole('button', { name: 'Add the India figures of Arjun Mehta' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByRole('button', { name: 'Use suggested amounts' })).toBeNull();
+    expect(dialog.textContent).toContain('September 2026 is split between the old limit and the new one');
   });
 
   it('checks the UAN and the ESIC number before saving', async () => {
@@ -175,18 +201,56 @@ describe('the two files', () => {
     expect(h.saveTextFile).toHaveBeenCalledWith('pf-ecr-2026-11.txt', '100234567890#~#PRIYA NAIR#~#28000#~#25000#~#25000#~#25000#~#3000#~#2083#~#917#~#0#~#0', expect.stringContaining('text/plain'));
   });
 
-  it('makes the ESI contribution file for the insured people', async () => {
-    h.listIndiaRun.mockResolvedValue({
-      staff: new Map([['u1', staff()], ['u2', staff({ uan: '100234567891', esicIpNumber: '5112345678', esiApplicable: true })]]),
-      figures: new Map([['i1', priyaFigures()], ['i2', figures({ grossWages: 18000, esiDays: 26, esiWages: 18000, esiIpContribution: 135 })]]),
-      ready: true,
-    });
+  const withEsi = () => h.listIndiaRun.mockResolvedValue({
+    staff: new Map([['u1', staff()], ['u2', staff({ uan: '100234567891', esicIpNumber: '0112345678', esiApplicable: true })]]),
+    figures: new Map([['i1', priyaFigures()], ['i2', figures({ grossWages: 18000, esiDays: 26, esiWages: 18000, esiIpContribution: 135 })]]),
+    ready: true,
+  });
+
+  it('makes the ESI contribution file for the insured people: a real Excel 97-2003 (.xls) file, every cell as text', async () => {
+    withEsi();
     await show();
     fireEvent.click(screen.getByRole('button', { name: 'ESI contribution file' }));
-    const [name, text] = h.saveTextFile.mock.calls[0] as [string, string];
-    expect(name).toBe('esi-contribution-2026-11.csv');
-    expect(text.split('\r\n')).toHaveLength(2);
-    expect(text.split('\r\n')[1]).toBe('5112345678,Arjun Mehta,26,18000,0,');
+    await waitFor(() => expect(h.saveFile).toHaveBeenCalledTimes(1));
+    expect(h.saveTextFile).not.toHaveBeenCalled();
+    const [name, bytes, type] = h.saveFile.mock.calls[0] as [string, Uint8Array, string];
+    expect(name).toBe('esi-contribution-2026-11.xls');
+    expect(type).toBe('application/vnd.ms-excel');
+    const book = XLSX.read(bytes, { type: 'array', cellNF: true });
+    expect(book.SheetNames).toHaveLength(1);
+    const sheet = book.Sheets[book.SheetNames[0]!]!;
+    // Priya has no ESI: only Arjun is in it, under the headings.
+    expect(XLSX.utils.sheet_to_json<string[]>(sheet, { header: 1, raw: true, defval: '' }).slice(1)).toEqual([['0112345678', 'Arjun Mehta', '26', '18000', '0', '']]);
+    expect(sheet.A2).toMatchObject({ t: 's', v: '0112345678', z: '@' });
+    expect(h.toast.success).toHaveBeenCalledWith('ESI contribution file made for 1 person.');
+    expect((await screen.findByRole('button', { name: 'ESI contribution file' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('says so while the Excel file is being made, and cannot be pressed twice', async () => {
+    withEsi();
+    let done: (bytes: Uint8Array) => void = () => undefined;
+    h.esiXls.mockImplementationOnce(() => new Promise<Uint8Array>((resolve) => { done = resolve; }));
+    await show();
+    fireEvent.click(screen.getByRole('button', { name: 'ESI contribution file' }));
+    const busy = await screen.findByRole('button', { name: 'Making the file…' });
+    expect((busy as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(busy);
+    expect(h.esiXls).toHaveBeenCalledTimes(1);
+    done(new Uint8Array([1, 2, 3]));
+    await waitFor(() => expect(h.saveFile).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole('button', { name: 'ESI contribution file' })).toBeTruthy();
+  });
+
+  it('says in plain words when the Excel file could not be made, never the raw error', async () => {
+    withEsi();
+    h.esiXls.mockImplementationOnce(() => Promise.reject(new TypeError('Failed to fetch dynamically imported module: https://app.example/assets/xlsx-abc123.js')));
+    await show();
+    fireEvent.click(screen.getByRole('button', { name: 'ESI contribution file' }));
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledTimes(1));
+    const said = String(h.toast.error.mock.calls[0]![0]);
+    expect(said).not.toMatch(/xlsx|dynamically|assets|TypeError/);
+    expect(h.saveFile).not.toHaveBeenCalled();
+    expect(await screen.findByRole('button', { name: 'ESI contribution file' })).toBeTruthy();
   });
 
   it('says what is wrong instead of making a file a portal would refuse', async () => {
@@ -204,7 +268,10 @@ describe('the two files', () => {
     const panel = screen.getByRole('region', { name: 'India figures' });
     expect(panel.textContent).toContain('The app does not file them');
     expect(panel.textContent).toContain('unifiedportal-emp.epfindia.gov.in');
+    // The ESI file is ready for the portal as it is: nothing to copy into a template any more.
     expect(panel.textContent).toContain('Excel 97-2003 (.xls)');
+    expect(panel.textContent).toContain('Upload this file on the ESIC employer portal');
+    expect(panel.textContent).not.toMatch(/copy these rows|ESIC’s own template|save it as/i);
   });
 
   it('has no download for somebody the owner closed Export and download for', async () => {

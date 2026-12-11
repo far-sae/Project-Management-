@@ -68,7 +68,12 @@ export function statementCsv(s: StatementExport): string {
 
 /** Hands a text file to the browser to save. */
 export function saveTextFile(filename: string, text: string, type = 'text/csv;charset=utf-8'): void {
-  const url = URL.createObjectURL(new Blob([text], { type }));
+  saveFile(filename, text, type);
+}
+
+/** Hands a file to the browser to save: text, or the bytes of a file such as an Excel workbook. */
+export function saveFile(filename: string, content: string | Uint8Array, type: string): void {
+  const url = URL.createObjectURL(new Blob([typeof content === 'string' ? content : new Uint8Array(content)], { type }));
   const link = document.createElement('a');
   link.href = url;
   link.download = filename;

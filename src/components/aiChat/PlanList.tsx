@@ -5,6 +5,7 @@ import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertCircle, CheckCircle2, Loader2, Trash2 } from 'lucide-react';
 import { agentOf } from '../../../api/_automation/shared/aiChat';
+import { EstimateTag } from '@/components/payroll/EstimateTag';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { resultWords } from '@/lib/aiChat/apply';
@@ -60,7 +61,8 @@ export const PlanList: React.FC<Props> = ({ items, results, dismissed, canApply,
               <li key={r.id} className="flex items-start gap-2 text-sm">
                 {r.ok ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" aria-hidden /> : <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden />}
                 <span className="min-w-0">
-                  <span className="text-foreground">{item.head}</span>
+                  <span className="block text-foreground">{item.head}</span>
+                  {item.kind === 'create_pay_run' && <EstimateTag state={item.filing} className="my-0.5" />}
                   <span className={cn('block text-xs', r.ok ? 'text-muted-foreground' : 'text-destructive')}>
                     {r.message}
                     {r.link && (
@@ -101,6 +103,8 @@ export const PlanList: React.FC<Props> = ({ items, results, dismissed, canApply,
                     {item.danger && <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden />}
                     {item.head}
                   </span>
+                  {/* A pay run's tax is the team's own estimate: the label is the page's, not the AI's words. */}
+                  {item.kind === 'create_pay_run' && <EstimateTag state={item.filing} className="my-0.5" />}
                   {item.details.length > 0 && <span className="break-words text-xs text-muted-foreground">{item.details.join(' · ')}</span>}
                   {/* A reel or a picture costs credits: what it costs is said before the yes, from the team's own prices. */}
                   {item.kind === 'make_media' && <MediaCost kind={item.media} seconds={item.seconds} className="mt-0.5" />}

@@ -2,6 +2,7 @@
 // the person's own sign-in), the plan it made from the AI's answer, and what
 // happened when the person said "Yes, do it".
 import type { AgentId, AiActionKind } from '../../../api/_automation/shared/aiChat';
+import type { FilingState } from '../../../api/_payroll/shared/filing';
 import type { ProjectAiBefore, ProjectAiChanges, ProjectAiPerson, ProjectAiPriority } from '../../../api/_automation/shared/projectAi';
 
 export type { AgentId, AiActionKind };
@@ -144,6 +145,8 @@ export type AiCtx = {
   companyTimeZone?: string | null;
   /** Who owns the team. */
   teamOwnerId?: string | null;
+  /** Whether the team's payroll is an estimate or filed by a partner (from the team's country). Not set: an estimate. */
+  payFiling?: FilingState;
   /** Parts of the app that were not read because they are not open for the person (Reports says so instead of "none"). */
   closed?: Array<'projects' | 'crm' | 'email' | 'hr' | 'invoices'>;
 };
@@ -189,7 +192,8 @@ export type PlanPayload =
   | { kind: 'draft_invoice'; workspaceId: string | null; customerName: string; customerEmail: string; currency: string | null; notes: string; lines: InvoiceLine[] }
   /** Days as YYYY-MM-DD. The run is a draft: nobody is paid by it. */
   /** `personId`: the one person the run is for (their payslip), or null for everybody on the payroll. */
-  | { kind: 'create_pay_run'; periodStart: string; periodEnd: string; payDay: string | null; notes: string; timeZone: string; currency: string; personId: string | null; personName: string }
+  /** `filing`: whether its tax is an estimate or filed by a partner, as it was when planned; the plan shows the label. Not set (an older plan): an estimate. */
+  | { kind: 'create_pay_run'; periodStart: string; periodEnd: string; payDay: string | null; notes: string; timeZone: string; currency: string; personId: string | null; personName: string; filing?: FilingState }
   /** `brief`: what the text must cover, for the agreement writer. Empty: the person writes the text. */
   | { kind: 'draft_agreement'; workspaceId: string | null; customerName: string; customerEmail: string; agreementType: string; title: string; brief: string }
   /** An invitation to one project, by email. */

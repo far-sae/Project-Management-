@@ -1180,7 +1180,7 @@ export function resolvePlan(agent: AgentId, raw: RawAction[], ctx: AiCtx, firstN
         const oneName = one ? one.name || one.email : '';
         return push({
           kind: 'create_pay_run', periodStart: start, periodEnd: end, payDay, notes: note, timeZone: ctx.timeZone, currency: ctx.currency,
-          personId: one?.userId ?? null, personName: oneName,
+          personId: one?.userId ?? null, personName: oneName, filing: ctx.payFiling ?? 'estimate',
           head: one ? `New pay run (draft) for ${oneName}: ${dayText(start)} to ${dayText(end)}` : `New pay run (draft): ${dayText(start)} to ${dayText(end)}`,
           details: [
             payDay ? `Pay day: ${dayText(payDay)}` : '',

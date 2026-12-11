@@ -7,50 +7,128 @@
 // The suggested amounts are a help for typing. They are never filed by the
 // app, every figure stays editable, and the screen says "suggested — check
 // before filing".
+import type { WorkSheet } from 'xlsx';
 
 // ── The rules in use: one dated block ──────────────────────────────────────
 //
-// Read on 11 December 2026 in the Gazette of India (egazette.gov.in). Change
+// Every value was read again on 11 December 2026, in the Gazette of India
+// (egazette.gov.in) and in the Government's press release (pib.gov.in). Each
+// value has its source and the day it was checked in `sources` below. Change
 // this block, and only this block, when a rule changes; give the new block
 // the wage month it starts with.
 //
-// What is NOT here because it could not be read on an official page, and so
+// A value is only here when it was read on an official page, or on two
+// reputable pages that do not depend on each other. What is NOT here, and so
 // is not suggested: PF administration charges, the EDLI contribution amount,
-// the lower 10% PF rate of some industries, the ESI exemption for low daily
-// wages, and the split of September 2026 between the old and new ceiling.
+// the lower 10% PF rate of some industries (jute, beedi, brick, coir, guar
+// gum…), the ESI exemption for low daily wages, and the figures of September
+// 2026, the month that is split between the old and the new wage ceiling.
+
+/** How a value was confirmed: on an official page, or on two reputable pages that do not depend on each other. */
+export type IndiaRuleConfirmed = 'official' | 'two-sources';
+
+export interface IndiaRuleSource {
+  /** The values of INDIA_RULES this source is for ("pf.wageCeiling"). */
+  values: readonly string[];
+  what: string;
+  /** The page it was read on. */
+  url: string;
+  /** Other pages that say the same. */
+  also?: readonly string[];
+  /** The day it was read (YYYY-MM-DD). */
+  checkedOn: string;
+  confirmed: IndiaRuleConfirmed;
+}
+
+const CHECKED_ON = '2026-12-11';
+
 export const INDIA_RULES = {
-  checkedOn: '2026-12-11',
-  /** The first wage month these rules are used for. Earlier months had another wage ceiling (and September 2026 was split): no suggestion. */
+  checkedOn: CHECKED_ON,
+  /**
+   * The first wage month these rules are used for: the first whole month under
+   * the wage ceiling of 17 September 2026. Earlier months had another ceiling,
+   * and September 2026 is split between the two: no suggestion for them.
+   */
   fromWageMonth: '2026-10',
   pf: {
-    /** Rs 25,000 a month from 17 September 2026 (S.O. 5109(E)); Rs 15,000 before. */
+    /** Rs 25,000 a month, for PF, pension (EPS) and EDLI. */
     wageCeiling: 25000,
-    /** Employee and employer each (S.O. 3582(E)). */
+    /** The day the wage ceiling started (S.O. 5109(E): "with effect from the date of publication"). */
+    wageCeilingFrom: '2026-09-17',
+    /** The wage ceiling until the day before. */
+    wageCeilingBefore: 15000,
+    /** Employee and employer each. */
     employeePercent: 12,
     /**
      * Of the employer's 12%, the part for the pension scheme (EPS), on wages up
-     * to the ceiling. The notification says "eight and one-third per cent"
-     * (S.O. 3580(E)); EPFO's ECR and its own examples use 8.33% (Rs 2,083 on
-     * Rs 25,000, Rs 1,666 on Rs 20,000), so the file does too.
+     * to the wage ceiling: "eight and thirty-three hundredths per cent" in the
+     * Employees' Pension Scheme, 2026 (so Rs 2,083 on Rs 25,000 and Rs 1,666 on
+     * Rs 20,000, as EPFO's own examples have it). The rest of the employer's
+     * 12% goes to PF. An older notification (S.O. 3580(E)) says "eight and
+     * one-third per cent"; the scheme and EPFO's file use 8.33%.
      */
     epsPercent: 8.33,
+    /** Each contribution "to the nearest rupee, with fifty paise or more to be counted as the next higher rupee". */
+    rounding: 'nearest-rupee',
   },
   esi: {
-    /** Of the wages, each "rounded to the next higher rupee" (Social Security (Central) Rules 2026, rule 19). */
     employeePercent: 0.75,
     employerPercent: 3.25,
-    /** Covered up to Rs 21,000 a month (Rs 25,000 for a person with a disability): S.O. 6339(E). */
+    /** Each contribution "rounded to the next higher rupee". */
+    rounding: 'next-higher-rupee',
+    /** Covered up to Rs 21,000 a month. Not raised in 2026, as far as the pages read on the day of the check show. */
     wageLimit: 21000,
+    /** For a person with a disability. */
     wageLimitDisability: 25000,
   },
   sources: [
-    { what: 'PF wage ceiling of Rs 25,000 a month, from 17 September 2026 (S.O. 5109(E))', url: 'https://egazette.gov.in/WriteReadData/2026/276299.pdf' },
-    { what: 'PF: 12% from the employee and from the employer (S.O. 3582(E))', url: 'https://egazette.gov.in/WriteReadData/2026/274112.pdf' },
-    { what: 'Pension (EPS): eight and one-third per cent of wages up to the ceiling (S.O. 3580(E); EPS 2026, paragraph 4)', url: 'https://egazette.gov.in/WriteReadData/2026/274111.pdf' },
-    { what: 'PF amounts to the nearest rupee, fifty paise or more counted as the next rupee; contribution limited to the wage ceiling (EPF Scheme 2026, paragraph 18)', url: 'https://egazette.gov.in/WriteReadData/2026/273957.pdf' },
-    { what: 'ESI: 0.75% from the employee, 3.25% from the employer, each rounded to the next higher rupee (Social Security (Central) Rules 2026, rule 19)', url: 'https://egazette.gov.in/WriteReadData/2026/272366.pdf' },
-    { what: 'ESI wage limit of Rs 21,000 a month (S.O. 6339(E))', url: 'https://egazette.gov.in/WriteReadData/2026/278112.pdf' },
-  ],
+    {
+      values: ['pf.wageCeiling', 'pf.wageCeilingFrom', 'pf.wageCeilingBefore', 'fromWageMonth'],
+      what: 'PF wage ceiling of Rs 25,000 a month (Rs 15,000 before), from 17 September 2026, for EPF, EPS and EDLI: notification S.O. 5109(E) under the Code on Social Security, 2020, and the press release on it',
+      url: 'https://egazette.gov.in/WriteReadData/2026/276299.pdf',
+      also: ['https://www.pib.gov.in/PressReleasePage.aspx?PRID=2313829'],
+      checkedOn: CHECKED_ON,
+      confirmed: 'official',
+    },
+    {
+      values: ['pf.employeePercent'],
+      what: 'PF: 12% from the employee and 12% from the employer: notification S.O. 3582(E) of 1 July 2026, and the Employees’ Provident Fund Scheme, 2026, paragraph 18(2)',
+      url: 'https://egazette.gov.in/WriteReadData/2026/274112.pdf',
+      also: ['https://egazette.gov.in/WriteReadData/2026/273957.pdf'],
+      checkedOn: CHECKED_ON,
+      confirmed: 'official',
+    },
+    {
+      values: ['pf.epsPercent'],
+      what: 'Pension (EPS): 8.33% of wages up to the wage ceiling, out of the employer’s share: Employees’ Pension Scheme, 2026 (G.S.R. 527(E)), paragraph 4(1); the press release gives Rs 2,083 a month as the most',
+      url: 'https://egazette.gov.in/WriteReadData/2026/273951.pdf',
+      also: ['https://www.pib.gov.in/PressReleasePage.aspx?PRID=2313829', 'https://egazette.gov.in/WriteReadData/2026/274111.pdf'],
+      checkedOn: CHECKED_ON,
+      confirmed: 'official',
+    },
+    {
+      values: ['pf.rounding'],
+      what: 'PF amounts to the nearest rupee, fifty paise or more counted as the next rupee: Employees’ Provident Fund Scheme, 2026 (G.S.R. 525(E)), paragraph 18(5); the same in the Pension Scheme, paragraph 4(3)',
+      url: 'https://egazette.gov.in/WriteReadData/2026/273957.pdf',
+      also: ['https://egazette.gov.in/WriteReadData/2026/273951.pdf'],
+      checkedOn: CHECKED_ON,
+      confirmed: 'official',
+    },
+    {
+      values: ['esi.employeePercent', 'esi.employerPercent', 'esi.rounding'],
+      what: 'ESI: 0.75% from the employee and 3.25% from the employer, each rounded to the next higher rupee: Social Security (Central) Rules, 2026 (G.S.R. 344(E)), rule 19(1)',
+      url: 'https://egazette.gov.in/WriteReadData/2026/272366.pdf',
+      checkedOn: CHECKED_ON,
+      confirmed: 'official',
+    },
+    {
+      values: ['esi.wageLimit', 'esi.wageLimitDisability'],
+      what: 'ESI wage limit of Rs 21,000 a month, Rs 25,000 for a person with a disability: notification of November 2026 under the Code on Social Security, 2020 (S.O. 6339(E)). It keeps the old amounts: no notification that raises the limit was found',
+      url: 'https://egazette.gov.in/WriteReadData/2026/278112.pdf',
+      checkedOn: CHECKED_ON,
+      confirmed: 'official',
+    },
+  ] as readonly IndiaRuleSource[],
 } as const;
 
 export type IndiaRules = typeof INDIA_RULES;
@@ -61,6 +139,45 @@ export const wageMonthOf = (periodEnd: Date): string => periodEnd.toISOString().
 /** The rules for a wage month ("2026-11"), or null when the month is before the rules that are known. */
 export function indiaRulesFor(wageMonth: string): IndiaRules | null {
   return wageMonth >= INDIA_RULES.fromWageMonth ? INDIA_RULES : null;
+}
+
+/** "17 September 2026" for "2026-09-17", and "October 2026" for "2026-10". */
+export function dayInWords(day: string): string {
+  const whole = /^\d{4}-\d{2}-\d{2}$/.test(day);
+  const date = new Date(`${whole ? day : `${day}-01`}T00:00:00Z`);
+  return new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', ...(whole ? { day: 'numeric' } : {}), month: 'long', year: 'numeric' }).format(date);
+}
+
+const dayBefore = (day: string): string => new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+const rupeeWords = (n: number): string => `₹${new Intl.NumberFormat('en-IN').format(n)}`;
+
+/**
+ * The rule in plain words, for the screen, next to "Use suggested amounts":
+ * what PF and ESI are worked out on, since when, and the day the rules were
+ * last checked. For a wage month the rules are not known for: why there is no
+ * suggestion, in one line.
+ */
+export function indiaRulesInWords(wageMonth: string): { suggested: boolean; lines: string[] } {
+  const rules = indiaRulesFor(wageMonth);
+  if (!rules) {
+    const { pf } = INDIA_RULES;
+    return {
+      suggested: false,
+      lines: [
+        `No suggested amounts for a pay period before ${dayInWords(INDIA_RULES.fromWageMonth)}: the PF wage limit was ${rupeeWords(pf.wageCeilingBefore)} a month until ${dayInWords(dayBefore(pf.wageCeilingFrom))}, and ${dayInWords(pf.wageCeilingFrom.slice(0, 7))} is split between the old limit and the new one. Type the figures from your own calculation.`,
+      ],
+    };
+  }
+  return {
+    suggested: true,
+    lines: [
+      `PF is worked out on wages up to ${rupeeWords(rules.pf.wageCeiling)} a month (the limit since ${dayInWords(rules.pf.wageCeilingFrom)}): ${rules.pf.employeePercent}% from the employee and ${rules.pf.employeePercent}% from the employer, of which ${rules.pf.epsPercent}% goes to pension.`,
+      `ESI is ${rules.esi.employeePercent}% of wages from the employee, rounded up to the next rupee.`,
+      'EPF wages start from gross wages: lower them if basic pay and DA are less.',
+      'Check with your accountant before filing.',
+      `Rules last checked on ${dayInWords(rules.checkedOn)}.`,
+    ],
+  };
 }
 
 // ── What is kept ───────────────────────────────────────────────────────────
@@ -259,8 +376,8 @@ export function pfEcrText(rows: EcrRow[]): string {
 // headings, the reason codes and the rules were read from a copy of ESIC's
 // own template (ESIC's site refused the visit on 11 December 2026). The
 // portal works out the contributions itself: they are not in the file.
-// The portal takes an Excel 97-2003 (.xls) sheet with every column as text;
-// this file is a CSV with the same columns, to copy into ESIC's template.
+// The portal takes an Excel 97-2003 (.xls) sheet with every column as text:
+// esiContributionXls makes that file, from the rows of esiContributionRows.
 
 export const ESI_HEADER = [
   'IP Number (10 Digits)',
@@ -333,11 +450,10 @@ export function esiProblems(rows: EsiRow[]): string[] {
   return out;
 }
 
-/** Words for a spreadsheet: quoted when they need it, and never the start of a formula. */
-const cell = (value: string): string => {
-  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-  return /[",\r\n']/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-};
+/** Words for a spreadsheet: never the start of a formula. */
+const noFormula = (value: string): string => (/^[=+\-@\t\r]/.test(value) ? `'${value}` : value);
+/** The same in a CSV: quoted when they need it. */
+const csvCell = (value: string): string => (/[",\r\n']/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
 const wagesText = (wages: number): string => {
   const paise = Math.round(Math.max(0, wages) * 100);
   return paise % 100 === 0 ? String(paise / 100) : (paise / 100).toFixed(2);
@@ -345,18 +461,55 @@ const wagesText = (wages: number): string => {
 const dayMonthYear = (day: string): string => `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}`;
 
 /**
- * The ESI contribution sheet as a CSV: ESIC's six columns, one row for each
- * insured person. A reason and a last working day are only written for a
- * month with no paid days, as ESIC's template asks.
+ * The rows of the ESI contribution sheet, the headings first: ESIC's six
+ * columns, one row for each insured person, every value as the text the
+ * portal reads (an IP number keeps its zeros, a date is DD/MM/YYYY). A reason
+ * and a last working day are only written for a month with no paid days, as
+ * ESIC's template asks. No value can start a formula.
  */
-export function esiContributionCsv(rows: EsiRow[]): string {
+export function esiContributionRows(rows: EsiRow[]): string[][] {
   const lines = rows.map((row) => {
     const days = wholeDays(row.days);
     const reason = days === 0 ? reasonOf(row.reasonCode) : undefined;
     const lastDay = reason?.lastDay && row.lastWorkingDay && /^\d{4}-\d{2}-\d{2}$/.test(row.lastWorkingDay) ? dayMonthYear(row.lastWorkingDay) : '';
     return [
       row.ipNumber.replace(/\D/g, ''), plainName(row.name, false), String(days), wagesText(row.wages), String(reason?.code ?? 0), lastDay,
-    ].map(cell).join(',');
+    ].map(noFormula);
   });
-  return [ESI_HEADER.map(cell).join(','), ...lines].join('\r\n');
+  return [ESI_HEADER.map(noFormula), ...lines];
+}
+
+/** The same rows as a CSV, to read them as plain text. The file for the portal is the Excel one below. */
+export function esiContributionCsv(rows: EsiRow[]): string {
+  return esiContributionRows(rows).map((line) => line.map(csvCell).join(',')).join('\r\n');
+}
+
+/** The file type of an Excel 97-2003 workbook, and the widths of the six columns (in letters). */
+export const XLS_TYPE = 'application/vnd.ms-excel';
+const ESI_COLUMN_WIDTHS = [22, 36, 30, 22, 40, 34];
+
+/**
+ * The ESI contribution file as the portal takes it: a real Excel 97-2003
+ * (.xls) workbook with one sheet, the headings in the first row and every
+ * cell kept as text (Excel's "Text" format), so an IP number keeps all ten
+ * digits and its zeros, and nothing is ever read as a number, a date or a
+ * formula. A value that is not given (no last working day) is an empty cell.
+ *
+ * The workbook is written with SheetJS, which is loaded only here, when
+ * somebody asks for the file: it is not part of the page until then. It only
+ * ever writes; no spreadsheet from anybody is read with it.
+ */
+export async function esiContributionXls(rows: EsiRow[]): Promise<Uint8Array> {
+  const XLSX = await import('xlsx');
+  const grid = esiContributionRows(rows);
+  const sheet: WorkSheet = {};
+  grid.forEach((line, r) => line.forEach((value, c) => {
+    if (value !== '') sheet[XLSX.utils.encode_cell({ r, c })] = { t: 's', v: value, z: '@' };
+  }));
+  sheet['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: grid.length - 1, c: ESI_HEADER.length - 1 } });
+  sheet['!cols'] = ESI_COLUMN_WIDTHS.map((wch) => ({ wch }));
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, sheet, 'Sheet1');
+  // "biff8" is the format of Excel 97-2003.
+  return new Uint8Array(XLSX.write(book, { bookType: 'biff8', type: 'array' }) as ArrayBuffer);
 }
