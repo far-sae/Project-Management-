@@ -134,6 +134,16 @@ export function activityWords(e: BookingActivity, who: ActivityWho): string {
       ];
       return `Reminder ${beforeWords(e.detail.when)} ${title} sent${readers.length ? ` to ${readers.join(', and to ')}` : ''}.`;
     }
+    case 'link_emailed': {
+      // Sent from the Share box: how many emails went, and how many of them wait for the sending hours. Nobody is named.
+      const count = (v: unknown): number => (typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : 0);
+      const [sent, queued] = [count(e.detail.sent), count(e.detail.queued)];
+      const all = sent + queued;
+      const own = e.userId === who.me ? 'your' : 'their';
+      if (all === 0) return `${actor} emailed ${own} booking link.`;
+      const waits = queued === 0 ? '' : all === 1 ? ' The email waits for the sending hours.' : ` ${queued} of the emails wait for the sending hours.`;
+      return `${actor} emailed ${own} booking link to ${all} ${all === 1 ? 'person' : 'people'}.${waits}`;
+    }
     case 'reminder_failed': {
       const to = Array.isArray(e.detail.to) ? e.detail.to : [];
       const reader = to.includes('booker') ? booker : host;
@@ -147,7 +157,7 @@ export function activityWords(e: BookingActivity, who: ActivityWho): string {
 const beforeWords = (when: unknown): string => (when === 'day' ? 'a day before' : when === 'hour' ? 'an hour before' : 'before');
 
 /** One word for the kind of line, for its small mark. */
-export const ACTIVITY_TONE: Record<BookingActivity['kind'], 'page' | 'booked' | 'moved' | 'cancelled' | 'reminder' | 'problem'> = {
-  page_created: 'page', page_on: 'page', page_off: 'page', link_changed: 'page', settings_changed: 'page',
+export const ACTIVITY_TONE: Record<BookingActivity['kind'], 'page' | 'booked' | 'moved' | 'cancelled' | 'reminder' | 'problem' | 'emailed'> = {
+  page_created: 'page', page_on: 'page', page_off: 'page', link_changed: 'page', settings_changed: 'page', link_emailed: 'emailed',
   booked: 'booked', moved: 'moved', cancelled: 'cancelled', reminder_sent: 'reminder', reminder_failed: 'problem',
 };

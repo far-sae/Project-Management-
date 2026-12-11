@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import {
-  Loader2, Users, Clipboard, FileSpreadsheet, Check, AlertTriangle, Upload, Search,
+  Loader2, Users, Clipboard, FileSpreadsheet, Check, AlertTriangle, Upload, Search, CalendarCheck,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { loadFailureMessage } from '@/lib/email/schemaErrors';
@@ -50,6 +50,12 @@ interface AudiencePickerProps {
    */
   suppressions: EmailSuppression[];
   /**
+   * People another page handed over (the Booking page's "Send as a campaign").
+   * They are the audience the picker opens with, under a choice of their own;
+   * the person can still choose somebody else. Nothing is sent by having them.
+   */
+  given?: Recipient[];
+  /**
    * Must be referentially stable — it is a dependency of the effect that
    * reports the selection. A `useState` setter or a `useCallback` is fine.
    */
@@ -61,6 +67,13 @@ const MODES: { value: RecipientMode; label: string; icon: React.ReactNode }[] = 
   { value: 'paste', label: 'Paste', icon: <Clipboard className="w-4 h-4 mr-1.5" /> },
   { value: 'csv', label: 'CSV', icon: <FileSpreadsheet className="w-4 h-4 mr-1.5" /> },
 ];
+
+/** Shown only when another page handed a list over. */
+const GIVEN_MODE: { value: RecipientMode; label: string; icon: React.ReactNode } = {
+  value: 'given', label: 'From Booking', icon: <CalendarCheck className="w-4 h-4 mr-1.5" />,
+};
+/** How many of a handed-over list are named on the screen; the rest are counted. */
+const GIVEN_SHOWN = 8;
 
 /**
  * The chip for contacts in no group at all.
@@ -84,9 +97,11 @@ const RowCheckbox: React.FC<{ checked: boolean }> = ({ checked }) => (
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 export const AudiencePicker: React.FC<AudiencePickerProps> = ({
-  orgId, workspaceId, suppressions, onChange,
+  orgId, workspaceId, suppressions, given, onChange,
 }) => {
-  const [mode, setMode] = useState<RecipientMode>('contacts');
+  const handed = given && given.length > 0 ? given : null;
+  const [mode, setMode] = useState<RecipientMode>(handed ? 'given' : 'contacts');
+  const modes = handed ? [GIVEN_MODE, ...MODES] : MODES;
 
   const [contacts, setContacts] = useState<Recipient[]>([]);
   const [groups, setGroups] = useState<EmailGroup[]>([]);
@@ -273,8 +288,9 @@ export const AudiencePicker: React.FC<AudiencePickerProps> = ({
   const chosen = useMemo<Recipient[]>(() => {
     if (mode === 'contacts') return contacts.filter((c) => selectedKeys.has(recipientKey(c)));
     if (mode === 'paste') return pastedParsed.recipients;
+    if (mode === 'given') return handed ?? [];
     return csvParsed.recipients;
-  }, [mode, contacts, selectedKeys, pastedParsed, csvParsed]);
+  }, [mode, contacts, selectedKeys, pastedParsed, csvParsed, handed]);
 
   /* ----------------------------------------------------------- the numbers */
 
@@ -338,8 +354,8 @@ export const AudiencePicker: React.FC<AudiencePickerProps> = ({
         </p>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="flex gap-2">
-          {MODES.map((m) => (
+        <div className="flex flex-wrap gap-2">
+          {modes.map((m) => (
             <Button
               key={m.value}
               type="button"
@@ -479,6 +495,22 @@ export const AudiencePicker: React.FC<AudiencePickerProps> = ({
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {mode === 'given' && handed && (
+          <div className="space-y-2 rounded-lg border border-border p-3">
+            <p className="text-sm font-medium text-foreground">
+              {plural(handed.length, 'person', 'people')} from the Booking page
+            </p>
+            {/* Addresses typed by hand are a stranger's words: plain text, never a page. */}
+            <p className="break-words text-xs text-muted-foreground">
+              {handed.slice(0, GIVEN_SHOWN).map((r) => r.name || r.email).join(', ')}
+              {handed.length > GIVEN_SHOWN ? ` and ${handed.length - GIVEN_SHOWN} more` : ''}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              These are the people you chose there. Nothing is sent until you review the campaign below and send it.
+            </p>
           </div>
         )}
 

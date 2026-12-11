@@ -38,6 +38,8 @@ import { verifyAccount } from './verifyAccount';
 import { testDraftFor } from '@/lib/email/testDraft';
 import { AudiencePicker, type AudienceSelection } from './AudiencePicker';
 import { useMyBookingLink } from '@/hooks/useMyBookingLink';
+import type { Recipient } from '@/services/supabase/email';
+import type { CampaignHandOver } from '@/services/bookingShare';
 import { withBookingField, withBookingLink } from '@/lib/email/bookingLink';
 import { RichTextEditor } from './RichTextEditor';
 import { LaunchReview } from './LaunchReview';
@@ -61,6 +63,12 @@ interface ComposeTabProps {
    */
   pendingTemplate: EmailTemplate | null;
   onTemplateLoaded: () => void;
+  /**
+   * An email another page handed over (the Booking page's "Send as a
+   * campaign"): its words and its people. The form opens with them, and they
+   * are sent only by the usual review below. Read once, when the form opens.
+   */
+  handOver?: CampaignHandOver | null;
 }
 
 /**
@@ -95,15 +103,17 @@ const EMPTY_AUDIENCE: AudienceSelection = {
 };
 
 export const ComposeTab: React.FC<ComposeTabProps> = ({
-  orgId, workspaceId, isAdmin, onSent, onCancel, pendingTemplate, onTemplateLoaded,
+  orgId, workspaceId, isAdmin, onSent, onCancel, pendingTemplate, onTemplateLoaded, handOver,
 }) => {
   const { user } = useAuth();
+  // The people another page handed over, until this campaign is sent or another audience is chosen.
+  const [given, setGiven] = useState<Recipient[]>(() => handOver?.recipients ?? []);
   const [accounts, setAccounts] = useState<EmailAccount[]>([]);
   // Pool health, which is a different question from "did the credentials ever
   // verify": a mailbox struck out of rotation still has status 'active'.
   const [mailboxes, setMailboxes] = useState<MailboxHealth[]>([]);
   const [suppressions, setSuppressions] = useState<EmailSuppression[]>([]);
-  const [form, setForm] = useState(EMPTY_FORM);
+  const [form, setForm] = useState(() => (handOver ? { ...EMPTY_FORM, name: handOver.name, subject: handOver.subject, bodyHtml: handOver.bodyHtml } : EMPTY_FORM));
 
   const [chosenAudience, setAudience] = useState<AudienceSelection>(EMPTY_AUDIENCE);
   // {{booking_link}}: the sender's own booking link, carried by every recipient like a first name is.
@@ -190,6 +200,8 @@ export const ComposeTab: React.FC<ComposeTabProps> = ({
       return withBookingField([...base, ...audience.csvColumns.filter((c) => !base.includes(c))], bookingLink);
     }
     if (audience.mode === 'paste') return withBookingField(['email'], bookingLink);
+    // What the Booking page hands over with each person.
+    if (audience.mode === 'given') return withBookingField(['first_name', 'full_name', 'email'], bookingLink);
     return withBookingField(contactFields, bookingLink);
   }, [audience.mode, audience.csvColumns, bookingLink]);
 
@@ -277,6 +289,8 @@ export const ComposeTab: React.FC<ComposeTabProps> = ({
 
   const resetForm = () => {
     setForm(EMPTY_FORM);
+    // A list that was handed over went out with this campaign: the next one starts with nobody.
+    setGiven([]);
     setAudienceKey((k) => k + 1);
     setScheduleMode('now');
     setScheduledAt('');
@@ -443,6 +457,7 @@ export const ComposeTab: React.FC<ComposeTabProps> = ({
         orgId={orgId}
         workspaceId={workspaceId}
         suppressions={suppressions}
+        given={given}
         onChange={setAudience}
       />
 

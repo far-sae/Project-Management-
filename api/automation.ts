@@ -25,6 +25,8 @@ import { draftStore } from "./_automation/draftStore.js";
 import { supabaseStore } from "./_automation/supabaseStore.js";
 import { supabaseAiChatStore } from "./_automation/aiChatStore.js";
 import { reminderStore } from "./_reminders/supabaseStore.js";
+import { shareStore } from "./_booking/shareStore.js";
+import { supabaseStore as bookingStore } from "./_booking/store.js";
 
 /**
  * CRM automation (the agents that carry a new lead to a running project): one
@@ -165,8 +167,10 @@ function buildDeps(keepAlive?: (work: Promise<unknown>) => void): AutoDeps | nul
   const unsubscribeUrl = async (contactId: string): Promise<string | null> => (secret && site ? contactUnsubscribeUrl(site, contactId, secret) : null);
   // The ticket of an AI draft is signed with a key made from the server's own database key: both servers that write drafts have it, and no new setting is needed.
   const draftSecret = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim() || undefined;
+  // "Email this link" on the Booking page: the Booking page's own store (who has Booking, the lead of an address, the Activity log).
+  const booking = shareStore(sb, bookingStore(sb), site ?? "https://taskcalendar.co.uk");
   return {
-    store: supabaseStore(sb), aiChat: supabaseAiChatStore(sb), mail, claude: claudeClient(process.env.ANTHROPIC_API_KEY || undefined), unsubscribeUrl, credits: creditsOf(sb),
+    store: supabaseStore(sb), aiChat: supabaseAiChatStore(sb), mail, claude: claudeClient(process.env.ANTHROPIC_API_KEY || undefined), unsubscribeUrl, credits: creditsOf(sb), booking,
     replyLabels: replyLabelStore(sb), drafts: draftStore(sb), reminders: reminderStore(sb), ...(draftSecret ? { draftSecret } : {}), ...(keepAlive ? { keepAlive } : {}),
   };
 }

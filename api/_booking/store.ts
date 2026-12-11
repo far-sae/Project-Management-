@@ -96,7 +96,8 @@ export type BookingPatch = Partial<{
 }>;
 
 /** What happened, for the Activity tab of the Booking page (crm_booking_events, migration 284). */
-export type BookingEventKind = "booked" | "moved" | "cancelled" | "reminder_sent" | "reminder_failed";
+/** `link_emailed`: the person emailed their link from the Share box (migration 286); it is about no one booking. */
+export type BookingEventKind = "booked" | "moved" | "cancelled" | "reminder_sent" | "reminder_failed" | "link_emailed";
 
 /**
  * One line of the booking activity log, written by the server. Who did it is
@@ -110,10 +111,11 @@ export type BookingEvent = {
   /** The person the meeting is with: the log is theirs to read. */
   userId: string;
   pageId: string | null;
-  bookingId: string;
+  /** Null for a line that is about no one booking (the link was emailed). */
+  bookingId: string | null;
   kind: BookingEventKind;
   actor: { kind: "booker" } | { kind: "member"; id: string } | { kind: "system" };
-  detail: Record<string, string | string[]>;
+  detail: Record<string, string | string[] | number>;
 };
 
 /** A booked meeting as the reminder run reads it. */
@@ -604,7 +606,8 @@ export function supabaseStore(sb: SupabaseClient): BookingStore & ReminderStore 
       const [org, chosen] = await Promise.all([
         sb.from("organizations").select("owner_id, members").eq("organization_id", organizationId).maybeSingle(),
         // Only the rows that say something about Booking: its own, and the CRM's from when Booking was a part of it.
-        sb.from("org_member_access").select("area, level").eq("organization_id", organizationId).eq("user_id", userId).in("area", ["booking", "crm", OLD_BOOKING_PART]),
+        // And the Email button of a lead: "Email this link" needs it too (shareEmail.ts).
+        sb.from("org_member_access").select("area, level").eq("organization_id", organizationId).eq("user_id", userId).in("area", ["booking", "crm", OLD_BOOKING_PART, "crm_lead_email"]),
       ]);
       const o = must(org) as Row | null;
       let role: string | null = null;

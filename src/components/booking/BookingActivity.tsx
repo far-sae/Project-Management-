@@ -9,7 +9,7 @@
 //
 // A page at a time, with the dates to choose. No motion: it is a record.
 import React, { useEffect, useMemo, useState } from 'react';
-import { Bell, BellOff, CalendarCheck, CalendarClock, CalendarX2, Loader2, Settings2 } from 'lucide-react';
+import { Bell, BellOff, CalendarCheck, CalendarClock, CalendarX2, Loader2, Mail, Settings2 } from 'lucide-react';
 import { SetupHint } from '@/components/common/SetupHint';
 import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
 import { useInternalsVisible } from '@/hooks/useInternalsVisible';
@@ -38,6 +38,7 @@ const MARK: Record<(typeof ACTIVITY_TONE)[Line['kind']], { icon: React.ElementTy
   cancelled: { icon: CalendarX2, className: 'bg-destructive-soft text-destructive-soft-foreground' },
   reminder: { icon: Bell, className: 'bg-muted text-muted-foreground' },
   problem: { icon: BellOff, className: 'bg-warning-soft text-warning-soft-foreground' },
+  emailed: { icon: Mail, className: 'bg-info-soft text-info-soft-foreground' },
 };
 
 export const BookingActivity: React.FC<BookingActivityProps> = ({ workspaceId, userId, timeZone, nameOf }) => {

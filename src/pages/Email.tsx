@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { usePartOpen } from '@/hooks/usePartOpen';
 import { PageCredits } from '@/components/credits/PageCredits';
 import { partForTab } from '@/lib/memberAccess';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { readCampaignHandOver, type CampaignHandOver } from '@/services/bookingShare';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Loader2 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
@@ -64,8 +65,22 @@ export const Email: React.FC = () => {
    * a second request rather than as no change at all.
    */
   const [pendingTemplate, setPendingTemplate] = useState<EmailTemplate | null>(null);
+  /**
+   * An email the Booking page handed over ("Send as a campaign"): its words
+   * and its people, carried in the router's own memory. The composer opens
+   * with it; nothing is made or sent until its usual review is pressed. It is
+   * taken out of the router's memory at once, so coming back to this page
+   * later never opens the same email again.
+   */
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [handOver, setHandOver] = useState<CampaignHandOver | null>(() => readCampaignHandOver(location.state));
+  useEffect(() => {
+    if (readCampaignHandOver(location.state)) navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+  }, [location.pathname, location.search, location.state, navigate]);
   /** True while the campaign composer is open in place of the campaign list. */
-  const [composing, setComposing] = useState(false);
+  const [composing, setComposing] = useState(() => handOver !== null);
+  const closeComposer = useCallback(() => { setComposing(false); setHandOver(null); }, []);
 
   const useTemplate = useCallback((template: EmailTemplate) => {
     setPendingTemplate(template);
@@ -194,10 +209,11 @@ export const Email: React.FC = () => {
               orgId={orgId}
               workspaceId={workspaceId}
               isAdmin={isAdmin}
-              onSent={() => { setComposing(false); }}
-              onCancel={() => setComposing(false)}
+              onSent={closeComposer}
+              onCancel={closeComposer}
               pendingTemplate={pendingTemplate}
               onTemplateLoaded={clearPendingTemplate}
+              handOver={handOver}
             />
           ) : (
             <CampaignsTab

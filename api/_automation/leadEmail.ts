@@ -95,7 +95,8 @@ export async function deliverLeadEmail(
   ctx: SendingContext,
   lead: Lead,
   userId: string,
-  email: { subject: string; text: string; fromMailbox?: string },
+  /** `footer`: lines that go last, after the signature (how to stop these emails, when one email goes to several people). */
+  email: { subject: string; text: string; fromMailbox?: string; footer?: string },
 ): Promise<LeadEmailResult> {
   const to = leadAddress(lead);
   if (!to) throw new AppError(NO_LEAD_ADDRESS_MESSAGE);
@@ -106,7 +107,7 @@ export async function deliverLeadEmail(
   try {
     // The documents server's own row for this workspace (same id): its sender name and mailboxes.
     const sender = await deps.mail.store.ensureWorkspace(ctx.workspaceId, ctx.name, userId);
-    sent = await sendMail(deps.mail, sender, { to, subject, text, purpose: LEAD_EMAIL_PURPOSE, lead: true, ...(email.fromMailbox ? { fromMailbox: email.fromMailbox } : {}) });
+    sent = await sendMail(deps.mail, sender, { to, subject, text, purpose: LEAD_EMAIL_PURPOSE, lead: true, ...(email.fromMailbox ? { fromMailbox: email.fromMailbox } : {}), ...(email.footer ? { footer: email.footer } : {}) });
   } catch (e) {
     // The status or the name only: the text of a mail failure can carry the address.
     console.error("[automation] lead email not sent", e instanceof AppError ? e.status : e instanceof Error ? e.name : "unknown");

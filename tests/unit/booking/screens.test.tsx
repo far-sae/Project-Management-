@@ -22,13 +22,20 @@ const h = vi.hoisted(() => ({
   org: { organization: { organizationId: 'org-1', members: [{ userId: 'u1', displayName: 'Sam Carter' }, { userId: 'u2', displayName: 'Dana' }] } },
   workspace: { selected: { workspaceId: 'ws-1', name: 'Harbour Dental' } as { workspaceId: string; name: string } },
   mailboxes: null as unknown,
+  shareSender: vi.fn(),
+  listContacts: vi.fn(),
 }));
 
 vi.mock('sonner', () => ({ toast: h.toast }));
 vi.mock('@/context/AuthContext', () => ({ useAuth: () => h.auth }));
 vi.mock('@/context/OrganizationContext', () => ({ useOrganization: () => h.org }));
 vi.mock('@/hooks/useSelectedWorkspace', () => ({ useSelectedWorkspace: () => h.workspace }));
-vi.mock('@/components/crmHub/email/FromMailboxField', () => ({ useCrmMailboxes: () => h.mailboxes }));
+vi.mock('@/components/crmHub/email/FromMailboxField', () => ({ useCrmMailboxes: () => h.mailboxes, FromMailboxField: () => null }));
+// "Email this link": what the server says about the sender. The window itself has its own tests (emailLink.test.tsx).
+vi.mock('@/services/bookingShare', async (original) => ({ ...(await original<typeof import('@/services/bookingShare')>()), bookingShareSender: h.shareSender }));
+vi.mock('@/hooks/useCredits', () => ({ useCredits: () => ({ credits: null }) }));
+vi.mock('@/services/supabase/crmHub/contacts', () => ({ listContacts: h.listContacts }));
+vi.mock('@/services/supabase/crmHub/companies', () => ({ listCompanies: async () => [] }));
 vi.mock('@/services/supabase/config', () => ({ supabase: {} }));
 // The app's calls: only "Join" on a video booking reaches for them.
 vi.mock('@/hooks/useCall', () => ({ useCall: () => h.call }));
@@ -79,6 +86,8 @@ beforeEach(() => {
   h.bookingOptions.mockResolvedValue({ video: false });
   h.call.state = { status: 'idle' };
   h.mailboxes = null;
+  h.shareSender.mockResolvedValue(null);
+  h.listContacts.mockResolvedValue([]);
   h.workspace = { selected: { workspaceId: 'ws-1', name: 'Harbour Dental' } };
 });
 afterEach(() => {
@@ -1129,23 +1138,48 @@ describe('the Booking page in the app', () => {
     expect(document.body.textContent).toContain('Add CALL_INVITE_SECRET to Vercel');
   });
 
-  it('shares the link: copy it, email it from the person’s own mail program, or use the fill-in word', async () => {
+  it('shares the link: copy it, email it from the app, or use the fill-in word; and always says which address emails go out from', async () => {
+    const link = `${window.location.origin}/book/sam-carter`;
+    const sender = {
+      name: 'Harbour Dental', app: { address: 'documents@taskcalendar.example', name: 'Harbour Dental via TaskCalendar', replyTo: null },
+      mailboxes: true, link, canEmail: true, canPickLeads: true, atOnce: 20,
+    };
     await show();
     // Nothing to share before the page is saved.
     expect(screen.queryByRole('heading', { name: 'Share' })).toBeNull();
     cleanup();
     h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
+    h.shareSender.mockResolvedValue(sender);
+    h.mailboxes = { canChange: true, available: true, mailboxes: [{ id: 'main', kind: 'smtp', email: 'sam@harbourdental.example', ready: true, isDefault: true, reading: 'on' }] };
     await show();
     const share = screen.getByRole('heading', { name: 'Share' }).closest('section') as HTMLElement;
-    const link = `${window.location.origin}/book/sam-carter`;
     expect(within(share).getByText(link)).toBeTruthy();
-    const href = within(share).getByRole('link', { name: 'Email this link' }).getAttribute('href') ?? '';
-    // A new email with nobody addressed: the person chooses who gets it, and sends it.
-    expect(href.startsWith('mailto:?subject=')).toBe(true);
-    expect(decodeURIComponent(href)).toContain(`Book a time: Intro call`);
-    expect(decodeURIComponent(href)).toContain(link);
-    expect(share.textContent).toContain('nothing is sent by itself');
+    expect(within(share).getByRole('button', { name: 'Copy link' })).toBeTruthy();
+    // Said all the time, before anything is pressed: the CRM mailbox of this workspace.
+    await waitFor(() => expect(share.textContent).toContain('Emails go out from Harbour Dental <sam@harbourdental.example> · your workspace’s CRM mailbox.'));
+    expect(h.shareSender).toHaveBeenCalledWith('ws-1');
+    expect(share.textContent).toContain('nothing is sent until you say yes');
     expect(share.textContent).toContain('{{booking_link}}');
+    // No longer the person's own mail program: a window of the app, and nothing is sent by opening it.
+    expect(share.querySelector('a[href^="mailto:"]')).toBeNull();
+    fireEvent.click(within(share).getByRole('button', { name: 'Email this link' }));
+    const window_ = await screen.findByRole('dialog');
+    expect(within(window_).getByRole('heading', { name: 'Email your booking link' })).toBeTruthy();
+    expect((within(window_).getByLabelText('Subject') as HTMLInputElement).value).toBe('Book a time: Intro call');
+    expect(within(window_).getByRole('region', { name: 'From' }).textContent).toContain('sam@harbourdental.example');
+    // With no CRM mailbox connected it names the app's own sender, and where to connect one.
+    cleanup();
+    h.mailboxes = { canChange: true, available: true, mailboxes: [] };
+    await show();
+    const plain = screen.getByRole('heading', { name: 'Share' }).closest('section') as HTMLElement;
+    await waitFor(() => expect(plain.textContent).toContain('emails go out from TaskCalendar’s own address: Harbour Dental via TaskCalendar <documents@taskcalendar.example>.'));
+    expect(within(plain).getByRole('link', { name: 'CRM, Settings, Email' }).getAttribute('href')).toBe('/crm/settings?section=email');
+    // Somebody who may not email from here is not told about a sender.
+    cleanup();
+    h.shareSender.mockResolvedValue({ ...sender, canEmail: false });
+    await show();
+    await waitFor(() => expect(h.shareSender).toHaveBeenCalled());
+    expect(screen.queryByText(/emails go out from/i)).toBeNull();
     // A page that is off says so here.
     cleanup();
     h.getMyBookingPage.mockResolvedValue({ page: saved({ enabled: false }), ready: true });

@@ -341,6 +341,8 @@ export async function listBookings(workspaceId: string): Promise<Booking[]> {
 
 export const BOOKING_EVENT_KINDS = [
   'page_created', 'page_on', 'page_off', 'link_changed', 'settings_changed', 'booked', 'moved', 'cancelled', 'reminder_sent', 'reminder_failed',
+  // The person emailed their link from the Share box (migration 286).
+  'link_emailed',
 ] as const;
 export type BookingEventKind = (typeof BOOKING_EVENT_KINDS)[number];
 

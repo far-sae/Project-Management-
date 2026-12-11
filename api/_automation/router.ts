@@ -12,6 +12,7 @@ import { sendEmailToLead } from "./leadEmail.js";
 import { crmSendPlan, sendDueCrmEmails } from "./crmQueue.js";
 import { sendMeetingInvite } from "./meetings.js";
 import { sendEmailToCompany } from "./companyEmail.js";
+import { checkShare, sendShare, shareSender } from "../_booking/shareEmail.js";
 import { FAILED_MESSAGE, NOT_FOUND_MESSAGE, setupSentence, TABLES_MISSING_MESSAGE } from "./messages.js";
 import { getOverview, setUp } from "./overview.js";
 import { aiTurn } from "./aiChat.js";
@@ -118,6 +119,14 @@ async function userRoute(deps: AutoDeps, r: RouteRequest, user: SignedInUser): P
 
   // When an email to a lead would go: the confirm step says it before "Yes, send it".
   if (head === "crm-email" && second === "plan" && n === 2 && get) return ok(await crmSendPlan(deps, user));
+
+  // "Email this link" on the Booking page: the person's own booking link, to a few people at once, as emails to leads.
+  if (head === "booking-link" && n === 2) {
+    if (second === "sender" && get) return ok(await shareSender(deps, user));
+    if (second === "check" && post) return ok(await checkShare(deps, user, body));
+    if (second === "send" && post) return ok(await sendShare(deps, user, body));
+    return notFound();
+  }
 
   // The link of a meeting with a lead, emailed to that lead.
   if (head === "meetings") {
