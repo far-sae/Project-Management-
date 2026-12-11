@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ALWAYS_EMAILED_TYPES,
+  ALWAYS_PREF_KEY,
   renderGeneralNotificationEmail,
   renderNotificationEmailFor,
   REMINDER_EMAIL_CATEGORY,
@@ -7,7 +9,7 @@ import {
   shouldEmailNotification,
   type ClaimedNotificationEmail,
 } from '@/supabase-functions/_shared/taskNotificationEmail';
-import { REMINDER_PREFS, REMINDER_TYPES } from '../../api/_reminders/shared/types';
+import { ALWAYS_PREF_KEY as SERVER_ALWAYS_KEY, ALWAYS_SENT_TYPES, REMINDER_PREFS, REMINDER_TYPES } from '../../api/_reminders/shared/types';
 
 /**
  * The email of a notice that is not about a task (a reminder): its own words,
@@ -60,13 +62,31 @@ describe('which reminders are emailed', () => {
   });
 
   it('takes the switch the database names for a type added later, and still emails nothing it does not know', () => {
-    expect(shouldEmailNotification('social_alert', {})).toBe(false);
-    expect(shouldEmailNotification('social_alert', {}, 'projectUpdates')).toBe(true);
-    expect(shouldEmailNotification('social_alert', { projectUpdates: false }, 'projectUpdates')).toBe(false);
-    expect(shouldEmailNotification('social_alert', { email: false }, 'projectUpdates')).toBe(false);
+    expect(shouldEmailNotification('something_new', {})).toBe(false);
+    expect(shouldEmailNotification('something_new', {}, 'projectUpdates')).toBe(true);
+    expect(shouldEmailNotification('something_new', { projectUpdates: false }, 'projectUpdates')).toBe(false);
+    expect(shouldEmailNotification('something_new', { email: false }, 'projectUpdates')).toBe(false);
+    expect(shouldEmailNotification('social_alert', { socialAlerts: false })).toBe(false);
     // The task types keep their own switches.
     expect(shouldEmailNotification('task_assigned', { taskAssigned: false })).toBe(false);
     expect(shouldEmailNotification('project_chat_message', {})).toBe(false);
+  });
+
+  it('always emails "out of credits", whatever the switches say, and says so honestly', () => {
+    expect(ALWAYS_EMAILED_TYPES).toEqual([...ALWAYS_SENT_TYPES]);
+    expect(ALWAYS_PREF_KEY).toBe(SERVER_ALWAYS_KEY);
+    for (const prefs of [{}, { moneyAlerts: false }, { email: false }, { email: false, moneyAlerts: false, dailySummary: false }]) {
+      expect(shouldEmailNotification('credits_out', prefs, 'always')).toBe(true);
+      // A database that names another type as always sent is believed too.
+      expect(shouldEmailNotification('something_new', prefs, 'always')).toBe(true);
+    }
+    // The 80% warning is a money alert like any other.
+    expect(shouldEmailNotification('money_alert', { moneyAlerts: false }, 'moneyAlerts')).toBe(false);
+    const e = renderGeneralNotificationEmail(reminder({ type: 'credits_out', pref_key: 'always', title: 'Your team is out of credits', message: 'Top up to continue.', link: '/settings?tab=subscription' }), APP);
+    expect(e.subject).toBe('Your team is out of credits');
+    expect(e.text).toContain('This notice is always sent: it is about something your team needs to keep working.');
+    expect(e.text).not.toContain('are on in your settings');
+    expect(e.html).toContain('href="https://taskcalendar.co.uk/settings?tab=subscription"');
   });
 });
 
@@ -97,7 +117,8 @@ describe('the email of a reminder', () => {
     // Older database (no pref_key yet): the type still says which switch.
     expect(reasonOf('crm_deals_cold', null)).toContain('CRM reminders are on');
     // A type nobody told the email about: a true line all the same.
-    expect(reasonOf('social_alert', 'projectUpdates')).toContain("You're getting this because of your notification settings.");
+    expect(reasonOf('something_new', 'projectUpdates')).toContain("You're getting this because of your notification settings.");
+    expect(reasonOf('social_alert', 'socialAlerts')).toContain("You're getting this because social media alerts are on in your settings.");
   });
 
   it('lists what the notice carries, grouped, each with its link and its note', () => {

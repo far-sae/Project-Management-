@@ -21,14 +21,14 @@
  */
 
 /** The switches for reminders in a person's notification settings. */
-export const REMINDER_PREF_KEYS = ["crmReminders", "hrReminders", "moneyAlerts", "dailySummary"] as const;
+export const REMINDER_PREF_KEYS = ["crmReminders", "hrReminders", "moneyAlerts", "socialAlerts", "dailySummary"] as const;
 export type ReminderPrefKey = (typeof REMINDER_PREF_KEYS)[number];
 
 /** Each switch as Settings shows it, and the line under an email that says why it came. */
 export const REMINDER_PREFS: Record<ReminderPrefKey, { label: string; desc: string; reason: string }> = {
   crmReminders: {
     label: "CRM reminders",
-    desc: "Follow-ups that are due, a lead who answered or is waiting, deals with no activity",
+    desc: "Follow-ups and meetings, a lead who answered or is waiting, cold deals, approvals that wait",
     reason: "You're getting this because CRM reminders are on in your settings.",
   },
   hrReminders: {
@@ -41,6 +41,11 @@ export const REMINDER_PREFS: Record<ReminderPrefKey, { label: string; desc: stri
     desc: "Fees not received, credits, phone numbers and your plan",
     reason: "You're getting this because money alerts are on in your settings.",
   },
+  socialAlerts: {
+    label: "Social media alerts",
+    desc: "A post that was not posted, an account to connect again, posts that wait for a yes",
+    reason: "You're getting this because social media alerts are on in your settings.",
+  },
   dailySummary: {
     label: "Morning summary",
     desc: "One email at 8 in the morning with what is due today, only when there is something",
@@ -49,9 +54,9 @@ export const REMINDER_PREFS: Record<ReminderPrefKey, { label: string; desc: stri
 };
 
 /**
- * Every reminder type and its switch. The first five are sent today; the
- * last three are ready for the reminders still to be built (a meeting soon,
- * an HR reminder, a money alert), so those need no new type.
+ * Every reminder type and its switch. The first five each say one thing; the
+ * last four are the type of every other reminder of their area (a meeting
+ * soon, a document that expires, a fee not received, a post that failed).
  */
 export const REMINDER_TYPES = {
   /** A CRM follow-up: due today, due in a few minutes, or the morning line about overdue ones. */
@@ -68,7 +73,19 @@ export const REMINDER_TYPES = {
   crm_reminder: "crmReminders",
   hr_reminder: "hrReminders",
   money_alert: "moneyAlerts",
+  social_alert: "socialAlerts",
 } as const satisfies Record<string, ReminderPrefKey>;
+
+/**
+ * Notices that are always sent, in the bell and by email, whatever the
+ * person's switches say: without them the team stops working and nobody
+ * knows why. Today: "Your team is out of credits" (migration 287). In
+ * notification_email_types they stand under ALWAYS_PREF_KEY, a key no person
+ * has in their settings.
+ */
+export const ALWAYS_SENT_TYPES = ["credits_out"] as const;
+export const ALWAYS_PREF_KEY = "always";
+export const isAlwaysSent = (type: unknown): boolean => (ALWAYS_SENT_TYPES as readonly unknown[]).includes(type);
 
 export type ReminderType = keyof typeof REMINDER_TYPES;
 

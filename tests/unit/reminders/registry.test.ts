@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { groupOf, isReminderType, REMINDER_PREF_KEYS, REMINDER_PREFS, REMINDER_TYPES, reminderPrefOf } from '../../../api/_reminders/shared/types';
+import { ALWAYS_PREF_KEY, ALWAYS_SENT_TYPES, groupOf, isAlwaysSent, isReminderType, REMINDER_PREF_KEYS, REMINDER_PREFS, REMINDER_TYPES, reminderPrefOf } from '../../../api/_reminders/shared/types';
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   isEmailDeliveryAllowed,
@@ -18,8 +18,8 @@ import { notificationTarget } from '@/lib/notificationLink';
  * the database and the email function to this list, this file holds the app.
  */
 describe('the reminder types and their switches', () => {
-  it('every type belongs to one of the four switches', () => {
-    expect([...REMINDER_PREF_KEYS]).toEqual(['crmReminders', 'hrReminders', 'moneyAlerts', 'dailySummary']);
+  it('every type belongs to one of the five switches', () => {
+    expect([...REMINDER_PREF_KEYS]).toEqual(['crmReminders', 'hrReminders', 'moneyAlerts', 'socialAlerts', 'dailySummary']);
     for (const [type, key] of Object.entries(REMINDER_TYPES)) {
       expect(REMINDER_PREF_KEYS, type).toContain(key);
       expect(reminderPrefOf(type)).toBe(key);
@@ -38,10 +38,22 @@ describe('the reminder types and their switches', () => {
     }
   });
 
-  it('the database file lists the same types under the same switches', () => {
-    const sql = readFileSync(join(process.cwd(), 'supabase', 'migrations', '285_reminders.sql'), 'utf8');
-    const listed = [...sql.matchAll(/^\s*\('([a-z_]+)', '([a-zA-Z]+)'\)[,]?\s*$/gm)].map((m) => [m[1], m[2]]);
-    expect(Object.fromEntries(listed)).toEqual({ ...REMINDER_TYPES });
+  it('the database files list the same types under the same switches', () => {
+    // 285 has the first eight; 287 adds the social media alerts and the notice that is always sent.
+    const listed = ['285_reminders.sql', '287_more_reminders.sql'].flatMap((file) => {
+      const sql = readFileSync(join(process.cwd(), 'supabase', 'migrations', file), 'utf8');
+      return [...sql.matchAll(/^\s*\('([a-z_]+)', '([a-zA-Z]+)'\)[,]?\s*$/gm)].map((m) => [m[1], m[2]]);
+    });
+    expect(Object.fromEntries(listed)).toEqual({ ...REMINDER_TYPES, ...Object.fromEntries(ALWAYS_SENT_TYPES.map((type) => [type, ALWAYS_PREF_KEY])) });
+  });
+
+  it('a notice that is always sent is not a reminder type: it stands under no switch a person has', () => {
+    for (const type of ALWAYS_SENT_TYPES) {
+      expect(isReminderType(type), type).toBe(false);
+      expect(isAlwaysSent(type), type).toBe(true);
+    }
+    expect(isAlwaysSent('money_alert')).toBe(false);
+    expect(REMINDER_PREF_KEYS as readonly string[]).not.toContain(ALWAYS_PREF_KEY);
   });
 
   it('groupOf cuts a list to what an email shows and counts the rest', () => {
@@ -53,7 +65,7 @@ describe('the reminder types and their switches', () => {
 
 describe('the app knows the new switches', () => {
   it('they are on for somebody who never chose', () => {
-    expect(DEFAULT_NOTIFICATION_PREFERENCES).toMatchObject({ crmReminders: true, hrReminders: true, moneyAlerts: true, dailySummary: true });
+    expect(DEFAULT_NOTIFICATION_PREFERENCES).toMatchObject({ crmReminders: true, hrReminders: true, moneyAlerts: true, socialAlerts: true, dailySummary: true });
     expect(normalizeNotificationPreferences(null)).toEqual(DEFAULT_NOTIFICATION_PREFERENCES);
     // Saved before the switches were there: a missing key counts as on.
     expect(normalizeNotificationPreferences({ email: true, taskAssigned: false })).toMatchObject({ taskAssigned: false, crmReminders: true, dailySummary: true });

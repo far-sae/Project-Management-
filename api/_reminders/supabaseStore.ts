@@ -8,6 +8,7 @@ import type { LeadReply, LeadTouch } from "./leads.js";
 import type { DayTask } from "./morning.js";
 import { reachFrom } from "./reach.js";
 import type { ReminderStore } from "./store.js";
+import type { HrWaiting } from "./waiting.js";
 
 /**
  * The reminder store on Supabase, with the service role (reminder_log and
@@ -46,6 +47,13 @@ function rows(what: string, answer: Answer): Row[] {
 function rowsIfThere(what: string, answer: Answer): Row[] {
   if (answer.error && notThere(answer.error)) return [];
   return rows(what, answer);
+}
+
+/** How many rows there are for each value of a column. */
+function countBy(found: Row[], column: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const r of found) out[text(r[column])] = (out[text(r[column])] ?? 0) + 1;
+  return out;
 }
 
 const leadName = (r: Row): string => `${text(r.first_name)} ${text(r.last_name)}`.trim();
@@ -264,12 +272,29 @@ export function reminderStore(sb: SupabaseClient): ReminderStore {
       });
     },
 
-    async approvalsWaiting(workspaceIds) {
+    // ── waiting for a yes ──
+    async approvalsWaiting(workspaceIds, before) {
       if (workspaceIds.length === 0) return {};
-      const found = rowsIfThere("approvals", await sb.from("auto_approvals").select("workspace_id").eq("state", "pending").eq("asked", true).in("workspace_id", workspaceIds).limit(1000));
-      const out: Record<string, number> = {};
-      for (const a of found) out[text(a.workspace_id)] = (out[text(a.workspace_id)] ?? 0) + 1;
-      return out;
+      let q = sb.from("auto_approvals").select("workspace_id").eq("state", "pending").eq("asked", true).in("workspace_id", workspaceIds);
+      if (before) q = q.lte("created_at", before);
+      return countBy(rowsIfThere("approvals", await q.limit(1000)), "workspace_id");
+    },
+
+    async hrWaiting(organizationId, before) {
+      // Each kind is a part of HR of its own: one that is not set up yet has nothing that waits.
+      const [leave, clockOuts, timeFixes, expenses] = await Promise.all([
+        sb.from("leave_requests").select("user_id").eq("organization_id", organizationId).eq("status", "pending").lte("created_at", before).limit(500),
+        sb.from("hr_clock_out_requests").select("user_id").eq("organization_id", organizationId).eq("status", "pending").lte("created_at", before).limit(500),
+        sb.from("hr_time_fix_requests").select("user_id").eq("organization_id", organizationId).eq("status", "open").lte("created_at", before).limit(500),
+        sb.from("expenses").select("user_id").eq("organization_id", organizationId).eq("status", "pending").lte("created_at", before).limit(500),
+      ]);
+      const of = (kind: HrWaiting["kind"], what: string, answer: Answer): HrWaiting[] => rowsIfThere(what, answer).map((r) => ({ kind, userId: text(r.user_id) }));
+      return [...of("leave", "leave requests", leave), ...of("clock_out", "clock-out requests", clockOuts), ...of("time_fix", "time fixes", timeFixes), ...of("expense", "expenses", expenses)];
+    },
+
+    async postsInReview(workspaceIds, before) {
+      if (workspaceIds.length === 0) return {};
+      return countBy(rowsIfThere("posts in review", await sb.from("social_content").select("workspace_id").eq("status", "in_review").in("workspace_id", workspaceIds).lte("updated_at", before).limit(1000)), "workspace_id");
     },
 
     // ── leads ──

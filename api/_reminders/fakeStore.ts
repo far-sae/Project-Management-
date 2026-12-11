@@ -7,6 +7,7 @@ import type { LeadReply, LeadTouch } from "./leads.js";
 import type { DayBooking, DayCrmMeeting, DayProject, DaySequenceTask, DayTask } from "./morning.js";
 import { reachFrom } from "./reach.js";
 import type { ReminderStore } from "./store.js";
+import type { HrWaiting } from "./waiting.js";
 
 /**
  * The reminder store in memory, for tests. It keeps the rules of the
@@ -26,6 +27,11 @@ type SeededSequenceTask = DaySequenceTask & { assignedTo: string; status: string
 type SeededReply = LeadReply & { recorded: string };
 type SeededLead = LeadInfo & { leadStatus: string; lastContactedAt: string | null };
 type SeededDeal = OpenDeal & { ownerId: string; status: string };
+type SeededHrRequest = HrWaiting & { organizationId: string; createdAt: string; open: boolean };
+export type SeededPost = {
+  id: string; title: string; status: string; organizationId: string; workspaceId: string; createdBy: string | null; accountId: string | null;
+  scheduledAt: string | null; updatedAt: string; lastError: string;
+};
 
 export type FakeReminderStore = ReminderStore & {
   /** False: as a database where migration 285 has not been run. */
@@ -46,7 +52,12 @@ export type FakeReminderStore = ReminderStore & {
   seedCrmMeeting(m: Partial<SeededMeeting> & { title: string; startsAt: string; createdBy: string; organizationId: string }): SeededMeeting;
   seedBooking(b: Partial<SeededBooking> & { title: string; startsAt: string; userId: string; organizationId: string }): SeededBooking;
   seedSequenceTask(t: Partial<SeededSequenceTask> & { assignedTo: string; dueAt: string; organizationId: string }): SeededSequenceTask;
-  setApprovals(workspaceId: string, count: number): void;
+  /** Approvals that wait in a workspace, and since when (long ago when left out). */
+  setApprovals(workspaceId: string, count: number, since?: string): void;
+  /** An HR request: leave, a clock-out, a time to fix or an expense. `open: false` once it is decided. */
+  seedHrRequest(r: { kind: HrWaiting["kind"]; userId: string; organizationId: string; createdAt: string; open?: boolean }): { open: boolean };
+  /** A social post. `updatedAt` is when its status last changed. */
+  seedPost(p: Partial<SeededPost> & { organizationId: string; workspaceId: string; status: string }): SeededPost;
   seedReply(r: Partial<SeededReply> & { organizationId: string; at: string }): SeededReply;
   seedTouch(t: LeadTouch): void;
   seedDeal(d: Partial<SeededDeal> & { name: string; ownerId: string; organizationId: string; updatedAt: string }): SeededDeal;
@@ -77,7 +88,9 @@ export function fakeReminderStore(): FakeReminderStore {
   const meetings: SeededMeeting[] = [];
   const bookings: SeededBooking[] = [];
   const sequenceTasks: SeededSequenceTask[] = [];
-  const approvals = new Map<string, number>();
+  const approvals = new Map<string, { count: number; since: string }>();
+  const hrRequests: SeededHrRequest[] = [];
+  const posts: SeededPost[] = [];
   const replies: SeededReply[] = [];
   const touches: LeadTouch[] = [];
   const deals: SeededDeal[] = [];
@@ -135,7 +148,17 @@ export function fakeReminderStore(): FakeReminderStore {
       sequenceTasks.push(row);
       return row;
     },
-    setApprovals(workspaceId, count) { approvals.set(workspaceId, count); },
+    setApprovals(workspaceId, count, since = "2000-01-01T00:00:00.000Z") { approvals.set(workspaceId, { count, since }); },
+    seedHrRequest(r) {
+      const row: SeededHrRequest = { open: true, ...r };
+      hrRequests.push(row);
+      return row;
+    },
+    seedPost(p) {
+      const row: SeededPost = { id: randomUUID(), title: "Post", createdBy: null, accountId: null, scheduledAt: null, updatedAt: "2000-01-01T00:00:00.000Z", lastError: "", ...p };
+      posts.push(row);
+      return row;
+    },
     seedReply(r) {
       const row: SeededReply = { source: "crm", id: randomUUID(), workspaceId: null, contactId: null, address: "elena@harbour.example", body: "Thanks.", recorded: r.at, ...r };
       replies.push(row);
@@ -269,10 +292,26 @@ export function fakeReminderStore(): FakeReminderStore {
         .sort(byTime((t) => t.dueAt)).slice(0, limit)
         .map(({ assignedTo: _a, status: _s, ...t }) => clone(t));
     },
-    async approvalsWaiting(workspaceIds) {
+    // ── waiting for a yes ──
+    async approvalsWaiting(workspaceIds, before) {
       check("approvalsWaiting");
       const out: Record<string, number> = {};
-      for (const id of workspaceIds) if ((approvals.get(id) ?? 0) > 0) out[id] = approvals.get(id) as number;
+      for (const id of workspaceIds) {
+        const a = approvals.get(id);
+        if (a && a.count > 0 && (!before || Date.parse(a.since) <= Date.parse(before))) out[id] = a.count;
+      }
+      return out;
+    },
+    async hrWaiting(organizationId, before) {
+      check("hrWaiting");
+      return hrRequests.filter((r) => r.open && r.organizationId === organizationId && Date.parse(r.createdAt) <= Date.parse(before)).map((r) => ({ kind: r.kind, userId: r.userId }));
+    },
+    async postsInReview(workspaceIds, before) {
+      check("postsInReview");
+      const out: Record<string, number> = {};
+      for (const p of posts) {
+        if (p.status === "in_review" && workspaceIds.includes(p.workspaceId) && Date.parse(p.updatedAt) <= Date.parse(before)) out[p.workspaceId] = (out[p.workspaceId] ?? 0) + 1;
+      }
       return out;
     },
 
