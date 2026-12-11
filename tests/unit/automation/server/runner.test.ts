@@ -3,7 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { optOutFooter } from "../../../../api/_automation/email";
 import { MAX_ATTEMPTS } from "../../../../api/_automation/runner";
-import type { Approval, Automation, Overview, Run, WorkspaceRules } from "../../../../api/_automation/shared/types";
+import type { Approval, Automation, Run, WorkspaceRules } from "../../../../api/_automation/shared/types";
 import { answer, DAY, EMAIL, HOUR, leadArrives, MEMBER, ORG, OWNER, ready, runOf, WS, world, type World } from "./helpers";
 
 /**
@@ -121,9 +121,9 @@ describe("a lead carried from arrival to project", () => {
     const approved = await approveFirst(w);
     expect(approved).toMatchObject({ status: "approved", canDecide: false });
     expect(w.resend.calls).toHaveLength(1);
-    // The agent's own words, then the lines that say how to stop the emails.
+    // The agent's own words, then TaskCalendar's own line, then the lines that say how to stop the emails.
     expect(w.resend.calls[0].body).toMatchObject({ to: ["elena@northwind.example"], subject: "Your website redesign" });
-    expect(String(w.resend.calls[0].body.text).startsWith(`${EMAIL.body}${optOutFooter(null).slice(0, 5)}`)).toBe(true);
+    expect(String(w.resend.calls[0].body.text).startsWith(`${EMAIL.body}\n\nSent with TaskCalendar: https://taskcalendar.co.uk${optOutFooter(null).slice(0, 5)}`)).toBe(true);
     const [delivery] = await w.mailStore.listDeliveries(WS, 10);
     expect(delivery).toMatchObject({ recipient: "elena@northwind.example", purpose: "automation", status: "sent", route: "securovix" });
     view = await w.ok<Run>(OWNER, "GET", `runs/${run.id}`);

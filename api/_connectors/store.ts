@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { brandText, escapeHtml, serviceEmailHtml } from "../_lib/appBrand";
 import { decryptSecret } from "../_lib/crypto";
 import { orgRoleOf } from "../_signroom/context.js";
 import { siteOrigin } from "../_signroom/host/admin.js";
@@ -154,16 +155,19 @@ export function platformFrom(configured: string | undefined, site: string | null
 /**
  * Sends a plain email from the platform's own address (the one the support form uses), through Resend.
  * True when it was handed over; false when it could not be (not set up, refused, unreachable).
+ * It is the app's own email, so it goes in TaskCalendar's layout (../_lib/appBrand): the words escaped in the
+ * card, and the same words as text with the footer line.
  */
 export async function sendPlatformMail(m: { to: string[]; subject: string; text: string; replyTo?: string }, sender = "TaskCalendar"): Promise<boolean> {
   const key = (process.env.RESEND_API_KEY ?? "").trim();
   const from = platformFrom(process.env.SIGNROOM_MAIL_FROM, siteOrigin());
   if (!key || !from || m.to.length === 0) return false;
+  const html = serviceEmailHtml({ title: m.subject, contentHtml: `<div>${escapeHtml(m.text).replace(/\r\n|\r|\n/g, "<br>")}</div>` });
   try {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: `"${sender}" <${from}>`, to: m.to, ...(m.replyTo ? { reply_to: m.replyTo } : {}), subject: m.subject, text: m.text }),
+      body: JSON.stringify({ from: `"${sender}" <${from}>`, to: m.to, ...(m.replyTo ? { reply_to: m.replyTo } : {}), subject: m.subject, text: brandText(m.text, { kind: "service" }), html }),
       signal: AbortSignal.timeout(MAIL_TIMEOUT_MS),
     });
     await res.text();

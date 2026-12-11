@@ -39,6 +39,9 @@ export function renderSentEmail(parts: SentEmailParts): SentEmailView {
     mergeData: parts.mergeData,
     // The real link was made for this one email when it was sent, and is not kept. Said in words below instead.
     unsubscribeUrl: undefined,
+    // The person's own words only. Emails sent before the "Sent with TaskCalendar" line existed never had it,
+    // and nothing kept says which ones did, so it is not drawn into any of them here.
+    brand: false,
   });
   return {
     subject: built.subject,

@@ -99,10 +99,11 @@ describe("the signature", () => {
     await m.store.saveCrmEmailSettings(WS, { ...DEFAULT_CRM_EMAIL_SETTINGS, signature: "Sam\nNorthwind Studio" });
     const ws = await wsOf(m.store);
     await sendMail(m.deps, ws, { ...LEAD_MAIL, html: "<html><body><p>Hello Elena</p></body></html>" });
-    expect(m.transport.sent[0].text).toBe("Hello Elena,\n\nThe plan.\n\nSam\nNorthwind Studio");
-    expect(m.transport.sent[0].html).toMatch(/<p>Hello Elena<\/p><p [^>]*>Sam<br>Northwind Studio<\/p><\/body>/);
+    // After the signature comes only TaskCalendar's own line (mailBrand.test.ts).
+    expect(m.transport.sent[0].text).toBe("Hello Elena,\n\nThe plan.\n\nSam\nNorthwind Studio\n\nSent with TaskCalendar: https://taskcalendar.co.uk");
+    expect(m.transport.sent[0].html).toMatch(/<p>Hello Elena<\/p><p [^>]*>Sam<br>Northwind Studio<\/p><table [^]*Sent with [^]*<\/table>\n<\/body>/);
     await sendMail(m.deps, ws, { to: "pay@bloom.co", subject: "Invoice", text: "Your invoice.", purpose: "invoice" });
-    expect(m.transport.sent[1].text).toBe("Your invoice.\n\nSam\nNorthwind Studio");
+    expect(m.transport.sent[1].text).toBe("Your invoice.\n\nSam\nNorthwind Studio\n\nSent with TaskCalendar: https://taskcalendar.co.uk");
     expect(m.transport.sent[1].html).toContain("Sam<br>Northwind Studio");
   });
 
@@ -110,14 +111,15 @@ describe("the signature", () => {
     const m = twoMailboxes();
     await m.store.saveCrmEmailSettings(WS, { ...DEFAULT_CRM_EMAIL_SETTINGS, signature: "Sam" });
     await sendMail(m.deps, await wsOf(m.store), { ...LEAD_MAIL, purpose: "automation", footer: "\n\n--\nReply to stop." });
-    expect(m.transport.sent[0].text).toBe("Hello Elena,\n\nThe plan.\n\nSam\n\n--\nReply to stop.");
+    expect(m.transport.sent[0].text).toBe("Hello Elena,\n\nThe plan.\n\nSam\n\nSent with TaskCalendar: https://taskcalendar.co.uk\n\n--\nReply to stop.");
   });
 
   it("is never put on a code", async () => {
     const m = twoMailboxes();
     await m.store.saveCrmEmailSettings(WS, { ...DEFAULT_CRM_EMAIL_SETTINGS, signature: "Sam" });
     await sendMail(m.deps, await wsOf(m.store), { to: "pay@bloom.co", subject: "Your code", text: "Your code is 123456.", purpose: "otp" });
-    expect(m.transport.sent[0].text).toBe("Your code is 123456.");
+    expect(m.transport.sent[0].text).toBe("Your code is 123456.\n\nSent with TaskCalendar: https://taskcalendar.co.uk");
+    expect(m.transport.sent[0].text).not.toContain("Sam");
   });
 });
 

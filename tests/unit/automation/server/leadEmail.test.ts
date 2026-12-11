@@ -26,7 +26,8 @@ describe("an email to a lead, from the lead's page", () => {
     const sent = s.w.resend.calls[0].body;
     expect(sent.to).toEqual(["elena@northwind.example"]);
     expect(sent.subject).toBe("Your website");
-    expect(sent.text).toBe("Hello Elena,\n\nHere is the plan we spoke about.\n\nSam");
+    // As written; under it only TaskCalendar's own line.
+    expect(sent.text).toBe("Hello Elena,\n\nHere is the plan we spoke about.\n\nSam\n\nSent with TaskCalendar: https://taskcalendar.co.uk");
     expect(LEAD_EMAIL_PURPOSE).toBe("lead-email");
   });
 

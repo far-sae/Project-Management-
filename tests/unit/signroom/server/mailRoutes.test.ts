@@ -91,7 +91,7 @@ describe("the SMTP mailbox route", () => {
     const t = setup({ mailbox: mailboxRow() });
     expect(await sendMail(t.deps, await ws(t.store), MAIL)).toMatchObject({ route: "mailbox" });
     expect(t.transport.sent).toHaveLength(1);
-    expect(t.transport.sent[0]).toMatchObject({ to: "pay@bloom.co", from: { address: "you@acme.test" }, subject: "Invoice INV-1", text: "Hello\nthere" });
+    expect(t.transport.sent[0]).toMatchObject({ to: "pay@bloom.co", from: { address: "you@acme.test" }, subject: "Invoice INV-1", text: "Hello\nthere\n\nSent with TaskCalendar: https://taskcalendar.co.uk" });
     expect(t.transport.sent[0].html).toContain("Hello<br>there");
     expect(t.transport.connections[0]).toMatchObject({ host: "smtp.gmail.com", address: "142.250.27.108", password: "app-password-1" });
     expect(t.transport.closed).toBe(1);

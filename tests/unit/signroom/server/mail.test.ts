@@ -212,7 +212,8 @@ describe("sendMail", () => {
     expect(body.from).toBe(`"Acme Studio Ltd via TaskCalendar" <${FROM}>`);
     expect(body.reply_to).toBe("hello@acme.test");
     expect(body.to).toEqual(["pay@bloom.co"]);
-    expect(body).toMatchObject({ subject: "Hello", text: "Body" });
+    // The words as given, then TaskCalendar's own line (mailBrand.test.ts).
+    expect(body).toMatchObject({ subject: "Hello", text: "Body\n\nSent with TaskCalendar: https://taskcalendar.co.uk" });
     expect(body.html).toContain("Body");
     expect(JSON.stringify(body)).not.toMatch(/securovix/i);
     const [d] = await t.store.listDeliveries(w.id, 5);
@@ -226,7 +227,7 @@ describe("sendMail", () => {
     await sendMail(t.deps, w, { ...MAIL, text: "Line <one> & \"two\"\nNext" });
     const body = JSON.parse(String(t.resend.calls[0].init.body));
     expect(body.html).toContain("Line &lt;one&gt; &amp; &quot;two&quot;<br>Next");
-    expect(body.text).toBe('Line <one> & "two"\nNext');
+    expect(body.text).toBe('Line <one> & "two"\nNext\n\nSent with TaskCalendar: https://taskcalendar.co.uk');
   });
 
   it("gives 503 without RESEND_API_KEY, and without a from address, sending nothing", async () => {

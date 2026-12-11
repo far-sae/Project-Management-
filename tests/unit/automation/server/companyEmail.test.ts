@@ -28,7 +28,8 @@ describe("an email to a company, from the company's page", () => {
     const sent = s.w.resend.calls[0].body;
     expect(sent.to).toEqual(["hello@northwind.example"]);
     expect(sent.subject).toBe("Our proposal");
-    expect(sent.text).toBe("Hello,\n\nHere is the proposal we spoke about.\n\nSam");
+    // As written; under it only TaskCalendar's own line.
+    expect(sent.text).toBe("Hello,\n\nHere is the proposal we spoke about.\n\nSam\n\nSent with TaskCalendar: https://taskcalendar.co.uk");
   });
 
   it("is put on the company's timeline with what was written, by the person who sent it", async () => {

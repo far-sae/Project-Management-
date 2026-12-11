@@ -2078,3 +2078,61 @@ describe('worker/lib/engine — click tracking (255)', () => {
     expect(String(composer.built[0].mail.html)).not.toContain('/api/email/click');
   });
 });
+
+describe('worker/lib/engine — “Sent with TaskCalendar” under every email', () => {
+  const LINE = 'Sent with TaskCalendar: https://taskcalendar.co.uk';
+  const count = (whole: string, part: string): number => whole.split(part).length - 1;
+
+  it('adds the line once, after the signature and before the unsubscribe link, in both parts', async () => {
+    const composer = makeComposer();
+    const stub = oneMailbox([claimedRow(1)], { accounts: [accountRow({ signature_html: '<div>Sam, Harbour Dental</div>' })] });
+    await runCycle(makeDeps(stub.db, makeMailer(okSend).createTransport, { buildRaw: composer.buildRaw }));
+
+    const mail = composer.built[0].mail;
+    const html = String(mail.html);
+    expect(count(html, 'Sent with')).toBe(1);
+    expect(html.indexOf('Sent with')).toBeGreaterThan(html.indexOf('Sam, Harbour Dental'));
+    expect(html.indexOf('/api/email/unsubscribe?m=msg-1')).toBeGreaterThan(html.indexOf('Sent with'));
+    expect(html).toContain('href="https://taskcalendar.co.uk"');
+    expect(html).not.toContain('<img');
+
+    const text = String(mail.text);
+    expect(count(text, 'Sent with TaskCalendar')).toBe(1);
+    expect(text.indexOf('Unsubscribe: ')).toBeGreaterThan(text.indexOf(LINE));
+    // The one-click headers and the subject are as they were.
+    const headers = mail.headers as Record<string, string>;
+    expect(headers['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
+    expect(headers['List-Unsubscribe']).toContain('/api/email/unsubscribe?m=msg-1');
+    expect(mail.subject).toBe('Hello Person 1');
+  });
+
+  it('is on a single email and on a sequence step as well', async () => {
+    for (const kind of ['single', 'sequence']) {
+      const composer = makeComposer();
+      const stub = oneMailbox([claimedRow(1)], { campaigns: [campaignRow({ kind })] });
+      await runCycle(makeDeps(stub.db, makeMailer(okSend).createTransport, { buildRaw: composer.buildRaw }));
+      expect(count(String(composer.built[0].mail.html), 'Sent with'), kind).toBe(1);
+      expect(String(composer.built[0].mail.text), kind).toContain(LINE);
+    }
+  });
+
+  it('adds no pixel and no click address of its own', async () => {
+    const composer = makeComposer();
+    const stub = oneMailbox([claimedRow(1)]);
+    await runCycle(makeDeps(stub.db, makeMailer(okSend).createTransport, { buildRaw: composer.buildRaw }));
+    const html = String(composer.built[0].mail.html);
+    expect(html).not.toContain('/api/email/open');
+    expect(html).not.toContain('/api/email/click');
+  });
+
+  it('keeps its link plain when the team counts clicks, so the Sent copy is the very email that went out', async () => {
+    const composer = makeComposer();
+    const stub = oneMailbox([claimedRow(1)], { settings: [trackingOn({ track_opens: false, track_clicks: true })] });
+    await runCycle(makeDeps(stub.db, makeMailer(okSend).createTransport, { buildRaw: composer.buildRaw }));
+    const html = String(composer.built[0].mail.html);
+    expect(html).toContain('href="https://taskcalendar.co.uk"');
+    expect(html).not.toContain('/api/email/click');
+    // Nothing was rewritten, so no second, different copy was built for the Sent folder.
+    expect(composer.built).toHaveLength(1);
+  });
+});

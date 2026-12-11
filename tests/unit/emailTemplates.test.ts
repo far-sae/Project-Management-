@@ -81,7 +81,10 @@ describe('renderNotificationEmail', () => {
   });
   it('omits the button when there is no link', () => {
     const email = renderNotificationEmail({ title: 'Hi', body: 'x' });
-    expect(email.html).not.toContain('href=');
+    expect(email.html).not.toContain('Open in TaskCalendar');
+    expect(email.html).not.toContain('Button not working?');
+    // The only links left are the layout's own, to the site.
+    expect(email.html.match(/href="[^"]*"/g)?.every((h) => h === 'href="https://taskcalendar.co.uk"')).toBe(true);
   });
 });
 
@@ -162,5 +165,55 @@ describe('email design', () => {
     });
     expect(email.text).toContain('In the whole team you are a viewer: you can look, but not change anything.');
     expect(email.text).toContain('In the project "App" you are a viewer.');
+  });
+});
+
+describe("TaskCalendar's own mark on these emails", () => {
+  const count = (whole: string, part: string): number => whole.split(part).length - 1;
+  const LINE = 'Sent with TaskCalendar: https://taskcalendar.co.uk';
+  const invitation = renderInvitationEmail({
+    toEmail: 'elena@rossi.example',
+    inviterName: 'Sam',
+    projectName: 'Harbour Dental',
+    inviteLink: 'https://taskcalendar.co.uk/accept-invite/t',
+    role: 'member',
+  });
+  const notification = renderNotificationEmail({
+    title: 'Task assigned to you',
+    body: 'Sam assigned you to "Order chairs"',
+    actionUrl: 'https://taskcalendar.co.uk/project/p1',
+    footer: "You're getting this because you're on this task.",
+    settingsUrl: 'https://taskcalendar.co.uk/settings',
+  });
+
+  it('is the shared layout: the logo and the name on top, the card, then the footer, once', () => {
+    for (const email of [invitation, notification]) {
+      const logo = email.html.indexOf('src="https://taskcalendar.co.uk/logo.png"');
+      const heading = email.html.indexOf('<h1');
+      const footer = email.html.indexOf('Sent with');
+      expect(logo).toBeGreaterThan(-1);
+      expect(heading).toBeGreaterThan(logo);
+      expect(footer).toBeGreaterThan(heading);
+      expect(count(email.html, 'Sent with')).toBe(1);
+      expect(email.html).toContain('max-width:600px');
+      expect(email.html).toContain('taskcalendar.co.uk</a>');
+    }
+  });
+
+  it('keeps the line that says why the person got it, and the link to the email settings', () => {
+    expect(notification.html).toContain('You&#39;re getting this because you&#39;re on this task.');
+    expect(notification.html).toContain('>Email settings</a>');
+    expect(invitation.html).toContain('This invitation expires in 7 days. If you weren&#39;t expecting this, you can ignore it.');
+  });
+
+  it('ends the plain text with the same line and the address', () => {
+    expect(invitation.text.endsWith(LINE)).toBe(true);
+    expect(notification.text.endsWith(LINE)).toBe(true);
+    expect(count(notification.text, 'Sent with TaskCalendar')).toBe(1);
+  });
+
+  it('uses the blue of the app for the button and the label of an ordinary email', () => {
+    expect(invitation.html).toContain('background:#0866FF');
+    expect(invitation.html).not.toContain('#c2410c');
   });
 });

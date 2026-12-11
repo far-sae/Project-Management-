@@ -149,7 +149,8 @@ describe("guest signing: codes", () => {
     expect(m.subject).toMatch(CODE_SUBJECT);
     expect(m.text).toMatch(/^\d{6}$/m);
     expect(m.text).toContain("It works for 10 minutes.");
-    expect(m.text.endsWith("This verifies email access, not legal identity.")).toBe(true);
+    // Signroom's sentence is the last of the email's own words; only TaskCalendar's line comes after it.
+    expect(m.text.endsWith("This verifies email access, not legal identity.\n\nSent with TaskCalendar: https://taskcalendar.co.uk")).toBe(true);
     expect(m.html).toContain("Here is your code to open the agreement");
     const delivery = (await t.store.listAgreementDeliveries(t.a.id)).at(-1)!;
     expect(delivery).toMatchObject({ purpose: "otp", participantId: p.id, status: "sent" });
@@ -480,7 +481,7 @@ describe("guest signing: decline", () => {
     expect((await t.store.listSignTokens(a.id)).every((x) => x.revoked)).toBe(true);
     const notice = mails(t.resend).filter((m) => m.to[0] === OWNER.email && m.subject === `Declined: ${t.a.title}`);
     expect(notice).toHaveLength(1);
-    expect(notice[0].text).toBe(`${p.name} declined. Reason: Synthetic reason. The sender can see this reason.`);
+    expect(notice[0].text).toBe(`${p.name} declined. Reason: Synthetic reason. The sender can see this reason.\n\nSent with TaskCalendar: https://taskcalendar.co.uk`);
     expect(t.store.jobs().filter((j) => j.dedupe === "notice:declined:" + a.id)).toHaveLength(1);
   });
 
