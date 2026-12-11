@@ -332,6 +332,8 @@ async function book(d: BookingDeps, r: BookingCall): Promise<BookingResult> {
   const leadId = await step("lead", async () => {
     const existing = await d.store.leadByEmail(found.workspaceId, email);
     if (existing) return existing.id;
+    // Somebody who asked to be deleted is not made a lead again. The meeting they booked themselves is kept.
+    if (d.store.doNotContact && (await d.store.doNotContact(found.organizationId, email, phone || null))) return null;
     return d.store.insertLead({ ...scope, ownerId: found.userId, ...splitName(name), email, phone: phone || null, companyId: null, source: "Booking page" });
   });
   booking.contactId = leadId;

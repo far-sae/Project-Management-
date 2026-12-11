@@ -90,6 +90,8 @@ export interface BookingStore {
   changeBooking(id: string, patch: BookingPatch): Promise<"ok" | "taken">;
   leadByEmail(workspaceId: string, email: string): Promise<{ id: string; ownerId: string | null } | null>;
   insertLead(lead: NewLead): Promise<string>;
+  /** True for somebody who asked to be deleted from this organisation (the do-not-contact list, migration 279). */
+  doNotContact?(organizationId: string, email: string, phone: string | null): Promise<boolean>;
   /** One line on the lead's timeline, under Meetings. */
   activity(lead: { id: string; organizationId: string; workspaceId: string }, description: string, bookingId: string): Promise<void>;
   /** A "Meeting" follow-up for the person, due when the meeting starts. Its id, for moving or removing it later. */
@@ -336,6 +338,7 @@ export function supabaseStore(sb: SupabaseClient): BookingStore {
 
     leadByEmail: (workspaceId, email) => forms.leadByEmail(workspaceId, email),
     insertLead: (lead) => forms.insertLead(lead),
+    doNotContact: async (organizationId, email, phone) => (forms.doNotContact ? forms.doNotContact(organizationId, email, phone) : false),
 
     async activity(lead, description, bookingId) {
       must(

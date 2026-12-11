@@ -49,6 +49,8 @@ function world(over: Partial<StoredPage> = {}) {
     suppressed: new Set<string>(),
     mailFails: false,
     leadFails: false,
+    /** Addresses of people who asked to be deleted (the do-not-contact list). */
+    gone: new Set<string>(),
     tokens: 0,
   };
   const overlaps = (a: { startsAt: string; endsAt: string }, b: { startsAt: string; endsAt: string }) => a.startsAt < b.endsAt && a.endsAt > b.startsAt;
@@ -79,6 +81,7 @@ function world(over: Partial<StoredPage> = {}) {
       Object.assign(b, next);
       return "ok";
     },
+    doNotContact: async (_org, email) => state.gone.has(email),
     leadByEmail: async (_ws, email) => state.leads.filter((l) => l.email === email).map((l) => ({ id: l.id, ownerId: l.ownerId }))[0] ?? null,
     insertLead: async (lead) => {
       if (state.leadFails) throw new Error("database down");
@@ -191,6 +194,18 @@ describe("booking a time", () => {
     await w.book();
     expect(w.state.leads).toEqual([{ id: "lead-1", email: "elena@harbourdental.example", ownerId: SAM, firstName: "Elena", lastName: "Rossi", phone: "+44 20 7946 0000", source: "Booking page", workspaceId: WS }]);
     expect(w.state.bookings[0].contactId).toBe("lead-1");
+  });
+
+  it("makes no lead for somebody who asked to be deleted, and still keeps the meeting they booked themselves", async () => {
+    const w = world();
+    w.state.gone.add("elena@harbourdental.example");
+    const got = await w.book();
+    expect(got.status).toBe(200);
+    expect(w.state.leads).toEqual([]);
+    expect(w.state.bookings).toHaveLength(1);
+    expect(w.state.bookings[0].contactId).toBeNull();
+    // The person the meeting is with still gets their follow-up, with no lead on it.
+    expect(w.state.followUps[0].contactId).toBeNull();
   });
 
   it("never makes a second lead for an address the workspace already has", async () => {
