@@ -6,7 +6,8 @@ import { Loader2, Users, Clipboard, FileSpreadsheet, Check, AlertTriangle, Uploa
 import { cn } from '@/lib/utils';
 import type { Recipient } from '@/services/supabase/email';
 
-export type RecipientMode = 'contacts' | 'paste' | 'csv';
+/** `given`: a list another page handed over (the Booking page's "Send as a campaign"); the audience picker shows it only then. */
+export type RecipientMode = 'contacts' | 'paste' | 'csv' | 'given';
 
 export const recipientKey = (r: Recipient): string => r.contactId ?? r.email.toLowerCase();
 

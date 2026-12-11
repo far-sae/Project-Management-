@@ -1,5 +1,6 @@
 import type { Credits } from "../_credits/credits.js";
 import type { MailDeps } from "../_signroom/mail.js";
+import type { ShareBooking } from "../_booking/shareEmail.js";
 import type { AutoClaude } from "./ai.js";
 import type { AiChatStore } from "./aiChatStore.js";
 import type { DraftStore } from "./drafts.js";
@@ -33,6 +34,8 @@ export type AutoDeps = {
   drafts?: DraftStore;
   /** What the ticket of a draft is signed with (draftTicket.ts). No draft is checked when left out. */
   draftSecret?: string;
+  /** The Booking page's own store, for "Email this link" (../_booking/shareEmail.ts). The link cannot be emailed when left out. */
+  booking?: ShareBooking;
   /** Keeps the function alive for work that goes on after the reply (Vercel's waitUntil when omitted). */
   keepAlive?: (work: Promise<unknown>) => void;
 };

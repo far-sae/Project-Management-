@@ -30,6 +30,19 @@ describe('what happened, in words', () => {
       .toBe('You changed the link name of your booking page from sam-harbour to sam-carter.');
   });
 
+  it('says who emailed their booking link, and to how many people', () => {
+    const emailed = (over: Partial<BookingActivity>) => line({ kind: 'link_emailed', actorKind: 'member', actorId: SAM, booking: null, ...over });
+    expect(activityWords(emailed({ detail: { sent: 12, queued: 0 } }), who)).toBe('You emailed your booking link to 12 people.');
+    expect(activityWords(emailed({ detail: { sent: 1, queued: 0 } }), who)).toBe('You emailed your booking link to 1 person.');
+    // The owner reading a colleague's line.
+    expect(activityWords(emailed({ userId: DANA, actorId: DANA, detail: { sent: 3, queued: 0 } }), who)).toBe('Dana emailed their booking link to 3 people.');
+    // Some wait for the sending hours: they are counted, and said.
+    expect(activityWords(emailed({ detail: { sent: 2, queued: 3 } }), who)).toBe('You emailed your booking link to 5 people. 3 of the emails wait for the sending hours.');
+    expect(activityWords(emailed({ detail: { sent: 0, queued: 1 } }), who)).toBe('You emailed your booking link to 1 person. The email waits for the sending hours.');
+    // A line that lost its numbers still says what happened.
+    expect(activityWords(emailed({ detail: {} }), who)).toBe('You emailed your booking link.');
+  });
+
   it('says which settings changed, by the names on the set-up page, each once', () => {
     expect(settingsWords(['title'])).toBe('the title');
     expect(settingsWords(['send_reminders', 'hours', 'title'])).toBe('the title, the hours and the reminders');

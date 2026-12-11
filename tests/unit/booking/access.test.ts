@@ -115,7 +115,8 @@ describe("what the server reads to know it", () => {
     });
     expect(await db.store.hostAccess!(ORG, SAM)).toEqual({ role: "member", rows: { crm: "use", booking: "off" } });
     expect(db.asked.find((c) => c.table === "organizations")?.filters).toEqual([["organization_id", ORG]]);
-    expect(db.asked.find((c) => c.table === "org_member_access")?.filters).toEqual([["organization_id", ORG], ["user_id", SAM], ["area", ["booking", "crm", OLD_BOOKING_PART]]]);
+    // And the Email button of a lead: "Email this link" needs it too.
+    expect(db.asked.find((c) => c.table === "org_member_access")?.filters).toEqual([["organization_id", ORG], ["user_id", SAM], ["area", ["booking", "crm", OLD_BOOKING_PART, "crm_lead_email"]]]);
   });
 
   it("the owner by the organisation itself, and an admin or a viewer by their place in it", async () => {

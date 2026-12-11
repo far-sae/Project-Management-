@@ -367,7 +367,10 @@ export const CrmBookingPage: React.FC = () => {
 
             {saved && (
               <Section title="Share" description="Send your link to the people you want to meet.">
-                <ShareBox link={link} enabled={saved.enabled} title={saved.title} hostName={user?.displayName ?? ''} />
+                <ShareBox
+                  link={link} enabled={saved.enabled} title={saved.title} hostName={user?.displayName ?? ''}
+                  workspaceId={workspaceId} organizationId={organizationId} mailboxes={mailboxes}
+                />
               </Section>
             )}
 

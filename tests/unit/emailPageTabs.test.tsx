@@ -57,6 +57,17 @@ describe('the Email page’s tabs', () => {
     expect(screen.getByText('Campaigns tab')).toBeTruthy();
   });
 
+  it('open the composer when the Booking page hands a campaign over ("Send as a campaign")', async () => {
+    const state = { campaignHandOver: { name: 'Book a time', subject: 'Book a time', bodyHtml: '<p>{{booking_link}}</p>', recipients: [{ email: 'kim@studio.example', mergeData: {} }] } };
+    render(<MemoryRouter initialEntries={[{ pathname: '/email', search: '?tab=campaigns', state }]}><Email /></MemoryRouter>);
+    expect(await screen.findByText('Compose tab')).toBeTruthy();
+    expect(screen.queryByText('Campaigns tab')).toBeNull();
+    cleanup();
+    // Something else in the router's memory opens nothing.
+    render(<MemoryRouter initialEntries={[{ pathname: '/email', state: { campaignHandOver: { subject: 'x' } } }]}><Email /></MemoryRouter>);
+    expect(await screen.findByText('Campaigns tab')).toBeTruthy();
+  });
+
   it('open another tab when it is picked', () => {
     show();
     const sequences = screen.getByRole('tab', { name: 'Sequences' });

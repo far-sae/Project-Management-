@@ -349,10 +349,21 @@ async function onPaidPlan(d: MailDeps, workspaceId: string): Promise<boolean> {
   }
 }
 
+/** The name people see beside a workspace's own address. */
+export const workspaceSenderName = (ws: Workspace): string => senderName(ws);
+
+/**
+ * The name people see beside the platform's address: only "<Team>" on Advanced
+ * and Premium; "<Team> via TaskCalendar" on Starter, Basic and the trial. A
+ * window that says which sender an email goes from asks this too.
+ */
+export async function platformSenderName(d: MailDeps, ws: Workspace): Promise<string> {
+  return (await onPaidPlan(d, ws.id)) ? senderName(ws) : `${senderName(ws)} via ${PRODUCT_NAME}`;
+}
+
 async function viaResend(d: MailDeps, ws: Workspace, mail: Words, from: string, deliveryId: string): Promise<void> {
   let status = 0;
-  // The platform's address: only "<Team>" on Advanced and Premium; "<Team> via TaskCalendar" on Starter, Basic and the trial.
-  const name = (await onPaidPlan(d, ws.id)) ? senderName(ws) : `${senderName(ws)} via ${PRODUCT_NAME}`;
+  const name = await platformSenderName(d, ws);
   const files = filesOf(mail);
   try {
     const res = await d.fetch("https://api.resend.com/emails", {
