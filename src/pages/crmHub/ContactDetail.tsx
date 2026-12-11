@@ -65,6 +65,7 @@ import { LeadReachDialog, type ReachKind } from '@/components/crmHub/LeadReachDi
 import { SmartFieldValue } from '@/components/crmHub/SmartFieldValue';
 import { LeadMeetings } from '@/components/crmHub/LeadMeetings';
 import { LeadBookings } from '@/components/crmHub/LeadBookings';
+import { useBookingOpen } from '@/hooks/useBookingOpen';
 import { useMyBookingLink } from '@/hooks/useMyBookingLink';
 import { ConvertLeadDialog } from '@/components/crmHub/ConvertLeadDialog';
 import { HotLeadCard } from '@/components/crmHub/HotLeadCard';
@@ -318,8 +319,9 @@ export const CrmContactDetailPage: React.FC = () => {
     accounts: partOpen('crm_lead_accounts'), agreements: partOpen('crm_lead_agreements'), invoices: partOpen('crm_lead_invoices'),
     notes: partOpen('crm_lead_notes'), delete: partOpen('action_delete'),
   };
-  // The person's own booking page in this lead's workspace, when it is on and the Booking part is open for them.
-  const bookingLink = useMyBookingLink(contact?.workspaceId, partOpen('crm_booking'));
+  // The person's own booking page in this lead's workspace, when it is on and the Booking page is open for them.
+  const bookingOpen = useBookingOpen();
+  const bookingLink = useMyBookingLink(contact?.workspaceId, bookingOpen);
   const leadTabs = LEAD_TABS.filter((t) =>
     (t.key !== 'note' || can.notes) && (t.key !== 'meeting' || can.meetings) && (t.key !== 'accounts' || can.accounts)
     && (t.key !== 'edits' || Boolean(isAdmin)));

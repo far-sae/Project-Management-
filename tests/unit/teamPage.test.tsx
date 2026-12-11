@@ -200,7 +200,7 @@ describe('the pages of one person, chosen by the owner', () => {
   };
   const toggle = (dialog: HTMLElement, label: string) => within(dialog).getByRole('switch', { name: label });
   const isOn = (dialog: HTMLElement, label: string) => toggle(dialog, label).getAttribute('aria-checked') === 'true';
-  const ALL_OFF = { dashboard: 'off', projects_analytics: 'off', workload: 'off', inbox: 'off', reports: 'off', crm: 'off', calls: 'off', email: 'off', social: 'off', hr: 'off' } as const;
+  const ALL_OFF = { dashboard: 'off', projects_analytics: 'off', workload: 'off', inbox: 'off', reports: 'off', crm: 'off', booking: 'off', calls: 'off', email: 'off', social: 'off', hr: 'off' } as const;
 
   it('is a button on the row of a member, an admin and a viewer, and not on the owner', async () => {
     renderTeam();
@@ -338,9 +338,8 @@ describe('the pages of one person, chosen by the owner', () => {
     expect(toggle(again, 'AI: AI · Sales (CRM)').hasAttribute('disabled')).toBe(false);
   });
 
-  // ── the three newer parts: buyer groups (given), the booking page (open until closed), payroll tax (given, to an admin too) ──
+  // ── the two newer parts: buyer groups (given), payroll tax (given, to an admin too). Booking is a page of its own (below). ──
   const BUYERS = 'CRM: Buyer groups and lookalikes (AI)';
-  const BOOKING = 'CRM: Booking page';
   const TAX = 'HR: Payroll tax and filing';
   const reopen = async (name: string) => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -348,44 +347,113 @@ describe('the pages of one person, chosen by the owner', () => {
     return screen.findByRole('dialog');
   };
 
-  it('the owner gives a member buyer groups and payroll tax, and closes the booking page', async () => {
+  it('the owner gives a member buyer groups and payroll tax', async () => {
     const dialog = await openPages();
     fireEvent.click(toggle(dialog, 'CRM'));
     fireEvent.click(toggle(dialog, 'HR'));
-    // Given parts start off; the booking page is open like the rest of the CRM.
+    // Given parts start off.
     expect(isOn(dialog, BUYERS)).toBe(false);
     expect(isOn(dialog, TAX)).toBe(false);
-    expect(isOn(dialog, BOOKING)).toBe(true);
+    // Booking is not a part of the CRM any more: it has a card of its own.
+    expect(within(dialog).queryByRole('switch', { name: 'CRM: Booking page' })).toBeNull();
     expect(dialog.textContent).toContain('In Find leads. Uses credits. Off unless you switch it on.');
     fireEvent.click(toggle(dialog, BUYERS));
     fireEvent.click(toggle(dialog, TAX));
-    fireEvent.click(toggle(dialog, BOOKING));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(h.saveMemberPages).toHaveBeenCalledTimes(1));
-    expect(h.saveMemberPages.mock.calls[0]?.[4]).toEqual({ crm_booking: 'off', crm_buyer_groups: 'use', hr_payroll_tax: 'use' });
+    expect(h.saveMemberPages.mock.calls[0]?.[4]).toEqual({ crm_buyer_groups: 'use', hr_payroll_tax: 'use' });
     // What was given is still on when the window is opened again, before the page is read again.
     const again = await reopen('Alice');
     expect(isOn(again, BUYERS)).toBe(true);
     expect(isOn(again, TAX)).toBe(true);
-    expect(isOn(again, BOOKING)).toBe(false);
   });
 
   it('the owner takes buyer groups and payroll tax away from a member again', async () => {
-    h.loadOrgAccess.mockResolvedValue({ ready: true, byUser: { alice: { ...ALL_OFF, crm: 'use', hr: 'manage', crm_buyer_groups: 'use', hr_payroll_tax: 'use', crm_booking: 'off' } } });
+    h.loadOrgAccess.mockResolvedValue({ ready: true, byUser: { alice: { ...ALL_OFF, crm: 'use', hr: 'manage', crm_buyer_groups: 'use', hr_payroll_tax: 'use' } } });
     const dialog = await openPages();
     expect(isOn(dialog, BUYERS)).toBe(true);
     expect(isOn(dialog, TAX)).toBe(true);
-    expect(isOn(dialog, BOOKING)).toBe(false);
     fireEvent.click(toggle(dialog, BUYERS));
     fireEvent.click(toggle(dialog, TAX));
-    fireEvent.click(toggle(dialog, BOOKING));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(h.saveMemberPages).toHaveBeenCalledTimes(1));
-    expect(h.saveMemberPages.mock.calls[0]?.[4]).toEqual({ crm_buyer_groups: 'off', hr_payroll_tax: 'off', crm_booking: 'use' });
+    expect(h.saveMemberPages.mock.calls[0]?.[4]).toEqual({ crm_buyer_groups: 'off', hr_payroll_tax: 'off' });
     const again = await reopen('Alice');
     expect(isOn(again, BUYERS)).toBe(false);
     expect(isOn(again, TAX)).toBe(false);
-    expect(isOn(again, BOOKING)).toBe(true);
+  });
+
+  // ── Booking: a page of its own, switched on and off like the CRM or Calls ──
+  it('shows Booking as a page of its own, right after the CRM, and the owner switches it on for a member', async () => {
+    const dialog = await openPages();
+    const pages = within(dialog).getAllByRole('switch').filter((sw) => sw.id.startsWith('page-')).map((sw) => sw.id);
+    expect(pages).toContain('page-booking');
+    expect(isOn(dialog, 'Booking')).toBe(false);
+    expect(dialog.textContent).toContain('Their own booking page: people pick a free time for a meeting.');
+    fireEvent.click(toggle(dialog, 'Booking'));
+    // It has no "how much" and no parts: it is on or off.
+    expect(within(dialog).queryByLabelText('How much of Booking')).toBeNull();
+    expect(within(dialog).queryByText(/Parts of Booking/)).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.saveMemberPages).toHaveBeenCalledTimes(1));
+    // Without the CRM: Booking is its own switch.
+    expect(h.saveMemberPages.mock.calls[0]).toEqual(['org1', 'alice', { ...ALL_OFF, workload: 'use', booking: 'use' }, 'me']);
+  });
+
+  it('closes Booking for a member who keeps the CRM', async () => {
+    h.loadOrgAccess.mockResolvedValue({ ready: true, byUser: { alice: { ...ALL_OFF, crm: 'use', booking: 'use' } } });
+    const dialog = await openPages();
+    expect(isOn(dialog, 'Booking')).toBe(true);
+    fireEvent.click(toggle(dialog, 'Booking'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.saveMemberPages).toHaveBeenCalledTimes(1));
+    expect(h.saveMemberPages.mock.calls[0]).toEqual(['org1', 'alice', { ...ALL_OFF, crm: 'use', booking: 'off' }, 'me']);
+  });
+
+  it('is not offered on a plan without the CRM', async () => {
+    h.features = new Set(['team_collaboration']);
+    const dialog = await openPages();
+    expect(within(dialog).queryByRole('switch', { name: 'Booking' })).toBeNull();
+    expect(within(dialog).queryByRole('switch', { name: 'CRM' })).toBeNull();
+  });
+
+  it('for an admin Booking is on until the owner closes it, with a row that says so', async () => {
+    const dialog = await openPages('Tom');
+    expect(isOn(dialog, 'Booking')).toBe(true);
+    fireEvent.click(toggle(dialog, 'Booking'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.saveAdminPages).toHaveBeenCalledTimes(1));
+    const [, , shut, open, , given] = h.saveAdminPages.mock.calls[0];
+    expect(shut).toContain('booking');
+    expect(open).toContain('crm');
+    expect(open).not.toContain('booking');
+    expect(given).toEqual({});
+    const again = await reopen('Tom');
+    expect(isOn(again, 'Booking')).toBe(false);
+    expect(isOn(again, 'CRM')).toBe(true);
+  });
+
+  it('keeps Booking for an admin whose CRM the owner closes, as a row of its own', async () => {
+    const dialog = await openPages('Tom');
+    fireEvent.click(toggle(dialog, 'CRM'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.saveAdminPages).toHaveBeenCalledTimes(1));
+    const [, , shut, , , given] = h.saveAdminPages.mock.calls[0];
+    expect(shut).toContain('crm');
+    expect(shut).not.toContain('booking');
+    // Without this row Booking would be read as the CRM is: closed.
+    expect(given).toEqual({ booking: 'manage' });
+    const again = await reopen('Tom');
+    expect(isOn(again, 'CRM')).toBe(false);
+    expect(isOn(again, 'Booking')).toBe(true);
+  });
+
+  it('an admin who opens the window cannot change Booking: pages are the owner\'s', async () => {
+    h.isOwner = false;
+    h.loadOrgAccess.mockResolvedValue({ ready: true, byUser: { alice: { ...ALL_OFF, crm: 'use', booking: 'use' } } });
+    const dialog = await openPages();
+    expect(toggle(dialog, 'Booking').hasAttribute('disabled')).toBe(true);
+    expect(toggle(dialog, 'CRM').hasAttribute('disabled')).toBe(true);
   });
 
   it('buyer groups cannot be chosen while Find leads is off, nor payroll tax while Payroll is off', async () => {
@@ -400,21 +468,19 @@ describe('the pages of one person, chosen by the owner', () => {
     expect(toggle(dialog, TAX).hasAttribute('disabled')).toBe(true);
   });
 
-  it('for an admin buyer groups and the booking page are on until closed; payroll tax is off until the owner gives it', async () => {
+  it('for an admin buyer groups are on until closed; payroll tax is off until the owner gives it', async () => {
     const dialog = await openPages('Tom');
     expect(isOn(dialog, BUYERS)).toBe(true);
-    expect(isOn(dialog, BOOKING)).toBe(true);
     expect(dialog.textContent).toContain('In Find leads. Uses credits. On for an admin until you switch it off.');
     fireEvent.click(toggle(dialog, 'HR'));
     expect(isOn(dialog, TAX)).toBe(false);
     fireEvent.click(toggle(dialog, BUYERS));
-    fireEvent.click(toggle(dialog, BOOKING));
     fireEvent.click(toggle(dialog, TAX));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(h.saveAdminPages).toHaveBeenCalledTimes(1));
     const [, , shut, open, , given] = h.saveAdminPages.mock.calls[0];
     // Closed: a row 'off'. Payroll tax is given, as a row of its own, and is not among the rows taken away.
-    expect(shut).toEqual(['crm_buyer_groups', 'crm_booking']);
+    expect(shut).toEqual(['crm_buyer_groups']);
     expect(given).toEqual({ hr: 'use', hr_payroll_tax: 'use' });
     expect(open).not.toContain('hr_payroll_tax');
     expect(open).not.toContain('crm_buyer_groups');
@@ -422,7 +488,6 @@ describe('the pages of one person, chosen by the owner', () => {
     const again = await reopen('Tom');
     expect(isOn(again, TAX)).toBe(true);
     expect(isOn(again, BUYERS)).toBe(false);
-    expect(isOn(again, BOOKING)).toBe(false);
   });
 
   it('an admin who was given payroll tax shows it on, and the owner takes it away again', async () => {
@@ -437,7 +502,7 @@ describe('the pages of one person, chosen by the owner', () => {
     expect(given).toEqual({ hr: 'manage' });
   });
 
-  it('an admin gives a member buyer groups and payroll tax when they have them themselves, never the booking page', async () => {
+  it('an admin gives a member buyer groups and payroll tax when they have them themselves, never a part that is open until closed', async () => {
     h.isOwner = false;
     h.loadOrgAccess.mockResolvedValue({ ready: true, byUser: { alice: { ...ALL_OFF, crm: 'use', hr: 'manage' } } });
     const dialog = await openPages();
@@ -445,7 +510,6 @@ describe('the pages of one person, chosen by the owner', () => {
     expect(toggle(dialog, BUYERS).hasAttribute('disabled')).toBe(false);
     expect(toggle(dialog, TAX).hasAttribute('disabled')).toBe(false);
     // A part that is open until closed stays the owner's.
-    expect(toggle(dialog, BOOKING).hasAttribute('disabled')).toBe(true);
     expect(toggle(dialog, 'CRM: Find leads').hasAttribute('disabled')).toBe(true);
     expect(toggle(dialog, 'HR: Payroll').hasAttribute('disabled')).toBe(true);
     fireEvent.click(toggle(dialog, BUYERS));
@@ -503,9 +567,10 @@ describe('the pages of one person, chosen by the owner', () => {
     expect(open).toContain('reports');
     expect(open).toContain('hr');
     expect(open).not.toContain('crm');
-    expect(given).toEqual({});
+    // Booking is a page of its own: it stays with the admin when only the CRM is closed, and a row says so.
+    expect(given).toEqual({ booking: 'manage' });
     expect(h.saveMemberPages).not.toHaveBeenCalled();
-    await waitFor(() => expect(pagesButton('Tom')?.textContent).toBe('Pages: 8 on'));
+    await waitFor(() => expect(pagesButton('Tom')?.textContent).toBe('Pages: 9 on'));
   });
 
   it('gives HR to an admin, without pay or with everything, like to a member', async () => {
@@ -528,11 +593,11 @@ describe('the pages of one person, chosen by the owner', () => {
     expect(dialog.textContent).toContain('My Tasks, Calendar and their own projects are always on.');
     expect(within(dialog).getByRole('status').textContent).toContain('Nothing was chosen for Alice yet.');
     const names = within(dialog).getAllByRole('switch').filter((sw) => sw.id.startsWith('page-'));
-    expect(names).toHaveLength(10);
+    expect(names).toHaveLength(11);
     // The Team page is empty for somebody who runs no project, so it is not offered.
     expect(within(dialog).queryByRole('switch', { name: 'Team' })).toBeNull();
     expect(isOn(dialog, 'Workload')).toBe(true);
-    for (const page of ['Project Management', 'Projects analytics', 'Inbox', 'Reports', 'CRM', 'Calls', 'Email', 'Social media', 'HR']) expect(isOn(dialog, page)).toBe(false);
+    for (const page of ['Project Management', 'Projects analytics', 'Inbox', 'Reports', 'CRM', 'Booking', 'Calls', 'Email', 'Social media', 'HR']) expect(isOn(dialog, page)).toBe(false);
   });
 
   it('gives HR to one person, without pay or with everything', async () => {
@@ -671,14 +736,14 @@ describe('the pages of one person, chosen by the owner', () => {
     expect(within(dialog).queryByRole('switch', { name: 'CRM: Invoices' })).toBeNull();
     fireEvent.click(toggle(dialog, 'CRM'));
     for (const part of ['Leads', 'Deals', 'Agreements', 'Invoices', 'Find leads']) expect(isOn(dialog, `CRM: ${part}`)).toBe(true);
-    expect(within(dialog).getByText('Parts of CRM · 23 of 24 open')).toBeTruthy();
+    expect(within(dialog).getByText('Parts of CRM · 22 of 23 open')).toBeTruthy();
   });
 
   it('closes one part of a page and keeps the rest open', async () => {
     const dialog = await openPages();
     fireEvent.click(toggle(dialog, 'CRM'));
     fireEvent.click(toggle(dialog, 'CRM: Invoices'));
-    expect(within(dialog).getByText('Parts of CRM · 22 of 24 open')).toBeTruthy();
+    expect(within(dialog).getByText('Parts of CRM · 21 of 23 open')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(h.saveMemberPages).toHaveBeenCalledTimes(1));
     expect(h.saveMemberPages.mock.calls[0]).toEqual(['org1', 'alice', { ...ALL_OFF, workload: 'use', crm: 'use' }, 'me', { crm_invoices: 'off' }]);

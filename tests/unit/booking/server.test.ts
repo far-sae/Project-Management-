@@ -8,7 +8,7 @@ import {
   type BookReply, type BookingForm, type BookingView, type ChangeReply, type PublicPage,
 } from "../../../api/_booking/shared/types";
 import {
-  pageFrom, slotTaken, supabaseStore, type BookingStore, type BusyTime, type NewBooking, type NewVideoMeeting, type StoredBooking, type StoredPage,
+  pageFrom, slotTaken, supabaseStore, type BookingEvent, type BookingStore, type BusyTime, type NewBooking, type NewVideoMeeting, type StoredBooking, type StoredPage,
 } from "../../../api/_booking/store";
 import { verifyInvite } from "@/supabase-functions/_shared/callInvite.ts";
 import { leadFormHandler, MAX_BODY_BYTES, MAX_BOOKING_BODY_BYTES, type LeadFormHandlerDeps } from "../../../api/lead-form";
@@ -37,7 +37,7 @@ const SECRET = "test-secret-that-is-at-least-32-bytes-long!!";
 const page = (over: Partial<StoredPage> = {}): StoredPage => ({
   id: PAGE, organizationId: ORG, workspaceId: WS, userId: SAM, slug: "sam-harbour", enabled: true, title: "Intro call", intro: "A short first talk.",
   durationMinutes: 30, timeZone: "Europe/London", hours: weekdays, bufferMinutes: 0, noticeMinutes: 60, maxDays: 14,
-  stepMinutes: null, dailyMax: null, daysOff: [], extraDays: [], form: FORM, locationKind: "phone", locationDetail: "", confirmEmail: false, notifyEmail: false, ...over,
+  stepMinutes: null, dailyMax: null, daysOff: [], extraDays: [], form: FORM, locationKind: "phone", locationDetail: "", confirmEmail: false, notifyEmail: false, sendReminders: true, ...over,
 });
 
 function world(over: Partial<StoredPage> = {}) {
@@ -69,6 +69,11 @@ function world(over: Partial<StoredPage> = {}) {
     meetingFails: false,
     /** False: this server has no CALL_INVITE_SECRET. */
     video: true,
+    /** What was written for the Activity tab of the Booking page. */
+    events: [] as BookingEvent[],
+    eventFails: false,
+    /** When each booking was last moved. */
+    movedAt: new Map<string, string>(),
   };
   const overlaps = (a: { startsAt: string; endsAt: string }, b: { startsAt: string; endsAt: string }) => a.startsAt < b.endsAt && a.endsAt > b.startsAt;
   const store: BookingStore = {
@@ -93,7 +98,8 @@ function world(over: Partial<StoredPage> = {}) {
     bookingById: async (id) => state.bookings.filter((b) => b.id === id).map((b) => ({ ...b }))[0] ?? null,
     changeBooking: async (id, patch) => {
       const b = state.bookings.find((x) => x.id === id)!;
-      const next = { ...b, ...Object.fromEntries(Object.entries(patch).filter(([k]) => k !== "cancelledAt" && k !== "cancelledBy")) } as StoredBooking;
+      const next = { ...b, ...Object.fromEntries(Object.entries(patch).filter(([k]) => k !== "cancelledAt" && k !== "cancelledBy" && k !== "movedAt")) } as StoredBooking;
+      if (patch.movedAt) state.movedAt.set(id, patch.movedAt);
       if (next.status === "booked" && state.bookings.some((x) => x.id !== id && x.userId === b.userId && x.status === "booked" && overlaps(x, next))) return "taken";
       Object.assign(b, next);
       return "ok";
@@ -136,6 +142,10 @@ function world(over: Partial<StoredPage> = {}) {
     notify: async (to, title, message, link) => void state.notices.push({ to, title, message, link }),
     admins: async () => [OWNER],
     suppressed: async (_org, email) => state.suppressed.has(email),
+    logEvent: async (event) => {
+      if (state.eventFails) throw new Error("database down");
+      state.events.push(event);
+    },
   };
   const deps: BookingDeps = {
     store,
@@ -279,7 +289,7 @@ describe("booking a time", () => {
     expect(out.status).toBe(200);
     expect(w.state.bookings).toHaveLength(1);
     // With no lead the person is still told, and sent to their bookings.
-    expect(w.state.notices[0].link).toBe("/crm/booking");
+    expect(w.state.notices[0].link).toBe("/booking?tab=meetings");
   });
 
   it("says the time was just taken when two people pick it at once", async () => {
@@ -575,6 +585,63 @@ describe("cancelling from the CRM", () => {
     expect((await w.call("host-cancel", { userId: null, body: { id: "booking-1" } })).status).toBe(401);
     expect((await w.call("host-cancel", { userId: SAM, body: { id: "booking-404" } })).status).toBe(404);
     expect(w.state.bookings[0].status).toBe("booked");
+  });
+});
+
+describe("what is written for the Activity tab", () => {
+  it("writes that somebody booked, as the person who booked, with no words of theirs", async () => {
+    const w = world();
+    await w.book();
+    expect(w.state.events).toEqual([
+      { organizationId: ORG, workspaceId: WS, userId: SAM, pageId: PAGE, bookingId: "booking-1", kind: "booked", actor: { kind: "booker" }, detail: { startsAt: NINE } },
+    ]);
+    expect(JSON.stringify(w.state.events)).not.toMatch(/Elena|harbourdental/i);
+  });
+
+  it("writes a move with the old and the new time, and keeps when it was moved for the reminders", async () => {
+    const w = world();
+    const token = ((await w.book()).json as BookReply).token;
+    w.state.now = new Date("2026-12-14T07:30:00Z");
+    expect((await w.call("move", { token, body: { start: TEN } })).status).toBe(200);
+    expect(w.state.events[1]).toMatchObject({ kind: "moved", actor: { kind: "booker" }, bookingId: "booking-1", detail: { from: NINE, to: TEN } });
+    expect(w.state.movedAt.get("booking-1")).toBe("2026-12-14T07:30:00.000Z");
+  });
+
+  it("says who cancelled: the person who booked, or the member of the team who did it in the app", async () => {
+    const a = world();
+    const token = ((await a.book()).json as BookReply).token;
+    await a.call("cancel", { token });
+    expect(a.state.events[1]).toMatchObject({ kind: "cancelled", actor: { kind: "booker" }, detail: { by: "booker", startsAt: NINE } });
+
+    const b = world();
+    await b.book();
+    // The account is the one the server found signed in, never one the browser names.
+    await b.call("host-cancel", { userId: OWNER, body: { id: "booking-1", userId: DANA, actor: DANA } });
+    expect(b.state.events[1]).toMatchObject({ kind: "cancelled", actor: { kind: "member", id: OWNER }, detail: { by: "host" } });
+    // Cancelling twice writes nothing more.
+    await b.call("host-cancel", { userId: OWNER, body: { id: "booking-1" } });
+    expect(b.state.events).toHaveLength(2);
+  });
+
+  it("writes nothing for a robot, or for a booking that was refused", async () => {
+    const w = world();
+    await w.book({ website: "https://spam.example" });
+    await w.book({ start: "2026-12-14T03:00:00.000Z" });
+    expect(w.state.events).toEqual([]);
+  });
+
+  it("never fails a booking because the log could not be written, or is not there yet", async () => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const w = world();
+      w.state.eventFails = true;
+      expect((await w.book()).status).toBe(200);
+      const old = world();
+      (old.deps.store as { logEvent?: unknown }).logEvent = undefined;
+      expect((await old.book()).status).toBe(200);
+    } finally {
+      said.mockRestore();
+    }
   });
 });
 
@@ -910,7 +977,10 @@ describe("what the server reads from the database", () => {
     expect(clean).toMatchObject({
       enabled: false, title: "Meeting", intro: "", durationMinutes: 30, timeZone: "UTC", bufferMinutes: 0, noticeMinutes: 240, maxDays: 30,
       stepMinutes: null, dailyMax: null, daysOff: [], extraDays: [], locationKind: "link", locationDetail: "", confirmEmail: false, notifyEmail: true,
+      // Reminders are on for a page until its person switches them off, also for one saved before they existed.
+      sendReminders: true,
     });
+    expect(pageFrom({ id: PAGE, organization_id: ORG, workspace_id: WS, user_id: SAM, send_reminders: false }).sendReminders).toBe(false);
     expect(clean.hours).toEqual([[], [], [], [], [], [], []]);
     // A page saved before the form builder: its plain questions are asked as optional short texts.
     expect(clean.form).toEqual({
@@ -944,6 +1014,95 @@ describe("what the server reads from the database", () => {
     expect(slotTaken({ code: "23505", message: 'duplicate key value violates unique constraint "crm_bookings_token_key"' })).toBe(false);
     expect(slotTaken({ code: "42P01", message: "relation does not exist" })).toBe(false);
     expect(slotTaken(null)).toBe(false);
+  });
+});
+
+describe("what the server writes to a database that is older or newer", () => {
+  type Asked = { table: string; op: string; row: Record<string, unknown> | null; filters: Array<[string, unknown]> };
+  /** A database client that answers each call with what the test lined up, and keeps what was asked. */
+  function fakeDb(answer: (call: Asked) => { data: unknown; error: { code: string; message: string } | null }) {
+    const calls: Asked[] = [];
+    const sb = {
+      from: (table: string) => {
+        const call: Asked = { table, op: "select", row: null, filters: [] };
+        const chain: Record<string, unknown> = new Proxy({}, {
+          get: (_t, key: string) => {
+            if (key === "then") {
+              calls.push(call);
+              return (resolve: (v: unknown) => unknown) => Promise.resolve(answer(call)).then(resolve);
+            }
+            return (...args: unknown[]) => {
+              if (key === "insert" || key === "update") { call.op = key; call.row = { ...(args[0] as Record<string, unknown>) }; }
+              if (key === "eq") call.filters.push([String(args[0]), args[1]]);
+              return chain;
+            };
+          },
+        });
+        return chain;
+      },
+    };
+    return { store: supabaseStore(sb as never), calls };
+  }
+  const ROW = {
+    id: "b1", page_id: PAGE, organization_id: ORG, workspace_id: WS, user_id: SAM, title: "Intro call", starts_at: NINE, ends_at: "2026-12-14T09:30:00.000Z",
+    name: "Elena Rossi", email: "elena@harbourdental.example", time_zone: "Europe/Rome", location_kind: "phone", status: "booked", sequence: 0,
+  };
+  const NO_COLUMN = { code: "42703", message: "column crm_bookings.remind_token_hash does not exist" };
+
+  it("opens a booking with the link of a reminder too", async () => {
+    const db = fakeDb((c) => ({ data: c.filters[0][0] === "remind_token_hash" ? ROW : null, error: null }));
+    expect((await db.store.bookingByToken("f".repeat(64)))?.id).toBe("b1");
+    expect(db.calls.map((c) => c.filters[0][0])).toEqual(["token_hash", "remind_token_hash"]);
+    // The link of the confirmation is looked up first, and alone when it is the one.
+    const first = fakeDb(() => ({ data: ROW, error: null }));
+    await first.store.bookingByToken("f".repeat(64));
+    expect(first.calls).toHaveLength(1);
+  });
+
+  it("still answers a wrong link with nothing before the database has reminder links", async () => {
+    const db = fakeDb((c) => (c.filters[0][0] === "remind_token_hash" ? { data: null, error: NO_COLUMN } : { data: null, error: null }));
+    expect(await db.store.bookingByToken("f".repeat(64))).toBeNull();
+  });
+
+  it("still moves a booking before the database keeps when it was moved", async () => {
+    const db = fakeDb((c) => (c.row && "moved_at" in c.row ? { data: null, error: { code: "PGRST204", message: "Could not find the 'moved_at' column of 'crm_bookings' in the schema cache" } } : { data: null, error: null }));
+    expect(await db.store.changeBooking("b1", { startsAt: TEN, endsAt: "2026-12-14T10:30:00.000Z", movedAt: "2026-12-14T07:30:00.000Z" })).toBe("ok");
+    expect(db.calls).toHaveLength(2);
+    expect(db.calls[1].row).toMatchObject({ starts_at: TEN });
+    expect(db.calls[1].row).not.toHaveProperty("moved_at");
+  });
+
+  it("writes the log as it is given, and nothing where the log is not there yet", async () => {
+    const event: BookingEvent = { organizationId: ORG, workspaceId: WS, userId: SAM, pageId: PAGE, bookingId: "b1", kind: "cancelled", actor: { kind: "member", id: OWNER }, detail: { by: "host" } };
+    const db = fakeDb(() => ({ data: null, error: null }));
+    await db.store.logEvent!(event);
+    expect(db.calls[0]).toMatchObject({ table: "crm_booking_events", op: "insert", row: { user_id: SAM, booking_id: "b1", kind: "cancelled", actor_kind: "member", actor_id: OWNER, detail: { by: "host" } } });
+    const booker = fakeDb(() => ({ data: null, error: null }));
+    await booker.store.logEvent!({ ...event, actor: { kind: "booker" } });
+    expect(booker.calls[0].row).toMatchObject({ actor_kind: "booker", actor_id: null });
+    const old = fakeDb(() => ({ data: null, error: { code: "PGRST205", message: "Could not find the table 'public.crm_booking_events' in the schema cache" } }));
+    await expect(old.store.logEvent!(event)).resolves.toBeUndefined();
+  });
+
+  it("reads no reminders, and so sends none, before the database can keep them", async () => {
+    const old = fakeDb(() => ({ data: null, error: { code: "42P01", message: 'relation "crm_booking_reminders" does not exist' } }));
+    expect(await old.store.remindersFor(["b1"])).toBeNull();
+    const now = fakeDb(() => ({ data: [{ id: "r1", booking_id: "b1", kind: "day", recipient: "booker", starts_at: NINE, status: "sent", attempts: 1, claimed_at: NINE }, { id: "r2", booking_id: "b1", kind: "week", recipient: "booker", starts_at: NINE, status: "sent", attempts: 1, claimed_at: NINE }], error: null }));
+    expect(await now.store.remindersFor(["b1"])).toEqual([{ id: "r1", bookingId: "b1", kind: "day", to: "booker", startsAt: NINE, status: "sent", attempts: 1, claimedAt: NINE }]);
+  });
+
+  it("takes a reminder only when the database had none like it", async () => {
+    const free = fakeDb(() => ({ data: { id: "r1" }, error: null }));
+    expect(await free.store.claimReminder({ bookingId: "b1", kind: "hour", to: "host", startsAt: NINE }, NINE)).toBe("r1");
+    expect(free.calls[0].row).toMatchObject({ booking_id: "b1", kind: "hour", recipient: "host", starts_at: NINE, status: "claimed", attempts: 1 });
+    const taken = fakeDb(() => ({ data: null, error: { code: "23505", message: 'duplicate key value violates unique constraint "crm_booking_reminders_once"' } }));
+    expect(await taken.store.claimReminder({ bookingId: "b1", kind: "hour", to: "host", startsAt: NINE }, NINE)).toBeNull();
+  });
+
+  it("plans a reminder from when the meeting got its time: when it was booked, or last moved", async () => {
+    const db = fakeDb(() => ({ data: [{ ...ROW, created_at: "2026-12-10T09:00:00.000Z" }, { ...ROW, id: "b2", created_at: "2026-12-10T09:00:00.000Z", moved_at: "2026-12-12T15:00:00+00:00", remind_token_hash: "a".repeat(64) }], error: null }));
+    const got = await db.store.bookingsToRemind(NINE, TEN, 10);
+    expect(got.map((b) => [b.id, b.setAt, b.remindTokenHash])).toEqual([["b1", "2026-12-10T09:00:00.000Z", null], ["b2", "2026-12-12T15:00:00.000Z", "a".repeat(64)]]);
   });
 });
 

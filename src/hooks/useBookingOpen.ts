@@ -1,12 +1,16 @@
-// Whether booking pages are open for the person using the app: the team's
-// plan has the CRM, the CRM is open for them, they are not a viewer (a viewer
-// has no booking page), and the owner did not close "Booking page" for them
-// on the Team page. Closed where there is nothing to say otherwise (no team
-// around the screen), so nothing of the CRM shows by accident.
+// Whether Booking is open for the person using the app: the team's plan has
+// the CRM (a booking makes a lead there), the Booking page is open for them
+// (the owner switches it on and off for one person on the Team page), and
+// they are not a viewer (a viewer has no booking page). Booking is a page of
+// its own: it does not need the CRM page to be open for the person. Closed
+// where there is nothing to say otherwise (no team around the screen), so
+// nothing of it shows by accident.
 import { useOrganization } from '@/context/OrganizationContext';
 import { useSubscription } from '@/context/SubscriptionContext';
+import type { PageKey } from '@/lib/pageCatalog';
 
-export const BOOKING_PART = 'crm_booking';
+/** The page key of Booking: what the owner's switch on the Team page is kept under. */
+export const BOOKING_PAGE: PageKey = 'booking';
 
 export function useBookingOpen(): boolean {
   let org: ReturnType<typeof useOrganization> | null = null;
@@ -21,5 +25,5 @@ export function useBookingOpen(): boolean {
     return false;
   }
   if (!org?.organization || typeof org.canAccessPage !== 'function' || typeof plan?.hasFeature !== 'function') return false;
-  return plan.hasFeature('crm') && org.canAccessPage('crm') && !org.isViewer && (org.partOpen ? org.partOpen(BOOKING_PART) : true);
+  return plan.hasFeature('crm') && org.canAccessPage(BOOKING_PAGE) && !org.isViewer;
 }

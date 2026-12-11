@@ -1,11 +1,12 @@
 // The screens of a booking page: the public page a lead books on, the private
-// page they move or cancel with, and the set-up page in the CRM.
+// page they move or cancel with, and the Booking page in the app (its set-up,
+// the booked meetings and what happened).
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { setInternalsVisible } from '@/lib/publicError';
-import type { Booking, BookingPage as SavedPage } from '@/services/supabase/crmHub/booking';
+import type { Booking, BookingActivity as ActivityLine, BookingPage as SavedPage } from '@/services/supabase/crmHub/booking';
 import { DEFAULT_FORM, type BookingForm, type BookingView, type PublicPage } from '../../../api/_booking/shared/types';
 
 const h = vi.hoisted(() => ({
@@ -13,7 +14,8 @@ const h = vi.hoisted(() => ({
   call: { state: { status: 'idle' }, actions: { startMeeting: vi.fn() } },
   getMyBookingPage: vi.fn(),
   saveBookingPage: vi.fn(),
-  listUpcomingBookings: vi.fn(),
+  listBookings: vi.fn(),
+  listBookingActivity: vi.fn(),
   cancelBookingFromCrm: vi.fn(),
   toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), message: vi.fn() }),
   auth: { user: { userId: 'u1', displayName: 'Sam Carter', email: 'sam@harbourdental.example' } },
@@ -30,12 +32,15 @@ vi.mock('@/components/crmHub/email/FromMailboxField', () => ({ useCrmMailboxes: 
 vi.mock('@/services/supabase/config', () => ({ supabase: {} }));
 // The app's calls: only "Join" on a video booking reaches for them.
 vi.mock('@/hooks/useCall', () => ({ useCall: () => h.call }));
+// The clock of the page's top row has its own tests (clockEverywhere.test.tsx).
+vi.mock('@/components/time/HeaderClock', () => ({ HeaderClock: () => null }));
 vi.mock('@/services/supabase/crmHub/booking', async (original) => ({
   ...(await original<typeof import('@/services/supabase/crmHub/booking')>()),
   bookingOptions: h.bookingOptions,
   getMyBookingPage: h.getMyBookingPage,
   saveBookingPage: h.saveBookingPage,
-  listUpcomingBookings: h.listUpcomingBookings,
+  listBookings: h.listBookings,
+  listBookingActivity: h.listBookingActivity,
   cancelBookingFromCrm: h.cancelBookingFromCrm,
 }));
 
@@ -482,7 +487,7 @@ describe('the days of a month', () => {
   });
 });
 
-describe('the set-up page in the CRM', () => {
+describe('the Booking page in the app', () => {
   const saved = (over: Partial<SavedPage> = {}): SavedPage => ({
     id: 'page-1', slug: 'sam-carter', enabled: true, title: 'Intro call', intro: '', durationMinutes: 30, timeZone: 'Europe/London',
     hours: [[], [{ from: '09:00', to: '17:00' }], [{ from: '09:00', to: '17:00' }], [{ from: '09:00', to: '17:00' }], [{ from: '09:00', to: '17:00' }], [{ from: '09:00', to: '17:00' }], []],
@@ -493,15 +498,26 @@ describe('the set-up page in the CRM', () => {
     id: 'booking-1', contactId: 'lead-1', userId: 'u1', title: 'Intro call', startsAt: new Date('2027-03-15T11:00:00Z'), endsAt: new Date('2027-03-15T11:30:00Z'),
     name: 'Elena Rossi', email: 'elena@harbourdental.example', phone: '+44 20 7946 0000', answers: [], locationKind: 'phone', locationDetail: '', status: 'booked', ...over,
   });
-  const show = async () => {
-    const view = render(<MemoryRouter><CrmBookingPage /></MemoryRouter>);
+  const show = async (path = '/booking') => {
+    const view = render(<MemoryRouter initialEntries={[path]}><CrmBookingPage /></MemoryRouter>);
     await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
     return view;
   };
+  /** A moment so many days from now, at noon: the lists sort meetings into those to come and those that were. */
+  const inDays = (days: number, minutes = 0) => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, 12, minutes);
+  };
+  const meeting = (id: string, days: number, over: Partial<Booking> = {}): Booking =>
+    booking({ id, name: `Guest ${id}`, email: `${id}@harbourdental.example`, contactId: null, startsAt: inDays(days), endsAt: inDays(days, 30), ...over });
+  // The name as a line of the list (the workspace is called Harbour Dental too, in the page's top row).
+  const rowOf = (name: string) => screen.getByText(name, { selector: 'p' }).closest('[role="row"]') as HTMLElement;
+  const openTab = (name: string) => fireEvent.mouseDown(screen.getByRole('tab', { name }), { button: 0, ctrlKey: false });
 
   beforeEach(() => {
     h.getMyBookingPage.mockResolvedValue({ page: null, ready: true });
-    h.listUpcomingBookings.mockResolvedValue([]);
+    h.listBookings.mockResolvedValue([]);
+    h.listBookingActivity.mockResolvedValue({ ready: true, events: [] });
     h.saveBookingPage.mockImplementation(async (_scope, _id, input) => ({ id: 'page-1', ...input }));
     Object.assign(navigator, { clipboard: { writeText: vi.fn(async () => undefined) } });
   });
@@ -611,13 +627,82 @@ describe('the set-up page in the CRM', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('That link name is taken. Please choose another one.');
   });
 
-  it('lists the booked meetings, and cancels one after a yes', async () => {
+  // ── the three tabs ──────────────────────────────────────────────────────────
+
+  it('has three tabs: Set-up first, then Booked meetings and Activity; the meetings are no longer under the settings', async () => {
     h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
-    h.listUpcomingBookings.mockResolvedValue([booking()]);
-    h.cancelBookingFromCrm.mockResolvedValue({ emailed: false });
+    h.listBookings.mockResolvedValue([booking()]);
     await show();
-    const row = screen.getByText('Elena Rossi').closest('li') as HTMLElement;
+    expect(screen.getByRole('heading', { level: 1, name: 'Booking' })).toBeTruthy();
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Set-up', 'Booked meetings', 'Activity']);
+    expect(screen.getByRole('tab', { name: 'Set-up' }).getAttribute('aria-selected')).toBe('true');
+    // The set-up is what it was, without the list at its foot: that is read only when its tab is opened.
+    expect(screen.getByLabelText('Link name')).toBeTruthy();
+    expect(screen.queryByText('Elena Rossi')).toBeNull();
+    expect(h.listBookings).not.toHaveBeenCalled();
+  });
+
+  it('opens a tab when it is pressed, and keeps what was typed in the set-up while another tab is open', async () => {
+    h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
+    h.listBookings.mockResolvedValue([booking({ startsAt: inDays(3), endsAt: inDays(3, 30) })]);
+    await show();
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'A longer first talk' } });
+    openTab('Booked meetings');
+    expect(await screen.findByText('Elena Rossi')).toBeTruthy();
+    expect(h.listBookings).toHaveBeenCalledWith('ws-1');
+    expect(screen.queryByLabelText('Title')).toBeNull();
+    openTab('Set-up');
+    expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('A longer first talk');
+    expect(screen.getByRole('button', { name: 'Save changes' }).hasAttribute('disabled')).toBe(false);
+  });
+
+  it('opens the tab an address asks for: a notice leads straight to the booked meetings', async () => {
+    h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
+    h.listBookings.mockResolvedValue([booking({ startsAt: inDays(3), endsAt: inDays(3, 30) })]);
+    await show('/booking?tab=meetings');
+    expect(screen.getByRole('tab', { name: 'Booked meetings' }).getAttribute('aria-selected')).toBe('true');
+    expect(await screen.findByText('Elena Rossi')).toBeTruthy();
+    cleanup();
+    await show('/booking?tab=nonsense');
+    expect(screen.getByRole('tab', { name: 'Set-up' }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('follows the selected workspace: another workspace, its own page and its own meetings', async () => {
+    const view = await show('/booking?tab=meetings');
+    await waitFor(() => expect(h.listBookings).toHaveBeenLastCalledWith('ws-1'));
+    h.workspace = { selected: { workspaceId: 'ws-2', name: 'Second Studio' } };
+    view.rerender(<MemoryRouter initialEntries={['/booking?tab=meetings']}><CrmBookingPage /></MemoryRouter>);
+    await waitFor(() => expect(h.getMyBookingPage).toHaveBeenLastCalledWith('ws-2', 'u1'));
+    await waitFor(() => expect(h.listBookings).toHaveBeenLastCalledWith('ws-2'));
+    expect(screen.getByText('Second Studio')).toBeTruthy();
+  });
+
+  it('says so when the team has no workspace yet, and picks one when none is selected, as the CRM does', async () => {
+    const select = vi.fn();
+    h.workspace = { selected: null, isAll: true, isUnassigned: false, loading: false, DEFAULT_WORKSPACE_ID: 'ws-1', select, workspaces: [{ workspaceId: 'ws-9' }, { workspaceId: 'ws-1' }] } as never;
+    render(<MemoryRouter><CrmBookingPage /></MemoryRouter>);
+    await waitFor(() => expect(select).toHaveBeenCalledWith('ws-1'));
+    expect(h.getMyBookingPage).not.toHaveBeenCalled();
+    cleanup();
+    h.workspace = { selected: null, isAll: true, isUnassigned: false, loading: false, DEFAULT_WORKSPACE_ID: 'ws-1', select, workspaces: [] } as never;
+    render(<MemoryRouter><CrmBookingPage /></MemoryRouter>);
+    expect(screen.getByText('Create a workspace to set up a booking page.')).toBeTruthy();
+  });
+
+  // ── Booked meetings ─────────────────────────────────────────────────────────
+
+  it('lists the booked meetings in a table: who, when in the person’s own time zone, what and where; and cancels one after a yes', async () => {
+    h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
+    h.listBookings.mockResolvedValue([booking()]);
+    h.cancelBookingFromCrm.mockResolvedValue({ emailed: false });
+    await show('/booking?tab=meetings');
+    await screen.findByText('Elena Rossi');
+    expect(screen.getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Who', 'When', 'What', 'Where', 'Actions']);
+    const row = rowOf('Elena Rossi');
     expect(row.textContent).toContain('Monday 15 March 2027 · 11:00 – 11:30 (Europe/London)');
+    expect(row.textContent).toContain('elena@harbourdental.example · +44 20 7946 0000');
+    expect(row.textContent).toContain('Intro call');
+    expect(row.textContent).toContain('Phone call: +44 20 7946 0000');
     expect(within(row).getByRole('link', { name: 'Open lead' }).getAttribute('href')).toBe('/crm/contacts/lead-1');
     fireEvent.click(within(row).getByRole('button', { name: 'Cancel' }));
     expect(h.cancelBookingFromCrm).not.toHaveBeenCalled();
@@ -625,24 +710,215 @@ describe('the set-up page in the CRM', () => {
     await waitFor(() => expect(h.cancelBookingFromCrm).toHaveBeenCalledWith('booking-1'));
     // No email went: the person is told to say so themself.
     await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Cancelled. No email went to Elena Rossi: please tell them yourself.'));
+    // It leaves the meetings to come, and is among the cancelled ones.
     await waitFor(() => expect(screen.queryByText('Elena Rossi')).toBeNull());
+    expect(screen.getByText('No meetings to come.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelled' }));
+    expect(rowOf('Elena Rossi').textContent).toContain('by the team');
+    expect(within(rowOf('Elena Rossi')).queryByRole('button', { name: 'Cancel' })).toBeNull();
   });
 
   it('tells the owner whose meeting it is when it is a colleague’s', async () => {
     h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
-    h.listUpcomingBookings.mockResolvedValue([booking(), booking({ id: 'booking-2', name: 'Harbour Dental', userId: 'u2' })]);
-    await show();
-    expect((screen.getByText('Elena Rossi').closest('li') as HTMLElement).textContent).not.toContain('with');
-    expect((screen.getByText('Harbour Dental', { selector: 'p' }).closest('li') as HTMLElement).textContent).toContain('· with Dana');
+    h.listBookings.mockResolvedValue([booking(), booking({ id: 'booking-2', name: 'Harbour Dental', userId: 'u2' })]);
+    await show('/booking?tab=meetings');
+    await screen.findByText('Elena Rossi');
+    expect(rowOf('Elena Rossi').textContent).not.toContain('with ');
+    expect(rowOf('Harbour Dental').textContent).toContain('with Dana');
   });
 
-  it('follows the selected workspace: another workspace, its own page', async () => {
-    const view = await show();
-    h.workspace = { selected: { workspaceId: 'ws-2', name: 'Second Studio' } };
-    view.rerender(<MemoryRouter><CrmBookingPage /></MemoryRouter>);
-    await waitFor(() => expect(h.getMyBookingPage).toHaveBeenLastCalledWith('ws-2', 'u1'));
-    expect(h.listUpcomingBookings).toHaveBeenLastCalledWith('ws-2');
-    expect(screen.getByText('Second Studio')).toBeTruthy();
+  it('leaves the way to the lead out for somebody who has Booking but not the CRM page', async () => {
+    const before = h.org;
+    h.org = { ...before, canAccessPage: (page: string) => page !== 'crm' } as typeof h.org;
+    try {
+      h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
+      h.listBookings.mockResolvedValue([booking()]);
+      await show('/booking?tab=meetings');
+      await screen.findByText('Elena Rossi');
+      expect(within(rowOf('Elena Rossi')).queryByRole('link', { name: 'Open lead' })).toBeNull();
+      expect(within(rowOf('Elena Rossi')).getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    } finally {
+      h.org = before;
+    }
+  });
+
+  it('shows the meetings to come first, the soonest on top; the past and the cancelled ones each on a press', async () => {
+    h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
+    h.listBookings.mockResolvedValue([
+      meeting('later', 9), meeting('soon', 2), meeting('before', -3), meeting('long-ago', -40),
+      meeting('called-off', 5, { status: 'cancelled', cancelledAt: inDays(-1), cancelledBy: 'booker' }),
+    ]);
+    await show('/booking?tab=meetings');
+    await screen.findByText('Guest soon');
+    const names = () => screen.getAllByRole('row').slice(1).map((r) => r.querySelector('p')?.textContent);
+    expect(screen.getByRole('button', { name: 'Upcoming' }).getAttribute('aria-pressed')).toBe('true');
+    expect(names()).toEqual(['Guest soon', 'Guest later']);
+    // The figures above the list count all of them.
+    const figures = Object.fromEntries(Array.from(document.querySelectorAll('dl > div')).map((d) => [d.querySelector('dt')?.textContent, d.querySelector('dd')?.textContent]));
+    expect(figures).toEqual({ Upcoming: '2', Today: '0', 'Next 7 days': '1', Past: '2', Cancelled: '1' });
+    fireEvent.click(screen.getByRole('button', { name: 'Past' }));
+    expect(names()).toEqual(['Guest before', 'Guest long-ago']);
+    // A meeting that was held cannot be cancelled any more.
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelled' }));
+    expect(names()).toEqual(['Guest called-off']);
+    expect(rowOf('Guest called-off').textContent).toContain('by Guest called-off');
+  });
+
+  it('finds a meeting by the name of the person who booked', async () => {
+    h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
+    h.listBookings.mockResolvedValue([meeting('one', 2, { name: 'Elena Rossi' }), meeting('two', 3, { name: 'Harbour Dental' })]);
+    await show('/booking?tab=meetings');
+    await screen.findByText('Elena Rossi');
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search by name' }), { target: { value: '  elena ' } });
+    expect(screen.getByText('Elena Rossi')).toBeTruthy();
+    expect(screen.queryByText('Harbour Dental', { selector: 'p' })).toBeNull();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search by name' }), { target: { value: 'nobody like this' } });
+    expect(screen.getByText('Nobody with that name.')).toBeTruthy();
+  });
+
+  it('has the dates on the same line: today, 7 and 30 days ahead for the meetings to come, back for the past ones, and one day', async () => {
+    h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
+    h.listBookings.mockResolvedValue([meeting('today', 0, { startsAt: new Date(Date.now() + 60 * 60_000), endsAt: new Date(Date.now() + 90 * 60_000) }), meeting('this-week', 4), meeting('this-month', 20), meeting('far', 60), meeting('last-week', -4)]);
+    await show('/booking?tab=meetings');
+    await screen.findByText('Guest far');
+    const dates = screen.getByRole('group', { name: 'Dates' });
+    expect(within(dates).getAllByRole('button').map((b) => b.textContent)).toEqual(['All', 'Today', '7 days ahead', '30 days ahead']);
+    // The search box and the dates share one line of tools.
+    expect(dates.parentElement).toBe(screen.getByRole('searchbox', { name: 'Search by name' }).closest('div')?.parentElement);
+    fireEvent.click(within(dates).getByRole('button', { name: '7 days ahead' }));
+    expect(screen.queryByText('Guest this-month')).toBeNull();
+    expect(screen.getByText('Guest this-week')).toBeTruthy();
+    fireEvent.click(within(dates).getByRole('button', { name: '30 days ahead' }));
+    expect(screen.getByText('Guest this-month')).toBeTruthy();
+    expect(screen.queryByText('Guest far')).toBeNull();
+    // One day of the person's own choice, also a day to come.
+    const day = inDays(20);
+    const ymd = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
+    fireEvent.change(screen.getByLabelText('Show a day'), { target: { value: ymd } });
+    expect(screen.getAllByRole('row').slice(1).map((r) => r.querySelector('p')?.textContent)).toEqual(['Guest this-month']);
+    fireEvent.click(screen.getByRole('button', { name: 'Show all days' }));
+    // The past ones look back.
+    fireEvent.click(screen.getByRole('button', { name: 'Past' }));
+    expect(within(screen.getByRole('group', { name: 'Dates' })).getAllByRole('button').map((b) => b.textContent)).toEqual(['All', 'Today', 'Last 7 days', 'Last 30 days']);
+    fireEvent.click(screen.getByRole('button', { name: 'Last 7 days' }));
+    expect(screen.getByText('Guest last-week')).toBeTruthy();
+  });
+
+  it('shows a page of meetings at a time', async () => {
+    h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
+    h.listBookings.mockResolvedValue(Array.from({ length: 12 }, (_, i) => meeting(String(i + 1).padStart(2, '0'), i + 1)));
+    await show('/booking?tab=meetings');
+    await screen.findByText('Guest 01');
+    expect(screen.getAllByRole('row').slice(1)).toHaveLength(10);
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Pages of booked meetings' })).getByRole('button', { name: 'Next' }));
+    expect(screen.getAllByRole('row').slice(1).map((r) => r.querySelector('p')?.textContent)).toEqual(['Guest 11', 'Guest 12']);
+  });
+
+  it('says so when nobody has booked yet, and never shows a raw error', async () => {
+    h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
+    await show('/booking?tab=meetings');
+    expect(await screen.findByText('Nobody has booked yet.')).toBeTruthy();
+    cleanup();
+    h.listBookings.mockRejectedValue(new Error('permission denied for table crm_bookings'));
+    await show('/booking?tab=meetings');
+    const said = (await screen.findByRole('alert')).textContent ?? '';
+    expect(said).not.toContain('crm_bookings');
+    expect(said.length).toBeGreaterThan(10);
+  });
+
+  // ── Activity ────────────────────────────────────────────────────────────────
+
+  const line = (over: Partial<ActivityLine>): ActivityLine => ({
+    id: 'e1', kind: 'booked', at: inDays(-1), userId: 'u1', actorKind: 'system', actorId: null, detail: {},
+    booking: { name: 'Elena Rossi', title: 'Intro call', startsAt: new Date('2027-03-15T11:00:00Z') }, ...over,
+  });
+
+  it('says on the Activity tab who created the booking page and what happened since, the latest first', async () => {
+    h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
+    h.listBookingActivity.mockResolvedValue({
+      ready: true,
+      events: [
+        line({ id: 'e5', kind: 'reminder_sent', detail: { when: 'day', to: ['booker', 'host'] } }),
+        line({ id: 'e4', kind: 'cancelled', actorKind: 'member', actorId: 'u2', detail: { by: 'host', startsAt: '2027-03-15T11:00:00.000Z' } }),
+        line({ id: 'e3', kind: 'booked', actorKind: 'booker', detail: { startsAt: '2027-03-15T11:00:00.000Z' }, booking: { name: '<b>Elena</b> Rossi', title: 'Intro call', startsAt: null } }),
+        line({ id: 'e2', kind: 'page_on', actorKind: 'member', actorId: 'u1', booking: null }),
+        line({ id: 'e1', kind: 'page_created', actorKind: 'member', actorId: 'u1', booking: null, detail: { slug: 'sam-carter' } }),
+      ],
+    });
+    await show('/booking?tab=activity');
+    const list = within(await screen.findByRole('region', { name: 'Booking activity' }));
+    expect(h.listBookingActivity).toHaveBeenCalledWith('ws-1');
+    expect(list.getAllByRole('listitem').map((li) => li.querySelector('p')?.textContent)).toEqual([
+      'Reminder a day before “Intro call” sent to Elena Rossi by email, and to you in the app.',
+      'Dana cancelled “Intro call” with Elena Rossi, Monday 15 March 2027, 11:00.',
+      '<b>Elena</b> Rossi booked “Intro call” for Monday 15 March 2027, 11:00.',
+      'You switched your booking page on.',
+      'You created your booking page (link name: sam-carter).',
+    ]);
+    // A stranger's name is shown as words, never made into a page.
+    expect(document.querySelector('li b')).toBeNull();
+    // The same dates as the other lists, looking back.
+    expect(within(list.getByRole('group', { name: 'Dates' })).getAllByRole('button').map((b) => b.textContent)).toEqual(['All', 'Today', 'Last 7 days', 'Last 30 days']);
+  });
+
+  it('says nothing has happened yet on an empty Activity tab, and tells only the people who run the site what the database needs', async () => {
+    h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
+    h.listBookingActivity.mockResolvedValue({ ready: false, events: [] });
+    await show('/booking?tab=activity');
+    expect(await screen.findByText('Nothing has happened yet.')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('crm_setup.sql');
+    cleanup();
+    setInternalsVisible(true);
+    await show('/booking?tab=activity');
+    expect((await screen.findByRole('region', { name: 'Booking activity' })).textContent).toContain('Run supabase/crm_setup.sql');
+  });
+
+  // ── reminders ───────────────────────────────────────────────────────────────
+
+  it('has reminders on for a new page and an older one, and says exactly what goes to whom before the yes', async () => {
+    await show();
+    const remind = screen.getByRole('switch', { name: 'Send reminders before the meeting' });
+    expect(remind.getAttribute('aria-checked')).toBe('true');
+    const words = remind.closest('div')?.parentElement?.textContent ?? '';
+    expect(words).toContain('one a day before and one an hour before');
+    expect(words).toContain('The person who booked gets an email each time');
+    expect(words).toContain('their private link to move or cancel');
+    expect(words).toContain('You get a notice in the app');
+    expect(words).toContain('These reminders go also when the confirmation email above is off');
+    cleanup();
+    // A page saved before there were reminders.
+    h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
+    await show();
+    expect(screen.getByRole('switch', { name: 'Send reminders before the meeting' }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('saves the person’s no to reminders, and their yes again', async () => {
+    h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
+    await show();
+    fireEvent.click(screen.getByRole('switch', { name: 'Send reminders before the meeting' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(h.saveBookingPage).toHaveBeenCalledTimes(1));
+    expect(h.saveBookingPage.mock.calls[0][2]).toMatchObject({ sendReminders: false, confirmEmail: false });
+    // The database has reminders: the switch is written.
+    expect(h.saveBookingPage.mock.calls[0][4]).toBe(true);
+    expect(await screen.findByText('All changes are saved.')).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'Send reminders before the meeting' }).getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('before the database has reminders, offers no reminder switch and saves the page as it did', async () => {
+    h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true, reminders: false });
+    await show();
+    expect(screen.queryByRole('switch', { name: 'Send reminders before the meeting' })).toBeNull();
+    expect(document.body.textContent).not.toContain('crm_setup.sql');
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'First talk' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(h.saveBookingPage).toHaveBeenCalledTimes(1));
+    expect(h.saveBookingPage.mock.calls[0][4]).toBe(false);
+    cleanup();
+    setInternalsVisible(true);
+    await show();
+    expect(screen.getByRole('note').textContent).toContain('Reminders before a meeting need a newer database');
   });
 
   const save = async (name = 'Save booking page') => {
@@ -879,12 +1155,13 @@ describe('the set-up page in the CRM', () => {
 
   it('shows what they answered as words, and joins a video call from the list', async () => {
     h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
-    h.listUpcomingBookings.mockResolvedValue([
+    h.listBookings.mockResolvedValue([
       booking({ locationKind: 'video', roomName: 'crm:ws-1:room-1', meetingId: 'meeting-1', answers: [{ question: 'Company', answer: '<b>Harbour</b> Dental' }, { question: 'Your budget?', answer: 'Under 1,000' }] }),
       booking({ id: 'booking-2', name: 'Dana' }),
     ]);
-    await show();
-    const row = screen.getByText('Elena Rossi').closest('li') as HTMLElement;
+    await show('/booking?tab=meetings');
+    await screen.findByText('Elena Rossi');
+    const row = rowOf('Elena Rossi');
     expect(within(row).getByText('Their answers (2)')).toBeTruthy();
     expect(within(row).getByText('<b>Harbour</b> Dental')).toBeTruthy();
     expect(row.querySelector('b')).toBeNull();
@@ -892,7 +1169,7 @@ describe('the set-up page in the CRM', () => {
     fireEvent.click(within(row).getByRole('button', { name: 'Join' }));
     expect(h.call.actions.startMeeting).toHaveBeenCalledWith({ type: 'meeting', targetId: 'meeting-1', label: 'Intro call: Elena Rossi', roomName: 'crm:ws-1:room-1' }, 'video');
     // A phone call has nothing to join, and no answers has no list.
-    const other = screen.getByText('Dana').closest('li') as HTMLElement;
+    const other = rowOf('Dana');
     expect(within(other).queryByRole('button', { name: 'Join' })).toBeNull();
     expect(within(other).queryByText(/Their answers/)).toBeNull();
   });

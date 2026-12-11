@@ -423,13 +423,13 @@ export const Calendar: React.FC = () => {
                           {linkCopied ? <Check className="h-4 w-4" aria-hidden /> : <Link2 className="h-4 w-4" aria-hidden />}
                           {linkCopied ? 'Copied' : 'Copy booking link'}
                         </button>
-                        <Link to="/crm/booking" className={STEP_BUTTON} aria-label="Set up booking page" title="Set up booking page">
+                        <Link to="/booking" className={STEP_BUTTON} aria-label="Set up booking page" title="Set up booking page">
                           <Settings2 className="h-4 w-4" aria-hidden />
                         </Link>
                       </div>
                     ) : (
                       <Button asChild variant="outline">
-                        <Link to="/crm/booking"><Link2 aria-hidden />Set up booking link</Link>
+                        <Link to="/booking"><Link2 aria-hidden />Set up booking link</Link>
                       </Button>
                     )
                   )}
@@ -587,7 +587,7 @@ export const Calendar: React.FC = () => {
                 <BookingAnswers answers={selectedBooking.answers} className="border-t border-border pt-3" />
               </div>
               <DialogFooter>
-                <Button variant="ghost" onClick={() => { setSelectedBooking(null); navigate('/crm/booking'); }}>Open booking page</Button>
+                <Button variant="ghost" onClick={() => { setSelectedBooking(null); navigate('/booking?tab=meetings'); }}>Open booked meetings</Button>
                 {selectedBooking.contactId && (
                   <Button variant="outline" onClick={() => { const id = selectedBooking.contactId; setSelectedBooking(null); navigate(`/crm/contacts/${id}`); }}>Open lead</Button>
                 )}

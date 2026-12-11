@@ -1,5 +1,5 @@
 import React, { Suspense } from 'react';
-import { createBrowserRouter, RouterProvider, Navigate, Outlet, useParams } from 'react-router-dom';
+import { createBrowserRouter, RouterProvider, Navigate, Outlet, useLocation, useParams } from 'react-router-dom';
 import { MotionConfig } from 'framer-motion';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { OrganizationProvider } from '@/context/OrganizationContext';
@@ -60,7 +60,7 @@ const CrmCompanyDetailPage = React.lazy(() => import('@/pages/crmHub/CompanyDeta
 const CrmDealDetailPage = React.lazy(() => import('@/pages/crmHub/DealDetail').then((m) => ({ default: m.CrmDealDetailPage })));
 const CrmDashboardPage = React.lazy(() => import('@/pages/crmHub/Dashboard').then((m) => ({ default: m.CrmDashboardPage })));
 const CrmSettingsPage = React.lazy(() => import('@/pages/crmHub/Settings').then((m) => ({ default: m.CrmSettingsPage })));
-// A person's booking page: its set-up in the CRM, and the public pages a lead books and changes a meeting on.
+// Booking: its own page in the app (set-up, booked meetings, activity), and the public pages a lead books and changes a meeting on.
 const CrmBookingPage = React.lazy(() => import('@/pages/crmHub/Booking').then((m) => ({ default: m.CrmBookingPage })));
 const BookingPage = React.lazy(() => import('@/pages/BookingPage').then((m) => ({ default: m.BookingPage })));
 const BookedPage = React.lazy(() => import('@/pages/BookingPage').then((m) => ({ default: m.BookedPage })));
@@ -142,6 +142,12 @@ const lazyRoute = (node: React.ReactNode) => (
 // Inside <AppLayout>, the layout owns a single <Suspense> wrapping <Outlet>,
 // so each authenticated route just needs the lazy component itself.
 const lazyAppRoute = (node: React.ReactNode) => node;
+
+/** Booking was a tab of the CRM (/crm/booking): an old link, with whatever it asked for, still arrives at the page. */
+const BookingRedirect: React.FC = () => {
+  const { search } = useLocation();
+  return <Navigate to={`/booking${search}`} replace />;
+};
 
 
 const RootRedirect: React.FC = () => {
@@ -444,11 +450,21 @@ const router = createBrowserRouter(
                 { path: 'activity',     element: lazyAppRoute(<CrmActivityPage />) },
                 { path: 'tags',         element: lazyAppRoute(<CrmTagsPage />) },
                 { path: 'calendar',     element: <Navigate to="/calendar" replace /> },
-                // Closed for one person on the Team page ("Booking page"): the CRM layout then shows it as not open.
-                { path: 'booking',      element: lazyAppRoute(<CrmBookingPage />) },
                 { path: 'settings',     element: lazyAppRoute(<CrmSettingsPage />) },
               ],
             },
+            {
+              // Booking: its own page in the sidebar, right after the CRM. A booking makes a lead in the CRM, so it needs
+              // a plan with the CRM; the owner opens or closes the page itself for one person (Team page, "Booking").
+              path: '/booking',
+              element: (
+                <ProtectedRoute requireSubscription requireFeature="crm" requirePage="booking">
+                  {lazyAppRoute(<CrmBookingPage />)}
+                </ProtectedRoute>
+              ),
+            },
+            // It was a tab of the CRM. Outside the CRM's own guard, so somebody with Booking and without the CRM arrives too.
+            { path: '/crm/booking', element: <BookingRedirect /> },
             {
               // Searching for new people to reach: its own page in the sidebar, before the CRM.
               // The page itself is for the owner and admins (it spends credits) and says so.

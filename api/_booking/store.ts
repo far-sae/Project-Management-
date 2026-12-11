@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { StoreError } from "../_signroom/errors.js";
 import { supabaseStore as leadFormStore, type NewLead } from "../_leadForm/store.js";
 import { cleanForm } from "./shared/form.js";
+import { REMINDER_KINDS, REMINDER_TOS, type ReminderKind, type ReminderRow, type ReminderTo } from "./shared/reminders.js";
 import { cleanDailyMax, cleanDaysOff, cleanExtraDays, cleanHours, isTimeZone, type Busy } from "./shared/slots.js";
 import {
   isJoinLink, isMeetingLink, locationKindOf, MEETING_LENGTHS, SLOT_STEPS,
@@ -44,6 +45,8 @@ export type StoredPage = {
   locationDetail: string;
   confirmEmail: boolean;
   notifyEmail: boolean;
+  /** The person's yes to reminders before the meeting (migration 284). On unless they switched it off. */
+  sendReminders: boolean;
 };
 
 export type StoredBooking = {
@@ -87,7 +90,58 @@ export type BookingPatch = Partial<{
   meetingId: string | null;
   roomName: string | null;
   joinUrl: string | null;
+  /** When the meeting was moved to its present time (migration 284): a reminder is planned from it. */
+  movedAt: string;
 }>;
+
+/** What happened, for the Activity tab of the Booking page (crm_booking_events, migration 284). */
+export type BookingEventKind = "booked" | "moved" | "cancelled" | "reminder_sent" | "reminder_failed";
+
+/**
+ * One line of the booking activity log, written by the server. Who did it is
+ * decided here, never taken from a browser: the person who booked, a member
+ * of the team (by their account), or the app itself. It holds no words of a
+ * stranger: the booker's name is read from the booking when the log is shown.
+ */
+export type BookingEvent = {
+  organizationId: string;
+  workspaceId: string;
+  /** The person the meeting is with: the log is theirs to read. */
+  userId: string;
+  pageId: string | null;
+  bookingId: string;
+  kind: BookingEventKind;
+  actor: { kind: "booker" } | { kind: "member"; id: string } | { kind: "system" };
+  detail: Record<string, string | string[]>;
+};
+
+/** A booked meeting as the reminder run reads it. */
+export type ReminderBooking = StoredBooking & {
+  /** When the meeting got its present time: when it was booked, or last moved. */
+  setAt: string;
+  /** The fingerprint of the private link reminders carry, when one was made before. */
+  remindTokenHash: string | null;
+};
+
+/**
+ * What the reminder run reads and writes (crm_booking_reminders, migration
+ * 284). One row for each reminder, meeting time and reader; the database lets
+ * only one such row exist, so two runs can never both send the same one.
+ */
+export interface ReminderStore {
+  /** The meetings still on that start between two moments, the soonest first. */
+  bookingsToRemind(from: string, to: string, limit: number): Promise<ReminderBooking[]>;
+  /** What was written down for these meetings. Null when the database cannot keep reminders yet: nothing is sent then. */
+  remindersFor(bookingIds: string[]): Promise<ReminderRow[] | null>;
+  /** Takes a reminder for this run. Its id, or null when another run has it. */
+  claimReminder(r: { bookingId: string; kind: ReminderKind; to: ReminderTo; startsAt: string }, now: string): Promise<string | null>;
+  /** Takes a reminder that failed, or whose run died, for another try. False when another run was quicker. */
+  reclaimReminder(row: ReminderRow, now: string): Promise<boolean>;
+  /** How it went. `problem` is a short word for what went wrong, never an address or a message text. */
+  finishReminder(id: string, status: "sent" | "failed" | "skipped", problem?: string): Promise<void>;
+  /** Keeps the fingerprint of the private link a reminder carries, so the link opens the booking. */
+  setRemindToken(bookingId: string, tokenHash: string): Promise<void>;
+}
 
 /** The meeting a video booking is written down as, so the person finds it on the lead and joins the same room. */
 export type NewVideoMeeting = {
@@ -147,6 +201,8 @@ export interface BookingStore {
   admins(organizationId: string): Promise<string[]>;
   /** True when this address asked for no more email, or bounced. */
   suppressed(organizationId: string, email: string): Promise<boolean>;
+  /** One line of the activity log. Writes nothing where the log is not there yet (before migration 284). */
+  logEvent?(event: BookingEvent): Promise<void>;
 }
 
 type Row = Record<string, any>;
@@ -187,6 +243,8 @@ export function pageFrom(r: Row): StoredPage {
     locationDetail: kind === "link" ? (isMeetingLink(detail) ? detail : "") : kind === "video" ? "" : detail,
     confirmEmail: r.confirm_email === true,
     notifyEmail: r.notify_email !== false,
+    // On for every page until its person switches it off. Before migration 284 nothing is sent anyway: there is nowhere to write a reminder down.
+    sendReminders: r.send_reminders !== false,
   };
 }
 
@@ -228,7 +286,7 @@ const HOUR = 3_600_000;
 /** A meeting follow-up says when, not how long: it is taken as half an hour. */
 const FOLLOW_UP_MINUTES = 30;
 
-export function supabaseStore(sb: SupabaseClient): BookingStore {
+export function supabaseStore(sb: SupabaseClient): BookingStore & ReminderStore {
   const forms = leadFormStore(sb);
   const must = <T>(reply: { data: T; error: { message?: string; code?: string } | null }): T => {
     if (reply.error) throw new StoreError(`${reply.error.code ?? ""} ${reply.error.message ?? "database error"}`.trim());
@@ -363,7 +421,12 @@ export function supabaseStore(sb: SupabaseClient): BookingStore {
       const got = await sb.from("crm_bookings").select("*").eq("token_hash", tokenHash).maybeSingle();
       if (notThere(got.error)) return null;
       const r = must(got) as Row | null;
-      return r ? bookingFrom(r) : null;
+      if (r) return bookingFrom(r);
+      // The link a reminder carries is a second one (migration 284). Before that there is none.
+      const second = await sb.from("crm_bookings").select("*").eq("remind_token_hash", tokenHash).maybeSingle();
+      if (notThere(second.error)) return null;
+      const other = must(second) as Row | null;
+      return other ? bookingFrom(other) : null;
     },
 
     async bookingById(id) {
@@ -388,7 +451,13 @@ export function supabaseStore(sb: SupabaseClient): BookingStore {
       if (patch.meetingId !== undefined) o.meeting_id = patch.meetingId;
       if (patch.roomName !== undefined) o.room_name = patch.roomName;
       if (patch.joinUrl !== undefined) o.join_url = patch.joinUrl;
-      const got = await sb.from("crm_bookings").update(o).eq("id", id);
+      if (patch.movedAt !== undefined) o.moved_at = patch.movedAt;
+      let got = await sb.from("crm_bookings").update(o).eq("id", id);
+      // Before migration 284 a booking does not keep when it was moved: the move itself is still saved.
+      if (o.moved_at !== undefined && notThere(got.error)) {
+        delete o.moved_at;
+        got = await sb.from("crm_bookings").update(o).eq("id", id);
+      }
       if (slotTaken(got.error)) return "taken";
       must(got);
       return "ok";
@@ -498,5 +567,100 @@ export function supabaseStore(sb: SupabaseClient): BookingStore {
       const got = await sb.from("email_suppressions").select("email").eq("organization_id", organizationId).eq("email", email.trim().toLowerCase()).limit(1);
       return !got.error && Array.isArray(got.data) && got.data.length > 0;
     },
+
+    async logEvent(e) {
+      const got = await sb.from("crm_booking_events").insert({
+        organization_id: e.organizationId,
+        workspace_id: e.workspaceId,
+        user_id: e.userId,
+        page_id: e.pageId,
+        booking_id: e.bookingId,
+        kind: e.kind,
+        actor_kind: e.actor.kind,
+        actor_id: e.actor.kind === "member" ? e.actor.id : null,
+        detail: e.detail,
+      });
+      // The log is not there yet (migration 284): what happened is simply not written down.
+      if (!notThere(got.error)) must(got);
+    },
+
+    // ── Reminders before the meeting ──────────────────────────────────────
+
+    async bookingsToRemind(from, to, limit) {
+      const got = await sb.from("crm_bookings").select("*").eq("status", "booked").gt("starts_at", from).lte("starts_at", to).order("starts_at", { ascending: true }).limit(limit);
+      if (notThere(got.error)) return [];
+      return ((must(got) as Row[] | null) ?? []).map(reminderBookingFrom);
+    },
+
+    async remindersFor(bookingIds) {
+      if (bookingIds.length === 0) return [];
+      const got = await sb.from("crm_booking_reminders").select("id, booking_id, kind, recipient, starts_at, status, attempts, claimed_at").in("booking_id", bookingIds);
+      if (notThere(got.error)) return null;
+      return ((must(got) as Row[] | null) ?? []).flatMap((r) => {
+        const row = reminderFrom(r);
+        return row ? [row] : [];
+      });
+    },
+
+    async claimReminder(r, now) {
+      const got = await sb
+        .from("crm_booking_reminders")
+        .insert({ booking_id: r.bookingId, kind: r.kind, recipient: r.to, starts_at: r.startsAt, status: "claimed", attempts: 1, claimed_at: now })
+        .select("id")
+        .maybeSingle();
+      // Another run wrote it first (the unique rule): it is theirs.
+      if (got.error && got.error.code === "23505") return null;
+      const row = must(got) as Row | null;
+      return row ? String(row.id) : null;
+    },
+
+    async reclaimReminder(row, now) {
+      // Only when it is still as it was read: two runs never both take it.
+      const got = await sb
+        .from("crm_booking_reminders")
+        .update({ status: "claimed", attempts: row.attempts + 1, claimed_at: now, updated_at: now })
+        .eq("id", row.id).eq("status", row.status).eq("attempts", row.attempts)
+        .select("id");
+      const rows = must(got) as Row[] | null;
+      return Array.isArray(rows) && rows.length === 1;
+    },
+
+    async finishReminder(id, status, problem) {
+      const now = new Date().toISOString();
+      must(
+        await sb.from("crm_booking_reminders")
+          .update({ status, sent_at: status === "sent" ? now : null, problem: problem ? problem.slice(0, 60) : null, updated_at: now })
+          .eq("id", id),
+      );
+    },
+
+    async setRemindToken(bookingId, tokenHash) {
+      must(await sb.from("crm_bookings").update({ remind_token_hash: tokenHash }).eq("id", bookingId));
+    },
   };
 }
+
+/** A booking with what a reminder is planned from. `moved_at` is there from migration 284 on. */
+const reminderBookingFrom = (r: Row): ReminderBooking => {
+  const moment = (v: unknown): number => (v instanceof Date ? v.getTime() : typeof v === "string" ? Date.parse(v) : Number.NaN);
+  const moved = moment(r.moved_at);
+  const setAt = Number.isFinite(moved) ? moved : moment(r.created_at);
+  return {
+    ...bookingFrom(r),
+    // A booking whose own times cannot be read gets no reminder (reminderDue refuses a moment that is not one).
+    setAt: Number.isFinite(setAt) ? new Date(setAt).toISOString() : "",
+    remindTokenHash: typeof r.remind_token_hash === "string" && /^[0-9a-f]{64}$/.test(r.remind_token_hash) ? r.remind_token_hash : null,
+  };
+};
+
+/** A row of crm_booking_reminders, or null when it is not one the run knows. */
+const reminderFrom = (r: Row): ReminderRow | null => {
+  const kind = r.kind as ReminderKind;
+  const to = r.recipient as ReminderTo;
+  const status = r.status as ReminderRow["status"];
+  if (!REMINDER_KINDS.includes(kind) || !REMINDER_TOS.includes(to) || !["claimed", "sent", "failed", "skipped"].includes(status)) return null;
+  return {
+    id: String(r.id), bookingId: String(r.booking_id), kind, to, startsAt: new Date(r.starts_at).toISOString(), status,
+    attempts: whole(r.attempts, 1, 0, 1000), claimedAt: new Date(r.claimed_at ?? 0).toISOString(),
+  };
+};

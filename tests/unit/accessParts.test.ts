@@ -7,8 +7,10 @@ describe('the parts of a page', () => {
   it('are the tabs and windows of CRM, Email, HR and Social media, each with a key the database takes', () => {
     expect(partsOf('crm').filter((p) => !p.sub).map((p) => p.label)).toEqual([
       'Overview', 'Leads', 'Inbox', 'Companies', 'Deals', 'Agreements', 'Invoices', 'Accounts', 'Follow-ups', 'Automation', 'Activity', 'Reports', 'Tags', 'Settings', 'Find leads',
-      'Buyer groups and lookalikes (AI)', 'Booking page',
+      'Buyer groups and lookalikes (AI)',
     ]);
+    // Booking was a part of the CRM; it is a page of its own now (tests/unit/bookingAccess.test.ts).
+    expect(ACCESS_PARTS.map((p) => p.key)).not.toContain('crm_booking');
     expect(partsOf('email').map((p) => p.label)).toEqual(['Prospects', 'Groups', 'Templates', 'Campaigns', 'Sequences', 'Tasks', 'Inbox', 'Accounts', 'Suppression', 'Settings']);
     expect(partsOf('hr').map((p) => p.label)).toEqual(['Overview', 'People', 'Attendance', 'Leave', 'Time tracking', 'Payroll', 'Payroll tax and filing', 'Expenses', 'Income', 'Documents']);
     expect(partsOf('social').map((p) => p.label)).toEqual(['Posts', 'Calendar', 'Accounts', 'Analytics', 'Autopilot', 'AI Studio']);
@@ -32,7 +34,7 @@ describe('the parts of a page', () => {
     expect(partForPath('/crm/templates')).toBe('crm_agreements');
     expect(partForPath('/find-leads')).toBe('crm_find_leads');
     expect(partForPath('/crm/contacts/7')).toBe('crm_leads');
-    expect(partForPath('/crm/booking')).toBe('crm_booking');
+    expect(partForPath('/crm/booking')).toBeNull();
     expect(partForPath('/calendar')).toBeNull();
   });
 
@@ -57,7 +59,5 @@ describe('the parts of a page', () => {
       expect(partOpenFor(undefined, 'hr_payroll_tax', role)).toBe(false);
       expect(partOpenFor({ hr_payroll_tax: 'use' }, 'hr_payroll_tax', role)).toBe(true);
     }
-    // A booking page is open like the rest of the CRM, until closed.
-    expect(isOptIn('crm_booking', 'member')).toBe(false);
   });
 });

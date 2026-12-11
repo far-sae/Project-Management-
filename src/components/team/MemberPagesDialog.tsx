@@ -160,6 +160,9 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
         const hrLevel = pages.hr;
         const given: Record<string, AccessLevel> = hrLevel === 'use' || hrLevel === 'manage' ? { hr: hrLevel } : {};
         for (const key of OPT_IN_PARTS.admin) if (!closed[key]) given[key] = 'use';
+        // Booking was a part of the CRM: without a row of its own it is read as the CRM is (lib/memberAccess.ts,
+        // withBookingCarriedOver). So Booking left on while the CRM is closed is kept as a row that says so.
+        if (offered.some((p) => p.area === 'booking') && pages.booking !== 'off' && pages.crm === 'off') given.booking = 'manage';
         const others = offered.filter((p) => p.area !== 'hr');
         const shut = [...others.filter((p) => pages[p.area] === 'off').map((p) => p.area as string), ...Object.keys(closed)];
         const open = [
