@@ -9,7 +9,7 @@ import { CREDIT_ACTIONS, CREDIT_LABEL, callAction, startedMinutes } from '../../
 const AGREED: Record<string, number> = {
   ai_short: 4, ai_big: 30, ai_agent_step: 6, ai_agent_web: 15, ai_assistant: 10, ai_chat: 5, meeting_minute: 1, email_sent: 0.1, email_check: 1, lead_found: 40,
   call_minute_home: 5, call_minute_abroad: 10, social_post: 1, social_ai: 4, social_research: 20, social_picture: 10,
-  social_video_second: 20, phone_number_month_us: 300, phone_number_month_uk: 500, phone_check: 1,
+  social_video_second: 25, phone_number_month_us: 300, phone_number_month_uk: 500, phone_check: 1,
 };
 
 describe('what things cost', () => {
@@ -20,6 +20,11 @@ describe('what things cost', () => {
       const sql = readFileSync(join(process.cwd(), 'supabase', 'migrations', file), 'utf8');
       const block = sql.slice(sql.indexOf('insert into public.credit_costs'), sql.indexOf('on conflict (action) do nothing'));
       for (const m of block.matchAll(/\('([a-z_]+)',\s*([\d.]+)\)/g)) seeded[m[1]] = Number(m[2]);
+    }
+    // Later files change a price (274: AI video 20 → 25 a second, for the 30-second videos).
+    for (const file of ['274_video_price.sql']) {
+      const sql = readFileSync(join(process.cwd(), 'supabase', 'migrations', file), 'utf8');
+      for (const m of sql.matchAll(/update public\.credit_costs set credits = ([\d.]+) where action = '([a-z_]+)'/g)) seeded[m[2]] = Number(m[1]);
     }
     expect(seeded).toEqual(AGREED);
     expect([...CREDIT_ACTIONS].sort()).toEqual(Object.keys(AGREED).sort());
