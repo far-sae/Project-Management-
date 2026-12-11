@@ -12,6 +12,10 @@ import {
   AlarmClock,
   Search,
   MessageSquare,
+  Reply,
+  Snowflake,
+  Sunrise,
+  Wallet,
 } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
@@ -111,6 +115,20 @@ const typeIcon = (type: AppNotification['type']) => {
       return <UserPlus className="w-4 h-4" />;
     case 'project_chat_message':
       return <MessageSquare className="w-4 h-4" />;
+    // The reminders the server sends (api/_reminders).
+    case 'crm_follow_up':
+    case 'crm_lead_waiting':
+    case 'crm_reminder':
+    case 'hr_reminder':
+      return <AlarmClock className="w-4 h-4" />;
+    case 'crm_lead_reply':
+      return <Reply className="w-4 h-4" />;
+    case 'crm_deals_cold':
+      return <Snowflake className="w-4 h-4" />;
+    case 'daily_summary':
+      return <Sunrise className="w-4 h-4" />;
+    case 'money_alert':
+      return <Wallet className="w-4 h-4" />;
     default:
       return <Bell className="w-4 h-4" />;
   }
@@ -123,6 +141,9 @@ const typeBubbleClasses = (type: AppNotification['type'], unread: boolean): stri
     case 'task_overdue':
       return 'bg-destructive-soft text-destructive-soft-foreground';
     case 'task_reminder':
+    case 'crm_follow_up':
+    case 'crm_lead_waiting':
+    case 'crm_deals_cold':
       return 'bg-warning-soft text-warning-soft-foreground';
     default:
       return 'bg-secondary text-foreground';

@@ -1,4 +1,6 @@
-// notification-emails — sends queued task notification emails.
+// notification-emails — sends queued notification emails: the task notices
+// (assigned, updated, due, a comment) and the reminders (a CRM follow-up, the
+// morning summary, a lead who answered, deals going cold: migration 285).
 //
 // Called every minute by pg_cron (migration 174) while
 // notification_email_outbox has work. It takes no input and only drains the
@@ -12,7 +14,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { isValidEmail } from "../_shared/emailTemplates.ts";
 import {
   type ClaimedNotificationEmail,
-  renderTaskNotificationEmail,
+  renderNotificationEmailFor,
   shouldEmailNotification,
 } from "../_shared/taskNotificationEmail.ts";
 
@@ -61,12 +63,13 @@ serve(async (req) => {
   let failed = 0;
   for (const row of rows) {
     const to = (row.recipient_email ?? "").trim();
-    if (!shouldEmailNotification(row.type, row.prefs) || !isValidEmail(to)) {
+    // pref_key: the switch the database names for a reminder type (absent before migration 285).
+    if (!shouldEmailNotification(row.type, row.prefs, row.pref_key) || !isValidEmail(to)) {
       await finish(row.notification_id, "skipped");
       skipped++;
       continue;
     }
-    const email = renderTaskNotificationEmail(row, appUrl);
+    const email = renderNotificationEmailFor(row, appUrl);
     try {
       const res = await fetch("https://api.resend.com/emails", {
         method: "POST",

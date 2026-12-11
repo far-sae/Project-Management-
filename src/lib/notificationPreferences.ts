@@ -1,8 +1,14 @@
 import { supabase } from "@/services/supabase/config";
 import { logger } from "@/lib/logger";
 import type { NotificationType } from "@/types/notification";
+import { REMINDER_TYPES, type ReminderPrefKey } from "../../api/_reminders/shared/types";
 
-/** Matches Settings / localStorage `user_notification_prefs` keys. */
+/**
+ * Matches Settings / localStorage `user_notification_prefs` keys. The four
+ * reminder switches (CRM, HR, money, the morning summary) are the ones of
+ * api/_reminders/shared/types.ts; the server checks them too before it tells
+ * a person anything (notifyPerson). A key that is missing counts as on.
+ */
 export type UserNotificationPreferences = {
   email: boolean;
   push: boolean;
@@ -10,7 +16,7 @@ export type UserNotificationPreferences = {
   taskCompleted: boolean;
   projectUpdates: boolean;
   projectChatMessage: boolean;
-};
+} & Record<ReminderPrefKey, boolean>;
 
 export const DEFAULT_NOTIFICATION_PREFERENCES: UserNotificationPreferences = {
   email: true,
@@ -19,12 +25,18 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: UserNotificationPreferences = {
   taskCompleted: true,
   projectUpdates: true,
   projectChatMessage: true,
+  crmReminders: true,
+  hrReminders: true,
+  moneyAlerts: true,
+  dailySummary: true,
 };
 
 const NOTIFICATION_TYPE_TO_CATEGORY: Record<
   NotificationType,
   keyof Omit<UserNotificationPreferences, "email" | "push">
 > = {
+  // Every reminder type under its own switch: one list for the server, the app and the email.
+  ...REMINDER_TYPES,
   task_created: "projectUpdates",
   task_assigned: "taskAssigned",
   task_updated: "projectUpdates",
@@ -50,6 +62,10 @@ function mergePrefs(raw: unknown): UserNotificationPreferences {
     taskCompleted: b("taskCompleted"),
     projectUpdates: b("projectUpdates"),
     projectChatMessage: b("projectChatMessage"),
+    crmReminders: b("crmReminders"),
+    hrReminders: b("hrReminders"),
+    moneyAlerts: b("moneyAlerts"),
+    dailySummary: b("dailySummary"),
   };
 }
 

@@ -1,0 +1,337 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { withProspectColumn } from "../_lib/prospectColumn.js";
+import { adminReach } from "../_signroom/adminFence.js";
+import { orgRoleOf } from "../_signroom/context.js";
+import type { LeadInfo } from "./crm.js";
+import type { FollowUp } from "./followUps.js";
+import type { LeadReply, LeadTouch } from "./leads.js";
+import type { DayTask } from "./morning.js";
+import { reachFrom } from "./reach.js";
+import type { ReminderStore } from "./store.js";
+
+/**
+ * The reminder store on Supabase, with the service role (reminder_log and
+ * notification_email_types let nobody else in). Reads only, except the log
+ * row of a claim and the bell row of a notice.
+ *
+ * The service role is held by no row rule, so who may be told about what is
+ * decided in the rules themselves (reach.ts, core.ts), never here.
+ *
+ * A part of the product that is not set up yet (no bookings, no sequences,
+ * no CRM mailboxes) simply has nothing to remind about: a read of a table
+ * that is not there gives back nothing.
+ */
+
+type Row = Record<string, unknown>;
+type Failure = { code?: string; message?: string } | null;
+type Answer = { data: unknown; error: Failure };
+
+const text = (v: unknown): string => (typeof v === "string" ? v : "");
+const orNull = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
+
+/** True when the database says a table, a column or a function is not there. */
+export function notThere(error: Failure): boolean {
+  if (!error) return false;
+  if (error.code === "42P01" || error.code === "42703" || error.code === "42883" || error.code === "PGRST202" || error.code === "PGRST204" || error.code === "PGRST205") return true;
+  return /does not exist|could not find|schema cache/i.test(error.message ?? "");
+}
+
+/** The rows, or an error that names the read and the database's code only (never its text, which can carry what somebody wrote). */
+function rows(what: string, answer: Answer): Row[] {
+  if (answer.error) throw new Error(`reminders: ${what}: ${answer.error.code ?? "database error"}`);
+  return Array.isArray(answer.data) ? (answer.data as Row[]) : [];
+}
+
+/** The same, for something that may not be set up: nothing when its table is not there. */
+function rowsIfThere(what: string, answer: Answer): Row[] {
+  if (answer.error && notThere(answer.error)) return [];
+  return rows(what, answer);
+}
+
+const leadName = (r: Row): string => `${text(r.first_name)} ${text(r.last_name)}`.trim();
+
+const followUpOf = (r: Row): FollowUp => ({
+  id: text(r.id), title: text(r.title), dueDate: text(r.due_date), assignedTo: text(r.assigned_to),
+  organizationId: text(r.organization_id), workspaceId: orNull(r.workspace_id), contactId: orNull(r.contact_id),
+});
+const FOLLOW_UP_COLUMNS = "id, title, due_date, assigned_to, organization_id, workspace_id, contact_id";
+
+const taskOf = (r: Row): DayTask => ({ id: text(r.task_id), title: text(r.title), dueDate: orNull(r.due_date), meetingAt: orNull(r.meeting_starts_at), projectId: text(r.project_id) });
+const TASK_COLUMNS = "task_id, title, due_date, meeting_starts_at, project_id";
+
+const LEAD_COLUMNS = "id, first_name, last_name, email, owner_id, organization_id, workspace_id, created_at";
+const leadOf = (r: Row): LeadInfo => ({
+  id: text(r.id), name: leadName(r), email: text(r.email), ownerId: orNull(r.owner_id), organizationId: text(r.organization_id),
+  workspaceId: orNull(r.workspace_id), isProspect: r.is_prospect === true, created: text(r.created_at),
+});
+
+/** The key a person has in a jsonb list of people, as the app writes it. */
+const asMember = (userId: string): Array<{ userId: string }> => [{ userId }];
+
+export function reminderStore(sb: SupabaseClient): ReminderStore {
+  let known = false;
+
+  return {
+    // ── the groundwork ──
+    async ready() {
+      if (known) return true;
+      const probe = await sb.from("reminder_log").select("kind").limit(1);
+      if (probe.error) {
+        if (notThere(probe.error)) return false;
+        throw new Error(`reminders: the log could not be read: ${probe.error.code ?? "database error"}`);
+      }
+      known = true;
+      return true;
+    },
+
+    async claim(kind, subjectId, userId, slot) {
+      const r = await sb.rpc("claim_reminder", { p_kind: kind, p_subject: subjectId, p_user: userId, p_slot: slot });
+      if (r.error) throw new Error(`reminders: claim: ${r.error.code ?? "database error"}`);
+      return r.data === true;
+    },
+
+    async claimed(kind, subjectIds, slot) {
+      if (subjectIds.length === 0) return [];
+      let q = sb.from("reminder_log").select("subject_id").eq("kind", kind).in("subject_id", subjectIds);
+      if (slot) q = q.eq("slot", slot);
+      const found = rows("claimed", await q);
+      return [...new Set(found.map((r) => text(r.subject_id)))];
+    },
+
+    async people(userIds) {
+      if (userIds.length === 0) return [];
+      const found = rows("people", await sb.from("user_profiles").select("id, timezone, notification_preferences").in("id", userIds));
+      return found.map((r) => ({
+        userId: text(r.id),
+        timeZone: orNull(r.timezone),
+        prefs: r.notification_preferences && typeof r.notification_preferences === "object" ? (r.notification_preferences as Record<string, unknown>) : {},
+      }));
+    },
+
+    async reach(userId) {
+      // The organisations that name the person: as owner, or in the members list.
+      const [owned, listed] = await Promise.all([
+        sb.from("organizations").select("organization_id, owner_id, members").eq("owner_id", userId),
+        sb.from("organizations").select("organization_id, owner_id, members").contains("members", asMember(userId)),
+      ]);
+      const orgs = new Map<string, Row>();
+      for (const o of [...rows("organisations", owned), ...rows("organisations", listed)]) orgs.set(text(o.organization_id), o);
+      const mine = [...orgs.values()].filter((o) => orgRoleOf(o, userId));
+      if (mine.length === 0) return { workspaces: [], orgs: [] };
+      const orgIds = mine.map((o) => text(o.organization_id));
+
+      const workspaces = rows("workspaces", await sb.from("workspaces").select("workspace_id, organization_id, name").in("organization_id", orgIds));
+      const fences: Record<string, string[] | null> = {};
+      let onProjects = false;
+      for (const o of mine) {
+        const role = orgRoleOf(o, userId);
+        // It throws when the fence cannot be read, so a failure never opens one.
+        if (role === "admin") fences[text(o.organization_id)] = await adminReach(sb, text(o.organization_id), userId, role);
+        if (role === "member" || role === "viewer") onProjects = true;
+      }
+      let projectWorkspaces: string[] = [];
+      if (onProjects) {
+        const [own, on] = await Promise.all([
+          sb.from("projects").select("workspace_id").in("organization_id", orgIds).eq("owner_id", userId),
+          sb.from("projects").select("workspace_id").in("organization_id", orgIds).contains("members", asMember(userId)),
+        ]);
+        projectWorkspaces = [...rows("projects", own), ...rows("projects", on)].map((p) => text(p.workspace_id)).filter(Boolean);
+      }
+      return reachFrom(userId, {
+        orgs: mine.map((o) => ({ organization_id: text(o.organization_id), owner_id: o.owner_id, members: o.members })),
+        workspaces: workspaces.map((w) => ({ workspace_id: text(w.workspace_id), organization_id: text(w.organization_id), name: text(w.name) })),
+        fences,
+        projectWorkspaces,
+      });
+    },
+
+    async timeZones() {
+      const r = await sb.rpc("reminder_time_zones");
+      if (r.error) throw new Error(`reminders: time zones: ${r.error.code ?? "database error"}`);
+      return (Array.isArray(r.data) ? (r.data as unknown[]) : []).map((z) => (typeof z === "string" ? z : text((z as Row | null)?.reminder_time_zones)));
+    },
+
+    async peopleToServe(kind, zones, limit) {
+      if (zones.length === 0) return [];
+      const r = await sb.rpc("reminder_people_to_serve", { p_kind: kind, p_zones: zones, p_limit: limit });
+      if (r.error) throw new Error(`reminders: people to serve: ${r.error.code ?? "database error"}`);
+      return (Array.isArray(r.data) ? (r.data as Row[]) : []).map((p) => ({ userId: text(p.user_id), timeZone: text(p.time_zone) })).filter((p) => p.userId);
+    },
+
+    async insertNotice(n) {
+      const r = await sb.from("notifications").insert({
+        user_id: n.userId,
+        type: n.type,
+        title: n.title,
+        message: n.message,
+        task_id: null,
+        project_id: null,
+        actor_user_id: null,
+        actor_display_name: null,
+        read: false,
+        link: n.link,
+        workspace_id: n.workspaceId,
+        details: n.details,
+        created_at: new Date().toISOString(),
+      });
+      if (r.error) throw new Error(`reminders: notice: ${r.error.code ?? "database error"}`);
+    },
+
+    // ── the CRM ──
+    async leads(ids) {
+      if (ids.length === 0) return [];
+      const answer = await withProspectColumn((useColumn) => sb.from("crm_contacts").select(useColumn ? `${LEAD_COLUMNS}, is_prospect` : LEAD_COLUMNS).in("id", ids));
+      return rows("leads", answer as Answer).map(leadOf);
+    },
+
+    async orgOwner(organizationId) {
+      const found = rows("organisation", await sb.from("organizations").select("owner_id").eq("organization_id", organizationId).limit(1));
+      return orNull(found[0]?.owner_id);
+    },
+
+    // ── follow-ups ──
+    async followUpsDue(from, until, limit) {
+      const q = sb.from("crm_tasks").select(FOLLOW_UP_COLUMNS).in("status", ["pending", "in_progress"]).is("project_id", null).not("assigned_to", "is", null).gte("due_date", from).lte("due_date", until);
+      return rows("follow-ups", await q.order("due_date", { ascending: true }).limit(limit)).map(followUpOf);
+    },
+
+    async followUpsOf(userId, before, limit) {
+      const q = sb.from("crm_tasks").select(FOLLOW_UP_COLUMNS).in("status", ["pending", "in_progress"]).is("project_id", null).eq("assigned_to", userId).lte("due_date", before);
+      return rows("follow-ups", await q.order("due_date", { ascending: true }).limit(limit)).map(followUpOf);
+    },
+
+    // ── the day ──
+    async tasksDue(userId, until, limit) {
+      const q = sb.from("tasks").select(TASK_COLUMNS).contains("assignees", asMember(userId)).is("completed_at", null).neq("status", "done").lte("due_date", until);
+      return rows("tasks", await q.order("due_date", { ascending: false }).limit(limit)).map(taskOf);
+    },
+
+    async taskMeetings(userId, from, until) {
+      const [given, made] = await Promise.all([
+        sb.from("tasks").select(TASK_COLUMNS).contains("assignees", asMember(userId)).gte("meeting_starts_at", from).lte("meeting_starts_at", until).limit(100),
+        sb.from("tasks").select(TASK_COLUMNS).eq("created_by", userId).gte("meeting_starts_at", from).lte("meeting_starts_at", until).limit(100),
+      ]);
+      const found = new Map<string, DayTask>();
+      // A database from before task meetings (175) has none.
+      for (const r of [...rowsIfThere("task meetings", given), ...rowsIfThere("task meetings", made)]) found.set(text(r.task_id), taskOf(r));
+      return [...found.values()];
+    },
+
+    async projects(ids) {
+      if (ids.length === 0) return [];
+      return rows("projects", await sb.from("projects").select("project_id, name, organization_id, workspace_id").in("project_id", ids)).map((p) => ({
+        id: text(p.project_id), name: text(p.name), organizationId: text(p.organization_id), workspaceId: orNull(p.workspace_id),
+      }));
+    },
+
+    async crmMeetings(userId, from, until) {
+      const q = sb.from("crm_meetings").select("id, title, starts_at, organization_id, workspace_id, contact_id").eq("created_by", userId).is("cancelled_at", null).gte("starts_at", from).lte("starts_at", until);
+      return rowsIfThere("meetings", await q.order("starts_at", { ascending: true }).limit(100)).map((m) => ({
+        id: text(m.id), title: text(m.title), startsAt: text(m.starts_at), organizationId: text(m.organization_id), workspaceId: orNull(m.workspace_id), contactId: orNull(m.contact_id),
+      }));
+    },
+
+    async bookings(userId, from, until) {
+      const q = sb.from("crm_bookings").select("id, title, name, starts_at, organization_id, workspace_id, contact_id, task_id").eq("user_id", userId).eq("status", "booked").gte("starts_at", from).lte("starts_at", until);
+      return rowsIfThere("bookings", await q.order("starts_at", { ascending: true }).limit(100)).map((b) => ({
+        id: text(b.id), title: text(b.title), name: text(b.name), startsAt: text(b.starts_at), organizationId: text(b.organization_id),
+        workspaceId: orNull(b.workspace_id), contactId: orNull(b.contact_id), taskId: orNull(b.task_id),
+      }));
+    },
+
+    async sequenceTasks(userId, until, limit) {
+      const tasks = rowsIfThere("sequence tasks", await sb.from("email_sequence_tasks").select("id, kind, due_at, sequence_id, organization_id").eq("assigned_to", userId).eq("status", "open").lte("due_at", until).order("due_at", { ascending: true }).limit(limit));
+      if (tasks.length === 0) return [];
+      const sequences = new Map(rowsIfThere("sequences", await sb.from("email_sequences").select("id, name, workspace_id").in("id", [...new Set(tasks.map((t) => text(t.sequence_id)))])).map((s) => [text(s.id), s]));
+      return tasks.map((t) => {
+        const s = sequences.get(text(t.sequence_id));
+        return { id: text(t.id), kind: text(t.kind), dueAt: text(t.due_at), sequenceName: text(s?.name), organizationId: text(t.organization_id), workspaceId: orNull(s?.workspace_id) };
+      });
+    },
+
+    async approvalsWaiting(workspaceIds) {
+      if (workspaceIds.length === 0) return {};
+      const found = rowsIfThere("approvals", await sb.from("auto_approvals").select("workspace_id").eq("state", "pending").eq("asked", true).in("workspace_id", workspaceIds).limit(1000));
+      const out: Record<string, number> = {};
+      for (const a of found) out[text(a.workspace_id)] = (out[text(a.workspace_id)] ?? 0) + 1;
+      return out;
+    },
+
+    // ── leads ──
+    async repliesBetween(from, until, limit) {
+      const out: Array<LeadReply & { recorded: string }> = [];
+
+      // Answers to emails written on a lead's page, whoever recorded them (the mail worker or the documents server).
+      const crm = rowsIfThere("lead replies", await sb.from("crm_email_replies").select("id, organization_id, workspace_id, contact_id, address, body_text, received_at, created_at").gte("created_at", from).lte("created_at", until).order("created_at", { ascending: true }).limit(limit));
+      for (const r of crm) {
+        out.push({ source: "crm", id: text(r.id), organizationId: text(r.organization_id), workspaceId: orNull(r.workspace_id), contactId: orNull(r.contact_id), address: text(r.address), body: text(r.body_text).slice(0, 4000), at: text(r.received_at) || text(r.created_at), recorded: text(r.created_at) });
+      }
+
+      // Answers to campaigns and sequences: the scan's record of a reply, its words when they were kept, and the lead it was sent to.
+      const events = rowsIfThere("campaign replies", await sb.from("email_inbox_events").select("id, organization_id, address, message_id, created_at").eq("kind", "reply").gte("created_at", from).lte("created_at", until).order("created_at", { ascending: true }).limit(limit));
+      if (events.length > 0) {
+        const ids = events.map((e) => text(e.id));
+        const messageIds = [...new Set(events.map((e) => text(e.message_id)).filter(Boolean))];
+        const [words, messages] = await Promise.all([
+          sb.from("email_reply_texts").select("event_id, workspace_id, body_text").in("event_id", ids),
+          messageIds.length > 0 ? sb.from("email_messages").select("id, contact_id, campaign_id").in("id", messageIds) : Promise.resolve({ data: [], error: null }),
+        ]);
+        const wordsOf = new Map(rowsIfThere("reply words", words).map((w) => [text(w.event_id), w]));
+        const messageOf = new Map(rowsIfThere("messages", messages as Answer).map((m) => [text(m.id), m]));
+        // The workspace of a reply whose words were not kept: the one of the campaign it answers.
+        const campaignIds = [...new Set(events.filter((e) => !wordsOf.has(text(e.id))).map((e) => text(messageOf.get(text(e.message_id))?.campaign_id)).filter(Boolean))];
+        const campaignOf = new Map((campaignIds.length > 0 ? rowsIfThere("campaigns", await sb.from("email_campaigns").select("id, workspace_id").in("id", campaignIds)) : []).map((c) => [text(c.id), c]));
+        for (const e of events) {
+          const w = wordsOf.get(text(e.id));
+          const m = messageOf.get(text(e.message_id));
+          out.push({
+            source: "campaign", id: text(e.id), organizationId: text(e.organization_id),
+            workspaceId: orNull(w?.workspace_id) ?? orNull(campaignOf.get(text(m?.campaign_id))?.workspace_id),
+            contactId: orNull(m?.contact_id), address: text(e.address), body: text(w?.body_text).slice(0, 4000), at: text(e.created_at), recorded: text(e.created_at),
+          });
+        }
+      }
+
+      return out.sort((a, b) => a.recorded.localeCompare(b.recorded)).slice(0, limit).map(({ recorded: _recorded, ...r }) => r);
+    },
+
+    async touchesSince(contactIds, since) {
+      if (contactIds.length === 0) return [];
+      const out: LeadTouch[] = [];
+      const activities = rows("timeline", await sb.from("crm_activities").select("contact_id, type, created_at, metadata").in("contact_id", contactIds).gte("created_at", since).order("created_at", { ascending: false }).limit(2000));
+      for (const a of activities) {
+        const direction = text((a.metadata as Row | null)?.direction);
+        // The lead's own reply and a bounce are not something the team did.
+        if (direction === "in" || direction === "bounce") continue;
+        out.push({ contactId: text(a.contact_id), type: text(a.type), at: text(a.created_at) });
+      }
+      const emails = rowsIfThere("lead emails", await sb.from("crm_lead_emails").select("contact_id, sent_at").in("contact_id", contactIds).gte("sent_at", since).limit(2000));
+      for (const e of emails) out.push({ contactId: text(e.contact_id), type: "email", at: text(e.sent_at) });
+      return out;
+    },
+
+    async newLeads(from, until, limit) {
+      const answer = await withProspectColumn((useColumn) => {
+        let q = sb.from("crm_contacts").select(useColumn ? `${LEAD_COLUMNS}, is_prospect` : LEAD_COLUMNS).eq("lead_status", "new").is("last_contacted_at", null).gte("created_at", from).lte("created_at", until);
+        if (useColumn) q = q.eq("is_prospect", false);
+        return q.order("created_at", { ascending: true }).limit(limit);
+      });
+      return rows("new leads", answer as Answer).map(leadOf);
+    },
+
+    // ── deals ──
+    async openDealsOf(userId, limit) {
+      const found = rows("deals", await sb.from("crm_deals").select("id, name, organization_id, workspace_id, updated_at, expected_close_date").eq("owner_id", userId).eq("status", "open").order("updated_at", { ascending: true }).limit(limit));
+      return found.map((d) => ({ id: text(d.id), name: text(d.name), organizationId: text(d.organization_id), workspaceId: orNull(d.workspace_id), updatedAt: text(d.updated_at), expectedCloseDate: orNull(d.expected_close_date) }));
+    },
+
+    async lastDealActivity(dealIds) {
+      if (dealIds.length === 0) return {};
+      // Newest first, so the latest of every deal comes early (as the Deals page reads it).
+      const found = rows("deal timeline", await sb.from("crm_activities").select("deal_id, created_at").in("deal_id", dealIds).order("created_at", { ascending: false }).limit(2000));
+      const out: Record<string, string> = {};
+      for (const a of found) if (a.deal_id && !out[text(a.deal_id)]) out[text(a.deal_id)] = text(a.created_at);
+      return out;
+    },
+  };
+}

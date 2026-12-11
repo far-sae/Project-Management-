@@ -323,4 +323,17 @@ describe('Follow-ups page', () => {
     expect(h.toast.success.mock.calls[0][0]).toMatch(/^Done\. The next one is due \d{1,2} \w{3} \d{4}, \d{2}:\d{2}\.$/);
     expect(h.refresh).toHaveBeenCalled();
   });
+
+  it('marks the follow-up a reminder led to (its link names it)', () => {
+    h.tasks = [task('t1', 'Ring Priya'), task('t2', 'Send the quote')];
+    const { container, unmount } = render(<MemoryRouter initialEntries={['/crm/tasks?follow-up=t2']}><CrmTasksPage /></MemoryRouter>);
+    const marked = container.querySelectorAll('tr[aria-current="true"]');
+    expect(marked).toHaveLength(1);
+    expect(marked[0].textContent).toContain('Send the quote');
+    unmount();
+    // Opened by the menu, or by a link to a follow-up that is gone: nothing is marked.
+    expect(show().container.querySelectorAll('tr[aria-current="true"]')).toHaveLength(0);
+    cleanup();
+    expect(render(<MemoryRouter initialEntries={['/crm/tasks?follow-up=gone']}><CrmTasksPage /></MemoryRouter>).container.querySelectorAll('tr[aria-current="true"]')).toHaveLength(0);
+  });
 });
