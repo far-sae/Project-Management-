@@ -146,6 +146,8 @@ export type ProspectSearch = {
   /** Credits the search used. */
   credits?: number;
   source?: LeadSource;
+  /** The data provider's plan hides email addresses and phone numbers: nobody shown can be added, and nothing was charged. */
+  contactHidden?: boolean;
 };
 
 /** Filters filled in from a description in plain words, and one sentence saying what was understood. */

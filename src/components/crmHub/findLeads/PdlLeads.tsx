@@ -119,6 +119,8 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
   /** The saved search whose filters are in the form, and the one the people on screen were found with (for the Results view). */
   const [openSearch, setOpenSearch] = useState<string | null>(null);
   const [foundWith, setFoundWith] = useState<string | null>(null);
+  /** The last answer came without email addresses: the data provider's plan hides them. Nobody can be added, and nothing was charged. */
+  const [contactHidden, setContactHidden] = useState(false);
 
   // A buyer group opened in the search: its filters go in the form. The person presses Search.
   const incomingAt = incoming?.at ?? 0;
@@ -168,6 +170,7 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
       setPeople((old) => (token && old ? [...old, ...found.filter((p) => !old.some((o) => o.id === p.id))] : found));
       if (!token) setChosen([]);
       setTotal(answer.total);
+      setContactHidden(answer.contactHidden === true);
       setNextToken(answer.nextToken ?? null);
       setCredits((n) => n + (answer.credits ?? found.length));
       setAsked(filters);
@@ -413,6 +416,16 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
                 {mayExport && <Button variant="outline" size="sm" onClick={downloadFound}><Download aria-hidden /> Download CSV</Button>}
               </div>
 
+              {contactHidden && (
+                <p role="status" aria-label="Email addresses are hidden" className="rounded-lg border border-warning/40 bg-warning-soft px-4 py-3 text-sm text-warning-soft-foreground">
+                  <span className="font-medium">Email addresses are not available right now, so these people cannot be added.</span>{' '}
+                  You were not charged for this search.{' '}
+                  <SetupHint other={null}>
+                    The People Data Labs account is on its free plan, which answers only yes or no where an email or a phone number would be.
+                    Move the account to a plan with contact data, then search again.
+                  </SetupHint>
+                </p>
+              )}
               <div className="overflow-x-auto rounded-xl border border-border bg-card">
                 <table className="w-full min-w-[60rem] text-sm">
                   <thead>
@@ -439,23 +452,26 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
                       const done = added.has(p.id);
                       const status = checks.get(p.email.toLowerCase());
                       return (
-                        <tr key={p.id} className={cn('border-b border-border align-top last:border-b-0 hover:bg-muted/40', chosen.includes(p.id) && 'bg-primary/[0.04]')}>
+                        <tr key={p.id} className={cn('border-b border-border align-middle last:border-b-0 hover:bg-muted/40', chosen.includes(p.id) && 'bg-primary/[0.04]')}>
                           <td className="px-3 py-2">
-                            {!lead && !done && p.email !== '' && (
+                            {!lead && !done && (p.email !== '' ? (
                               <input
                                 type="checkbox" className="h-4 w-4 accent-primary" aria-label={`Choose ${name}`} checked={chosen.includes(p.id)}
                                 onChange={(e) => setChosen((old) => (e.target.checked ? [...old, p.id] : old.filter((v) => v !== p.id)))}
                               />
-                            )}
+                            ) : (
+                              // Nobody can be added without an email: the box is there, greyed out, and says why.
+                              <input type="checkbox" className="h-4 w-4 cursor-not-allowed opacity-40" disabled aria-label={`${name} has no email and cannot be added`} title="No email, so this person cannot be added" />
+                            ))}
                           </td>
                           <td className="px-3 py-2">
                             <span className="flex items-center gap-2.5">
                               <Initials name={name} />
-                              <span className="font-medium text-foreground">{name}</span>
+                              <span className="min-w-0 font-medium text-foreground">{name}</span>
                               {p.linkedinUrl && (
                                 <a
                                   href={p.linkedinUrl} target="_blank" rel="noopener noreferrer" aria-label={`LinkedIn of ${name}`}
-                                  className="inline-flex h-5 w-5 items-center justify-center rounded bg-[#0a66c2] text-[10px] font-bold text-white hover:opacity-90"
+                                  className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[#0a66c2] text-[10px] font-bold text-white hover:opacity-90"
                                 >
                                   in
                                 </a>
@@ -469,7 +485,7 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
                               <span className="block text-xs">{[p.company?.website, p.company?.sizeRange && `${p.company.sizeRange} people`].filter(Boolean).join(' · ')}</span>
                             )}
                           </td>
-                          <td className="px-3 py-2 text-muted-foreground">{placeOf(p) || '—'}</td>
+                          <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">{placeOf(p) || '—'}</td>
                           <td className="px-3 py-2">
                             {done ? <StatusPill tone="success">Added</StatusPill>
                               : lead ? <StatusPill tone="neutral">Already added</StatusPill>
@@ -478,7 +494,7 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
                                     <span className="break-all text-foreground">{p.email}</span>
                                     {status && <span title={CHECK_PILL[status].hint}><StatusPill tone={CHECK_PILL[status].tone}>{CHECK_PILL[status].text}</StatusPill></span>}
                                   </span>
-                                ) : <span className="text-muted-foreground">No email</span>}
+                                ) : <span className="whitespace-nowrap text-muted-foreground">No email</span>}
                           </td>
                           <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">
                             {p.phone ? (

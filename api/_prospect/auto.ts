@@ -40,6 +40,8 @@ export const SEARCH_DAILY_MAX = 50;
 export const ORG_DAILY_MAX = 100;
 /** One search a call: the function has 60 seconds, and a search can take most of them. */
 const SEARCHES_A_RUN = 1;
+/** What a run writes down when the data provider's plan hides email addresses (it answers "true" where one would be). */
+export const CONTACT_HIDDEN_NOTE = "Email addresses are not available right now, so nobody was added. Nothing was charged.";
 
 export type AutoSearch = {
   id: string;
@@ -168,6 +170,11 @@ async function runPdl(d: AutoDeps, config: ProspectConfig, credits: Credits, sea
     await credits.refund(held);
     if (e instanceof PdlError) return { added: 0, note: pdlNote(e) };
     throw e;
+  }
+  // The provider's plan hides the addresses: nobody can be added, so nothing is charged and the run says why.
+  if (result.contactHidden) {
+    await credits.refund(held);
+    return { added: 0, note: CONTACT_HIDDEN_NOTE };
   }
   // Every lead that came back was paid for at the provider, added or not. All of them: what was taken is the payment.
   // Fewer: it is given back, and the people who came are charged.

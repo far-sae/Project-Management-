@@ -213,6 +213,15 @@ async function search(d: ProspectDeps, r: RouteRequest, now: Date): Promise<Rout
   // Somebody who asked to be deleted is not handed back, and not charged for (the do-not-contact list).
   const gone = d.doNotContact && result.people.length > 0 ? await d.doNotContact(organizationId, result.people.map((p) => p.email)) : null;
   const people = gone && gone.size > 0 ? result.people.filter((p) => !gone.has(p.email.toLowerCase())) : result.people;
+  // The plan at People Data Labs hides the addresses ("true" where an email would be): nobody here can be
+  // written to, so nothing is charged and the page says so.
+  if (result.contactHidden) {
+    await credits.refund(held);
+    const hiddenOut: ProspectSearch = {
+      source: "pdl", total: result.total, page: 1, perPage: size, people: [], found: people, nextToken: null, credits: 0, contactHidden: true,
+    };
+    return { status: 200, json: hiddenOut };
+  }
   // A whole page: what was taken is the payment. Fewer: it is given back, and the people who came are charged.
   if (people.length < size) {
     await credits.refund(held);

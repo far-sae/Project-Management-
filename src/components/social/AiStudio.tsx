@@ -85,7 +85,7 @@ function Choice<T extends string | number>({ label, value, options, onChange, di
   label: string; value: T; options: Array<{ value: T; label: React.ReactNode; name: string }>; onChange: (next: T) => void; disabled?: boolean;
 }) {
   return (
-    <div role="group" aria-label={label} className="flex flex-wrap gap-1 rounded-md border border-border p-0.5">
+    <div role="group" aria-label={label} className="inline-flex w-fit max-w-full flex-wrap gap-1 self-start rounded-md border border-border p-0.5">
       {options.map((o) => (
         <Button
           key={String(o.value)} type="button" size="sm" aria-label={o.name} disabled={disabled}
@@ -271,7 +271,7 @@ export const AiStudio: React.FC<Props> = ({ workspaceId, accounts, onOpenCompose
   const failedReason = job?.status === 'failed' ? publicText(job.reason ?? '', STUDIO_FAILED) : null;
 
   return (
-    <div className="mx-auto flex w-full min-w-0 max-w-4xl flex-col gap-4 pt-3" aria-label="AI Studio" role="region">
+    <div className="flex w-full min-w-0 flex-col gap-4 pt-3" aria-label="AI Studio" role="region">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="flex items-center gap-2 text-lg font-semibold"><Wand2 className="h-5 w-5 text-primary" aria-hidden />AI Studio</h2>
@@ -280,6 +280,8 @@ export const AiStudio: React.FC<Props> = ({ workspaceId, accounts, onOpenCompose
         <Button variant="outline" size="sm" onClick={startAgain}><RotateCcw aria-hidden />Start again</Button>
       </div>
 
+      {/* The whole width of the page: writing on the left, making and posting on the right. One column on a narrow screen. */}
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
       <Step n={1} title="Write" hint="A few words are enough. The AI writes the title, the caption, the hashtags and the tags.">
         <div className={FIELD}>
           <Label htmlFor={`${id}-about`}>What is the post about?</Label>
@@ -405,6 +407,8 @@ export const AiStudio: React.FC<Props> = ({ workspaceId, accounts, onOpenCompose
         )}
       </Step>
 
+
+        <div className="flex min-w-0 flex-col gap-4">
       <Step n={2} title={video ? 'Make the video' : 'Make the picture'} hint={video ? `A video of ${work.seconds} seconds, made by AI. It takes a few minutes.` : 'A picture made by AI. It takes about a minute.'}>
         {mediaOff && (
           <div role="status" className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm text-foreground">
@@ -500,6 +504,8 @@ export const AiStudio: React.FC<Props> = ({ workspaceId, accounts, onOpenCompose
           </span>
         </div>
       </Step>
+        </div>
+      </div>
     </div>
   );
 };

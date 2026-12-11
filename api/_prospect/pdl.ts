@@ -178,7 +178,14 @@ function personOf(raw: unknown): RevealedPerson | null {
   };
 }
 
-export type PdlResult = { total: number; people: RevealedPerson[]; nextToken: string | null; credits: number };
+export type PdlResult = {
+  total: number; people: RevealedPerson[]; nextToken: string | null; credits: number;
+  /**
+   * The account's plan hides addresses: People Data Labs answered `true` where an email or a phone number
+   * would be (its free plan does), and no real email came back. Nobody of this answer can be written to.
+   */
+  contactHidden: boolean;
+};
 
 /** One search: up to `size` people (each costs a credit), and the token that brings the next ones. */
 export async function pdlSearch(
@@ -202,7 +209,7 @@ export async function pdlSearch(
   } catch {
     throw new PdlError(0);
   }
-  if (response.status === 404) return { total: 0, people: [], nextToken: null, credits: 0 };
+  if (response.status === 404) return { total: 0, people: [], nextToken: null, credits: 0, contactHidden: false };
   if (!response.ok) throw new PdlError(response.status);
   let json: Record<string, unknown>;
   try {
@@ -210,7 +217,10 @@ export async function pdlSearch(
   } catch {
     throw new PdlError(0);
   }
-  const people = (Array.isArray(json.data) ? json.data : []).map(personOf).filter((p): p is RevealedPerson => p !== null);
+  const rows = Array.isArray(json.data) ? json.data : [];
+  const people = rows.map(personOf).filter((p): p is RevealedPerson => p !== null);
+  // "true" in the place of an address, and not one real email in the whole answer: the plan hides them.
+  const contactHidden = rows.some((r) => obj(r)?.work_email === true || obj(r)?.mobile_phone === true) && people.every((p) => p.email === "");
   const total = typeof json.total === "number" && json.total >= 0 ? Math.floor(json.total) : people.length;
   const spent = Number(response.headers.get("x-call-credits-spent"));
   const token = str(json.scroll_token, 2000);
@@ -219,5 +229,6 @@ export async function pdlSearch(
     people,
     nextToken: token && people.length > 0 ? token : null,
     credits: Number.isFinite(spent) && spent >= 0 && response.headers.has("x-call-credits-spent") ? spent : people.length,
+    contactHidden,
   };
 }

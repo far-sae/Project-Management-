@@ -77,7 +77,7 @@ export const LINK_MESSAGE = 'Enter your meeting link, starting with https://';
 
 /** One box of the page: a titled, bordered section. */
 const Section: React.FC<{ title: string; description?: React.ReactNode; children: React.ReactNode }> = ({ title, description, children }) => (
-  <section className="max-w-3xl overflow-hidden rounded-lg border border-border bg-background">
+  <section className="overflow-hidden rounded-lg border border-border bg-background">
     <div className="flex min-h-11 flex-col justify-center border-b border-border px-4 py-2.5">
       <h2 className="text-sm font-semibold text-foreground">{title}</h2>
       {description && <p className="mt-1 text-pretty text-xs text-muted-foreground">{description}</p>}
@@ -265,18 +265,21 @@ export const CrmBookingPage: React.FC = () => {
                 <SetupHint>{BOOKING_NEWER_MESSAGE}</SetupHint>
               </p>
             )}
+            {/* The whole width of the page: the settings on the left, what people will see on the right (it stays in view while the settings are scrolled). */}
+            <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(22rem,0.8fr)]">
+            <div className="flex min-w-0 flex-col gap-6">
             <Section title="Your link" description="Send it in an email, or copy it from a lead's page. Nobody can book while the page is off.">
               <div className="flex flex-col gap-4 p-4">
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <Label htmlFor={`${id}-on`} className="text-sm font-medium">Booking page is on</Label>
+                    <Label htmlFor={`${id}-on`} className="text-sm font-medium">{form.enabled ? 'Booking page is on' : 'Booking page is off'}</Label>
                     <p className="text-xs text-muted-foreground">{form.enabled ? 'People with the link can book a time.' : 'Off: the link shows that the page is not available.'}</p>
                   </div>
-                  <Switch id={`${id}-on`} checked={form.enabled} onCheckedChange={(on) => set('enabled', on)} />
+                  <Switch id={`${id}-on`} aria-label="Booking page is on" checked={form.enabled} onCheckedChange={(on) => set('enabled', on)} />
                 </div>
                 <div className={FIELD}>
                   <Label htmlFor={`${id}-slug`}>Link name</Label>
-                  <div className="flex max-w-xl items-stretch overflow-hidden rounded-md border border-input bg-background focus-within:ring-2 focus-within:ring-ring">
+                  <div className="flex items-stretch overflow-hidden rounded-md border border-input bg-background focus-within:ring-2 focus-within:ring-ring">
                     <span className="hidden shrink-0 items-center border-r border-input bg-muted px-2 text-xs text-muted-foreground sm:flex">{bookingUrl('')}</span>
                     <input
                       id={`${id}-slug`}
@@ -308,11 +311,11 @@ export const CrmBookingPage: React.FC = () => {
               <div className="flex flex-col gap-4 p-4">
                 <div className={FIELD}>
                   <Label htmlFor={`${id}-title`}>Title</Label>
-                  <Input id={`${id}-title`} className="max-w-xl" maxLength={TITLE_MAX} value={form.title} onChange={(e) => set('title', e.target.value)} placeholder="Intro call" />
+                  <Input id={`${id}-title`} maxLength={TITLE_MAX} value={form.title} onChange={(e) => set('title', e.target.value)} placeholder="Intro call" />
                 </div>
                 <div className={FIELD}>
                   <Label htmlFor={`${id}-intro`}>Short text <span className="font-normal text-muted-foreground">(optional)</span></Label>
-                  <Textarea id={`${id}-intro`} className="max-w-xl" rows={3} maxLength={INTRO_MAX} value={form.intro} onChange={(e) => set('intro', e.target.value)} placeholder="What the meeting is for, in a line or two." />
+                  <Textarea id={`${id}-intro`} rows={3} maxLength={INTRO_MAX} value={form.intro} onChange={(e) => set('intro', e.target.value)} placeholder="What the meeting is for, in a line or two." />
                 </div>
               </div>
             </Section>
@@ -503,7 +506,7 @@ export const CrmBookingPage: React.FC = () => {
               </div>
             </Section>
 
-            <div className="flex max-w-3xl flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <Button type="submit" disabled={saving || !dirty}>
                 {saving && <Loader2 className="animate-spin" aria-hidden />}{saved ? 'Save changes' : 'Save booking page'}
               </Button>
@@ -511,6 +514,8 @@ export const CrmBookingPage: React.FC = () => {
               {!problem && saved && !dirty && <p className="text-sm text-muted-foreground">All changes are saved.</p>}
             </div>
 
+            </div>
+            <div className="min-w-0 xl:sticky xl:top-4">
             <Section title="Preview" description="What people see with these settings. On the real page your meetings and bookings are taken out.">
               <div className="p-4">
                 <div className="mx-auto flex w-full max-w-md flex-col gap-4 rounded-xl border border-border bg-card p-4">
@@ -532,6 +537,9 @@ export const CrmBookingPage: React.FC = () => {
                 </div>
               </div>
             </Section>
+
+            </div>
+            </div>
 
             <Section title="Booked meetings" description="Meetings booked on a booking page that have not happened yet.">
               {bookings.length === 0 ? (

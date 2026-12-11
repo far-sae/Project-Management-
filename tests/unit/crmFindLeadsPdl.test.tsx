@@ -140,6 +140,28 @@ describe('a search', () => {
     expect(screen.getByText(/140 people found/)).toBeTruthy();
   });
 
+  it('says so when the email addresses are hidden: nobody can be chosen, and nothing was charged', async () => {
+    h.searchPdl.mockResolvedValue({ ...PAGE, credits: 0, nextToken: null, contactHidden: true, found: [person('p1', 'Priya', '', { phone: '' }), person('p2', 'Tom', '', { phone: '' })] });
+    await show();
+    await runSearch();
+    const note = screen.getByRole('status', { name: 'Email addresses are hidden' });
+    expect(note.textContent).toContain('Email addresses are not available right now');
+    expect(note.textContent).toContain('You were not charged');
+    // A customer reads nothing about the data provider or its plans.
+    expect(note.textContent).not.toMatch(/People Data Labs|plan/i);
+    // The box of a person without an email is there, greyed out, and says why.
+    const box = within(row('Priya Nair')).getByRole('checkbox') as HTMLInputElement;
+    expect(box.disabled).toBe(true);
+    expect(box.getAttribute('aria-label')).toBe('Priya Nair has no email and cannot be added');
+    cleanup();
+
+    // The people who run the site read what to do.
+    h.internals.visible = true;
+    await show();
+    await runSearch();
+    expect(screen.getByRole('status', { name: 'Email addresses are hidden' }).textContent).toMatch(/People Data Labs.*free plan/);
+  });
+
   it('brings more people from where it stopped, added below', async () => {
     h.searchPdl.mockResolvedValueOnce(PAGE).mockResolvedValueOnce({ ...PAGE, credits: 1, nextToken: null, found: [person('p4', 'Sam', 'sam@harbour.example')] });
     await show();

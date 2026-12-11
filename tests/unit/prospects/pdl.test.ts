@@ -109,7 +109,7 @@ describe("a People Data Labs search", () => {
     expect(JSON.parse(url.searchParams.get("query")!)).toHaveProperty("bool");
     expect(url.toString()).not.toContain("pdl-key");
     expect(out).toEqual({
-      total: 1234, nextToken: "next-1", credits: 1,
+      total: 1234, nextToken: "next-1", credits: 1, contactHidden: false,
       people: [{
         id: "pdl-1", firstName: "Elena", lastName: "Rossi", title: "Head of Operations", email: "elena@northwind.example", emailStatus: "",
         linkedinUrl: "https://linkedin.com/in/elena-rossi", city: "Leeds", state: "England", country: "United Kingdom", phone: "+447700900123",
@@ -128,7 +128,7 @@ describe("a People Data Labs search", () => {
 
   it("finds nobody, without failing, when there is no match", async () => {
     const { fn } = fakeFetch(404, { status: 404, error: { type: "not_found", message: "No records were found matching your request" } });
-    expect(await pdlSearch(fn, "k", readFilters({ titles: ["CEO"] }), 10, null, NOW)).toEqual({ total: 0, people: [], nextToken: null, credits: 0 });
+    expect(await pdlSearch(fn, "k", readFilters({ titles: ["CEO"] }), 10, null, NOW)).toEqual({ total: 0, people: [], nextToken: null, credits: 0, contactHidden: false });
   });
 
   it("fails with the status only, never People Data Labs' own words", async () => {
