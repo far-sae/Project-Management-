@@ -7,7 +7,10 @@ import type { FullProspectFilters, RevealedCompany, RevealedPerson } from "./sha
  * customers, which Apollo's standard licence does not.
  *
  *  - One credit for each person returned. There is no free look first, so the
- *    size asked for is the most a search can cost.
+ *    size asked for is the most a search can cost. (The "preview search" that
+ *    only counts is for enterprise accounts with a key of its own.) A count,
+ *    for buyer groups, is therefore the smallest search there is: one person,
+ *    and the `total` that comes with every answer (groupRoutes.ts).
  *  - The search is a GET with the Elasticsearch query in the address; the key
  *    goes in the X-Api-Key header, never in the address.
  *  - Only the work email is used: the `emails` list holds old addresses, which

@@ -17,6 +17,12 @@ type Row = Record<string, unknown>;
 const notSetUp = (error: { code?: string; message?: string }): boolean =>
   error.code === "42P01" || error.code === "PGRST205" || /schema cache|does not exist/i.test(error.message ?? "");
 
+/** The database does not have the column that says which search found a person yet (migration 275). */
+export const isSearchColumnMissing = (error: { code?: string; message?: string } | null | undefined): boolean => {
+  const msg = error?.message ?? "";
+  return (error?.code === "PGRST204" || error?.code === "42703" || /column/i.test(msg)) && /lead_search_id/.test(msg);
+};
+
 /** The columns of a company that Apollo fills. An older database may lack some: the company is then made by its name alone. */
 const COMPANY_DETAILS = ["website", "industry", "phone", "city", "state", "country", "company_size"] as const;
 const PAGE = 1000;
@@ -126,7 +132,10 @@ export function supabaseAutoStore(sb: SupabaseClient): AutoStore {
       // A prospect of the Email page, not a CRM lead (migration 235; as before until it is run).
       const insert = (values: Row) => withProspectColumn((useColumn) => sb.from("crm_contacts").insert(useColumn ? { ...values, is_prospect: true } : values));
       const checked = lead.phoneCheck?.checkedAt ? { ...row, ...phoneCheckColumns(lead.phoneCheck) } : null;
-      let { error } = await insert(checked ?? row);
+      // Which search found the person is kept from 275 on; before that the person is added without it.
+      const found = lead.searchId ? { lead_search_id: lead.searchId } : null;
+      let { error } = await insert({ ...(checked ?? row), ...found });
+      if (error && found && isSearchColumnMissing(error)) ({ error } = await insert(checked ?? row));
       // The phone check is kept from 256 on; before that the person is added without it.
       if (error && checked && isPhoneCheckColumnMissing(error)) ({ error } = await insert(row));
       if (error) throw new Error("a lead could not be added");

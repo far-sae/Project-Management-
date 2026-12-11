@@ -2,10 +2,11 @@
 // The database lets a person read their own rows, and the owner and admins
 // read all rows of their organisation. Only the owner changes them
 // (supabase/migrations/242_owner_controls_access.sql), except the AI switches
-// of a member or a viewer, which an admin may set too (262_ai_access_by_admins.sql).
+// of a member or a viewer, and the parts that are given (buyer groups, payroll
+// tax), which an admin who has them may set too (262_ai_access_by_admins.sql,
+// 275_buyer_groups.sql).
 import { supabase } from '@/services/supabase/config';
-import { ACCESS_AREAS, ACCESS_NOT_SET_UP_MESSAGE, isAccessKey, isAccessLevel, isPartKey, type AccessArea, type AccessLevel, type MemberAccess } from '@/lib/memberAccess';
-import { AI_KEYS } from '../../../api/_automation/shared/aiChat';
+import { ACCESS_AREAS, ACCESS_NOT_SET_UP_MESSAGE, ADMIN_GIVABLE_KEYS, isAccessKey, isAccessLevel, isPartKey, type AccessArea, type AccessLevel, type MemberAccess } from '@/lib/memberAccess';
 
 type Row = Record<string, unknown>;
 type DbError = { code?: string; message?: string } | null;
@@ -81,9 +82,9 @@ export async function clearMemberPages(organizationId: string, userId: string): 
 /**
  * Keeps what the owner closed for one admin. An admin has every page and part
  * until one is closed, so only the closed ones get a row ('off'); the rows of
- * those that are open again are taken away. HR is the other way round: an
- * admin has it only with a row that gives it (`given`), like a member. Only
- * the owner is let through.
+ * those that are open again are taken away. HR is the other way round, and so
+ * is payroll tax: an admin has it only with a row that gives it (`given`),
+ * like a member. Only the owner is let through.
  */
 export async function saveAdminPages(
   organizationId: string, userId: string, closed: string[], open: string[], grantedBy?: string,
@@ -108,16 +109,17 @@ export async function saveAdminPages(
 }
 
 /**
- * The AI switches of one member or viewer, as an admin (or the owner) sets
- * them on Team -> Pages. For a member and a viewer the AI page and each agent
- * are off until given: a switch turned on gets a row 'use', one turned off
- * loses its row. Only the AI keys are written: the database lets an admin
- * write nothing else (262_ai_access_by_admins.sql).
+ * The switches of one member or viewer that are off until given, as an admin
+ * (or the owner) sets them on Team -> Pages: the AI page and each agent, buyer
+ * groups and lookalikes, and payroll tax. A switch turned on gets a row 'use',
+ * one turned off loses its row. Only these keys are written: the database lets
+ * an admin write nothing else, and only what the admin has themselves
+ * (262_ai_access_by_admins.sql, 275_buyer_groups.sql).
  */
-export async function saveAiParts(organizationId: string, userId: string, give: string[], take: string[], grantedBy?: string): Promise<void> {
+export async function saveGivenParts(organizationId: string, userId: string, give: string[], take: string[], grantedBy?: string): Promise<void> {
   const now = new Date().toISOString();
-  const giving = [...new Set(give.filter((k) => AI_KEYS.includes(k)))];
-  const taking = [...new Set(take.filter((k) => AI_KEYS.includes(k) && !giving.includes(k)))];
+  const giving = [...new Set(give.filter((k) => ADMIN_GIVABLE_KEYS.includes(k)))];
+  const taking = [...new Set(take.filter((k) => ADMIN_GIVABLE_KEYS.includes(k) && !giving.includes(k)))];
   if (giving.length) {
     const rows = giving.map((area) => ({ organization_id: organizationId, user_id: userId, area, level: 'use' as AccessLevel, granted_by: grantedBy ?? null, updated_at: now }));
     const { error } = await supabase.from('org_member_access').upsert(rows, { onConflict: 'organization_id,user_id,area' });
@@ -128,3 +130,6 @@ export async function saveAiParts(organizationId: string, userId: string, give: 
     if (error) throw failure(error);
   }
 }
+
+/** The name it had while an admin could set only the AI switches. */
+export const saveAiParts = saveGivenParts;

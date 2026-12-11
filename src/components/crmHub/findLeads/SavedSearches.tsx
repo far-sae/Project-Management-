@@ -6,7 +6,7 @@
 // Data Labs credits with nobody watching, so it is off until somebody switches it on
 // here, it says what it will cost first, and it says what the last run did.
 import { publicText } from '@/lib/publicError';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { format } from 'date-fns';
 import { Bookmark, Loader2, Trash2, Zap } from 'lucide-react';
 import { toast } from 'sonner';
@@ -28,9 +28,13 @@ interface Props {
   onLoad: (filters: ProspectFilters) => void;
   /** Phone numbers can be checked (1 credit each): a search may then check its new people's numbers too. */
   phoneCheck?: boolean;
+  /** Told which saved search is open (null: none), so what is found from it can be counted for it. */
+  onOpen?: (id: string | null) => void;
+  /** Goes up when searches were saved elsewhere (buyer groups): the list is read again. */
+  refreshKey?: number;
 }
 
-export const SavedSearches: React.FC<Props> = ({ organizationId, workspaceId, current, onLoad, phoneCheck = false }) => {
+export const SavedSearches: React.FC<Props> = ({ organizationId, workspaceId, current, onLoad, phoneCheck = false, onOpen, refreshKey = 0 }) => {
   const [searches, setSearches] = useState<LeadSearch[]>([]);
   const [ready, setReady] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -59,14 +63,21 @@ export const SavedSearches: React.FC<Props> = ({ organizationId, workspaceId, cu
   }, [workspaceId]);
 
   useEffect(() => { setLoading(true); setOpenId(''); void load(); }, [load]);
+  // Searches were saved elsewhere: the list is read again, and the one that is open stays open.
+  useEffect(() => { if (refreshKey > 0) void load(); }, [refreshKey, load]);
 
   const open = searches.find((s) => s.id === openId) ?? null;
+  const tellOpen = useRef(onOpen);
+  tellOpen.current = onOpen;
+  useEffect(() => { tellOpen.current?.(open ? open.id : null); }, [open?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pick = (id: string) => {
     setOpenId(id);
     setNaming(false);
     setConfirmingAuto(false);
     const found = searches.find((s) => s.id === id);
+    // Said also when the same search is chosen again: its filters are back in the form.
+    onOpen?.(found ? found.id : null);
     if (found) {
       onLoad(found.filters);
       setLimitText(String(found.autoDailyLimit));

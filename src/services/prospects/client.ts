@@ -10,6 +10,7 @@ import { publicMessage } from '@/lib/publicError';
 import { creditsChanged } from '@/services/creditsSignal';
 import { supabase } from '@/services/supabase/config';
 import type { ProspectAssist, ProspectFilters, ProspectPhoneCheck, ProspectRecordCheck, ProspectSearch, ProspectSetup, ProspectVerify } from '../../../api/_prospect/shared/types';
+import type { GroupCounts, GroupResults, GroupsDraft, LookalikeDraft, LookalikeFacts, SiteNotes } from '../../../api/_prospect/shared/groups';
 
 const BASE = '/api/voice/prospects/';
 
@@ -86,8 +87,34 @@ export const assistProspects = (workspaceId: string, text: string): Promise<Pros
 export const searchPdl = (
   workspaceId: string,
   filters: ProspectFilters,
-  opts: { perPage: number; nextToken: string | null; excludeEmails: string[] },
+  /** `searchId`: the saved search the filters came from, so the Results view can say what that search has cost. */
+  opts: { perPage: number; nextToken: string | null; excludeEmails: string[]; searchId?: string | null },
 ): Promise<ProspectSearch> => json<ProspectSearch>('search', { workspaceId, filters, ...opts });
+
+// ── buyer groups, lookalikes and the results board (api/_prospect/groupRoutes.ts) ──
+
+const ws = (workspaceId: string): string => `workspaceId=${encodeURIComponent(workspaceId)}`;
+
+/** The website written down for the workspace, to start from. Free. */
+export const buyerGroupsStart = (workspaceId: string): Promise<{ website: string }> => json<{ website: string }>(`groups/start?${ws(workspaceId)}`);
+
+/** The AI reads the person's own website. Paid once; nothing when it could not be read. */
+export const readOwnSite = (workspaceId: string, website: string): Promise<SiteNotes> => json<SiteNotes>('groups/site', { workspaceId, website });
+
+/** The AI makes three to five buyer groups from the notes on the website. Paid once; nothing when it made none. */
+export const draftBuyerGroups = (workspaceId: string, notes: string): Promise<GroupsDraft> => json<GroupsDraft>('groups/draft', { workspaceId, notes });
+
+/** How many people match each group (at most five). Paid for each group that somebody matches: there is no free count. */
+export const countBuyerGroups = (workspaceId: string, groups: ProspectFilters[]): Promise<GroupCounts> => json<GroupCounts>('groups/count', { workspaceId, groups });
+
+/** The companies of the Won deals and what they share. Free. */
+export const lookalikeFacts = (workspaceId: string): Promise<LookalikeFacts> => json<LookalikeFacts>(`lookalike/facts?${ws(workspaceId)}`);
+
+/** Groups of companies like the ones already won. `enrich`: look up the companies with a missing fact first (paid for each one found). */
+export const draftLookalikes = (workspaceId: string, enrich: boolean): Promise<LookalikeDraft> => json<LookalikeDraft>('lookalike/draft', { workspaceId, enrich });
+
+/** What became of the people each saved search found. Free. */
+export const groupResults = (workspaceId: string): Promise<GroupResults> => json<GroupResults>(`results?${ws(workspaceId)}`);
 
 /** Whether emails are real (MillionVerifier), at most 100 at a time. Uses one MillionVerifier credit each. */
 export const verifyProspectEmails = (workspaceId: string, emails: string[]): Promise<ProspectVerify> =>

@@ -359,6 +359,32 @@ export function aiKeysAdminMayGive(me: { partOpen: (key: string) => boolean; can
   return out;
 }
 
+/**
+ * The parts outside the AI that are off until given, and that an admin who
+ * has them may give too: buyer groups and lookalikes, and payroll tax.
+ */
+export const GIVEN_PARTS: readonly string[] = ['crm_buyer_groups', 'hr_payroll_tax'];
+
+/** Every switch an admin may ever change on Team -> Pages: the AI switches and the parts that are given. */
+export const ADMIN_GIVABLE_KEYS: readonly string[] = [...AI_KEYS, ...GIVEN_PARTS];
+
+/**
+ * The switches an admin may give a member or a viewer on Team -> Pages: only
+ * those the admin has themselves. The AI switches as above, and:
+ *  - buyer groups, when they are open for the admin (on until the owner
+ *    closes them), with Find leads and the CRM page;
+ *  - payroll tax, only when the owner gave it to the admin (it is off for an
+ *    admin too until given), with Payroll and the HR page.
+ * The database says the same: 262_ai_access_by_admins.sql and
+ * 275_buyer_groups.sql (admin_may_set_ai).
+ */
+export function keysAdminMayGive(me: { partOpen: (key: string) => boolean; canAccessPage: (page: AccessArea) => boolean }): string[] {
+  const out = aiKeysAdminMayGive(me);
+  if (me.partOpen('crm_buyer_groups') && me.partOpen('crm_find_leads') && me.canAccessPage('crm')) out.push('crm_buyer_groups');
+  if (me.partOpen('hr_payroll_tax') && me.partOpen('hr_payroll') && me.canAccessPage('hr')) out.push('hr_payroll_tax');
+  return out;
+}
+
 /** The parts closed for a person, as rows to keep: only the closed ones say anything. */
 export const closedParts = (access: MemberAccess | undefined, role: AccessRole = 'member'): Record<string, AccessLevel> => {
   const out: Record<string, AccessLevel> = {};

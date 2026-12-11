@@ -21,6 +21,8 @@ import { readLeadOrgs, readProspectConfig, type EveryTeam } from "./_prospect/co
 import { supabasePhoneCheckStore } from "./_prospect/phoneStore.js";
 import { OTHER_WORKSPACE_MESSAGE, workspaceFencedOut } from "./_signroom/adminFence.js";
 import { supabaseRecordCheckStore } from "./_prospect/recordStore.js";
+import { supabaseGroupsStore } from "./_prospect/groupsStore.js";
+import { supabaseAiChatStore } from "./_automation/aiChatStore.js";
 import { route as prospectRoute } from "./_prospect/router.js";
 import { route as realRoute, webhook as realWebhook, WEBHOOKS, type RouteRequest, type RouteResult, type VoiceDeps, type Webhook, type WebhookRequest } from "./_voice/router.js";
 import { supabaseStore } from "./_voice/store.js";
@@ -39,8 +41,12 @@ import { answerToken, callToken } from "./_voice/token.js";
  * three addresses that answer gives it. Those requests carry no sign-in and no
  * Origin; each is checked by the provider's signature over the exact address
  * and fields it sent, made with the account's Auth Token.
+ *
+ * Calls and searches answer in seconds. The long limit is for buyer groups in
+ * Find leads, where the AI reads a business's own website (up to 150 seconds)
+ * before it answers (_prospect/groupRoutes.ts).
  */
-export const config = { maxDuration: 60 };
+export const config = { maxDuration: 300 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -401,6 +407,11 @@ export default voiceHandler({
       store: deps.store, fetch: deps.fetch, config: () => readProspectConfig(), ai: prospectAi(), credits: deps.credits, everyTeam: everyTeamPays(),
       leadOrgs: () => readLeadOrgs(), phoneAccount: phoneLookupAccount, phoneStore: sb ? supabasePhoneCheckStore(sb) : undefined,
       recordStore: sb ? supabaseRecordCheckStore(sb) : undefined,
+      // Buyer groups and lookalikes: the AI that reads the website and makes the groups (its use is charged in
+      // credits, so no usage row is kept), what the owner opened or closed for the person, and the CRM they read.
+      thinker: { claude: claudeClient(process.env.ANTHROPIC_API_KEY), store: { insertUsage: async () => undefined } },
+      access: sb ? supabaseAiChatStore(sb).access : undefined,
+      groups: sb ? supabaseGroupsStore(sb) : undefined,
     }, r);
   },
   numbers: async (_deps, r) => {

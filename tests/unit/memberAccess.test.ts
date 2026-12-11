@@ -32,7 +32,7 @@ vi.mock('@/services/supabase/config', () => ({
   },
 }));
 
-import { clearMemberPages, loadMyAccess, loadOrgAccess, saveAdminPages, saveMemberPages } from '@/services/supabase/memberAccess';
+import { clearMemberPages, loadMyAccess, loadOrgAccess, saveAdminPages, saveAiParts, saveGivenParts, saveMemberPages } from '@/services/supabase/memberAccess';
 import { ACCESS_AREAS, ACCESS_NOT_SET_UP_MESSAGE, givenIn, hasOwnPages, pagesFor, pagesOn } from '@/lib/memberAccess';
 
 const ORG = '22222222-2222-4222-8222-222222222222';
@@ -247,6 +247,27 @@ describe('what the browser writes', () => {
       ['crm', 'off', 'u-admin'], ['action_delete', 'off', 'u-admin'],
     ]);
     expect(h.calls[1]).toMatchObject({ op: 'delete', filters: [['organization_id', ORG], ['user_id', 'u-admin'], ['area', ['reports', 'project_chat']]] });
+  });
+
+  it('gives an admin a part that is theirs only when given (payroll tax), as a row', async () => {
+    await saveAdminPages(ORG, 'u-admin', ['action_delete'], ['reports', 'hr_payroll_tax'], OWNER, { hr: 'use', hr_payroll_tax: 'use' });
+    expect((h.calls[0].values as Array<Record<string, unknown>>).map((r) => [r.area, r.level])).toEqual([
+      ['action_delete', 'off'], ['hr', 'use'], ['hr_payroll_tax', 'use'],
+    ]);
+    // What is given is not taken away again by the same save.
+    expect(h.calls[1]).toMatchObject({ op: 'delete', filters: [['organization_id', ORG], ['user_id', 'u-admin'], ['area', ['reports']]] });
+  });
+
+  it('the switches an admin gives: the AI, buyer groups and payroll tax, and nothing else', async () => {
+    await saveGivenParts(ORG, 'u-junaid', ['ai_email', 'crm_buyer_groups', 'hr_payroll_tax', 'crm', 'action_delete'], ['ai_hr', 'crm_invoices', 'crm_buyer_groups'], 'u-admin');
+    expect(h.calls).toHaveLength(2);
+    expect((h.calls[0].values as Array<Record<string, unknown>>).map((r) => [r.area, r.level, r.user_id, r.granted_by])).toEqual([
+      ['ai_email', 'use', 'u-junaid', 'u-admin'], ['crm_buyer_groups', 'use', 'u-junaid', 'u-admin'], ['hr_payroll_tax', 'use', 'u-junaid', 'u-admin'],
+    ]);
+    // Taken away: the row goes. A key that is also given is not taken; a key an admin may not set is left alone.
+    expect(h.calls[1]).toMatchObject({ op: 'delete', filters: [['organization_id', ORG], ['user_id', 'u-junaid'], ['area', ['ai_hr']]] });
+    // The older name still works.
+    expect(saveAiParts).toBe(saveGivenParts);
   });
 
   it('puts a person back to standard by deleting only that person\'s rows', async () => {

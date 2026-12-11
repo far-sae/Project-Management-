@@ -11,10 +11,12 @@
 // owner gives it (lib/memberAccess.ts, VIEWER_PARTS).
 //
 // The AI (the AI page and one switch per agent) is off for a member and a
-// viewer until given, and on for an admin until closed. An admin may open this
-// window for a member or a viewer too, but changes only the AI switches, and
-// only those the admin has themselves; everything else is read-only for them
-// (the database says the same: 262_ai_access_by_admins.sql).
+// viewer until given, and on for an admin until closed. So are buyer groups
+// and lookalikes (CRM). Payroll tax (HR) is off for everybody but the owner
+// until given, an admin too. An admin may open this window for a member or a
+// viewer too, but changes only these switches, and only those the admin has
+// themselves; everything else is read-only for them (the database says the
+// same: 262_ai_access_by_admins.sql and 275_buyer_groups.sql).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Search, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
@@ -25,11 +27,10 @@ import { Switch } from '@/components/ui/switch';
 import { publicMessage } from '@/lib/publicError';
 import { cn } from '@/lib/utils';
 import {
-  ACCESS_PAGES, ACCESS_PARTS, PART_SECTIONS, VIEWER_OPT_IN_PARTS, VIEWER_PARTS, closedParts, hasOwnPages, isOptIn, pagesFor, partsOf,
+  ACCESS_PAGES, ACCESS_PARTS, ADMIN_GIVABLE_KEYS, OPT_IN_PARTS, PART_SECTIONS, VIEWER_OPT_IN_PARTS, VIEWER_PARTS, closedParts, hasOwnPages, isOptIn, pagesFor, partsOf,
   type AccessArea, type AccessLevel, type AccessPage, type AccessPart, type AccessRole, type MemberAccess, type PartHome,
 } from '@/lib/memberAccess';
-import { clearMemberPages, saveAdminPages, saveAiParts, saveMemberPages } from '@/services/supabase/memberAccess';
-import { AI_KEYS } from '../../../api/_automation/shared/aiChat';
+import { clearMemberPages, saveAdminPages, saveGivenParts, saveMemberPages } from '@/services/supabase/memberAccess';
 
 /** Shown on every switch an admin cannot change. */
 export const OWNER_ONLY_NOTE = 'Only the owner can change this.';
@@ -47,9 +48,9 @@ interface Props {
   onOpenChange: (open: boolean) => void;
   /** The new rows of this person; undefined when they are a standard member again. */
   onSaved: (access: MemberAccess | undefined) => void;
-  /** Who is choosing: the owner (everything), or an admin (only the AI switches, for a member or a viewer). */
+  /** Who is choosing: the owner (everything), or an admin (only the switches that are given, for a member or a viewer). */
   editor?: 'owner' | 'admin';
-  /** For an admin: the AI switches they may change (the ones they have themselves). */
+  /** For an admin: the switches they may change (the AI, buyer groups and payroll tax they have themselves). */
   mayGive?: readonly string[];
 }
 
@@ -72,9 +73,9 @@ const initials = (name: string): string =>
 
 export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, access, grantedBy, hasFeature, onOpenChange, onSaved, editor = 'owner', mayGive = [] }) => {
   const admin = Boolean(member?.admin);
-  /** An admin is choosing: only the AI switches they have can change; the rest is read-only. */
+  /** An admin is choosing: only the switches they have themselves (the AI, buyer groups, payroll tax) can change; the rest is read-only. */
   const readOnly = editor === 'admin';
-  const canChange = (key: string): boolean => !readOnly || (AI_KEYS.includes(key) && mayGive.includes(key));
+  const canChange = (key: string): boolean => !readOnly || (ADMIN_GIVABLE_KEYS.includes(key) && mayGive.includes(key));
   const viewer = !admin && Boolean(member?.viewer);
   const role: AccessRole = viewer ? 'viewer' : admin ? 'admin' : 'member';
   const [pages, setPages] = useState<Record<AccessArea, AccessLevel>>(() => pagesFor(access, { admin }));
@@ -131,11 +132,11 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
     setBusy('save');
     try {
       if (readOnly) {
-        // An admin: only the AI switches. For a member or a viewer they are off until given, so a switch
-        // turned on gets a row 'use' and one turned off loses its row.
-        const give = AI_KEYS.filter((k) => !closed[k] && closedBefore[k] && canChange(k));
-        const take = AI_KEYS.filter((k) => closed[k] && !closedBefore[k] && canChange(k));
-        await saveAiParts(organizationId, member.userId, give, take, grantedBy);
+        // An admin: only the AI switches, buyer groups and payroll tax. For a member or a viewer they are off until
+        // given, so a switch turned on gets a row 'use' and one turned off loses its row.
+        const give = ADMIN_GIVABLE_KEYS.filter((k) => !closed[k] && closedBefore[k] && canChange(k));
+        const take = ADMIN_GIVABLE_KEYS.filter((k) => closed[k] && !closedBefore[k] && canChange(k));
+        await saveGivenParts(organizationId, member.userId, give, take, grantedBy);
         const next: MemberAccess = { ...(access ?? {}) };
         for (const k of give) next[k] = 'use';
         for (const k of take) delete next[k];
@@ -155,14 +156,16 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
       } else if (admin) {
         // An admin keeps a row only for what is closed: a page or part without a row is open for them.
         // HR is the other way round: it is the owner's, so an admin has it only with a row that gives it.
+        // So is a part that is off for an admin until given (payroll tax): switched on, it is kept as a row 'use'.
         const hrLevel = pages.hr;
-        const given: Partial<Record<AccessArea, AccessLevel>> = hrLevel === 'use' || hrLevel === 'manage' ? { hr: hrLevel } : {};
+        const given: Record<string, AccessLevel> = hrLevel === 'use' || hrLevel === 'manage' ? { hr: hrLevel } : {};
+        for (const key of OPT_IN_PARTS.admin) if (!closed[key]) given[key] = 'use';
         const others = offered.filter((p) => p.area !== 'hr');
         const shut = [...others.filter((p) => pages[p.area] === 'off').map((p) => p.area as string), ...Object.keys(closed)];
         const open = [
           ...others.filter((p) => pages[p.area] !== 'off').map((p) => p.area as string),
           ...(given.hr ? [] : ['hr']),
-          ...ACCESS_PARTS.map((p) => p.key).filter((k) => !closed[k]),
+          ...ACCESS_PARTS.map((p) => p.key).filter((k) => !closed[k] && !given[k]),
         ];
         await saveAdminPages(organizationId, member.userId, shut, open, grantedBy, given);
         const next: MemberAccess = { ...given };
@@ -170,15 +173,16 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
         onSaved(Object.keys(next).length ? next : undefined);
       } else {
         // Parts are written only when one is closed now or was closed before: a page alone is saved as it always was.
-        // The AI is the other way round for a member (off until given): only a switch that changed is written.
+        // The AI, buyer groups and payroll tax are the other way round for a member (off until given): only a switch that changed is written.
         const partRows: Record<string, AccessLevel> = {};
         for (const key of Object.keys(closed)) if (!(isOptIn(key, 'member') && closedBefore[key])) partRows[key] = 'off';
         for (const key of Object.keys(closedBefore)) if (!closed[key]) partRows[key] = 'use';
         if (Object.keys(partRows).length) await saveMemberPages(organizationId, member.userId, pages, grantedBy, partRows);
         else await saveMemberPages(organizationId, member.userId, pages, grantedBy);
-        const givenAi: MemberAccess = {};
-        for (const key of AI_KEYS) if (!closed[key]) givenAi[key] = 'use';
-        onSaved({ ...pages, ...givenAi, ...closed });
+        // What is off until given and is on now: kept as given, so it is still on when the window is opened again.
+        const givenNow: MemberAccess = {};
+        for (const key of OPT_IN_PARTS.member) if (!closed[key]) givenNow[key] = 'use';
+        onSaved({ ...pages, ...givenNow, ...closed });
       }
       toast.success(`Saved. ${name} sees the new pages the next time they open the app.`);
       onOpenChange(false);
@@ -322,7 +326,7 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
                     ? <>{name} is an admin and sees everything but the HR of other people. Switch off any page, part or action {name} should not have. Switch HR on to give it.</>
                     : <>Switch a page on and {name} sees it in the menu and can work in it. Inside a page, switch off any part they should not open.</>}
                 {!viewer && ' My Tasks, Calendar and their own projects are always on.'}
-                {readOnly && ' You can change only the AI switches. The rest is for the owner.'}
+                {readOnly && ' You can change only the switches you have yourself: the AI, buyer groups and payroll tax. The rest is for the owner.'}
               </DialogDescription>
             </div>
           </DialogHeader>
@@ -400,7 +404,7 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
               <Button variant="ghost" disabled={busy !== null} onClick={() => void reset()}>
                 {busy === 'reset' && <Loader2 className="animate-spin" aria-hidden />}{admin ? 'Open everything' : 'Back to standard'}
               </Button>
-            ) : readOnly ? 'You can change only the AI switches you have yourself.' : 'Saved for this person only. The owner always sees everything.'}
+            ) : readOnly ? 'You can change only the switches you have yourself.' : 'Saved for this person only. The owner always sees everything.'}
           </div>
           <div className="flex gap-2">
             <Button variant="outline" disabled={busy !== null} onClick={() => onOpenChange(false)}>Cancel</Button>

@@ -78,9 +78,13 @@ interface Props {
   phoneCheck?: boolean;
   /** Why they cannot, for the people who run the site only. */
   phoneProblem?: string | null;
+  /** Filters to put in the form (a buyer group opened in the search). `at` tells one time from the next. Nothing is searched. */
+  incoming?: { filters: ProspectFilters; at: number } | null;
+  /** Goes up when saved searches were added elsewhere (buyer groups): the list is read again. */
+  savedKey?: number;
 }
 
-export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVerify, phoneCheck = false, phoneProblem = null }) => {
+export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVerify, phoneCheck = false, phoneProblem = null, incoming = null, savedKey = 0 }) => {
   const { user } = useAuth();
   // Leads and prospects alike: "already added" means either.
   const { items: leads, refresh: refreshLeads } = useCrmContacts('all');
@@ -112,6 +116,21 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
   const [phoneError, setPhoneError] = useState<string | null>(null);
   /** Numbers already sent once while the switch is on, so a failure is not tried again and again. */
   const triedPhones = useRef<Set<string>>(new Set());
+  /** The saved search whose filters are in the form, and the one the people on screen were found with (for the Results view). */
+  const [openSearch, setOpenSearch] = useState<string | null>(null);
+  const [foundWith, setFoundWith] = useState<string | null>(null);
+
+  // A buyer group opened in the search: its filters go in the form. The person presses Search.
+  const incomingAt = incoming?.at ?? 0;
+  useEffect(() => {
+    if (!incoming) return;
+    setForm(filtersToForm(incoming.filters));
+    setProblem(null);
+    // These filters are of no saved search yet: what they find is not counted for the one that was open.
+    setOpenSearch(null);
+    // Only when another group arrives, not each time the page draws again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [incomingAt]);
 
   const filtersNow = useMemo(() => formToFilters(form), [form]);
   const on = useMemo(() => activeFilters(form), [form]);
@@ -140,8 +159,11 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
 
   const run = async (filters: ProspectFilters, token: string | null) => {
     setSearching(true);
+    // More of the same people belong to the search the first ones were found with.
+    const from = token ? foundWith : openSearch;
     try {
-      const answer = await searchPdl(workspaceId, filters, { perPage, nextToken: token, excludeEmails: [...known.emails].slice(0, EXCLUDE_MAX) });
+      const answer = await searchPdl(workspaceId, filters, { perPage, nextToken: token, excludeEmails: [...known.emails].slice(0, EXCLUDE_MAX), ...(from ? { searchId: from } : {}) });
+      setFoundWith(from);
       const found = answer.found ?? [];
       setPeople((old) => (token && old ? [...old, ...found.filter((p) => !old.some((o) => o.id === p.id))] : found));
       if (!token) setChosen([]);
@@ -270,6 +292,7 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
           source: PDL_SOURCE, customFields: lead.customFields, isProspect: true,
           ...(phoneResult?.checkedAt ? { phoneCheck: phoneResult } : {}),
           ...(category.trim() ? { category: category.trim().slice(0, CATEGORY_MAX) } : {}),
+          ...(foundWith ? { leadSearchId: foundWith } : {}),
         }, user?.userId ?? null);
         count += 1;
       }
@@ -310,15 +333,18 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
       <SourceBar source="pdl" verify deepVerify={deepVerify} credits={credits} />
       <QuickSearch
         form={form} onChange={(patch) => setForm((old) => ({ ...old, ...patch }))} onSearch={askToSearch} searching={searching} source="pdl"
-        ai={<AiAssist bare workspaceId={workspaceId} onFilled={(filters) => { setForm(filtersToForm(filters)); setProblem(null); }} />}
+        ai={<AiAssist bare workspaceId={workspaceId} onFilled={(filters) => { setForm(filtersToForm(filters)); setProblem(null); setOpenSearch(null); }} />}
       />
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[20rem_minmax(0,1fr)]">
         <div className="flex flex-col gap-4 lg:sticky lg:top-[var(--crm-bar,0px)] lg:max-h-[calc(100vh_-_1.5rem_-_var(--crm-bar,0px))] lg:overflow-y-auto lg:pr-1">
-          <SavedSearches organizationId={organizationId} workspaceId={workspaceId} phoneCheck={phoneCheck} current={nothingToSearch ? null : filtersNow} onLoad={(filters) => { setForm(filtersToForm(filters)); setProblem(null); }} />
+          <SavedSearches
+            organizationId={organizationId} workspaceId={workspaceId} phoneCheck={phoneCheck} current={nothingToSearch ? null : filtersNow}
+            onLoad={(filters) => { setForm(filtersToForm(filters)); setProblem(null); }} onOpen={setOpenSearch} refreshKey={savedKey}
+          />
           <FilterPanel
             source="pdl" form={form} onChange={(patch) => setForm((old) => ({ ...old, ...patch }))}
-            onSearch={askToSearch} onClear={() => { setForm(EMPTY_FORM); setProblem(null); }} searching={searching} problem={problem}
+            onSearch={askToSearch} onClear={() => { setForm(EMPTY_FORM); setProblem(null); setOpenSearch(null); }} searching={searching} problem={problem}
           />
         </div>
 
@@ -363,7 +389,7 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
             <p className="text-xs text-muted-foreground"><SetupHint other={null}>{phoneProblem}</SetupHint></p>
           ) : null}
 
-          {!people && <ExampleSearches onPick={(patch) => { setForm({ ...EMPTY_FORM, ...patch }); setProblem(null); }} />}
+          {!people && <ExampleSearches onPick={(patch) => { setForm({ ...EMPTY_FORM, ...patch }); setProblem(null); setOpenSearch(null); }} />}
           {people && shown.length === 0 && notice('Nobody new matches. Try fewer or wider filters.')}
           {people && shown.length > 0 && (
             <section className="flex flex-col gap-3" aria-label="People found">

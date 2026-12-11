@@ -11,7 +11,7 @@
   "functions": {
     "api/signroom.ts": { "maxDuration": 300, "includeFiles": "api/_signroom/fonts/**" },
     "api/automation.ts": { "maxDuration": 300 },
-    "api/voice.ts": { "maxDuration": 60 },
+    "api/voice.ts": { "maxDuration": 300 },
     "api/lead-form.ts": { "maxDuration": 30 },
     "api/social/publish.ts": { "maxDuration": 300 },
     "api/social/account-secret.ts": { "maxDuration": 30 }

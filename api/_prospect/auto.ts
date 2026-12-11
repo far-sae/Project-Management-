@@ -72,6 +72,8 @@ export type NewLead = {
   customFields: Record<string, string>;
   /** What the phone check found, when the number was checked. */
   phoneCheck?: CheckedPhone | null;
+  /** The saved search that found the person, so the results board can say what became of its people (migration 275). */
+  searchId?: string;
 };
 
 export type CompanySeed = { name: string } & Record<string, unknown>;
@@ -130,7 +132,7 @@ async function insertAll(d: AutoDeps, search: AutoSearch, leads: ProspectLead[],
       organizationId: search.organizationId, workspaceId: search.workspaceId, ownerId: search.createdBy,
       companyId: lead.company ? companyIds.get(companyKeyOf(lead.company.name)) ?? null : null,
       firstName: lead.firstName, lastName: lead.lastName, email: lead.email, phone: lead.phone, jobTitle: lead.jobTitle,
-      source, category: search.category.trim(), customFields: lead.customFields,
+      source, category: search.category.trim(), customFields: lead.customFields, searchId: search.id,
       ...(lead.phone && phoneChecks.get(lead.phone)?.checkedAt ? { phoneCheck: phoneChecks.get(lead.phone) } : {}),
     });
     known.emails.add(lead.email.toLowerCase());
