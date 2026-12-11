@@ -24,7 +24,6 @@ import { supabaseRecordCheckStore } from "./_prospect/recordStore.js";
 import { supabaseGroupsStore } from "./_prospect/groupsStore.js";
 import { supabaseAiChatStore } from "./_automation/aiChatStore.js";
 import { route as prospectRoute } from "./_prospect/router.js";
-import { supabaseAiChatStore } from "./_automation/aiChatStore.js";
 import { recordingDeleter, route as privacyRoute, supabaseEraseStore } from "./_prospect/erase.js";
 import { route as signalRoute } from "./_prospect/signalRouter.js";
 import { supabaseSignalSettingsStore, supabaseWatchStore } from "./_prospect/signalStore.js";
