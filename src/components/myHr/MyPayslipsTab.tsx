@@ -7,6 +7,8 @@ import { publicMessage } from '@/lib/publicError';
 import { payYearOf, yearStartFor } from '@/lib/payLines';
 import { dayText, payslipOf, yearToDate } from '@/lib/payRun';
 import { payslipPdf } from '@/lib/payslipPdf';
+import { ESTIMATE_NOTE_PAYSLIP, estimateFileName } from '@/lib/payrollFiling';
+import { EstimateNotice } from '@/components/payroll/EstimateNotice';
 import { listMyPayslips, type MyPayDetails, type MyPayslip } from '@/services/supabase/myHr';
 import { TABLE_BOX, TABLE_HEAD_ROW, TABLE_ROW } from '@/components/hr/leave/leaveView';
 import { EmptyBox, ErrorBox, LoadingBox } from './MyHrBits';
@@ -75,9 +77,9 @@ export const MyPayslipsTab: React.FC<MyPayslipsTabProps> = ({ organizationId, co
       const sameYear = slips.filter((s) => payDay(s) >= year.start && payDay(s) <= day);
       const ytd = yearToDate(sameYear.map((s) => ({ run: s.run, items: [s.item] })), slip.item.userId);
       const bytes = await payslipPdf([
-        payslipOf({ company, run: slip.run, item: slip.item, lines: slip.lines, profile, ytd }),
+        payslipOf({ company, run: slip.run, item: slip.item, lines: slip.lines, profile, ytd, country }),
       ]);
-      savePdf(bytes, `payslip-${slip.run.periodEnd.toISOString().slice(0, 7)}.pdf`);
+      savePdf(bytes, estimateFileName(`payslip-${slip.run.periodEnd.toISOString().slice(0, 7)}.pdf`, country));
     } catch (e) {
       toast.error(publicMessage(e, 'The payslip could not be made. Please try again.'));
     } finally {
@@ -92,6 +94,9 @@ export const MyPayslipsTab: React.FC<MyPayslipsTabProps> = ({ organizationId, co
   }
 
   return (
+    <div className="flex flex-col gap-3">
+    {/* Until a payroll partner files for the employer's country, a payslip is an estimate and says so. */}
+    <EstimateNotice country={country} note={ESTIMATE_NOTE_PAYSLIP} />
     <div className={TABLE_BOX}>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[640px] text-left text-sm">
@@ -135,6 +140,7 @@ export const MyPayslipsTab: React.FC<MyPayslipsTabProps> = ({ organizationId, co
           </tbody>
         </table>
       </div>
+    </div>
     </div>
   );
 };

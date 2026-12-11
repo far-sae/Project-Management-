@@ -134,7 +134,7 @@ describe('the Employee YTD file', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Employee YTD file' }));
     await waitFor(() => expect(h.saveTextFile).toHaveBeenCalledTimes(1));
     const [name, text] = h.saveTextFile.mock.calls[0] as [string, string];
-    expect(name).toBe('employee-ytd-2026-05-29.csv');
+    expect(name).toBe('employee-ytd-2026-05-29-estimate.csv'); // nothing is filed with HMRC: the name says so
     const lines = text.split('\r\n');
     expect(lines[0].startsWith('Payroll ID,Employee Name,Current Gross Pay,Gross Pay YTD')).toBe(true);
     expect(lines).toHaveLength(3);
@@ -143,7 +143,7 @@ describe('the Employee YTD file', () => {
     expect(elena.slice(0, 8)).toEqual(['7', 'Elena Rossi', '3200.00', '6200.00', '0.00', '440.00', '840.00', '2']);
     expect(elena.slice(20, 22)).toEqual(['416.00', '790.00']);
     expect(lines[2].startsWith(',Tom Okafor,2000.00,2000.00')).toBe(true);
-    expect(h.toast.success).toHaveBeenCalledWith('Employee YTD file made for 2 employees.');
+    expect(h.toast.success).toHaveBeenCalledWith('Employee YTD file made for 2 employees. Estimate — not filed with the tax office.');
   });
 
   it('is not offered while the figures are not switched on, and says so without set-up words', async () => {

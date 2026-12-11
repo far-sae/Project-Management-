@@ -1,6 +1,11 @@
 import { publicMessage } from '@/lib/publicError';
 import React, { useEffect, useMemo, useState } from 'react';
 import { PayrollFigures } from '@/components/payroll/PayrollFigures';
+import { EstimateNotice } from '@/components/payroll/EstimateNotice';
+import { IndiaPayrollPanel } from '@/components/payroll/IndiaPayrollPanel';
+import { TaxFilingSection } from '@/components/payroll/tax/TaxFilingSection';
+import { usePayrollTaxAccess } from '@/hooks/usePayrollTaxAccess';
+import { estimateFileName } from '@/lib/payrollFiling';
 import { OpenShiftsWarning } from '@/components/payroll/OpenShiftsWarning';
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -293,6 +298,10 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
   const [confirmFinalize, setConfirmFinalize] = useState(false);
   const [making, setMaking] = useState<string | null>(null);
   const mayExport = usePartOpen()('action_export'); // the owner can close Export and download for one person
+  // The tax numbers and the files for the government: the owner, and people given that part.
+  const taxAccess = usePayrollTaxAccess();
+  // Until a payroll partner files for the employer's country, everything of a run says it is an estimate.
+  const country = organization?.country;
 
   if (loading || !run || hrScope.waiting) {
     return (
@@ -418,10 +427,11 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
         lines: extras.linesByItem.get(item.itemId) ?? [],
         profile: payProfiles.find((p) => p.userId === item.userId) ?? null,
         ytd: ytd.get(item.userId) ?? null,
+        country,
       }));
       const bytes = await payslipPdf(slips);
       const name = who.length === 1 ? `payslip-${(who[0]!.userName || 'employee').replace(/[^\w-]+/g, '-').toLowerCase()}-${periodName}.pdf` : `payslips-${periodName}.pdf`;
-      savePdfFile(bytes, name);
+      savePdfFile(bytes, estimateFileName(name, country));
     } catch (e) {
       toast.error(publicMessage(e, 'The payslips could not be made. Please try again.'));
     } finally {
@@ -498,7 +508,7 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
                     {making === 'all' ? <Loader2 className="animate-spin" aria-hidden /> : <FileDown aria-hidden />}
                     All payslips
                   </Button>
-                  <Button variant="outline" onClick={() => downloadCSV(`payment-list-${periodName}.csv`, paymentListCsv(run, shownItems, payProfiles))}>
+                  <Button variant="outline" onClick={() => downloadCSV(estimateFileName(`payment-list-${periodName}.csv`, country), paymentListCsv(run, shownItems, payProfiles, country))}>
                     <Download aria-hidden /> Payment list
                   </Button>
                 </>
@@ -523,6 +533,8 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
           }
         />
       </div>
+
+      <EstimateNotice country={country} />
 
       {/* Totals */}
       <div className="flex flex-col gap-2">
@@ -691,6 +703,9 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
           onDeductions={async (item, amount) => { await updateItem(item.itemId, { deduction: amount }); }}
         />
       )}
+
+      {/* India: PF and ESI figures and the two files for the government portals. Shows itself only for an employer in India. */}
+      {taxAccess && shownItems.length > 0 && <IndiaPayrollPanel run={run} items={shownItems} />}
 
       {/* Edit item dialog */}
       <Dialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)}>
@@ -930,6 +945,10 @@ export const Payroll: React.FC<{
   const { profiles } = useEmployees();
   const [openRunId, setOpenRunId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  // "Tax and filing": the employer's tax numbers, for the owner and people given that part.
+  const taxAccess = usePayrollTaxAccess();
+  const [section, setSection] = useState<'runs' | 'tax'>('runs');
+  const { organization } = useOrganization();
 
   // With a workspace selected, a run's net pay in the list is the net pay of
   // that workspace's people. The saved total on a run is for the whole
@@ -1024,6 +1043,20 @@ export const Payroll: React.FC<{
     );
   };
 
+  /** Pay runs, or the tax set-up. Only for somebody who has "Payroll tax and filing". */
+  const sectionSwitch = (
+    <div role="group" aria-label="Payroll sections" className="inline-flex self-start rounded-md border border-border p-0.5">
+      {(['runs', 'tax'] as const).map((value) => (
+        <Button
+          key={value} type="button" size="sm" variant={section === value ? 'secondary' : 'ghost'} aria-pressed={section === value}
+          className="h-8" onClick={() => setSection(value)}
+        >
+          {value === 'runs' ? 'Pay runs' : 'Tax and filing'}
+        </Button>
+      ))}
+    </div>
+  );
+
   const body = (
     <div className="flex w-full flex-col gap-6 px-4 py-6 lg:px-6">
       {!canView ? (
@@ -1035,8 +1068,14 @@ export const Payroll: React.FC<{
         </div>
       ) : openRunId ? (
         <RunDetail runId={openRunId} onBack={() => setOpenRunId(null)} />
+      ) : taxAccess && section === 'tax' ? (
+        <>
+          {sectionSwitch}
+          <TaxFilingSection />
+        </>
       ) : (
         <>
+          {taxAccess && sectionSwitch}
           <PageHeader
             title="Payroll"
             description="Period-based payslips. Pulls hours from Time Tracking and approved Expenses automatically."
@@ -1059,6 +1098,8 @@ export const Payroll: React.FC<{
               )}
             </div>
           )}
+
+          <EstimateNotice country={organization?.country} />
 
           <div className="overflow-hidden rounded-lg border border-border">
             {loading || hrScope.waiting ? (

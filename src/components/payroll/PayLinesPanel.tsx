@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { publicMessage } from '@/lib/publicError';
+import { estimateFileName, filingNotice } from '@/lib/payrollFiling';
 import { saveTextFile } from '@/lib/signroom/billingCsv';
 import {
   COUNTRY_LINES, KIND_LABEL, LINE_LABEL_MAX, lineTotals, linesFor, payLinesCsv, payYearOf, tidyLines,
@@ -121,13 +122,15 @@ export const PayLinesPanel: React.FC<Props> = ({ run, items, canEdit, money, onD
   const year = payYearOf(payDay, yearStart);
 
   const mayExport = usePartOpen()('action_export'); // the owner can close Export and download for one person
+  // Until a payroll partner files for the country, the file is an estimate and says so.
+  const filing = filingNotice(country);
   const download = async () => {
     setExporting(true);
     try {
       const all = await yearLinePayslips(run.organizationId, run, yearStart);
       const own = items.map((item) => linePayslipOf(run, item, byItem.get(item.itemId)));
-      saveTextFile(`pay-year-to-date-${payDay}.csv`, payLinesCsv(own, all, yearStart));
-      toast.success(`Year to date file made for ${items.length} ${items.length === 1 ? 'employee' : 'employees'}.`);
+      saveTextFile(estimateFileName(`pay-year-to-date-${payDay}.csv`, country), payLinesCsv(own, all, yearStart));
+      toast.success(`Year to date file made for ${items.length} ${items.length === 1 ? 'employee' : 'employees'}.${filing ? ` ${filing.label}.` : ''}`);
     } catch (error) {
       toast.error(publicMessage(error, 'The file could not be made. Please try again.'));
     } finally {
@@ -142,6 +145,7 @@ export const PayLinesPanel: React.FC<Props> = ({ run, items, canEdit, money, onD
           <h2 className="text-sm font-semibold text-foreground">Pay lines</h2>
           <p className="text-xs text-muted-foreground">
             Social security, pension, insurance and what the employer pays for each payslip, typed in from your payroll calculation. The file adds them up over the pay year {year.label}.
+            {filing && ` The file is an estimate: it is not filed with the tax office.`}
           </p>
         </div>
         {mayExport && (

@@ -103,9 +103,24 @@ describe('the list for the bank', () => {
   it('has one row for each person paid, with the net pay and a reference', () => {
     const csv = paymentListCsv(run(), [item('u1', 'Sam, Jr.'), item('u2', 'Dana', { netPay: 0 })], [{ userId: 'u1', bankLast4: '1234' }]);
     expect(csv.split('\r\n')).toEqual([
-      'Name,Amount,Currency,Reference,Pay date,Bank account',
-      '"Sam, Jr.",2400.00,GBP,Pay November 2026,2026-11-28,****1234',
+      'Name,Amount,Currency,Reference,Pay date,Bank account,Filing status',
+      '"Sam, Jr.",2400.00,GBP,Pay November 2026,2026-11-28,****1234,Estimate — not filed with the tax office',
     ]);
+  });
+
+  it('says on every row that it is an estimate, until a partner files for the country', () => {
+    const row = (csv: string) => csv.split('\r\n')[1]!;
+    expect(row(paymentListCsv(run(), [item('u1', 'Sam')], [], 'IN'))).toMatch(/,Estimate — not filed with the tax office$/);
+    expect(row(paymentListCsv(run(), [item('u1', 'Sam')], [], 'GB', new Set(['GB'])))).toMatch(/,Filed by a licensed payroll partner$/);
+  });
+});
+
+describe('the filing label of a payslip', () => {
+  it('says it is an estimate, not filed with the tax office, until a partner files for the country', () => {
+    const input = { company: 'Kestrel Gym', run: run(), item: item('u1', 'Priya Nair'), lines: [], profile: null, ytd: null };
+    expect(payslipOf(input).filing).toEqual({ label: 'Estimate — not filed with the tax office', note: expect.stringMatching(/has not been sent to the tax office/) });
+    expect(payslipOf({ ...input, country: 'IN' }).filing?.label).toBe('Estimate — not filed with the tax office');
+    expect(payslipOf({ ...input, country: 'GB', partnerCountries: new Set(['GB']) }).filing).toBeNull();
   });
 });
 

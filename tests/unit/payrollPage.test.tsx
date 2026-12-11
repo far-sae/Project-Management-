@@ -39,17 +39,31 @@ const h = vi.hoisted(() => ({
   openShifts: [] as Array<{ entryId: string; userId: string; userName: string | null; clockedInAt: Date }>,
   pullHours: vi.fn(),
   findOpenShifts: vi.fn(),
+  /** Who is using the page, for "Payroll tax and filing": nobody known, the owner, or an admin the owner gave nothing. */
+  who: 'unknown' as 'unknown' | 'owner' | 'admin',
 }));
 // The clock in the top bar has its own tests (hrClockMenu.test.tsx).
 vi.mock('@/components/time/HeaderClock', () => ({ HeaderClock: () => null }));
+// The tax set-up and the India figures have their own tests; here only whether the page shows them.
+vi.mock('@/components/payroll/tax/TaxFilingSection', () => ({ TaxFilingSection: () => <div data-testid="tax-filing">tax set-up</div> }));
+vi.mock('@/components/payroll/IndiaPayrollPanel', () => ({
+  IndiaPayrollPanel: (props: { run: { runId: string }; items: unknown[] }) => <div data-testid="india-figures">{props.run.runId} {props.items.length}</div>,
+}));
 vi.mock('@/hooks/usePayRunExtras', () => ({
   usePayRunExtras: () => ({ previousRun: null, previousItems: h.previousItems, linesByItem: h.lines, loadYearToDate: h.loadYearToDate }),
 }));
 vi.mock('@/lib/payslipPdf', () => ({ payslipPdf: h.payslipPdf }));
 vi.mock('@/lib/csv', async (orig) => ({ ...(await orig<typeof import('@/lib/csv')>()), downloadCSV: h.downloadCSV }));
 vi.mock('@/context/OrganizationContext', () => {
-  const org = { organization: { name: 'Fieldway Logistics Ltd', country: 'GB', settings: { companyTimeZone: 'UTC' } } };
-  return { useOrganization: () => org };
+  const organization = { name: 'Fieldway Logistics Ltd', country: 'GB', settings: { companyTimeZone: 'UTC' } };
+  // Each made once: a mock that returns a new object on every call makes effects re-run forever.
+  const people = {
+    unknown: { organization },
+    owner: { organization, isOwner: true, isAdmin: true, hrAccess: 'manage', partOpen: () => true },
+    // An admin with all of HR: every part is open for an admin until closed, except the ones that must be given.
+    admin: { organization, isOwner: false, isAdmin: true, hrAccess: 'manage', partOpen: (key: string) => key !== 'hr_payroll_tax' },
+  };
+  return { useOrganization: () => people[h.who] };
 });
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -122,6 +136,7 @@ import { Payroll } from '@/pages/Payroll';
 
 beforeEach(() => {
   h.canView = true;
+  h.who = 'unknown';
   h.runs = [
     run('r1', 'draft', '2026-11-14', 800),
     run('r2', 'finalized', '2026-10-31', 700),
@@ -385,5 +400,80 @@ describe('Hours on a pay run', () => {
       await screen.findByText('Priya Nair has a shift with no clock-out (Tue 1 Dec). Fix it first or it will not be paid.'),
     ).toBeTruthy();
     expect(h.findOpenShifts).toHaveBeenCalled();
+  });
+});
+
+describe('Estimate — not filed with the tax office', () => {
+  const openRun = () => {
+    render(<Payroll />);
+    fireEvent.click(within(screen.getAllByRole('listitem')[0]).getByRole('button'));
+  };
+
+  it('is said on the list of pay runs and on every pay run, with one line on what it means', () => {
+    render(<Payroll />);
+    const onList = screen.getByRole('note', { name: 'Filing status' });
+    expect(onList.textContent).toContain('Estimate — not filed with the tax office.');
+    expect(onList.textContent).toContain('Nothing has been sent to the tax office');
+    fireEvent.click(within(screen.getAllByRole('listitem')[0]).getByRole('button'));
+    expect(screen.getByRole('note', { name: 'Filing status' }).textContent).toContain('Estimate — not filed with the tax office.');
+  });
+
+  it('changes no figure of the run', () => {
+    openRun();
+    const figure = (label: string) => screen.getAllByText(label).find((el) => el.tagName === 'DT')?.nextElementSibling?.textContent;
+    expect(figure('Net pay')).toBe('$800.00');
+    expect(figure('Gross')).toBe('$850.00');
+    expect(figure('Deductions')).toBe('$60.00');
+  });
+
+  it('is on every payslip PDF and in the payment list, and in the name of the file', async () => {
+    openRun();
+    fireEvent.click(screen.getByRole('button', { name: 'Payslip for Alice' }));
+    await waitFor(() => expect(h.payslipPdf).toHaveBeenCalledTimes(1));
+    expect(h.payslipPdf.mock.calls[0]![0][0].filing).toEqual({ label: 'Estimate — not filed with the tax office', note: expect.stringMatching(/not been sent to the tax office/) });
+    expect(h.payslipPdf.mock.calls[0]![0][0].netPay).toBe(860);
+    fireEvent.click(screen.getByRole('button', { name: 'Payment list' }));
+    const [name, csv] = h.downloadCSV.mock.calls[0] as [string, string];
+    expect(name).toBe('payment-list-2026-11-estimate.csv');
+    expect(csv.split('\r\n')[0]).toBe('Name,Amount,Currency,Reference,Pay date,Bank account,Filing status');
+    expect(csv.split('\r\n')[1]).toMatch(/^Alice,860\.00,USD,.*,Estimate — not filed with the tax office$/);
+  });
+});
+
+describe('Payroll → Tax and filing', () => {
+  it('is there for the owner, next to the pay runs', () => {
+    h.who = 'owner';
+    render(<Payroll />);
+    const sections = screen.getByRole('group', { name: 'Payroll sections' });
+    expect(within(sections).getByRole('button', { name: 'Pay runs' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByTestId('tax-filing')).toBeNull();
+    fireEvent.click(within(sections).getByRole('button', { name: 'Tax and filing' }));
+    expect(screen.getByTestId('tax-filing')).toBeTruthy();
+    expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Pay runs' }));
+    expect(screen.getAllByRole('listitem')).toHaveLength(3);
+  });
+
+  it('is not there for an admin the owner did not give it to, nor where nothing is known', () => {
+    for (const who of ['admin', 'unknown'] as const) {
+      h.who = who;
+      const view = render(<Payroll />);
+      expect(screen.queryByRole('group', { name: 'Payroll sections' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Tax and filing' })).toBeNull();
+      expect(screen.queryByTestId('tax-filing')).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it('the India figures of a run are only handed to somebody with the part', () => {
+    h.who = 'admin';
+    const view = render(<Payroll />);
+    fireEvent.click(within(screen.getAllByRole('listitem')[0]).getByRole('button'));
+    expect(screen.queryByTestId('india-figures')).toBeNull();
+    view.unmount();
+    h.who = 'owner';
+    render(<Payroll />);
+    fireEvent.click(within(screen.getAllByRole('listitem')[0]).getByRole('button'));
+    expect(screen.getByTestId('india-figures').textContent).toBe('r1 1');
   });
 });
