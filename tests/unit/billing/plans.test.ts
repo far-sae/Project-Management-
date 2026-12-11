@@ -32,7 +32,8 @@ describe('the price list', () => {
   });
 
   it('knows the seats, the credits and the name of each plan', () => {
-    expect(PLAN_SEATS).toEqual({ starter: 2, basic: 3, advanced: 10, premium: 25 });
+    // The free plan is for one person (the owner's decision of 2026-12-12; it was two).
+    expect(PLAN_SEATS).toEqual({ starter: 1, basic: 3, advanced: 10, premium: 25 });
     expect(PLAN_CREDITS).toEqual({ starter: 50, basic: 1000, advanced: 5000, premium: 15000 });
     expect(PLAN_NAME).toEqual({ starter: 'Starter', basic: 'Basic', advanced: 'Advanced', premium: 'Premium' });
   });

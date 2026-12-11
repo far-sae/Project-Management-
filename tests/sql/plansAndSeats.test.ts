@@ -343,3 +343,25 @@ describe('the file itself', () => {
     expect(await one(db, `select seats from plan_limits where tier = 'basic'`)).toBe(4);
   });
 });
+
+describe('the free plan is for one person (283)', () => {
+  it('has one seat after the change, the other plans as before, and running it twice changes nothing', async () => {
+    const db = await team('starter');
+    await runFile(db, '283_free_plan_one_person.sql');
+    await runFile(db, '283_free_plan_one_person.sql');
+    expect((await usage(db)).seats.limit).toBe(1);
+    for (const [plan, seats] of [['basic', 3], ['advanced', 10], ['premium', 25]] as const) {
+      const other = await team(plan);
+      await runFile(other, '283_free_plan_one_person.sql');
+      expect((await usage(other)).seats.limit, plan).toBe(seats);
+    }
+  });
+
+  it('removes nobody who is in a free team already', async () => {
+    const db = await team('starter');
+    await runFile(db, '283_free_plan_one_person.sql');
+    expect((await members(db)).map((m) => m.userId).sort()).toEqual([OWNER, SAM, DANA].sort());
+    expect((await usage(db)).seats).toMatchObject({ limit: 1, used: 3 });
+  });
+});
+

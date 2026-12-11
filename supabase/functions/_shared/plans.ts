@@ -99,7 +99,8 @@ export function creditsPrice(credits: number, currency: Currency): number {
 }
 
 /** What the page says of each plan. The numbers that are enforced are in the database (plan_limits, credit_plan_amounts). */
-export const PLAN_SEATS: Record<Plan, number> = { starter: 2, basic: 3, advanced: 10, premium: 25 };
+/** The people a plan includes. The free plan is for one person (it was two until 2026-12-12; the database says the same: 283). */
+export const PLAN_SEATS: Record<Plan, number> = { starter: 1, basic: 3, advanced: 10, premium: 25 };
 export const PLAN_CREDITS: Record<Plan, number> = { starter: 50, basic: 1000, advanced: 5000, premium: 15000 };
 export const PLAN_NAME: Record<Plan, string> = { starter: "Starter", basic: "Basic", advanced: "Advanced", premium: "Premium" };
 

@@ -55,6 +55,9 @@ export interface TrialInfo {
   trialEndDate: Date;
 }
 
+/** "1 person", "3 people": how many people a plan includes, in words. */
+const peopleWords = (seats: number): string => `${seats} ${seats === 1 ? 'person' : 'people'}`;
+
 // ── Limits the page knows of. Seats, projects and mailboxes are held by the
 // database (plan_limits, 230); these are what the page says and checks first.
 const TIER_LIMITS = {
@@ -69,7 +72,7 @@ const TIER_LIMITS = {
  * it: there is no free trial any more.
  */
 export const FREE_PLAN_SUMMARY =
-  `Free plan: ${PLAN_SEATS.starter} people, ${TIER_LIMITS.starter.projects} projects, every feature, ${PLAN_CREDITS.starter} AI credits a month`;
+  `Free plan: ${peopleWords(PLAN_SEATS.starter)}, ${TIER_LIMITS.starter.projects} projects, every feature, ${PLAN_CREDITS.starter} AI credits a month`;
 
 /** The plan a new team is on before the server has answered: Starter, no trial. */
 export function starterSubscription(): UserSubscription {
@@ -96,26 +99,26 @@ export const EVERY_FEATURE =
   'Every feature: Project management, CRM and sales, Calls, Email marketing, Social media, HR and payroll, AI assistant';
 const TIER_FEATURES: Record<SubscriptionTier, string[]> = {
   starter: [
-    `${PLAN_SEATS.starter} people`,
+    peopleWords(PLAN_SEATS.starter),
     credits('starter'),
     `${TIER_LIMITS.starter.projects} projects`,
     EVERY_FEATURE,
   ],
   basic: [
-    `${PLAN_SEATS.basic} people`,
+    peopleWords(PLAN_SEATS.basic),
     credits('basic'),
     `${TIER_LIMITS.basic.projects} projects`,
     EVERY_FEATURE,
   ],
   advanced: [
-    `${PLAN_SEATS.advanced} people`,
+    peopleWords(PLAN_SEATS.advanced),
     credits('advanced'),
     'Unlimited projects',
     EVERY_FEATURE,
     '1 phone number included',
   ],
   premium: [
-    `${PLAN_SEATS.premium} people`,
+    peopleWords(PLAN_SEATS.premium),
     credits('premium'),
     'Unlimited projects',
     EVERY_FEATURE,

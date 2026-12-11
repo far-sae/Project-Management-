@@ -50,7 +50,7 @@ describe('the plans', () => {
     tiers();
     const starter = card('Starter');
     expect(starter.textContent).toContain('Free');
-    expect(within(starter).getByText('2 people')).toBeTruthy();
+    expect(within(starter).getByText('1 person')).toBeTruthy();
     expect(within(starter).getByText('50 credits every month')).toBeTruthy();
     expect(within(starter).getByText('3 projects')).toBeTruthy();
 
@@ -163,7 +163,7 @@ describe('what each plan opens', () => {
 
   it('counts people the same way the server does', () => {
     const gbp = getPricingForCountry('GB');
-    expect([gbp.tiers.starter.maxUsers, gbp.tiers.basic.maxUsers, gbp.tiers.advanced.maxUsers, gbp.tiers.premium.maxUsers]).toEqual([2, 3, 10, 25]);
+    expect([gbp.tiers.starter.maxUsers, gbp.tiers.basic.maxUsers, gbp.tiers.advanced.maxUsers, gbp.tiers.premium.maxUsers]).toEqual([1, 3, 10, 25]);
     expect(gbp.tiers.starter.limits.projects).toBe(3);
     expect(gbp.tiers.basic.limits.projects).toBe(10);
     expect(gbp.tiers.advanced.limits.projects).toBeNull();
