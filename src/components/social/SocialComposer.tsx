@@ -15,6 +15,7 @@ import {
   UPLOAD_ACCEPT, accountProblems, fileProblem, optionsFor, postTitle, postableAccounts, writtenOverrides,
   type Overrides, type PostableAccount,
 } from '@/lib/socialCompose';
+import type { ComposerStart } from '@/lib/socialStudio';
 import { publicMessage } from '@/lib/publicError';
 import { cn } from '@/lib/utils';
 import { composeSocialPost } from '@/services/social/compose';
@@ -42,6 +43,12 @@ interface Props {
   onPosted: () => void;
   /** Open the page's Accounts tab (when there is nothing to post to yet). */
   onAddAccount: () => void;
+  /**
+   * What it opens with (from the AI Studio): the words, the platforms' extras,
+   * the file, and the accounts to tick. Left out: an empty post to every
+   * connected account. Nothing is posted until the person presses Post.
+   */
+  start?: ComposerStart | null;
 }
 
 const FIELD = 'flex flex-col gap-1.5';
@@ -79,7 +86,7 @@ const Tick: React.FC<{ checked: boolean; onChange: (next: boolean) => void; chil
   </label>
 );
 
-export const SocialComposer: React.FC<Props> = ({ open, onOpenChange, organizationId, workspaceId, userId, accounts, onPosted, onAddAccount }) => {
+export const SocialComposer: React.FC<Props> = ({ open, onOpenChange, organizationId, workspaceId, userId, accounts, onPosted, onAddAccount, start = null }) => {
   const id = useId();
   const fileInput = useRef<HTMLInputElement>(null);
   const usable = useMemo(() => postableAccounts(accounts), [accounts]);
@@ -100,15 +107,26 @@ export const SocialComposer: React.FC<Props> = ({ open, onOpenChange, organizati
   const [at, setAt] = useState('');
   const [busy, setBusy] = useState(false);
 
-  // Each time it opens: an empty post, going to every connected account.
+  /** The file it was opened with (the AI Studio keeps it): taken off the post, never deleted. */
+  const startedFile = useRef<string | null>(null);
+  const letGo = (old: PostMedia | null) => { if (old && old.url !== startedFile.current) void removeSocialMedia(old); };
+
+  // Each time it opens: an empty post, going to every connected account; or what the AI Studio made.
   const wasOpen = useRef(false);
   useEffect(() => {
     if (open && !wasOpen.current) {
-      setMedia(null); setTitle(''); setText(''); setTags(''); setTagged(''); setAbout(''); setChanged({}); setMoreOpen([]); setWhen('now'); setAt('');
-      setChosen(usable.filter((a) => a.status === 'connected').map((a) => a.id));
+      const written = start?.written;
+      setMedia(start?.media ?? null);
+      startedFile.current = start?.media?.url ?? null;
+      setTitle(written?.title ?? ''); setText(written?.text ?? ''); setTags(written ? written.tags.join(', ') : ''); setTagged(written ? hashtagLine(written.hashtags) : '');
+      setChanged(written ? Object.fromEntries(usable.map((a) => [a.id, writtenOverrides(a.provider, undefined, written)])) : {});
+      setAbout(''); setMoreOpen([]); setWhen('now'); setAt('');
+      const connected = usable.filter((a) => a.status === 'connected').map((a) => a.id);
+      const wanted = (start?.accountIds ?? []).filter((accountId) => connected.includes(accountId));
+      setChosen(wanted.length > 0 ? wanted : connected);
     }
     wasOpen.current = open;
-  }, [open, usable]);
+  }, [open, usable, start]);
 
   const hashtagList = useMemo(() => readHashtags(tagged), [tagged]);
   const shared: SharedText = useMemo(() => ({ title, text, tags: readTags(tags), hashtags: hashtagList }), [title, text, tags, hashtagList]);
@@ -131,7 +149,7 @@ export const SocialComposer: React.FC<Props> = ({ open, onOpenChange, organizati
     setUploading(true);
     try {
       const uploaded = await uploadSocialMedia(workspaceId, file);
-      if (media) void removeSocialMedia(media);
+      letGo(media);
       setMedia(uploaded);
     } catch (err) {
       toast.error(publicMessage(err, 'The file could not be uploaded. It may be too large. Try again.'));
@@ -403,12 +421,12 @@ export const SocialComposer: React.FC<Props> = ({ open, onOpenChange, organizati
                       {media.kind === 'video' ? <Film className="h-4 w-4 shrink-0" aria-hidden /> : <ImageIcon className="h-4 w-4 shrink-0" aria-hidden />}
                       <span className="truncate">{media.name}</span>
                     </p>
-                    <p className={HINT}>{media.kind === 'video' ? 'Video' : 'Picture'} · {(media.bytes / (1024 * 1024)).toFixed(1)} MB</p>
+                    <p className={HINT}>{media.kind === 'video' ? 'Video' : 'Picture'}{media.bytes > 0 ? ` · ${(media.bytes / (1024 * 1024)).toFixed(1)} MB` : ''}</p>
                   </div>
                   <Button variant="outline" size="sm" disabled={uploading || busy} onClick={() => fileInput.current?.click()}>Change</Button>
                   <Button
                     variant="ghost" size="icon" aria-label="Remove the file" disabled={uploading || busy}
-                    onClick={() => { void removeSocialMedia(media); setMedia(null); }}
+                    onClick={() => { letGo(media); setMedia(null); }}
                   >
                     <XIcon />
                   </Button>

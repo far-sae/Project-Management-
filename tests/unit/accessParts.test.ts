@@ -10,7 +10,7 @@ describe('the parts of a page', () => {
     ]);
     expect(partsOf('email').map((p) => p.label)).toEqual(['Prospects', 'Groups', 'Templates', 'Campaigns', 'Sequences', 'Tasks', 'Inbox', 'Accounts', 'Suppression', 'Settings']);
     expect(partsOf('hr').map((p) => p.label)).toEqual(['Overview', 'People', 'Attendance', 'Leave', 'Time tracking', 'Payroll', 'Expenses', 'Income', 'Documents']);
-    expect(partsOf('social').map((p) => p.label)).toEqual(['Posts', 'Calendar', 'Accounts', 'Analytics', 'Autopilot']);
+    expect(partsOf('social').map((p) => p.label)).toEqual(['Posts', 'Calendar', 'Accounts', 'Analytics', 'Autopilot', 'AI Studio']);
     for (const part of ACCESS_PARTS) {
       expect(part.key).toMatch(/^[a-z][a-z_]{1,29}$/);
       expect(ACCESS_PAGES.some((p) => p.area === part.area) || PART_SECTIONS.some((s) => s.id === part.area)).toBe(true);

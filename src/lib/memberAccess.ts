@@ -220,7 +220,7 @@ export const ACCESS_PARTS: AccessPart[] = [
   tabOf('hr', 'time-tracking', 'Time tracking'), tabOf('hr', 'payroll', 'Payroll'), tabOf('hr', 'expenses', 'Expenses'),
   tabOf('hr', 'income', 'Income'), tabOf('hr', 'documents', 'Documents'),
   tabOf('social', 'library', 'Posts'), tabOf('social', 'calendar', 'Calendar'), tabOf('social', 'accounts', 'Accounts'),
-  tabOf('social', 'analytics', 'Analytics'), tabOf('social', 'autopilot', 'Autopilot'),
+  tabOf('social', 'analytics', 'Analytics'), tabOf('social', 'autopilot', 'Autopilot'), tabOf('social', 'studio', 'AI Studio'),
   // On the page of one lead, company or deal.
   onRecord('calls', 'Call button'), onRecord('email', 'Email button'), onRecord('meetings', 'Meetings'),
   onRecord('accounts', 'Accounts tab'), onRecord('agreements', 'Agreements'), onRecord('invoices', 'Invoices'),
