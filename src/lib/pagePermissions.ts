@@ -7,7 +7,7 @@
 // is only about role-driven access.
 
 import { ALL_PAGE_KEYS, PAGE_CATALOG, type PageKey, type PageAccessLevel } from './pageCatalog';
-import { ACCESS_AREAS, pageOfArea, type MemberAccess } from './memberAccess';
+import { ACCESS_AREAS, bookingOpenFor, pageOfArea, type MemberAccess } from './memberAccess';
 
 export type BuiltinRole = 'owner' | 'admin' | 'member' | 'viewer';
 
@@ -77,6 +77,13 @@ export const resolvePagePermissions = (input: {
       const level = input.access?.[area];
       if (level) out[pageOfArea(area)] = level === 'off' ? 'none' : 'edit';
     }
+  }
+
+  // Booking is asked of the one rule the public booking page asks too, so closing it for a
+  // person closes the page in the app and their link together (api/_booking/shared/access.ts).
+  // Somebody with no role yet is read as a member here, like every other page above.
+  if (!input.customRole) {
+    out.booking = bookingOpenFor({ role: input.builtinRole ?? 'member', rows: input.access ?? {} }) ? 'edit' : 'none';
   }
 
   // alwaysAvailable floor — never below 'view'.

@@ -27,13 +27,20 @@ import { Switch } from '@/components/ui/switch';
 import { publicMessage } from '@/lib/publicError';
 import { cn } from '@/lib/utils';
 import {
-  ACCESS_PAGES, ACCESS_PARTS, ADMIN_GIVABLE_KEYS, OPT_IN_PARTS, PART_SECTIONS, VIEWER_OPT_IN_PARTS, VIEWER_PARTS, closedParts, hasOwnPages, isOptIn, pagesFor, partsOf,
+  ACCESS_PAGES, ACCESS_PARTS, ADMIN_GIVABLE_KEYS, OPT_IN_PARTS, PART_SECTIONS, VIEWER_OPT_IN_PARTS, VIEWER_PARTS, bookingOpenFor, closedParts, hasOwnPages, isOptIn, pagesFor, partsOf,
   type AccessArea, type AccessLevel, type AccessPage, type AccessPart, type AccessRole, type MemberAccess, type PartHome,
 } from '@/lib/memberAccess';
+import { hasLiveBookingPage } from '@/services/supabase/crmHub/booking';
 import { clearMemberPages, saveAdminPages, saveGivenParts, saveMemberPages } from '@/services/supabase/memberAccess';
 
 /** Shown on every switch an admin cannot change. */
 export const OWNER_ONLY_NOTE = 'Only the owner can change this.';
+/**
+ * Shown under the switch of Booking while it is being closed for somebody whose
+ * booking page is on: the server stops their public link with it, and keeps
+ * the meetings people already booked (api/_booking/router.ts).
+ */
+export const BOOKING_LINK_STOPS_NOTE = 'Their booking link stops working. Meetings already booked stay.';
 
 interface Props {
   /** The person whose pages are chosen. Null: the screen is closed. An admin has every page until one is closed. */
@@ -97,6 +104,22 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
 
   // A viewer has no pages to choose: only Messages and the AI page.
   const offered = useMemo(() => (viewer ? [] : ACCESS_PAGES.filter((p) => !p.feature || hasFeature(p.feature))), [hasFeature, viewer]);
+
+  // Closing Booking for a person stops their public booking link too. The owner is told under the switch, when
+  // the person has a booking page that is on: asked once, when the screen opens for them. Not known yet: nothing
+  // is said. Could not be read: it is said anyway, so the owner is never left without the warning.
+  const bookingOffered = offered.some((p) => p.area === 'booking');
+  const [livePage, setLivePage] = useState<{ of: string; live: boolean | null } | null>(null);
+  useEffect(() => {
+    if (!memberId || readOnly || !bookingOffered) return;
+    let alive = true;
+    void hasLiveBookingPage(organizationId, memberId).then((live) => { if (alive) setLivePage({ of: memberId, live }); });
+    return () => { alive = false; };
+  }, [memberId, organizationId, readOnly, bookingOffered]);
+  const livePageKnown = livePage !== null && livePage.of === memberId;
+  /** They have Booking today, by the rule the public booking page asks too: only then does closing it stop anything. */
+  const hasBookingNow = bookingOpenFor({ role, rows: access ?? {} });
+  const bookingLinkStops = !readOnly && bookingOffered && hasBookingNow && pages.booking === 'off' && livePageKnown && livePage.live !== false;
   /** The parts of a card this person can be given. */
   const partsFor = (home: PartHome): AccessPart[] => (viewer ? partsOf(home).filter((p) => VIEWER_PARTS.includes(p.key)) : partsOf(home));
   const sectionsOffered = viewer ? PART_SECTIONS.filter((sec) => sec.id === 'messages' || sec.id === 'ai') : PART_SECTIONS;
@@ -297,6 +320,9 @@ export const MemberPagesDialog: React.FC<Props> = ({ member, organizationId, acc
                             </div>
                             <Switch id={id} checked={on} disabled={readOnly} onCheckedChange={(next) => set(page.area, next ? (admin && page.area !== 'hr' ? 'manage' : 'use') : 'off')} />
                           </div>
+                          {page.area === 'booking' && bookingLinkStops && (
+                            <p role="status" className="mx-4 mb-3 rounded-md bg-warning-soft px-3 py-2 text-xs text-warning-soft-foreground">{BOOKING_LINK_STOPS_NOTE}</p>
+                          )}
                           {/* An admin has all of a page that is open: there is no "how much" to choose. HR is given to an admin like to a member. */}
                           {page.manage && on && (!admin || page.area === 'hr') && (
                             <div className="px-4 pb-3">

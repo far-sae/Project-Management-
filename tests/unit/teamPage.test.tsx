@@ -14,6 +14,8 @@ const h = vi.hoisted(() => ({
   saveAdminPages: vi.fn(),
   clearMemberPages: vi.fn(),
   saveGivenParts: vi.fn(),
+  /** Whether the person has a booking page that is switched on. Null: it could not be read. */
+  hasLiveBookingPage: vi.fn(),
   isOwner: true,
   userId: 'me',
   setOrgMemberRole: vi.fn(),
@@ -58,6 +60,10 @@ vi.mock('@/hooks/useSelectedWorkspace', () => {
 vi.mock('sonner', () => ({ toast: h.toast }));
 vi.mock('@/hooks/useInternalsVisible', () => ({ useInternalsVisible: () => h.internals.visible }));
 vi.mock('@/services/supabase/memberAccess', () => ({ loadOrgAccess: h.loadOrgAccess, saveMemberPages: h.saveMemberPages, saveAdminPages: h.saveAdminPages, clearMemberPages: h.clearMemberPages, saveGivenParts: h.saveGivenParts }));
+vi.mock('@/services/supabase/crmHub/booking', async (original) => ({
+  ...(await original<typeof import('@/services/supabase/crmHub/booking')>()),
+  hasLiveBookingPage: h.hasLiveBookingPage,
+}));
 vi.mock('@/context/AuthContext', () => ({
   useAuth: () => ({
     user: h.userId === 'me'
@@ -181,6 +187,7 @@ beforeEach(() => {
   h.closed = new Set();
   h.clearMemberPages.mockReset().mockResolvedValue(undefined);
   h.saveGivenParts.mockReset().mockResolvedValue(undefined);
+  h.hasLiveBookingPage.mockReset().mockResolvedValue(false);
   h.features = new Set(['crm', 'email_campaigns', 'team_collaboration']);
   h.toast.success.mockReset();
   h.toast.error.mockReset();
@@ -415,6 +422,81 @@ describe('the pages of one person, chosen by the owner', () => {
     const dialog = await openPages();
     expect(within(dialog).queryByRole('switch', { name: 'Booking' })).toBeNull();
     expect(within(dialog).queryByRole('switch', { name: 'CRM' })).toBeNull();
+    // Nothing to ask about a page that is not offered.
+    expect(h.hasLiveBookingPage).not.toHaveBeenCalled();
+  });
+
+  // ── Closing Booking stops the person's public booking link too: the owner is told before saving ──
+  const LINK_STOPS = 'Their booking link stops working. Meetings already booked stay.';
+  const said = (dialog: HTMLElement) => within(dialog).queryByText(LINK_STOPS);
+
+  it('says the booking link stops when Booking is switched off for a member whose booking page is on', async () => {
+    h.loadOrgAccess.mockResolvedValue({ ready: true, byUser: { alice: { ...ALL_OFF, crm: 'use', booking: 'use' } } });
+    h.hasLiveBookingPage.mockResolvedValue(true);
+    const dialog = await openPages();
+    await waitFor(() => expect(h.hasLiveBookingPage).toHaveBeenCalledWith('org1', 'alice'));
+    // Nothing to say while Booking stays on.
+    expect(said(dialog)).toBeNull();
+    fireEvent.click(toggle(dialog, 'Booking'));
+    await waitFor(() => expect(said(dialog)).toBeTruthy());
+    // Under the switch of Booking, in its own card.
+    expect(said(dialog)?.closest('[data-has-parts]')?.contains(toggle(dialog, 'Booking'))).toBe(true);
+    // Switched on again: nothing stops.
+    fireEvent.click(toggle(dialog, 'Booking'));
+    expect(said(dialog)).toBeNull();
+  });
+
+  it('says nothing when the person has no booking page that is on', async () => {
+    h.loadOrgAccess.mockResolvedValue({ ready: true, byUser: { alice: { ...ALL_OFF, crm: 'use', booking: 'use' } } });
+    h.hasLiveBookingPage.mockResolvedValue(false);
+    const dialog = await openPages();
+    await waitFor(() => expect(h.hasLiveBookingPage).toHaveBeenCalledTimes(1));
+    fireEvent.click(toggle(dialog, 'Booking'));
+    expect(isOn(dialog, 'Booking')).toBe(false);
+    expect(said(dialog)).toBeNull();
+  });
+
+  it('says it anyway when it could not find out whether they have one', async () => {
+    h.loadOrgAccess.mockResolvedValue({ ready: true, byUser: { alice: { ...ALL_OFF, crm: 'use', booking: 'use' } } });
+    h.hasLiveBookingPage.mockResolvedValue(null);
+    const dialog = await openPages();
+    await waitFor(() => expect(h.hasLiveBookingPage).toHaveBeenCalledTimes(1));
+    fireEvent.click(toggle(dialog, 'Booking'));
+    await waitFor(() => expect(said(dialog)).toBeTruthy());
+  });
+
+  it('says it for an admin too, and not for somebody whose Booking was closed already', async () => {
+    h.loadOrgAccess.mockResolvedValue({ ready: true, byUser: { alice: { ...ALL_OFF, crm: 'use', booking: 'off' } } });
+    h.hasLiveBookingPage.mockResolvedValue(true);
+    const tom = await openPages('Tom');
+    await waitFor(() => expect(h.hasLiveBookingPage).toHaveBeenCalledWith('org1', 'tom'));
+    expect(said(tom)).toBeNull();
+    fireEvent.click(toggle(tom, 'Booking'));
+    await waitFor(() => expect(said(tom)).toBeTruthy());
+    cleanup();
+    // Alice's link stopped when Booking was closed for her: leaving it closed stops nothing.
+    const alice = await openPages();
+    await waitFor(() => expect(h.hasLiveBookingPage).toHaveBeenCalledWith('org1', 'alice'));
+    expect(isOn(alice, 'Booking')).toBe(false);
+    expect(said(alice)).toBeNull();
+  });
+
+  it('says it for a member nothing was chosen for, who has Booking until it is closed: saving closes it', async () => {
+    h.hasLiveBookingPage.mockResolvedValue(true);
+    const dialog = await openPages();
+    expect(isOn(dialog, 'Booking')).toBe(false);
+    await waitFor(() => expect(said(dialog)).toBeTruthy());
+    fireEvent.click(toggle(dialog, 'Booking'));
+    expect(said(dialog)).toBeNull();
+  });
+
+  it('does not ask, and says nothing, when an admin only looks at the window', async () => {
+    h.isOwner = false;
+    h.hasLiveBookingPage.mockResolvedValue(true);
+    const dialog = await openPages();
+    expect(toggle(dialog, 'Booking').hasAttribute('disabled')).toBe(true);
+    expect(said(dialog)).toBeNull();
+    expect(h.hasLiveBookingPage).not.toHaveBeenCalled();
   });
 
   it('for an admin Booking is on until the owner closes it, with a row that says so', async () => {

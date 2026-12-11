@@ -198,6 +198,23 @@ export async function getMyBookingPage(workspaceId: string, userId: string): Pro
 }
 
 /**
+ * Whether a person has a booking page that is switched on, in any workspace of
+ * the organisation. For the owner on the Team page, before Booking is closed
+ * for that person: closing it stops their link. False where booking pages are
+ * not there. Null when it could not be read. Never throws: it only decides
+ * whether one line is shown.
+ */
+export async function hasLiveBookingPage(organizationId: string, userId: string): Promise<boolean | null> {
+  try {
+    const { data, error } = await supabase.from('crm_booking_pages').select('id').eq('organization_id', organizationId).eq('user_id', userId).eq('enabled', true).limit(1);
+    if (error) return notSetUp(error) ? false : null;
+    return Array.isArray(data) && data.length > 0;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * What goes to the database: trimmed, in range, and only questions that say
  * something. With `extras` false (migration 281 not run) only what the first
  * tables know is written: the questions as plain questions, no dates, and

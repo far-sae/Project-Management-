@@ -3,11 +3,12 @@ import { AppError } from "../_signroom/errors.js";
 import { splitName } from "../_leadForm/router.js";
 import { bookerHtml, bookerSubject, bookerText, hostSubject, hostText, oneLine, type BookingWords } from "./email.js";
 import { inviteExpiry, inviteLabel, joinUrl, meetingRoom, shortJoinUrl, type VideoSigner } from "./invite.js";
+import { bookingOpenFor } from "./shared/access.js";
 import { answersText, readAnswers } from "./shared/form.js";
 import { calendarFile, calendarFileName } from "./shared/ics.js";
 import { freeSlots, isTimeZone, rangeWords, slotIsFree, type SlotRules } from "./shared/slots.js";
 import {
-  BOOKING_GONE_MESSAGE, EMAIL_MAX, EMAIL_MESSAGE, NAME_MAX, NAME_MESSAGE, NOT_YOURS_MESSAGE, PAGE_GONE_MESSAGE,
+  BOOKING_GONE_MESSAGE, EMAIL_MAX, EMAIL_MESSAGE, MOVE_CLOSED_MESSAGE, NAME_MAX, NAME_MESSAGE, NOT_YOURS_MESSAGE, PAGE_GONE_MESSAGE,
   HOST_MEETINGS_PATH, SLOT_NOT_FREE_MESSAGE, SLOT_TAKEN_MESSAGE, SLUG_RULE, TOO_LATE_MESSAGE, TOO_LONG_MESSAGE, TOO_MANY_MESSAGE, calendarUid, hostBookingPath, isJoinLink, isMeetingLink, managePath,
   type BookReply, type BookingView, type ChangeReply, type HostOptions, type PublicPage,
 } from "./shared/types.js";
@@ -28,7 +29,11 @@ import type { BookingEvent, BookingStore, BusyTime, StoredBooking, StoredPage } 
  * A visitor is given the page's words, the fields to fill in and the start of
  * each free time, never what makes a time busy, never anybody else's booking
  * or answers, and never anything of the CRM. What keeps it from being abused:
- * the page must be switched on; a hidden field only robots fill; every answer
+ * the page must be switched on, and its person must still have Booking (the
+ * owner can close it for one person on the Team page; a page that is closed
+ * that way answers exactly like one that is switched off, and a meeting that
+ * was already booked stays and can still be cancelled, only not moved); a
+ * hidden field only robots fill; every answer
  * is checked here again against the page's own form (needed, its length, one
  * of the choices); the time must be one the page offers at that moment
  * (worked out here, never taken from the browser) and the database refuses a
@@ -128,10 +133,35 @@ async function limit(d: BookingDeps, key: string, most: number, windowMinutes: n
   if (!(await d.spend(key, most, windowMinutes))) throw new AppError(TOO_MANY_MESSAGE, 429);
 }
 
+/**
+ * Whether the page's person still has Booking: the owner can close it for one
+ * person on the Team page, and that stops their link too. The same rule as in
+ * the app (shared/access.ts). Closed only on a clear no: when who has Booking
+ * cannot be read at all, the page keeps working and it is written down for us,
+ * because an outage must turn no lead away.
+ */
+async function hostHasBooking(d: BookingDeps, page: Pick<StoredPage, "organizationId" | "userId">): Promise<boolean> {
+  const read = d.store.hostAccess;
+  if (!read) return true;
+  try {
+    return bookingOpenFor(await read.call(d.store, page.organizationId, page.userId));
+  } catch (e) {
+    // The name only: nothing of the page, its person or the visitor.
+    console.error("[booking] who has Booking could not be read; the page stays open", e instanceof Error ? e.name : "unknown");
+    return true;
+  }
+}
+
+/** A page that can be booked on right now: it is there, it is switched on, it is the person's own and they still have Booking. */
+async function takesBookings(d: BookingDeps, page: StoredPage | null, userId?: string): Promise<boolean> {
+  if (!page || !page.enabled || (userId !== undefined && page.userId !== userId)) return false;
+  return hostHasBooking(d, page);
+}
+
 async function openPage(d: BookingDeps, slug: string): Promise<StoredPage> {
   const page = SLUG_RULE.test(slug) ? await d.store.pageBySlug(slug) : null;
-  // Switched off and never existed give the same answer.
-  if (!page || !page.enabled) throw new AppError(PAGE_GONE_MESSAGE, 404);
+  // Switched off, never existed, and closed for its person by the owner give the same answer: nobody outside learns which.
+  if (!page || !(await takesBookings(d, page))) throw new AppError(PAGE_GONE_MESSAGE, 404);
   return page;
 }
 
@@ -163,6 +193,7 @@ export function meetingLinkOf(b: Pick<StoredBooking, "locationKind" | "locationD
   return null;
 }
 
+/** `page`: the page another time can be picked on; null when it takes no bookings (takesBookings). */
 function viewOf(b: StoredBooking, hostName: string, page: StoredPage | null, now: Date): BookingView {
   const start = Date.parse(b.startsAt);
   return {
@@ -462,18 +493,22 @@ async function manage(d: BookingDeps, r: BookingCall): Promise<BookingResult> {
   await limit(d, `change:${r.senderHash}`, CHANGES_PER_SENDER, SENDER_WINDOW_MINUTES);
   const booking = await bookingOf(d, r.token);
   const found = booking.pageId ? await d.store.pageById(booking.pageId) : null;
-  const host = await hostNameOf(d, booking);
-  return { status: 200, json: viewOf(booking, host.name, found, nowOf(d)) };
+  // The meeting is theirs to see and to cancel whatever became of the page. Another time is offered only while the page takes bookings.
+  const [host, open] = await Promise.all([hostNameOf(d, booking), takesBookings(d, found, booking.userId)]);
+  return { status: 200, json: viewOf(booking, host.name, open ? found : null, nowOf(d)) };
 }
 
 /** Calls a booking off: the time is free again, the follow-up goes, the lead's timeline and the people concerned are told. */
 async function cancelBooking(d: BookingDeps, booking: StoredBooking, by: "booker" | "host", actorId: string | null): Promise<BookingResult> {
   const now = nowOf(d);
   const found = booking.pageId ? await d.store.pageById(booking.pageId) : null;
-  const host = await hostNameOf(d, booking);
+  // Cancelling never depends on the page: a meeting booked before the page was switched off, or Booking was closed
+  // for its person, can still be called off. Only the way to a new time (the page's link) is left out then.
+  const [host, open] = await Promise.all([hostNameOf(d, booking), takesBookings(d, found, booking.userId)]);
+  const pageToBookOn = open ? found : null;
   // Cancelled already: the same answer, and nothing is done twice.
   if (booking.status === "cancelled") {
-    const same: ChangeReply = { ok: true, emailed: false, booking: viewOf(booking, host.name, found, now) };
+    const same: ChangeReply = { ok: true, emailed: false, booking: viewOf(booking, host.name, pageToBookOn, now) };
     return { status: 200, json: same };
   }
   if (Date.parse(booking.startsAt) <= now.getTime()) throw new AppError(TOO_LATE_MESSAGE, 409);
@@ -508,7 +543,7 @@ async function cancelBooking(d: BookingDeps, booking: StoredBooking, by: "booker
   }
   await record(d, after, "cancelled", by === "booker" ? { kind: "booker" } : actorId ? { kind: "member", id: actorId } : { kind: "system" }, { startsAt: booking.startsAt, by });
   const mailed = await sendEmails(d, "cancelled", after, found, host, { leadId, cancelledBy: by, tellHost: actorId !== booking.userId, now });
-  const reply: ChangeReply = { ok: true, emailed: mailed.booker, booking: viewOf(after, host.name, found, now) };
+  const reply: ChangeReply = { ok: true, emailed: mailed.booker, booking: viewOf(after, host.name, pageToBookOn, now) };
   return { status: 200, json: reply };
 }
 
@@ -533,8 +568,9 @@ async function move(d: BookingDeps, r: BookingCall): Promise<BookingResult> {
   const now = nowOf(d);
   if (booking.status !== "booked" || Date.parse(booking.startsAt) <= now.getTime()) throw new AppError(TOO_LATE_MESSAGE, 409);
   const found = booking.pageId ? await d.store.pageById(booking.pageId) : null;
-  // Another time can only be picked on a page that is still switched on.
-  if (!found || !found.enabled || found.userId !== booking.userId) throw new AppError(PAGE_GONE_MESSAGE, 404);
+  // Another time can only be picked on a page that still takes bookings: switched on, and its person still has Booking.
+  // The meeting itself stays as it is, and can still be cancelled. The same sentence whatever the reason.
+  if (!found || !(await takesBookings(d, found, booking.userId))) throw new AppError(MOVE_CLOSED_MESSAGE, 404);
   const start = startOf(r.body.start);
   if (!slotIsFree(rulesOf(found), await busyFor(d, found, now, booking.id), now, start)) throw new AppError(SLOT_NOT_FREE_MESSAGE, 409);
 

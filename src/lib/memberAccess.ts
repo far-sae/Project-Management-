@@ -140,25 +140,11 @@ export function pagesFor(access: MemberAccess | undefined, who: { admin?: boolea
   return out;
 }
 
-/** Booking was a part of the CRM until it became a page of its own: the key its switch had then. */
-export const OLD_BOOKING_PART = 'crm_booking';
-
-/**
- * Booking for somebody whose rows were written while it was a part of the CRM
- * (they have no row for 'booking'): they have it as they had it then. The CRM
- * closed, or the old part closed: Booking is closed. The CRM given: Booking
- * is given. No choice for the CRM: none for Booking either. A row for
- * 'booking' itself always wins, and the old part's key is taken out. The
- * database copies the same into rows, once: 284_booking_page_activity_reminders.sql.
- */
-export function withBookingCarriedOver<T extends Record<string, AccessLevel | undefined>>(rows: T): T {
-  const { [OLD_BOOKING_PART]: oldPart, ...rest } = rows as Record<string, AccessLevel | undefined>;
-  if (rest.booking === undefined) {
-    if (oldPart === 'off' || rest.crm === 'off') rest.booking = 'off';
-    else if (rest.crm === 'use' || rest.crm === 'manage') rest.booking = 'use';
-  }
-  return rest as T;
-}
+// Who has Booking is one rule, read by the app and by the server that answers the public booking
+// page (closing Booking for a person stops their link too): api/_booking/shared/access.ts.
+// OLD_BOOKING_PART: the key Booking's switch had while it was a part of the CRM.
+// withBookingCarriedOver: somebody whose rows are from then has Booking as they had it.
+export { OLD_BOOKING_PART, bookingOpenFor, withBookingCarriedOver } from '../../api/_booking/shared/access';
 
 /** How many of the pages are on. */
 export const pagesOn = (pages: Record<AccessArea, AccessLevel>): number => ACCESS_AREAS.filter((a) => pages[a] !== 'off').length;
