@@ -534,6 +534,10 @@ async function applyOne(item: PlanItem, actor: AiActor, s: AiServices, made: Map
     case 'draft_social_post':
       await s.draftSocialPost({ organizationId: org, workspaceId: item.workspaceId, title: item.title, body: item.text, userId: actor.userId });
       return { message: 'Saved as a draft. It was not posted.', link: { to: '/social', label: 'Open Social media' } };
+
+    // A reel or a picture is not made here: the AI page has the AI Studio make it and shows it in the chat (src/lib/aiChat/media.ts).
+    case 'make_media':
+      throw new PlainError('A reel or picture is made on the AI page itself.');
   }
 }
 

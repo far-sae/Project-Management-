@@ -10,6 +10,7 @@ import { Progress } from '@/components/ui/progress';
 import { resultWords } from '@/lib/aiChat/apply';
 import type { ItemResult, PlanItem } from '@/lib/aiChat/types';
 import { cn } from '@/lib/utils';
+import { MediaCost } from './MediaCost';
 
 type Props = {
   items: PlanItem[];
@@ -101,6 +102,8 @@ export const PlanList: React.FC<Props> = ({ items, results, dismissed, canApply,
                     {item.head}
                   </span>
                   {item.details.length > 0 && <span className="break-words text-xs text-muted-foreground">{item.details.join(' · ')}</span>}
+                  {/* A reel or a picture costs credits: what it costs is said before the yes, from the team's own prices. */}
+                  {item.kind === 'make_media' && <MediaCost kind={item.media} seconds={item.seconds} className="mt-0.5" />}
                   {r && !r.ok && <span className="text-xs text-destructive">{r.message}</span>}
                 </span>
               </label>

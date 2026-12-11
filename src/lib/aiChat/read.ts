@@ -407,6 +407,8 @@ export async function readFor(agent: AgentId, env: ReadEnv, step: (text: string)
       await readCrm();
       break;
     case 'email':
+      // The workspace's name, for the plan of a reel ("For the workspace …").
+      await readWorkspaces(true);
       await readEmail();
       break;
     case 'hr':

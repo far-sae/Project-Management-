@@ -23,7 +23,7 @@ import { chooseSocialAccounts, foundSocialAccounts, type FoundSocialAccount } fr
 import { ChooseAccounts, ConnectedAccounts } from '@/components/social/ConnectedAccounts';
 import { StatusPill, type StatusTone } from '@/components/common/StatusPill';
 import { groupPosts, groupSummary, isOnItsWay, type PostGroup } from '@/lib/socialCompose';
-import type { ComposerStart } from '@/lib/socialStudio';
+import { takeComposerStart, type ComposerStart } from '@/lib/socialStudio';
 import { PLATFORM_NAME, isPlatform } from '../../api/_social/shared/platforms';
 import type { SocialAccount, SocialContent, SocialMetric, SocialProvider } from '@/types/social';
 import { Badge } from '@/components/ui/badge';
@@ -74,10 +74,17 @@ export const SocialMedia: React.FC = () => {
   const [composeStart, setComposeStart] = useState<ComposerStart | null>(null);
   const newPost = () => { setComposeStart(null); setComposing(true); };
   const postFromStudio = (start: ComposerStart) => { setComposeStart(start); setComposing(true); };
+  /** The workspace whose accounts and posts are on the page now. */
+  const [loadedFor, setLoadedFor] = useState('');
   // The owner can close one tab for one person (Team page): the page opens on the first one that is open.
   const partOpen = usePartOpen();
   const studioOpen = mayPost && partOpen('social_studio');
-  const [tab, setTab] = useState(() => ['library', 'calendar', 'accounts', 'analytics', 'autopilot', ...(studioOpen ? ['studio'] : [])].find((t) => partOpen(`social_${t}`)) ?? 'library');
+  const [tab, setTab] = useState(() => {
+    const open = ['library', 'calendar', 'accounts', 'analytics', 'autopilot', ...(studioOpen ? ['studio'] : [])].filter((t) => partOpen(`social_${t}`));
+    // A link can ask for a tab ("?tab=studio", from the AI page): it opens when that tab is open for the person.
+    const asked = new URLSearchParams(window.location.search).get('tab');
+    return (asked && open.includes(asked) ? asked : open[0]) ?? 'library';
+  });
   // The posts as a table (every platform a row), or as cards (one for each press). The choice is remembered.
   const [postsView, setPostsView] = useState<PostsView>(readPostsView);
   /** Opens the posts table on some filters, from another tab. */
@@ -115,11 +122,19 @@ export const SocialMedia: React.FC = () => {
   const load = useCallback(async (quiet = false) => {
     if (!workspaceId || !orgId) { setLoading(false); return; }
     if (!quiet) setLoading(true);
-    try { const data = await listSocialData(workspaceId); setAccounts(data.accounts); setContent(data.content); setMetrics(data.metrics); }
+    try { const data = await listSocialData(workspaceId); setAccounts(data.accounts); setContent(data.content); setMetrics(data.metrics); setLoadedFor(workspaceId); }
     catch (error) { toast.error(publicMessage(error, 'Could not load social marketing')); }
     finally { setLoading(false); }
   }, [orgId, workspaceId]);
   useEffect(() => { void load(); }, [load]);
+
+  // A reel or picture made on the AI page ("Open in New post"): New post opens with it, once, in the workspace it
+  // was made for and when that workspace's accounts are here to tick. Nothing is posted until the person presses Post.
+  useEffect(() => {
+    if (!mayPost || !workspaceId || loadedFor !== workspaceId) return;
+    const start = takeComposerStart(workspaceId);
+    if (start) { setComposeStart(start); setComposing(true); }
+  }, [mayPost, workspaceId, loadedFor]);
 
   // The numbers of the pages (Analytics), loaded when that tab is opened.
   const [performance, setPerformance] = useState<PerformanceData | null>(null);

@@ -98,6 +98,8 @@ export type CtxRights = {
   canRecordPayment?: boolean;
   /** Has the Social media page to work in. */
   canPostSocial?: boolean;
+  /** May have a reel or a picture made with AI: the marketing agent, and Social media with its AI Studio. */
+  canMakeMedia?: boolean;
   /** Sees the people of the team in HR (their documents). */
   seesHrPeople?: boolean;
 };
@@ -202,7 +204,14 @@ export type PlanPayload =
   /** `amount` as the server takes it ("500.00"). */
   | { kind: 'record_payment'; workspaceId: string; invoiceId: string; invoiceNumber: string; revision: number; amount: string; currency: string; day: string; method: string; reference: string }
   | { kind: 'update_company'; changes: { name?: string; currency?: string; timeZone?: string } }
-  | { kind: 'draft_social_post'; workspaceId: string; title: string; text: string };
+  | { kind: 'draft_social_post'; workspaceId: string; title: string; text: string }
+  /**
+   * A reel (a video) or a picture made with AI, for one workspace. `seconds`:
+   * 8, 15, 20 or 30 for a video, 0 for a picture. `voice`: a voice speaks a
+   * line (a video of 8 seconds only). It is not a change the list makes: the
+   * AI page has the AI Studio write the post and make it (src/lib/aiChat/media.ts).
+   */
+  | { kind: 'make_media'; workspaceId: string; workspaceName: string; media: 'video' | 'image'; seconds: number; voice: boolean; about: string; caption: string };
 
 export type PlanItem = PlanPayload & {
   /** a1, a2…: unique in one chat answer. */

@@ -90,6 +90,27 @@ describe('what the agents are told the person may do', () => {
     expect(rightsOf('member', 'use').env(null)?.rights).toMatchObject({ canPostSocial: true });
   });
 
+  it('a reel can be asked for by the owner, an Org admin, and a member with the marketing agent and Social media', () => {
+    const media = (role: AccessRole | 'owner', rows: MemberAccess, social: 'none' | 'use' | 'manage') => {
+      as(role, rows);
+      h.org = { ...h.org, areaLevel: (area: string) => (area === 'social' ? social : 'none') };
+      const setup = renderHook(() => useAiSetup()).result.current;
+      return [setup.canMakeMedia, setup.env(null)?.rights.canMakeMedia];
+    };
+    const marketing = { action_ai: 'use', ai_email: 'use' } as MemberAccess;
+    expect(media('owner', {}, 'manage')).toEqual([true, true]);
+    expect(media('admin', {}, 'manage')).toEqual([true, true]);
+    expect(media('member', marketing, 'use')).toEqual([true, true]);
+    // An admin the owner closed Social media, the marketing agent, or the AI Studio tab for.
+    expect(media('admin', {}, 'none')).toEqual([false, false]);
+    expect(media('admin', { ai_email: 'off' }, 'manage')[0]).toBe(false);
+    expect(media('admin', { social_studio: 'off' }, 'manage')).toEqual([false, false]);
+    // A member without Social media, or without the marketing agent; a viewer never.
+    expect(media('member', marketing, 'none')).toEqual([false, false]);
+    expect(media('member', { action_ai: 'use', ai_projects: 'use' }, 'use')[0]).toBe(false);
+    expect(media('viewer', { action_ai: 'use', ai_projects: 'use' }, 'use')).toEqual([false, false]);
+  });
+
   it('hands over each person’s role in the team, who owns it and the company’s time zone', () => {
     const organization = {
       organizationId: 'org-north', name: 'Northwind Studio', ownerId: 'u-mia', settings: { companyTimeZone: 'Europe/London' },

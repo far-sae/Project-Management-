@@ -90,6 +90,24 @@ export function forgetStudioWork(workspaceId?: string): void {
   tell();
 }
 
+// A post made somewhere else in the app (the AI page's "Open in New post"),
+// on its way to the New post window of Social media. Kept here for the walk
+// from one page to the other; the Social media page takes it once, and only
+// for the workspace it was made in.
+let handedOver: { workspaceId: string; start: ComposerStart } | null = null;
+
+/** Leaves a post for the New post window of this workspace. */
+export function handComposerStart(workspaceId: string, start: ComposerStart): void {
+  handedOver = { workspaceId, start };
+}
+/** The post left for this workspace, if any. It is taken away: the window opens with it once. */
+export function takeComposerStart(workspaceId: string): ComposerStart | null {
+  if (!handedOver || handedOver.workspaceId !== workspaceId) return null;
+  const { start } = handedOver;
+  handedOver = null;
+  return start;
+}
+
 /** Whether the maker is still busy with a job (it is asked again until it is not). */
 export const stillMakingJob = (job: StudioJobState | null): boolean =>
   job !== null && (job.status === 'waiting' || job.status === 'running' || job.status === 'paused');

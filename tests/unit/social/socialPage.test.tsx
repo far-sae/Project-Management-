@@ -454,6 +454,45 @@ describe('the other tabs', () => {
     expect((again.getByLabelText('Title') as HTMLInputElement).value).toBe('');
   });
 
+  it('a reel made on the AI page opens New post filled in, with its video, once the accounts are there', async () => {
+    const { handComposerStart, takeComposerStart } = await import('@/lib/socialStudio');
+    handComposerStart('ws-1', {
+      written: { title: 'Whiter teeth for December', text: 'Our whitening offer is back.', tags: [], hashtags: ['smile', 'whitening'] },
+      media: { url: 'https://files.example/social-media/ws-1/studio-job-1.mp4', kind: 'video', mime: 'video/mp4', bytes: 0, name: 'studio-job-1.mp4' },
+    });
+    await show();
+    const dialog = within(await screen.findByRole('dialog', { name: 'New post' }));
+    expect((dialog.getByLabelText('Title') as HTMLInputElement).value).toBe('Whiter teeth for December');
+    expect((dialog.getByLabelText('Hashtags') as HTMLInputElement).value).toBe('#smile #whitening');
+    // Every connected account is ticked, as for any new post; nothing was posted.
+    expect((dialog.getByRole('checkbox', { name: /^Post to Instagram / }) as HTMLInputElement).checked).toBe(true);
+    expect(h.runSocialPublish).not.toHaveBeenCalled();
+    // It was taken: the next visit opens nothing by itself.
+    expect(takeComposerStart('ws-1')).toBeNull();
+  });
+
+  it('a reel made for another workspace, or for somebody who may not post, opens nothing here', async () => {
+    const { handComposerStart, takeComposerStart } = await import('@/lib/socialStudio');
+    const start = { written: { title: 'Kestrel Gym is open', text: 'Come and see.', tags: [], hashtags: [] }, media: null };
+    handComposerStart('ws-other', start);
+    await show();
+    expect(screen.queryByRole('dialog', { name: 'New post' })).toBeNull();
+    expect(takeComposerStart('ws-other')).toEqual(start);
+    cleanup();
+    who.social = 'none';
+    handComposerStart('ws-1', start);
+    await show();
+    expect(screen.queryByRole('dialog', { name: 'New post' })).toBeNull();
+    takeComposerStart('ws-1');
+  });
+
+  it('opens on the AI Studio when the address asks for it (the link from the AI page)', async () => {
+    window.history.replaceState({}, '', '/social?tab=studio');
+    render(<SocialMedia />);
+    expect(await screen.findByRole('button', { name: 'Stand-in: open in New post' })).toBeTruthy();
+    window.history.replaceState({}, '', '/');
+  });
+
   it('has no AI Studio for a person who may not make posts', async () => {
     who.social = 'none';
     await show();

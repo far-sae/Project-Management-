@@ -102,6 +102,31 @@ export async function updateMessage(id: string, content: string, payload: Record
   must(await supabase.from('ai_chat_messages').update({ content: content.slice(0, 30_000), payload, updated_at: new Date().toISOString() }).eq('id', id));
 }
 
+// One message's writes of a reel wait for each other, so two of them never lose one another's change.
+const mediaWrites = new Map<string, Promise<void>>();
+
+/**
+ * Keeps how one reel or picture of an answer is doing (its job, then its
+ * file) with the saved message, under `payload.media[key]`. The message is
+ * read first, so whatever else it holds stays as it is. It works from any
+ * page: a reel started on the AI page is still kept when it gets its job after
+ * the person went elsewhere.
+ */
+export function keepMessageMedia(id: string, key: string, work: Record<string, unknown>): Promise<void> {
+  const write = async () => {
+    const row = must(await supabase.from('ai_chat_messages').select('payload').eq('id', id).maybeSingle()) as Row | null;
+    if (!row) return;
+    const payload = row.payload && typeof row.payload === 'object' ? (row.payload as Record<string, unknown>) : {};
+    const media = payload.media && typeof payload.media === 'object' ? (payload.media as Record<string, unknown>) : {};
+    must(await supabase.from('ai_chat_messages').update({ payload: { ...payload, media: { ...media, [key]: work } }, updated_at: new Date().toISOString() }).eq('id', id));
+  };
+  const next = (mediaWrites.get(id) ?? Promise.resolve()).catch(() => undefined).then(write);
+  mediaWrites.set(id, next);
+  // The last write of a message takes its place in the line away again.
+  void next.catch(() => undefined).then(() => { if (mediaWrites.get(id) === next) mediaWrites.delete(id); });
+  return next;
+}
+
 /** One agent's turn on the server. */
 export function askAgent(req: AiTurnRequest): Promise<AiTurnReply> {
   return automationClient(req.workspaceId).call<AiTurnReply>('ai/turn', req);

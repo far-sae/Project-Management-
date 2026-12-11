@@ -29,6 +29,15 @@ export type AiSetup = {
   /** What an agent reads with; `focusProjectId` and `now` are filled in per message. */
   env: (focusProjectId: string | null) => ReadEnv | null;
   actor: AiActor | null;
+  /**
+   * May ask for a reel or a picture to be made ("make a reel for me"): has the
+   * marketing agent (Email) and may make posts in Social media, its AI Studio
+   * not closed. The owner always; an Org admin unless one of them was closed;
+   * a member only when given them. The server says the same.
+   */
+  canMakeMedia: boolean;
+  /** Chooses a workspace in the switcher (a reel opens New post in the workspace it was made for). */
+  selectWorkspace: (workspaceId: string) => void;
   /** Reads the team again, after a change to its people or its own settings. */
   refresh: () => Promise<void>;
 };
@@ -91,6 +100,8 @@ export function useAiSetup(): AiSetup {
     canInvite: !org.isViewer && partOpen('team_invite'),
     canRecordPayment: !org.isViewer && partOpen('action_record_payment'),
     canPostSocial: !org.isViewer && (org.areaLevel?.('social') ?? 'none') !== 'none',
+    // A reel is made by Social media's AI Studio: the page with the right to make posts, and that tab not closed.
+    canMakeMedia: !org.isViewer && (org.areaLevel?.('social') ?? 'none') !== 'none' && partOpen('social_studio'),
     seesHrPeople: hrRights({ isOwner: org.isOwner, isAdmin: org.isAdmin, hrAccess: org.hrAccess }).seePeople,
     // areaLevel changes with the person's rows; the org object carries it.
   }), [org, partOpen]);
@@ -129,5 +140,8 @@ export function useAiSetup(): AiSetup {
     await org.refreshOrganization?.({ silent: true });
   };
 
-  return { ready, closed, agents, organizationId, workspaceId, onlyWorkspaceId, env, actor, refresh };
+  const canMakeMedia = agents.includes('email') && rights.canMakeMedia;
+  const selectWorkspace = (id: string) => scope.select?.(id);
+
+  return { ready, closed, agents, organizationId, workspaceId, onlyWorkspaceId, env, actor, canMakeMedia, selectWorkspace, refresh };
 }
