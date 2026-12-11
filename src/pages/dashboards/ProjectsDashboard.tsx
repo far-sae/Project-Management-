@@ -1,14 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { format, subDays, startOfDay, differenceInDays } from 'date-fns';
-import { Card, CardContent } from '@/components/ui/card';
 import { AppHeader } from '@/components/layout/AppHeader';
 import { PageHeader } from '@/components/common/PageHeader';
-import { Button } from '@/components/ui/button';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
-import { ArrowRight, FolderKanban, Loader2 } from 'lucide-react';
+import { FolderKanban, Loader2 } from 'lucide-react';
 import { useAllTasks } from '@/hooks/useAllTasks';
 import { useProjects } from '@/hooks/useProjects';
 import { useSelectedWorkspace } from '@/hooks/useSelectedWorkspace';
@@ -335,17 +333,6 @@ export const ProjectsDashboard: React.FC = () => {
         </ChartCard>
       </div>
 
-      {/* Footer nav */}
-      <Card>
-        <CardContent className="p-4 flex flex-wrap items-center justify-between gap-2">
-          <div className="text-sm text-muted-foreground">
-            Want CRM-side insights too?
-          </div>
-          <Button variant="outline" size="sm" onClick={() => navigate('/dashboard/clients')}>
-            Open CRM dashboard <ArrowRight className="h-3.5 w-3.5" />
-          </Button>
-        </CardContent>
-      </Card>
     </div>
       </div>
     </main>
