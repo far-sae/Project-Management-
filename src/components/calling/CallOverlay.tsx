@@ -714,6 +714,8 @@ export const CallOverlay: React.FC = () => {
           onToggleMute={actions.toggleMute}
           onToggleCamera={actions.toggleCamera}
           onStopSharing={() => void actions.toggleScreenShare()}
+          // The share picker opens from this click, in the small window.
+          onStartSharing={() => void actions.toggleScreenShare()}
           onHangUp={actions.hangUp}
           onBackToCall={() => {
             floating.closePip();

@@ -107,3 +107,29 @@ describe('MiniCallView', () => {
     expect(container.querySelectorAll('audio').length).toBe(0);
   });
 });
+
+describe('MiniCallView: sharing the screen from the small window', () => {
+  it('has a Share screen button that starts sharing, beside the other controls', () => {
+    const onStartSharing = vi.fn();
+    renderView({ onStartSharing, canShareScreen: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Share screen' }));
+    expect(onStartSharing).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Stop sharing' })).toBeNull();
+  });
+
+  it('while sharing, offers Stop sharing in its place', () => {
+    const onStopSharing = vi.fn();
+    renderView({ onStartSharing: vi.fn(), onStopSharing, canShareScreen: true, isScreenSharing: true });
+    expect(screen.queryByRole('button', { name: 'Share screen' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop sharing' }));
+    expect(onStopSharing).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not offered where the browser cannot share a screen (most phones), or with no way to start it', () => {
+    renderView({ onStartSharing: vi.fn(), canShareScreen: false });
+    expect(screen.queryByRole('button', { name: 'Share screen' })).toBeNull();
+    cleanup();
+    renderView({ canShareScreen: true });
+    expect(screen.queryByRole('button', { name: 'Share screen' })).toBeNull();
+  });
+});

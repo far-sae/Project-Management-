@@ -4,11 +4,13 @@ import {
   Mic,
   MicOff,
   MonitorOff,
+  MonitorUp,
   PhoneOff,
   Video,
   VideoOff,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { isScreenShareSupported } from '@/services/webrtc/mediaUtils';
 import { pickMiniMainTile } from '@/services/livekit/callHelpers';
 import type { CallPeerSnapshot } from '@/services/livekit/LiveKitCallService';
 import { ParticipantTile } from './CallTiles';
@@ -32,6 +34,10 @@ interface MiniCallViewProps {
   onToggleMute: () => void;
   onToggleCamera: () => void;
   onStopSharing: () => void;
+  /** Starts sharing the screen from the small window. Left out: no Share screen button. */
+  onStartSharing?: () => void;
+  /** Whether this browser can share a screen (most phones cannot). Worked out when left out. */
+  canShareScreen?: boolean;
   onHangUp: () => void;
   onBackToCall: () => void;
   /** Someone in the call is recording — shows the shared "Recording" badge. */
@@ -60,6 +66,8 @@ export const MiniCallView: React.FC<MiniCallViewProps> = ({
   onToggleMute,
   onToggleCamera,
   onStopSharing,
+  onStartSharing,
+  canShareScreen = isScreenShareSupported(),
   onHangUp,
   onBackToCall,
   isRecording = false,
@@ -145,7 +153,7 @@ export const MiniCallView: React.FC<MiniCallViewProps> = ({
             {isCameraOff ? <VideoOff className="h-4 w-4" /> : <Video className="h-4 w-4" />}
           </button>
         )}
-        {isScreenSharing && (
+        {isScreenSharing ? (
           <button
             type="button"
             className={cn(btn, CALL_ROUND_TOGGLED)}
@@ -154,7 +162,16 @@ export const MiniCallView: React.FC<MiniCallViewProps> = ({
           >
             <MonitorOff className="h-4 w-4" />
           </button>
-        )}
+        ) : onStartSharing && canShareScreen ? (
+          <button
+            type="button"
+            className={cn(btn, CALL_ROUND_IDLE)}
+            onClick={onStartSharing}
+            aria-label="Share screen"
+          >
+            <MonitorUp className="h-4 w-4" />
+          </button>
+        ) : null}
         <button
           type="button"
           className={cn(btn, CALL_ROUND_DANGER)}
