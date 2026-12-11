@@ -16,6 +16,12 @@ export const SERVICE_LINK_MISSING_MESSAGE =
 export const CRM_EMAIL_MISSING_MESSAGE =
   "CRM email settings are not set up yet: run supabase/crm_setup.sql in the Supabase SQL editor, then try again.";
 
+export const REMINDERS_MISSING_MESSAGE =
+  "Automatic reminders are not set up yet: run supabase/crm_setup.sql in the Supabase SQL editor, then try again.";
+
+/** What 282 adds: the automatic reminders' tables, and the workspace's choice for new documents. */
+const ADDED_BY_282 = ["sr_reminder", "auto_reminders"];
+
 /** What 244 adds: the CRM's own mailboxes, settings and reading. */
 const ADDED_BY_244 = ["sr_crm_", "record_crm_mailbox_reply", "crm_email_queue", "from_mailbox"];
 
@@ -40,6 +46,7 @@ export function setupSentence(message: string): string | null {
   const m = String(message ?? "").toLowerCase();
   if (m.includes(TEMPLATES_FROZEN)) return MORE_MISSING_MESSAGE;
   if (!m.includes("schema cache") && !m.includes("does not exist")) return null;
+  if (ADDED_BY_282.some((name) => m.includes(name))) return REMINDERS_MISSING_MESSAGE;
   // The tie between an invoice and a client's service (the lead's Accounts tab) is newer still.
   if (ADDED_BY_210.some((name) => m.includes(name))) return SERVICE_LINK_MISSING_MESSAGE;
   if (ADDED_BY_244.some((name) => m.includes(name))) return CRM_EMAIL_MISSING_MESSAGE;

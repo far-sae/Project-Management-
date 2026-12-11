@@ -12,6 +12,7 @@ import { EmailComposer, startEmail, type ComposedEmail } from '@/components/crmH
 import { useServerData } from './useBilling';
 import { FromMailboxField } from '@/components/crmHub/email/FromMailboxField';
 import { ConfirmSend } from '@/components/common/ConfirmSend';
+import { ReminderTick } from '@/components/signroom/Reminders';
 import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -25,6 +26,8 @@ export interface SendChoice {
   includeLink: boolean;
   /** The CRM mailbox chosen in From; left out: the default one. */
   fromMailbox?: string;
+  /** "Send reminders automatically", for an invoice's first send. Left out: reminders stay as they are. */
+  autoReminders?: boolean;
 }
 
 /** What the fill-in words of an invoice or receipt email become. */
@@ -70,8 +73,15 @@ export const SendCheck: React.FC<Props> = ({ open, onOpenChange, title, to, invo
   const kind = payment ? 'receipt' : 'invoice';
   // A draft has no letterhead yet: the company name comes from the workspace's document settings.
   const needsCompany = open && Boolean(invoice) && !invoice?.branding?.companyName;
-  const session = useServerData<{ workspace: Workspace }>(needsCompany ? 'session' : null);
-  const ours = session.data?.workspace.branding?.companyName || session.data?.workspace.name || '';
+  // The tick is for an invoice's first send (a draft being issued and sent included): never for a receipt, a paid or a voided one.
+  // An invoice already sent keeps its reminders as they are; they are switched on its own page.
+  const offersReminders = Boolean(invoice) && !payment && !invoice?.sentAt && invoice?.status !== 'Paid' && invoice?.status !== 'Voided';
+  const session = useServerData<{ workspace?: Workspace; remindersReady?: boolean }>(needsCompany || (open && offersReminders) ? 'session' : null);
+  const remindersReady = !offersReminders ? false : session.data ? session.data.remindersReady === true : null;
+  /** The person's own choice; until they make one, the workspace's (Document settings). */
+  const [reminderChoice, setReminderChoice] = useState<boolean | null>(null);
+  const autoReminders = reminderChoice ?? session.data?.workspace?.autoReminders !== false;
+  const ours = session.data?.workspace?.branding?.companyName || session.data?.workspace?.name || '';
   const values = useMemo(() => {
     if (!invoice) return {};
     const v = documentEmailValues(invoice, payment);
@@ -88,6 +98,7 @@ export const SendCheck: React.FC<Props> = ({ open, onOpenChange, title, to, invo
     setEmail(startEmail(kind, values));
     setAttachPdf(true);
     setIncludeLink(false);
+    setReminderChoice(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, values.company]);
 
@@ -126,6 +137,11 @@ export const SendCheck: React.FC<Props> = ({ open, onOpenChange, title, to, invo
           {!how && <p id={`${id}-how`} role="status" className="text-xs text-destructive">Choose the PDF, the link, or both.</p>}
         </fieldset>
 
+        {/* The sender's yes to the two reminders: on by default, and it says exactly what goes and to whom. */}
+        {offersReminders && (
+          <ReminderTick what="invoice" ready={remindersReady} checked={autoReminders} onChange={setReminderChoice} to={to} className="rounded-md border border-border p-3" />
+        )}
+
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button disabled={!ready} onClick={() => setChecking(true)}>
@@ -138,10 +154,17 @@ export const SendCheck: React.FC<Props> = ({ open, onOpenChange, title, to, invo
           title={confirmLabel ? `${confirmLabel}?` : 'Send this email?'}
           to={to}
           what={email.subject.trim()}
+          note={remindersReady && autoReminders
+            ? 'Reminders then go by themselves 2 days before the due date and on the day, unless it is marked paid.'
+            : undefined}
           yesLabel={yes}
           onYes={() => {
             setChecking(false);
-            onYes({ subject: email.subject.trim(), message: email.body.trim(), attachPdf, includeLink, ...(fromMailbox ? { fromMailbox } : {}) });
+            onYes({
+              subject: email.subject.trim(), message: email.body.trim(), attachPdf, includeLink,
+              ...(fromMailbox ? { fromMailbox } : {}),
+              ...(remindersReady ? { autoReminders } : {}),
+            });
           }}
         />
       </DialogContent>

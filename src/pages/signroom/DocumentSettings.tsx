@@ -28,11 +28,12 @@ import { LetterheadUploadCard } from '@/components/signroom/branding/LetterheadU
 import { LookCard } from '@/components/signroom/branding/LookCard';
 import { PreviewCard } from '@/components/signroom/branding/PreviewCard';
 import { RetentionCard } from '@/components/signroom/branding/RetentionCard';
+import { RemindersCard } from '@/components/signroom/branding/RemindersCard';
 import { useDesignHistory } from '@/components/signroom/branding/useDesignHistory';
 import { useLetterheadImage } from '@/components/signroom/branding/useLetterheadImage';
 
 /** What the documents server says about the workspace in use and the person's role in it. */
-interface SessionView { workspace: Workspace; role: 'Owner' | 'Member' }
+interface SessionView { workspace: Workspace; role: 'Owner' | 'Member'; remindersReady?: boolean }
 
 /** The sections of the page. The first two change the document look and share one save. */
 type Section = 'look' | 'letterhead' | 'records';
@@ -86,6 +87,7 @@ export const DocumentSettingsPage: React.FC = () => {
             workspaceId={workspaceId}
             workspace={session.workspace}
             readOnly={session.role !== 'Owner'}
+            remindersReady={session.remindersReady === true}
             onSaved={(workspace) => setSession((old) => (old ? { ...old, workspace } : old))}
           />
         )}
@@ -98,8 +100,10 @@ const Settings: React.FC<{
   workspaceId: string;
   workspace: Workspace;
   readOnly: boolean;
+  /** The automatic reminders are set up (their database file is run). */
+  remindersReady: boolean;
   onSaved: (workspace: Workspace) => void;
-}> = ({ workspaceId, workspace, readOnly, onSaved }) => {
+}> = ({ workspaceId, workspace, readOnly, remindersReady, onSaved }) => {
   const id = useId();
   const { client } = useSignroom();
   const [section, setSection] = useState<Section>('look');
@@ -277,6 +281,7 @@ const Settings: React.FC<{
 
             <TabsContent {...panelProps('records')}>
               <div className="flex max-w-3xl flex-col gap-4">
+                <RemindersCard workspace={workspace} readOnly={readOnly} ready={remindersReady} onSaved={onSaved} onRefused={refuse} />
                 <RetentionCard workspace={workspace} readOnly={readOnly} onSaved={onSaved} onRefused={refuse} />
               </div>
             </TabsContent>

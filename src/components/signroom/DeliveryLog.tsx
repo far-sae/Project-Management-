@@ -31,6 +31,7 @@ const KIND: Record<string, string> = {
   receipt: 'Receipt',
   invite: 'Signing invitation',
   reminder: 'Reminder',
+  'auto-reminder': 'Automatic reminder',
   complete: 'Signed copy',
   completion: 'Signed copy',
   notice: 'Notice',

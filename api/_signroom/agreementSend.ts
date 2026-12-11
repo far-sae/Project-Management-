@@ -7,8 +7,9 @@ import { openAgreement, parseFields, publicAgreement, withEvent, writeAgreement 
 import { finalPdf, validateDrawing } from "./agreementPdf.js";
 import { choiceOf, newSecret, sha } from "./billing.js";
 import { brandingOf } from "./branding.js";
-import { enqueue, queueMail, workspaceMailReady, type JobAttachment } from "./jobs.js";
+import { AUTO_REMINDER, enqueue, queueMail, workspaceMailReady, type JobAttachment } from "./jobs.js";
 import { pdfFilename, type MailDeps } from "./mail.js";
+import { planAgreementReminders } from "./reminders.js";
 import { acceptSignature } from "./signing.js";
 import type { StoredAgreement } from "./store.js";
 import { hasClientSlots } from "./shared/clientSigning.js";
@@ -78,7 +79,7 @@ export function linkOriginOf(a: Agreement): string {
  * readCopy().
  */
 /** The business an agreement comes from, as frozen when it was sent, else the workspace's. */
-const senderCompany = (ws: Workspace, a: Agreement): string =>
+export const senderCompany = (ws: Workspace, a: Agreement): string =>
   a.frozen?.sender?.workspaceName || brandingOf(ws).companyName || ws.name;
 
 /**
@@ -126,7 +127,18 @@ export async function invite(
   p: Participant,
   origin: string,
   purpose: "invite" | "reminder" | "complete",
-  opts: { rotate?: boolean; attachments?: JobAttachment[]; fromMailbox?: string; again?: boolean } = {},
+  opts: {
+    rotate?: boolean;
+    attachments?: JobAttachment[];
+    fromMailbox?: string;
+    again?: boolean;
+    /**
+     * An automatic deadline reminder (reminders.ts): its own subject and words
+     * around the link, and its own job key, so the same reminder is never
+     * queued twice.
+     */
+    auto?: { dedupe: string; words: (link: string) => { subject: string; text: string; html: string } };
+  } = {},
 ): Promise<{ participant: Participant; jobId: string | null }> {
   const complete = purpose === "complete";
   // "No signature needed": the PDF goes alone, with no link.
@@ -160,6 +172,7 @@ export async function invite(
     });
     tokenId = token.id;
     const link = origin.replace(/\/+$/, "") + "/sign#access=" + raw;
+    const auto = !complete && purpose === "reminder" ? opts.auto : undefined;
     const job = await queueMail(d, {
       workspaceId: a.workspaceId,
       agreementId: a.id,
@@ -167,11 +180,13 @@ export async function invite(
       tokenId: token.id,
       to: p.email,
       subject: complete ? `Completed: ${a.title}` : a.subject || "Please sign: " + a.title,
-      ...(complete
-        ? completedEmail({ name: p.name, company: senderCompany(ws, a), title: a.title, link })
-        : inviteEmail({ name: p.name, company: senderCompany(ws, a), title: a.title, message: a.message || "", link })),
-      purpose: complete ? "completion" : purpose,
-      dedupe: `${tokenPurpose}:${a.id}:${p.id}:${token.id}`,
+      ...(auto
+        ? auto.words(link)
+        : complete
+          ? completedEmail({ name: p.name, company: senderCompany(ws, a), title: a.title, link })
+          : inviteEmail({ name: p.name, company: senderCompany(ws, a), title: a.title, message: a.message || "", link })),
+      purpose: auto ? AUTO_REMINDER : complete ? "completion" : purpose,
+      dedupe: auto ? auto.dedupe : `${tokenPurpose}:${a.id}:${p.id}:${token.id}`,
       ...(!complete && opts.attachments?.length ? { attachments: opts.attachments } : {}),
       ...(opts.fromMailbox ? { fromMailbox: opts.fromMailbox } : {}),
     });
@@ -274,6 +289,8 @@ export async function sendAgreement(d: MailDeps, user: SignedInUser, id: string,
   const signs = asksForSignature(a);
   // The PDF being signed goes with each invitation unless the sender says not; the signing link always goes.
   const attachPdf = choiceOf(b.attachPdf, true);
+  // "Send reminders automatically", ticked in the send window: the sender's yes to the two deadline reminders. Left out means no.
+  const autoReminders = choiceOf(b.autoReminders, false);
   if (ctx.workspace.suspended) throw new AppError("Sending is suspended for this workspace.", 403);
   if (Number(b.revision) !== a.revision) throw new AppError("The draft changed. Review it again.", 409);
   if (signs && (!b.eligible || b.specialRequirements))
@@ -368,6 +385,8 @@ export async function sendAgreement(d: MailDeps, user: SignedInUser, id: string,
     if (fresh?.sendKey && fresh.sendKey === b.idempotencyKey) return publicAgreement(fresh);
     throw new AppError("The draft changed. Review it again.", 409);
   }
+  // Kept beside the agreement, never in it (reminders.ts). Without a deadline there is nothing to remind about.
+  if (autoReminders) await planAgreementReminders(d, out, user.email);
   const attachments = attachPdf && a.documentHash ? [{ filename: pdfFilename(a.title), hash: a.documentHash }] : undefined;
   const act = await activate(d, ctx.workspace, out, origin, { attachments, ...(fromMailbox ? { fromMailbox } : {}) });
   return publicAgreement(await afterJobs(d, act.a, act.jobIds));

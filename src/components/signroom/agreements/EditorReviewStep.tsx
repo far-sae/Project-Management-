@@ -11,11 +11,13 @@ import {
 } from '@/components/ui/select';
 import { StatusPill } from '@/components/common/StatusPill';
 import PdfViewer from '@/components/signroom/PdfViewer';
+import { ReminderTick } from '@/components/signroom/Reminders';
 import { asksForSignature, type Agreement } from '../../../../api/_signroom/shared/types';
 import { Card, CheckRow, Notice } from './Card';
 
+/** The older choice: one more reminder every so many days, until everyone has signed. */
 const REMINDERS: { days: number; label: string }[] = [
-  { days: 0, label: 'No automatic reminders' },
+  { days: 0, label: 'No repeat reminders' },
   { days: 1, label: 'Every day' },
   { days: 3, label: 'Every 3 days' },
   { days: 7, label: 'Every week' },
@@ -41,12 +43,17 @@ interface EditorReviewStepProps {
   workspaceId?: string | null;
   fromMailbox?: string;
   onFromMailbox?: (id: string) => void;
+  /**
+   * "Send reminders automatically": whether they can be offered (`ready`, null
+   * until known), the tick, and its change. Left out: the tick is not shown.
+   */
+  reminders?: { ready: boolean | null; on: boolean; onChange: (on: boolean) => void };
 }
 
 /** Step 4: a last look at what freezes on sending, the deadline and reminders, and the confirmation the server requires. */
 export const EditorReviewStep: React.FC<EditorReviewStepProps> = ({
   draft, update, eligible, onEligible, special, onSpecial, blockers, sendError, attachPdf, onAttachPdf,
-  workspaceId, fromMailbox, onFromMailbox,
+  workspaceId, fromMailbox, onFromMailbox, reminders: tick,
 }) => {
   const id = useId();
   const [preview, setPreview] = useState(false);
@@ -129,7 +136,7 @@ export const EditorReviewStep: React.FC<EditorReviewStepProps> = ({
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${id}-reminders`}>Automatic reminders</Label>
+            <Label htmlFor={`${id}-reminders`}>Repeat reminders</Label>
             <Select value={String(draft.reminderDays)} onValueChange={(days) => update({ reminderDays: Number(days) })}>
               <SelectTrigger id={`${id}-reminders`}><SelectValue /></SelectTrigger>
               <SelectContent>
@@ -138,6 +145,18 @@ export const EditorReviewStep: React.FC<EditorReviewStepProps> = ({
             </Select>
           </div>
         </div>}
+
+        {/* The sender's yes to the two deadline reminders: on by default, and it says exactly what goes. */}
+        {signs && tick && (
+          <ReminderTick
+            what="agreement"
+            ready={tick.ready}
+            checked={tick.on}
+            onChange={tick.onChange}
+            hasDeadline={Boolean(draft.deadline)}
+            to={draft.participants.filter((p) => p.role === 'signer').map((p) => p.name || p.email).filter(Boolean).join(', ') || 'the signers'}
+          />
+        )}
 
         {signs && <fieldset className="rounded-lg border border-border px-4 py-3">
           <legend className="px-1 text-sm font-semibold">Ordinary agreements only</legend>

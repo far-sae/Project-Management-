@@ -455,6 +455,71 @@ describe('review and send', () => {
     expect(posted('agreements/a1/send')[0]).toMatchObject({ attachPdf: false });
   });
 
+  describe('the tick "Send reminders automatically"', () => {
+    const TICK = /Send reminders automatically: 2 days before the deadline and on the day/;
+    const ready = { session: () => ({ workspace: { id: 'w', name: 'Sam Studio' }, remindersReady: true }) };
+    const sentReply = { 'agreements/a1/send': () => ({ ...stored, status: 'Awaiting signatures', sentAt: '2026-11-19T10:00:00.000Z' }) };
+    /** Ticks the confirmation, presses Send, answers yes. `asked` is what the last question said. */
+    let asked = '';
+    const sendNow = async () => {
+      fireEvent.click(screen.getByRole('checkbox', { name: CONFIRM }));
+      fireEvent.click(button(/Send agreement/));
+      const dialog = await screen.findByRole('alertdialog', { name: 'Send this agreement?' });
+      asked = dialog.textContent ?? '';
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Yes, send it' }));
+      expect(await screen.findByText('agreement page for a1')).toBeTruthy();
+      return posted('agreements/a1/send')[0] as Record<string, unknown>;
+    };
+
+    it('is ticked by default, says what goes and to whom, and its yes goes with the send', async () => {
+      stored = agreement({ deadline: '2099-12-14' });
+      serve({ ...ready, ...sentReply });
+      renderEditor('review');
+      const tick = (await screen.findByRole('checkbox', { name: TICK })) as HTMLInputElement;
+      expect(tick.checked).toBe(true);
+      expect(screen.getByText(/Each signer who has not signed \(Elena Rossi\) gets one short email with the signing link 2 days before the deadline, and one on the deadline day\./)).toBeTruthy();
+      // The older choice sits beside it under its own name.
+      expect(screen.getByLabelText('Repeat reminders')).toBeTruthy();
+      expect(await sendNow()).toMatchObject({ autoReminders: true });
+      expect(asked).toContain('Reminders then go by themselves 2 days before the deadline and on the day, to anyone who has not signed.');
+    });
+
+    it('unticked, the send says no', async () => {
+      stored = agreement({ deadline: '2099-12-14' });
+      serve({ ...ready, ...sentReply });
+      renderEditor('review');
+      fireEvent.click(await screen.findByRole('checkbox', { name: TICK }));
+      expect(screen.getByText('No reminders are sent for this one.')).toBeTruthy();
+      expect(await sendNow()).toMatchObject({ autoReminders: false });
+      expect(asked).not.toContain('Reminders then go');
+    });
+
+    it('starts unticked when the workspace switched automatic reminders off', async () => {
+      stored = agreement({ deadline: '2099-12-14' });
+      serve({ session: () => ({ workspace: { id: 'w', name: 'Sam Studio', autoReminders: false }, remindersReady: true }), ...sentReply });
+      renderEditor('review');
+      expect(((await screen.findByRole('checkbox', { name: TICK })) as HTMLInputElement).checked).toBe(false);
+    });
+
+    it('asks for a deadline, and sends no yes without one', async () => {
+      serve({ ...ready, ...sentReply });
+      renderEditor('review');
+      await screen.findByRole('checkbox', { name: TICK });
+      expect(screen.getByText('Add a deadline to have reminders sent.')).toBeTruthy();
+      expect(await sendNow()).toMatchObject({ autoReminders: false });
+    });
+
+    it('is not shown, and nothing about reminders is sent, until they are set up', async () => {
+      stored = agreement({ deadline: '2099-12-14' });
+      serve({ session: () => ({ workspace: { id: 'w', name: 'Sam Studio' }, remindersReady: false }), ...sentReply });
+      renderEditor('review');
+      await screen.findByRole('button', { name: /Send agreement/ });
+      await waitFor(() => expect(sr.call).toHaveBeenCalledWith('session'));
+      expect(screen.queryByRole('checkbox', { name: TICK })).toBeNull();
+      expect(await sendNow()).not.toHaveProperty('autoReminders');
+    });
+  });
+
   it('cannot send a document with special signing requirements', async () => {
     renderEditor('review');
     fireEvent.click(await screen.findByRole('checkbox', { name: CONFIRM }));

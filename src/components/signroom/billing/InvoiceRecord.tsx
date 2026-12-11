@@ -19,6 +19,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { DeliveryLog } from '../DeliveryLog';
+import { ReminderBox } from '../Reminders';
 import { copyInvoice } from './copyInvoice';
 import { SendCheck, type SendChoice } from './SendDocumentDialog';
 import { PdfDialog, PdfFrame } from './PdfFrame';
@@ -348,6 +349,18 @@ export const InvoiceRecord: React.FC<Props> = ({ invoice, delivery, startWithPay
           </div>
         )}
       </Card>
+
+      {/* The automatic reminders: what is planned, what went, and "Stop reminders". Read again when the invoice is sent or paid. */}
+      {!voided && (
+        <ReminderBox
+          key={`${invoice.status}:${invoice.sentAt ?? ''}:${invoice.payments.length}`}
+          what="invoice"
+          path={`billing/${invoice.id}/reminders`}
+          to={email || 'the client'}
+          name={`invoice ${invoice.number}`}
+          maySend={may.send}
+        />
+      )}
 
       {/* Sending adds to the invoice's history, which is the cue to read the list of emails again. */}
       <DeliveryLog key={`${invoice.sentAt ?? ''}:${invoice.events.length}`} path={`billing/${invoice.id}/deliveries`} />

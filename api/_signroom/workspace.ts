@@ -32,7 +32,18 @@ export async function sessionView(store: Store, user: SignedInUser) {
     workspaces,
     workspace: publicWorkspace(workspace),
     role,
+    // False until the reminders' database file (282) is run: the send windows then leave the tick out.
+    remindersReady: await remindersReady(store),
   };
+}
+
+/** Whether the automatic reminders' tables are there (migration 282). A failed look counts as no. */
+async function remindersReady(store: Store): Promise<boolean> {
+  try {
+    return await store.remindersReady();
+  } catch {
+    return false;
+  }
 }
 
 /** The branding fields in a request, parsed against this workspace's listed letterheads, with a checked logo. */
@@ -109,6 +120,11 @@ export async function workspaceAction(
       retentionDays: days,
     };
     if (body.logo !== undefined) patch.logo = await validateLogo(body.logo);
+    // "Automatic reminders: on/off": whether the tick starts on in the send windows. Left out keeps what it was.
+    if (body.autoReminders !== undefined) {
+      if (typeof body.autoReminders !== "boolean") throw new AppError("Choose on or off for automatic reminders.");
+      patch.autoReminders = body.autoReminders;
+    }
     return publicWorkspace(await store.updateWorkspace(workspace.id, patch));
   }
   throw new AppError("Unknown workspace action.", 404);

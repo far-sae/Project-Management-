@@ -12,6 +12,7 @@ import {
 } from '@/lib/signroom/branding';
 import { contentBounds } from '@/lib/signroom/brandingLogo';
 import { addTextBox, patchItem, placeOnPage, recolourDesign, savedDesign } from '@/lib/signroom/letterhead';
+import { setInternalsVisible } from '@/lib/publicError';
 import { stubBrowser, workspace } from './fixtures';
 
 const sr = vi.hoisted(() => {
@@ -668,5 +669,48 @@ describe('Leaving document settings', () => {
     await waitFor(() => expect(leavingIsStopped()).toBe(false));
     fireEvent.click(screen.getByRole('link', { name: 'Elsewhere' }));
     expect(await screen.findByText('Another page')).toBeTruthy();
+  });
+});
+
+describe('Document settings: automatic reminders', () => {
+  /** The page's server, on which the reminders are set up. */
+  const serveWithReminders = () => {
+    serve();
+    const rest = sr.call.getMockImplementation()!;
+    sr.call.mockImplementation(async (path: string, body?: Record<string, unknown>) =>
+      (path === 'session' ? { ...(await rest(path, body)), remindersReady: true } : rest(path, body)));
+  };
+
+  it('offers "Automatic reminders: on/off" under Records, and saves the choice for the workspace', async () => {
+    serveWithReminders();
+    await open();
+    openTab(/Records/);
+    const records = within(panel(/Records/));
+    const choice = records.getByRole('checkbox', { name: 'Automatic reminders: on' }) as HTMLInputElement;
+    expect(choice.checked).toBe(true);
+    expect(records.getByText(/“Send reminders automatically” starts ticked/)).toBeTruthy();
+    fireEvent.click(choice);
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Automatic reminders are off for new documents.'));
+    expect(bodyOf('workspaces/settings')).toMatchObject({ autoReminders: false });
+    expect(records.getByRole('checkbox', { name: 'Automatic reminders: off' })).toBeTruthy();
+  });
+
+  it('while they are not set up: nothing for a customer, and the set-up hint for the person who runs the site', async () => {
+    serve();
+    setInternalsVisible(false);
+    try {
+      await open();
+      openTab(/Records/);
+      expect(within(panel(/Records/)).queryByText(/Automatic reminders/)).toBeNull();
+      cleanup();
+    } finally {
+      setInternalsVisible(true);
+    }
+    await open();
+    openTab(/Records/);
+    const records = within(panel(/Records/));
+    expect(records.getByText(/Automatic reminders are not set up yet: run supabase\/crm_setup\.sql/)).toBeTruthy();
+    expect(records.getByText('Only you see this')).toBeTruthy();
+    expect(records.queryByRole('checkbox', { name: /Automatic reminders/ })).toBeNull();
   });
 });

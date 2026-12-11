@@ -14,6 +14,7 @@ import { balance, CURRENCIES, decimal, money, totals } from "./shared/invoiceMat
 import { email, isUuid, text } from "./validate.js";
 import { canSend, deliveryAddress, sendMail, type MailDeps } from "./mail.js";
 import { minutes, spend as realSpend, UNAVAILABLE_MESSAGE } from "./host/rateLimit.js";
+import { planInvoiceReminders } from "./reminders.js";
 
 type Body = Record<string, unknown>;
 type Ctx = { workspace: Workspace; role: "Owner" | "Member"; user: SignedInUser };
@@ -451,6 +452,8 @@ export async function billingSend(
   let i = await visibleInvoice(store, ctx, id);
   if (["Draft", "Voided"].includes(i.status)) throw new AppError("Issue the invoice before sending it.");
   const options = sendOptionsOf(body);
+  // "Send reminders automatically" in the send window: yes, no, or (left out) as it was.
+  const autoReminders = action === "send" && body.autoReminders !== undefined && body.autoReminders !== null ? choiceOf(body.autoReminders, false) : undefined;
   const wanted = action === "send-receipt" ? i.payments.find((p) => p.id === body.paymentId) : undefined;
   if (action === "send-receipt" && !wanted) throw new AppError("Receipt not found.");
   // A moved invoice or receipt has no stored PDF yet: make it now, so the link is bound to the document's own hash.
@@ -527,6 +530,9 @@ export async function billingSend(
     { sentAt: new Date().toISOString() },
     event(payment ? "Receipt emailed" : "Invoice emailed", user.email),
   );
+  // The reminders go the way this email went. Kept beside the invoice; never throws.
+  if (autoReminders !== undefined)
+    await planInvoiceReminders(deps, current, { on: autoReminders, attachPdf: options.attachPdf, includeLink: options.includeLink, origin }, user.email);
   return out ?? reload(store, ctx, i.id);
 }
 

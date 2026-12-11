@@ -101,6 +101,11 @@ export type Workspace = {
   senderEmail?: string;
   logo?: string;
   retentionDays: number;
+  /**
+   * The workspace's choice for new documents: whether "Send reminders
+   * automatically" starts ticked in the send windows. Missing means yes.
+   */
+  autoReminders?: boolean;
   suspended: boolean;
   created: string;
 };
@@ -601,6 +606,38 @@ export type OverviewRow = {
 };
 
 export type AccountsOverviewData = { year: number; today: string; rows: OverviewRow[] };
+
+// ------------------------------------------------------------ automatic reminders
+
+/**
+ * One line of a document's "Reminders" box, already in words: "Reminder
+ * planned for 14 Dec", "Reminder sent 14 Dec, 09:02 to …", "Reminder not
+ * sent: the address is on the do-not-email list".
+ */
+export type ReminderLine = {
+  kind: "before" | "due";
+  state: "planned" | "sending" | "sent" | "failed" | "skipped";
+  text: string;
+};
+
+/** What a document's page shows about its automatic reminders (GET agreements/:id/reminders, billing/:id/reminders). */
+export type ReminderView = {
+  /** False until the reminders' database file is run: nothing is planned or sent, and nothing can be switched on. */
+  ready: boolean;
+  /** Reminders are switched on for this document. */
+  on: boolean;
+  /** One sentence about where things stand ("Add a deadline to have reminders sent"), or "". */
+  note: string;
+  lines: ReminderLine[];
+  /** An agreement's older setting: a reminder every so many days until everyone has signed. 0 when there is none. */
+  repeatDays: number;
+  /** The document has a deadline to remind about (an agreement may have none). */
+  hasDeadline: boolean;
+  /** "Stop reminders" can be pressed. */
+  canStop: boolean;
+  /** "Send reminders automatically" can be pressed. */
+  canStart: boolean;
+};
 
 /** Sentences the server sends and the browser compares against (one source for both sides). */
 export const INVITE_REFUSED_MESSAGE = "This invite is expired or belongs to another email address.";
