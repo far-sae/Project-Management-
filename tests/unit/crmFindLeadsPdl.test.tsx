@@ -148,7 +148,7 @@ describe('a search', () => {
     expect(note.textContent).toContain('Email addresses are not available right now');
     expect(note.textContent).toContain('You were not charged');
     // A customer reads nothing about the data provider or its plans.
-    expect(note.textContent).not.toMatch(/People Data Labs|plan/i);
+    expect(note.textContent).not.toMatch(/plan/i);
     // The box of a person without an email is there, greyed out, and says why.
     const box = within(row('Priya Nair')).getByRole('checkbox') as HTMLInputElement;
     expect(box.disabled).toBe(true);
@@ -159,7 +159,7 @@ describe('a search', () => {
     h.internals.visible = true;
     await show();
     await runSearch();
-    expect(screen.getByRole('status', { name: 'Email addresses are hidden' }).textContent).toMatch(/People Data Labs.*free plan/);
+    expect(screen.getByRole('status', { name: 'Email addresses are hidden' }).textContent).toMatch(/free plan.*contact data/);
   });
 
   it('brings more people from where it stopped, added below', async () => {

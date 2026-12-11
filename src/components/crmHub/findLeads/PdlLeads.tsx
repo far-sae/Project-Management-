@@ -421,8 +421,8 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
                   <span className="font-medium">Email addresses are not available right now, so these people cannot be added.</span>{' '}
                   You were not charged for this search.{' '}
                   <SetupHint other={null}>
-                    The People Data Labs account is on its free plan, which answers only yes or no where an email or a phone number would be.
-                    Move the account to a plan with contact data, then search again.
+                    The account that finds the leads is on a free plan, which answers only yes or no where an email or a phone number would be.
+                    Move that account to a plan with contact data, then search again.
                   </SetupHint>
                 </p>
               )}
