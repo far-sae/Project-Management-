@@ -1431,7 +1431,8 @@ describe("vercel.json", () => {
     expect(at).toBeGreaterThanOrEqual(0);
     expect(v.rewrites[at].destination).toBe("/api/voice?path=:path*");
     expect(spa).toBeGreaterThan(at);
-    expect(v.functions["api/voice.ts"]).toEqual({ maxDuration: 60 });
+    // Long enough for buyer groups in Find leads, where the AI reads a business's own website before it answers.
+    expect(v.functions["api/voice.ts"]).toEqual({ maxDuration: 300 });
   });
 });
 

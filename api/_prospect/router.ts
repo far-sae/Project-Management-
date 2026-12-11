@@ -14,6 +14,9 @@ import { currentEmailCheck, isFreshEmailCheck } from "./shared/emailCheck.js";
 import { PHONE_CHECK_MAX, PHONE_RECHECK_DAYS, currentPhoneCheck, isFreshCheck, type CheckedPhone } from "./shared/phone.js";
 import type { ProviderAccount } from "../_voice/numbersProvider.js";
 import type { CheckedEmail, ProspectAssist, ProspectPhoneCheck, ProspectRecordCheck, ProspectSearch, ProspectSetup, ProspectVerify, RecordCheck } from "./shared/types.js";
+import type { AiDeps } from "../_automation/ai.js";
+import { groupRoute } from "./groupRoutes.js";
+import type { GroupsStore } from "./groupsStore.js";
 
 /**
  * Finding leads with People Data Labs, reached as /api/voice/prospects/<path>
@@ -28,6 +31,10 @@ import type { CheckedEmail, ProspectAssist, ProspectPhoneCheck, ProspectRecordCh
  *                                       `phones` (Find leads), or `contactId` (a lead's page: the result is kept on the lead)
  *   POST prospects/check                check the email and the phone of leads and companies that are in the CRM
  *                                       (`contactIds`, `companyIds`), and keep what was found on each of them
+ *   prospects/groups/..., prospects/lookalike/..., prospects/results
+ *                                       buyer groups from the person's website, groups like the clients that
+ *                                       were won, and what became of the people each saved search found
+ *                                       (groupRoutes.ts)
  *
  * Only the owner and admins of the workspace's organisation, and only an
  * organisation named in LEADS_ALLOWED_ORGS. The server never writes a lead:
@@ -66,6 +73,12 @@ export type ProspectDeps = {
   phoneStore?: PhoneCheckStore;
   /** The leads and companies of prospects/check, and where their checks are kept. Nothing is checked when left out. */
   recordStore?: RecordCheckStore;
+  /** The AI of buyer groups: it reads the person's website and makes the groups. The routes say the AI is off when left out. */
+  thinker?: AiDeps;
+  /** A person's rows of org_member_access (what the owner opened or closed for them). Only the owner gets into buyer groups when left out. */
+  access?: (organizationId: string, userId: string) => Promise<Record<string, string>>;
+  /** The CRM as buyer groups, lookalikes and the results board read it. */
+  groups?: GroupsStore;
 };
 
 /** Who pays for a request: the workspace's organisation, with the person who asked. */
@@ -110,6 +123,8 @@ export const RECORD_COUNT_MESSAGE = `Check between 1 and ${RECORD_CHECK_MAX} lea
 export const PDL_SIZES = [10, 25, 50, 100] as const;
 /** How many lead emails a search may leave out. */
 const EXCLUDE_MAX = 1000;
+
+const UUID = /^[0-9a-fA-F-]{36}$/;
 
 /** People Data Labs' answer as our own sentence. Nothing it wrote is passed on. */
 function pdlProblem(e: PdlError): AppError {
@@ -181,7 +196,10 @@ async function search(d: ProspectDeps, r: RouteRequest, now: Date): Promise<Rout
     : [];
   // Every lead that comes back is paid for at the provider, saved or not. So the whole page is taken before the
   // provider is asked: searches sent at the same moment cannot all be let through on the same credits.
-  const held = newRef("leads");
+  // A search made from a saved search carries its id, so the results board can say what that search has cost.
+  const from = typeof r.body.searchId === "string" && UUID.test(r.body.searchId) ? r.body.searchId.toLowerCase() : null;
+  const refOf = () => newRef(from ? `leads-search:${from}` : "leads");
+  const held = refOf();
   await credits.charge({ ...payer, action: "lead_found", units: size, ref: held });
   let result: Awaited<ReturnType<typeof pdlSearch>>;
   try {
@@ -193,7 +211,7 @@ async function search(d: ProspectDeps, r: RouteRequest, now: Date): Promise<Rout
   // A whole page: what was taken is the payment. Fewer: it is given back, and the people who came are charged.
   if (result.people.length < size) {
     await credits.refund(held);
-    if (result.people.length > 0) await credits.settle({ ...payer, action: "lead_found", units: result.people.length, ref: newRef("leads") });
+    if (result.people.length > 0) await credits.settle({ ...payer, action: "lead_found", units: result.people.length, ref: refOf() });
   }
   const out: ProspectSearch = {
     source: "pdl", total: result.total, page: 1, perPage: size, people: [], found: result.people, nextToken: result.nextToken, credits: result.credits,
@@ -241,8 +259,6 @@ async function verify(d: ProspectDeps, r: RouteRequest): Promise<RouteResult> {
     throw e;
   }
 }
-
-const UUID = /^[0-9a-fA-F-]{36}$/;
 
 /**
  * The phone company's look-up of these numbers, paid for by the team: charged
@@ -474,6 +490,8 @@ export async function route(d: ProspectDeps, r: RouteRequest, now: Date = new Da
     if (r.path.length === 2 && a === "verify" && r.method === "POST") return await verify(d, r);
     if (r.path.length === 2 && a === "phone-check" && r.method === "POST") return await phones(d, r, now);
     if (r.path.length === 2 && a === "check" && r.method === "POST") return await records(d, r, now);
+    const group = await groupRoute(d, { adminOrg, readyConfig }, r, now);
+    if (group) return group;
     return { status: 404, json: { error: "not found" } };
   } catch (e) {
     if (e instanceof PdlError) e = pdlProblem(e);

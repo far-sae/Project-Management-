@@ -253,9 +253,11 @@ export interface CreateContactInput {
   isProspect?: boolean;
   /** What a check of the phone number found (Find leads), kept with the person. */
   phoneCheck?: CheckedPhone | null;
+  /** The saved search of Find leads that found the person, so its results can be shown (migration 275). */
+  leadSearchId?: string | null;
 }
 
-export type UpdateContactInput = Partial<Omit<CreateContactInput, 'organizationId' | 'isProspect' | 'phoneCheck'>> & {
+export type UpdateContactInput = Partial<Omit<CreateContactInput, 'organizationId' | 'isProspect' | 'phoneCheck' | 'leadSearchId'>> & {
   /** Who looks after this lead. */
   ownerId?: string | null;
 };

@@ -6,7 +6,7 @@
 // owner closes it. There is no Ask AI switch inside projects any more.
 import { describe, expect, it } from 'vitest';
 import {
-  ACCESS_PARTS, PART_SECTIONS, VIEWER_PARTS, aiKeysAdminMayGive, aiMenuOpen, closedParts, isPartKey, partOpenFor, partsOf, sectionOf,
+  ACCESS_PARTS, ADMIN_GIVABLE_KEYS, PART_SECTIONS, VIEWER_PARTS, aiKeysAdminMayGive, aiMenuOpen, closedParts, isPartKey, keysAdminMayGive, partOpenFor, partsOf, sectionOf,
 } from '@/lib/memberAccess';
 import { mayMessage, projectPeopleOf } from '@/lib/messageAccess';
 import { AGENT_IDS, AGENT_PARTS, AI_KEYS } from '../../api/_automation/shared/aiChat';
@@ -124,6 +124,27 @@ describe('what an admin may give on Team -> Pages', () => {
     expect(aiKeysAdminMayGive({ ...all, canAccessPage: (p) => p !== 'email' })).not.toContain('ai_email');
     // An agent the owner closed for the admin.
     expect(aiKeysAdminMayGive({ ...all, partOpen: (k) => k !== 'ai_hr' })).not.toContain('ai_hr');
+  });
+
+  it('also the parts that are given (buyer groups, payroll tax), and only those the admin has', () => {
+    const all = { partOpen: () => true, canAccessPage: () => true };
+    // Every switch an admin may ever change: the AI, buyer groups and payroll tax. All of them are real parts.
+    expect(ADMIN_GIVABLE_KEYS).toEqual([...AI_KEYS, 'crm_buyer_groups', 'hr_payroll_tax']);
+    for (const key of ADMIN_GIVABLE_KEYS) expect(isPartKey(key)).toBe(true);
+    expect(keysAdminMayGive(all)).toEqual([...ADMIN_GIVABLE_KEYS]);
+    const without = (...closed: string[]) => keysAdminMayGive({ ...all, partOpen: (k) => !closed.includes(k) });
+    // Buyer groups: the admin has them, Find leads and the CRM page.
+    expect(without('crm_buyer_groups')).not.toContain('crm_buyer_groups');
+    expect(without('crm_find_leads')).not.toContain('crm_buyer_groups');
+    expect(keysAdminMayGive({ ...all, canAccessPage: (p) => p !== 'crm' })).not.toContain('crm_buyer_groups');
+    // Payroll tax is given to an admin too: one who was not given it cannot give it. Nor without Payroll or HR.
+    expect(without('hr_payroll_tax')).not.toContain('hr_payroll_tax');
+    expect(without('hr_payroll')).not.toContain('hr_payroll_tax');
+    expect(keysAdminMayGive({ ...all, canAccessPage: (p) => p !== 'hr' })).not.toContain('hr_payroll_tax');
+    // They do not hang on the AI page: an admin without the AI still gives them.
+    expect(without('action_ai')).toEqual(['crm_buyer_groups', 'hr_payroll_tax']);
+    // The AI switches are as before.
+    expect(without('ai_hr')).toEqual(ADMIN_GIVABLE_KEYS.filter((k) => k !== 'ai_hr'));
   });
 
   it('the AI menu item: the AI page and at least one agent', () => {

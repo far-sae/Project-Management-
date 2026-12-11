@@ -109,6 +109,12 @@ export const getContact = async (id: string): Promise<CrmContact | null> => {
   return data ? mapContact(data) : null;
 };
 
+/** The database does not have the column that says which saved search found a person yet (migration 275). */
+const isSearchColumnMissing = (error: { code?: string; message?: string } | null | undefined): boolean => {
+  const msg = error?.message ?? '';
+  return (error?.code === 'PGRST204' || error?.code === '42703' || /column/i.test(msg)) && /lead_search_id/.test(msg);
+};
+
 export const createContact = async (input: CreateContactInput, ownerId: string | null): Promise<CrmContact> => {
   const row = {
     organization_id: input.organizationId,
@@ -134,7 +140,10 @@ export const createContact = async (input: CreateContactInput, ownerId: string |
     : insertOnce(values));
   // A phone check is kept with the person from migration 256 on; before that the person is added without it.
   const checked = input.phoneCheck?.checkedAt ? { ...row, ...phoneCheckColumns(input.phoneCheck) } : null;
-  let { data, error } = await insert(checked ?? row);
+  // Which saved search found the person is kept from migration 275 on; before that the person is added without it.
+  const found = input.leadSearchId ? { lead_search_id: input.leadSearchId } : null;
+  let { data, error } = await insert({ ...(checked ?? row), ...found });
+  if (error && found && isSearchColumnMissing(error)) ({ data, error } = await insert(checked ?? row));
   if (error && checked && isPhoneCheckColumnMissing(error)) ({ data, error } = await insert(row));
   if (error) throw error;
   const contact = mapContact(data);
