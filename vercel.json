@@ -5,6 +5,7 @@
     { "path": "/api/signroom?path=ops/run", "schedule": "*/5 * * * *" },
     { "path": "/api/automation?path=ops/run", "schedule": "*/5 * * * *" },
     { "path": "/api/voice?path=prospects/ops/run", "schedule": "*/10 * * * *" },
+    { "path": "/api/voice?path=signals/ops/run", "schedule": "5,20,35,50 * * * *" },
     { "path": "/api/voice?path=numbers/ops/run", "schedule": "20 5 * * *" },
     { "path": "/api/email/warmup?connectors=slack/run", "schedule": "* * * * *" }
   ],

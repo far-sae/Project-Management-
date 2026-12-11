@@ -18,6 +18,8 @@ import { FieldDefsSettings } from '@/components/crmHub/FieldDefsSettings';
 import { EmailTemplatesSettings } from '@/components/crmHub/EmailTemplatesSettings';
 import { CrmEmailSettings } from '@/components/crmHub/email/CrmEmailSettings';
 import { OwnOnlySetting } from '@/components/crmHub/OwnOnlySetting';
+import { SignalSettingsCard } from '@/components/crmHub/signals/SignalSettingsCard';
+import { DoNotContactCard } from '@/components/crmHub/DoNotContactCard';
 import { ChangeLog, RecycleBin } from '@/components/crmHub/CrmHistory';
 import { StatusPill } from '@/components/common/StatusPill';
 import type { StatusTone } from '@/components/common/StatusPill';
@@ -87,6 +89,8 @@ export const CrmSettingsPage: React.FC = () => {
             <div className="flex flex-col gap-6">
               <GeneralSettings />
               <OwnOnlySetting />
+              <SignalSettingsCard />
+              <DoNotContactCard />
             </div>
           </TabsContent>
           <TabsContent value="pipeline"><PipelineSettings /></TabsContent>

@@ -59,6 +59,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { toCSV, downloadCSV } from '@/lib/csv';
 import { usePartOpen } from '@/hooks/usePartOpen';
+import { ErasePersonDialog } from '@/components/crmHub/ErasePersonDialog';
 
 const NONE = '__none__';
 /** Select value standing in for "nobody" in the bulk owner change. */
@@ -95,6 +96,8 @@ export const CrmContactsPage: React.FC = () => {
   /** The window that puts the ticked leads in a category: the name being typed, or null while it is shut. */
   const [bulkCategoryName, setBulkCategoryName] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  /** The lead whose "delete this person everywhere" window is open. */
+  const [erasing, setErasing] = useState<CrmContact | null>(null);
   const [converting, setConverting] = useState<CrmContact | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -715,6 +718,11 @@ export const CrmContactsPage: React.FC = () => {
                                   Delete lead
                                 </DropdownMenuItem>
                               )}
+                              {mayDelete && c.workspaceId && (
+                                <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setErasing(c)}>
+                                  Delete this person everywhere…
+                                </DropdownMenuItem>
+                              )}
                             </DropdownMenuContent>
                           </DropdownMenu>
                         </div>
@@ -958,6 +966,17 @@ export const CrmContactsPage: React.FC = () => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {erasing?.workspaceId && (
+        <ErasePersonDialog
+          open
+          onOpenChange={(o) => { if (!o) setErasing(null); }}
+          workspaceId={erasing.workspaceId}
+          contactId={erasing.id}
+          name={leadName(erasing)}
+          onErased={() => void refresh()}
+        />
+      )}
 
       <AlertDialog open={!!confirmDelete} onOpenChange={(o) => !o && setConfirmDelete(null)}>
         <AlertDialogContent>

@@ -79,6 +79,8 @@ export type ProspectDeps = {
   access?: (organizationId: string, userId: string) => Promise<Record<string, string>>;
   /** The CRM as buyer groups, lookalikes and the results board read it. */
   groups?: GroupsStore;
+  /** Which of these emails (lowercase) are on the organisation's do-not-contact list: people who asked to be deleted (migration 279). */
+  doNotContact?: (organizationId: string, emails: string[]) => Promise<Set<string>>;
 };
 
 /** Who pays for a request: the workspace's organisation, with the person who asked. */
@@ -208,13 +210,16 @@ async function search(d: ProspectDeps, r: RouteRequest, now: Date): Promise<Rout
     await credits.refund(held);
     throw e;
   }
+  // Somebody who asked to be deleted is not handed back, and not charged for (the do-not-contact list).
+  const gone = d.doNotContact && result.people.length > 0 ? await d.doNotContact(organizationId, result.people.map((p) => p.email)) : null;
+  const people = gone && gone.size > 0 ? result.people.filter((p) => !gone.has(p.email.toLowerCase())) : result.people;
   // A whole page: what was taken is the payment. Fewer: it is given back, and the people who came are charged.
-  if (result.people.length < size) {
+  if (people.length < size) {
     await credits.refund(held);
-    if (result.people.length > 0) await credits.settle({ ...payer, action: "lead_found", units: result.people.length, ref: refOf() });
+    if (people.length > 0) await credits.settle({ ...payer, action: "lead_found", units: people.length, ref: refOf() });
   }
   const out: ProspectSearch = {
-    source: "pdl", total: result.total, page: 1, perPage: size, people: [], found: result.people, nextToken: result.nextToken, credits: result.credits,
+    source: "pdl", total: result.total, page: 1, perPage: size, people: [], found: people, nextToken: result.nextToken, credits: result.credits,
   };
   return { status: 200, json: out };
 }

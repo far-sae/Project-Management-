@@ -114,6 +114,13 @@ async function submit(d: LeadFormDeps, r: FormRequest): Promise<FormResult> {
     return { status: 200, json: reply };
   }
 
+  // Somebody who asked to be deleted is not made a lead again (migration 279). The visitor reads the
+  // usual thank-you: nobody outside learns who is on that list.
+  if (d.store.doNotContact && (await d.store.doNotContact(form.organizationId, email, phone || null))) {
+    await d.store.recordSubmission(form.id, r.senderHash, "refused", null).catch(() => undefined);
+    return { status: 200, json: reply };
+  }
+
   const ownerId = await ownerFor(d, form);
   const companyId = company ? await d.store.companyByName(form.organizationId, form.workspaceId, company, ownerId) : null;
   const leadId = await d.store.insertLead({ ...scope, ownerId, ...splitName(name), email, phone: phone || null, companyId, source: form.source });

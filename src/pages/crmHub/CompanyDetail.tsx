@@ -33,6 +33,7 @@ import { ACTIVITY_LABEL } from '@/lib/crmActivityLabel';
 import { LEAD_STEPS, leadName, leadStep } from '@/lib/crmFlow';
 import { cn } from '@/lib/utils';
 import { StatStrip } from '@/components/common/StatStrip';
+import { SignalLine } from '@/components/crmHub/signals/SignalLine';
 import { StatusPill } from '@/components/common/StatusPill';
 import { CompanyFormDialog } from '@/components/crmHub/CompanyFormDialog';
 import { Button } from '@/components/ui/button';
@@ -394,6 +395,9 @@ export const CrmCompanyDetailPage: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* A buying signal about this company (it is hiring), when there is one. */}
+        <SignalLine workspaceId={company.workspaceId} companyId={company.id} />
 
         <div className="grid items-start gap-6 lg:grid-cols-[19rem_minmax(0,1fr)] 2xl:grid-cols-[19rem_minmax(0,1fr)_23rem]">
           {/* LEFT: what is known about the company */}
