@@ -6,13 +6,10 @@ import { Button } from '@/components/ui/button';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { ErasePersonDialog } from '@/components/crmHub/ErasePersonDialog';
 import { exportFileName } from '@/lib/crmPersonData';
 import { leadName } from '@/lib/crmFlow';
-import { collectPersonData, erasePerson } from '@/services/supabase/crmHub/privacy';
+import { collectPersonData } from '@/services/supabase/crmHub/privacy';
 import type { CrmContact } from '@/types/crmHub';
 import { usePartOpen } from '@/hooks/usePartOpen';
 
@@ -24,9 +21,9 @@ import { usePartOpen } from '@/hooks/usePartOpen';
 interface Props {
   contact: CrmContact;
   companyName: string | null;
-  /** Only the organisation's owner may erase a person. */
-  isOwner: boolean;
-  /** Called after the person is erased: the page they were on no longer exists. */
+  /** No longer decides anything: deleting a person everywhere is for whoever may delete (the Delete action on Team, Pages). */
+  isOwner?: boolean;
+  /** Called after the person is deleted: the page they were on no longer exists. */
   onErased: () => void;
 }
 
@@ -42,15 +39,16 @@ function saveFile(name: string, text: string): void {
   URL.revokeObjectURL(url);
 }
 
-export const PersonPrivacy: React.FC<Props> = ({ contact, companyName, isOwner, onErased }) => {
-  const mayExport = usePartOpen()('action_export'); // the owner can close Export and download for one person
-  const [busy, setBusy] = useState<'copy' | 'erase' | null>(null);
+export const PersonPrivacy: React.FC<Props> = ({ contact, companyName, onErased }) => {
+  const partOpen = usePartOpen();
+  const mayExport = partOpen('action_export'); // the owner can close Export and download for one person
+  const mayDelete = partOpen('action_delete'); // and Delete: without it nobody is deleted everywhere either
+  const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const [problem, setProblem] = useState('');
   const name = leadName(contact);
 
   const download = async () => {
-    setBusy('copy');
+    setBusy(true);
     try {
       const data = await collectPersonData(contact, companyName);
       saveFile(exportFileName(name, new Date()), JSON.stringify(data, null, 2));
@@ -58,31 +56,19 @@ export const PersonPrivacy: React.FC<Props> = ({ contact, companyName, isOwner, 
     } catch (err) {
       toast.error(publicMessage(err, 'The copy could not be made. Try again.'));
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   };
 
-  const erase = async () => {
-    setBusy('erase');
-    setProblem('');
-    try {
-      await erasePerson(contact.id);
-      toast.success(`${name} was erased`);
-      setConfirming(false);
-      onErased();
-    } catch (err) {
-      setProblem(publicMessage(err, 'This person could not be erased. Try again.'));
-    } finally {
-      setBusy(null);
-    }
-  };
+  // Nothing to offer: no menu.
+  if (!mayExport && !mayDelete) return null;
 
   return (
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="outline" disabled={busy !== null}>
-            {busy === 'copy' ? <Loader2 className="animate-spin" aria-hidden /> : <ShieldCheck aria-hidden />}
+          <Button variant="outline" disabled={busy}>
+            {busy ? <Loader2 className="animate-spin" aria-hidden /> : <ShieldCheck aria-hidden />}
             Privacy
           </Button>
         </DropdownMenuTrigger>
@@ -92,49 +78,25 @@ export const PersonPrivacy: React.FC<Props> = ({ contact, companyName, isOwner, 
               <Download aria-hidden />Download this person’s data
             </DropdownMenuItem>
           )}
-          {mayExport && <DropdownMenuSeparator />}
-          <DropdownMenuItem
-            disabled={!isOwner}
-            className="text-destructive focus:text-destructive"
-            onSelect={() => { setProblem(''); setConfirming(true); }}
-          >
-            <Trash2 aria-hidden />{isOwner ? 'Erase this person…' : 'Erase this person (owner only)'}
-          </DropdownMenuItem>
+          {mayExport && mayDelete && <DropdownMenuSeparator />}
+          {mayDelete && (
+            <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setConfirming(true)}>
+              <Trash2 aria-hidden />Delete this person everywhere…
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <AlertDialog open={confirming} onOpenChange={(open) => { if (busy !== 'erase') setConfirming(open); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Erase {name}?</AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-2 text-sm text-muted-foreground">
-                <p>
-                  This removes the lead with its notes and timeline, its follow-ups, the emails sent to it, the record of
-                  its replies, and its calls with their recordings.
-                </p>
-                <p>
-                  Deals, agreements and invoices stay, because they are business records; they only lose their link to
-                  this person. The email address stays on your do-not-email list, so the person is never emailed again.
-                </p>
-                <p className="font-medium text-foreground">This cannot be undone.</p>
-              </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy === 'erase'}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              disabled={busy === 'erase'}
-              onClick={(e) => { e.preventDefault(); void erase(); }}
-            >
-              {busy === 'erase' && <Loader2 className="animate-spin" aria-hidden />}
-              Erase for good
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {contact.workspaceId && (
+        <ErasePersonDialog
+          open={confirming}
+          onOpenChange={setConfirming}
+          workspaceId={contact.workspaceId}
+          contactId={contact.id}
+          name={name}
+          onErased={onErased}
+        />
+      )}
     </>
   );
 };

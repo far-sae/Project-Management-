@@ -252,9 +252,12 @@ export function supabaseEraseStore(sb: SupabaseClient, base: EraseStoreBase): Er
 
     async memberNames(organizationId) {
       const out = new Map<string, string>();
-      const { data, error } = await sb.from("organizations").select("members").eq("organization_id", organizationId).maybeSingle();
+      const { data, error } = await sb.from("organizations").select("owner_id, members").eq("organization_id", organizationId).maybeSingle();
       if (error) return out;
       const members = (data as Row | null)?.members;
+      const ownerId = (data as Row | null)?.owner_id;
+      // The owner is not always in the list of members.
+      if (typeof ownerId === "string" && ownerId) out.set(ownerId, "The owner");
       for (const m of Array.isArray(members) ? members : []) {
         const e = m && typeof m === "object" ? (m as Row) : {};
         const name = typeof e.displayName === "string" && e.displayName.trim() ? e.displayName.trim() : "";

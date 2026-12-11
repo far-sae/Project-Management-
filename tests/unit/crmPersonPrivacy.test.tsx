@@ -19,6 +19,9 @@ const h = vi.hoisted(() => ({
   order: [] as string[],
   toast: { success: vi.fn(), error: vi.fn() },
   saved: [] as Array<{ name: string; text: string }>,
+  erasePreview: vi.fn(),
+  erasePersonEverywhere: vi.fn(),
+  closed: new Set<string>(),
 }));
 
 vi.mock('sonner', () => ({ toast: h.toast }));
@@ -42,6 +45,12 @@ vi.mock('@/services/voice/client', () => ({
 vi.mock('@/services/supabase/crmHub/deals', () => ({ listDeals: h.listDeals }));
 vi.mock('@/services/supabase/crmHub/tasks', () => ({ listTasks: h.listTasks }));
 vi.mock('@/services/supabase/crmHub/activities', () => ({ listActivities: h.listActivities }));
+vi.mock('@/services/signals/client', () => ({
+  erasePreview: h.erasePreview,
+  erasePersonEverywhere: h.erasePersonEverywhere,
+  errorSentence: (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback),
+}));
+vi.mock('@/hooks/usePartOpen', () => ({ usePartOpen: () => (key: string) => !h.closed.has(key) }));
 
 import { ERASE_NOT_SET_UP_MESSAGE, collectPersonData, erasePerson } from '@/services/supabase/crmHub/privacy';
 import { PersonPrivacy } from '@/components/crmHub/PersonPrivacy';
@@ -64,6 +73,12 @@ beforeEach(() => {
   h.saved.length = 0;
   h.toast.success.mockClear();
   h.toast.error.mockClear();
+  h.closed.clear();
+  h.erasePreview.mockReset().mockResolvedValue({
+    name: 'Elena Rossi', leads: 2, notes: 3, files: 1, followUps: 1, emails: 4, sequences: 1, meetings: 1, calls: 2, recordings: 1, signals: 1, accounts: 0, deals: 1,
+    hasEmail: true, hasPhone: true,
+  });
+  h.erasePersonEverywhere.mockReset().mockResolvedValue({ ok: true, leads: 2, doNotContact: true });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -159,29 +174,64 @@ describe('Privacy menu on the lead page', () => {
     expect(made[0].type).toBe('application/json');
   });
 
-  it('lets only the owner erase, and only after it is confirmed', async () => {
+  it('offers "delete everywhere" to whoever may delete, and not once Delete was closed for them', async () => {
     await open(false);
-    expect(screen.getByRole('menuitem', { name: 'Erase this person (owner only)' }).getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByRole('menuitem', { name: 'Delete this person everywhere…' })).toBeTruthy();
     cleanup();
-
-    const onErased = await open(true);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Erase this person…' }));
-    const dialog = await screen.findByRole('alertdialog');
-    expect(dialog.textContent).toContain('Deals, agreements and invoices stay');
-    expect(dialog.textContent).toContain('do-not-email list');
-    expect(h.rpc).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Erase for good' }));
-    await waitFor(() => expect(onErased).toHaveBeenCalled());
-    expect(h.toast.success).toHaveBeenCalledWith('Elena Rossi was erased');
+    h.closed.add('action_delete');
+    await open(true);
+    expect(screen.queryByRole('menuitem', { name: 'Delete this person everywhere…' })).toBeNull();
+    expect(screen.getByRole('menuitem', { name: 'Download this person’s data' })).toBeTruthy();
   });
 
-  it('keeps the window open and says why when the person could not be erased', async () => {
-    h.rpc.mockResolvedValue({ error: { code: '23503', message: 'This person still has call recordings. Delete the recordings first, then erase the person.' } });
-    const onErased = await open(true);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Erase this person…' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Erase for good' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('still has call recordings');
+  it('says exactly what goes and what stays, and deletes only after the name or DELETE is typed', async () => {
+    const onErased = await open(false);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete this person everywhere…' }));
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(dialog.textContent).toContain('This will be deleted'));
+    expect(h.erasePreview).toHaveBeenCalledWith('w', 'l1');
+    for (const line of [
+      'The lead, and 1 other lead with the same email', '3 notes and 1 file', '1 follow-up', '4 emails, with the replies', '1 place in a sequence',
+      '1 meeting, with the notes', '2 calls and 1 recording', '1 buying signal',
+      'Invoices and signed agreements are kept, as the law requires.', '1 deal stays, without a link to this person.', 'A do-not-contact record',
+    ]) expect(dialog.textContent, line).toContain(line);
+
+    const button = screen.getByRole('button', { name: 'Delete everywhere' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'Elena' } });
+    expect(button.disabled).toBe(true);
+    fireEvent.change(input, { target: { value: 'elena rossi' } });
+    expect(button.disabled).toBe(false);
+    expect(h.erasePersonEverywhere).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await waitFor(() => expect(h.erasePersonEverywhere).toHaveBeenCalledWith('w', 'l1', 'elena rossi'));
+    // A quiet line says it is done; the page moves on when the window is closed.
+    expect((await screen.findByText(/was deleted everywhere/)).textContent).toContain('Elena Rossi was deleted everywhere');
     expect(onErased).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(onErased).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the window open and says why when the person could not be deleted', async () => {
+    h.erasePersonEverywhere.mockRejectedValue(new Error('A call recording could not be deleted, so nothing was erased. Please try again.'));
+    const onErased = await open(false);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete this person everywhere…' }));
+    await screen.findByText('This will be deleted');
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'DELETE' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete everywhere' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('nothing was erased');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onErased).not.toHaveBeenCalled();
+  });
+
+  it('shows no numbers and no way to delete when the window could not be opened', async () => {
+    h.erasePreview.mockRejectedValue(new Error('This lead could not be found.'));
+    await open(false);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete this person everywhere…' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('This lead could not be found.');
+    expect((screen.getByRole('button', { name: 'Delete everywhere' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole('textbox')).toBeNull();
   });
 });
 

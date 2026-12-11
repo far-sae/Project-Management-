@@ -40,6 +40,7 @@ import { followUpBucket, localYmd } from '@/lib/crmFollowUps';
 import { cn } from '@/lib/utils';
 import { PageHeader } from '@/components/common/PageHeader';
 import { PersonPrivacy } from '@/components/crmHub/PersonPrivacy';
+import { SignalLine } from '@/components/crmHub/signals/SignalLine';
 import { StatusPill, type StatusTone } from '@/components/common/StatusPill';
 import { PriorityPill, UrgentBadge } from '@/components/common/TaskBadges';
 import { Button } from '@/components/ui/button';
@@ -693,6 +694,9 @@ export const CrmContactDetailPage: React.FC = () => {
             }
           />
         </div>
+
+        {/* A buying signal about this lead (changed job), when there is one. */}
+        <SignalLine workspaceId={contact.workspaceId} contactId={contact.id} />
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <LeadStepBar step={step} busy={stepBusy} onPick={pickStep} />

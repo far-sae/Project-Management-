@@ -290,7 +290,9 @@ describe("vercel.json", () => {
     expect(v.crons).toContainEqual({ path: "/api/voice?path=numbers/ops/run", schedule: "20 5 * * *" });
     // The Slack notices, every minute (tests/unit/connectors/entry.test.ts).
     expect(v.crons).toContainEqual({ path: "/api/email/warmup?connectors=slack/run", schedule: "* * * * *" });
-    expect(v.crons).toHaveLength(7);
+    // The daily look for buying signals (tests/unit/prospects/signals.test.ts): four times an hour, one workspace a call.
+    expect(v.crons).toContainEqual({ path: "/api/voice?path=signals/ops/run", schedule: "5,20,35,50 * * * *" });
+    expect(v.crons).toHaveLength(8);
   });
 
   it("rewrites /api/automation/* to the function before the SPA rewrite, and leaves the documents rewrite alone", () => {

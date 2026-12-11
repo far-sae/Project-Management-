@@ -10,6 +10,7 @@ import { PageHeader } from '@/components/common/PageHeader';
 import { StatStrip, type StatItem } from '@/components/common/StatStrip';
 import { StatusPill } from '@/components/common/StatusPill';
 import { SectionBox, SectionEmpty } from '@/components/hr/overview/SectionBox';
+import { SignalsBox } from '@/components/crmHub/signals/SignalsBox';
 import { useDealMoney } from '@/hooks/useDealMoney';
 import { leadName } from '@/lib/crmFlow';
 import {
@@ -255,6 +256,9 @@ export const CrmDashboardPage: React.FC = () => {
             ))}
           </ol>
         </nav>
+
+        {/* Buying signals found by the daily look; nothing is shown while there are none. */}
+        <SignalsBox />
 
         <SectionBox
           title="Waiting for hand-off"
