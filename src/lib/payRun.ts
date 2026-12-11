@@ -4,7 +4,7 @@
 // what goes on each payslip. Nothing here works out tax: the amounts are the
 // ones on the run.
 import type { PayLine } from '@/lib/payLines';
-import { ESTIMATE_LABEL, ESTIMATE_NOTE_PAYSLIP, PARTNER_FILING_COUNTRIES, filingStateFor } from '@/lib/payrollFiling';
+import { ESTIMATE_LABEL, PARTNER_FILING_COUNTRIES, filingStateFor } from '@/lib/payrollFiling';
 import type { PayrollItem, PayrollRun } from '@/services/supabase/payroll';
 
 export interface RunCheck {
@@ -175,9 +175,15 @@ export interface Payslip {
   employer: PayslipLine[];
   ytd: { gross: number; tax: number; net: number } | null;
   notes: string | null;
-  /** "Estimate — not filed with the tax office" and its one line; null once a payroll partner files for the country. */
-  filing?: { label: string; note: string } | null;
 }
+
+/**
+ * The company an employee reads at the top of a payslip: the name the owner
+ * set for payslips, else the name of the organisation. (An organisation often
+ * still has the name it got at sign-up, "…'s Workspace".)
+ */
+export const payslipCompany = (organization: { name?: string | null; settings?: { payrollCompanyName?: string | null } | null } | null | undefined): string =>
+  organization?.settings?.payrollCompanyName?.trim() || organization?.name?.trim() || '';
 
 /** What goes on one person's payslip, in the order payslips print it: earnings, deductions, reimbursements, net pay, employer contributions, year to date. */
 export function payslipOf(input: {
@@ -237,7 +243,6 @@ export function payslipOf(input: {
     employer: lines.filter((l) => l.kind === 'employer' && l.amount > 0).map((l) => ({ label: l.label, amount: l.amount })),
     ytd: input.ytd,
     notes: i.notes?.trim() || null,
-    filing: filingStateFor(input.country, input.partnerCountries) === 'estimate' ? { label: ESTIMATE_LABEL, note: ESTIMATE_NOTE_PAYSLIP } : null,
   };
 }
 

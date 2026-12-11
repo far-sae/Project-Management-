@@ -39,7 +39,7 @@ import { usePayRunExtras } from '@/hooks/usePayRunExtras';
 import { useOrganization } from '@/context/OrganizationContext';
 import { downloadCSV } from '@/lib/csv';
 import { yearStartFor } from '@/lib/payLines';
-import { dayText, paymentListCsv, payslipOf, runChecks, runSummary, variance, type PayProfile } from '@/lib/payRun';
+import { dayText, paymentListCsv, payslipCompany, payslipOf, runChecks, runSummary, variance, type PayProfile } from '@/lib/payRun';
 import { payslipPdf } from '@/lib/payslipPdf';
 import { formatMoneyGroupsWith } from '@/lib/crmCurrency';
 import { runTotalsByCurrency } from '@/lib/payRunCurrency';
@@ -421,7 +421,7 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
         // The payslips are still made, without the year to date.
       }
       const slips = who.map((item) => payslipOf({
-        company: organization?.name ?? '',
+        company: payslipCompany(organization),
         run,
         item,
         lines: extras.linesByItem.get(item.itemId) ?? [],
@@ -431,7 +431,8 @@ const RunDetail: React.FC<{ runId: string; onBack: () => void }> = ({
       }));
       const bytes = await payslipPdf(slips);
       const name = who.length === 1 ? `payslip-${(who[0]!.userName || 'employee').replace(/[^\w-]+/g, '-').toLowerCase()}-${periodName}.pdf` : `payslips-${periodName}.pdf`;
-      savePdfFile(bytes, estimateFileName(name, country));
+      // A payslip is the employee's own paper: its file is not called an estimate (the payment list still is).
+      savePdfFile(bytes, name);
     } catch (e) {
       toast.error(publicMessage(e, 'The payslips could not be made. Please try again.'));
     } finally {

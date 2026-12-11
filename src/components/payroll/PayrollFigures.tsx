@@ -33,6 +33,23 @@ export const PayrollFigures: React.FC<Props> = ({ run, items, canEdit, money, on
   // What was just picked, until the organisation has it.
   const [picked, setPicked] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  /** The company name being typed for payslips; null until the box is touched. */
+  const [typedName, setTypedName] = useState<string | null>(null);
+  const keptName = organization?.settings?.payrollCompanyName?.trim() ?? '';
+
+  /** Keeps the company name printed on payslips (empty: the organisation's own name is printed). */
+  const keepName = async () => {
+    const next = (typedName ?? keptName).trim().slice(0, 120);
+    if (!organization || next === keptName) return;
+    try {
+      await updateOrganization(organization.organizationId, { settings: { ...organization.settings, payrollCompanyName: next } });
+      await refreshOrganization({ silent: true });
+      toast.success(next ? `Saved. Payslips now say ${next}.` : 'Saved. Payslips now say the name of your organisation.');
+    } catch (error) {
+      setTypedName(null);
+      toast.error(publicMessage(error, 'The company name could not be saved. Please try again.'));
+    }
+  };
 
   const kept = organization?.settings?.payrollYearStart;
   const known = (value: string | undefined | null): value is string => !!value && PAY_YEAR_STARTS.some((s) => s.value === value);
@@ -67,6 +84,19 @@ export const PayrollFigures: React.FC<Props> = ({ run, items, canEdit, money, on
           <span className="text-xs text-muted-foreground">
             The day your country counts its tax year from. 6 April is the United Kingdom&apos;s, and shows the UK figures.
           </span>
+        </div>
+      )}
+      {canEdit && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+          <label htmlFor={`${id}-company`} className="font-medium text-foreground">Company name on payslips</label>
+          <input
+            id={`${id}-company`} type="text" maxLength={120} autoComplete="organization"
+            value={typedName ?? keptName} placeholder={organization?.name ?? ''}
+            onChange={(e) => setTypedName(e.target.value)} onBlur={() => void keepName()}
+            onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+            className="h-11 w-full max-w-xs rounded-md border border-input bg-background px-2 text-sm md:h-9"
+          />
+          <span className="text-xs text-muted-foreground">Printed at the top of every payslip. Empty: the name of your organisation.</span>
         </div>
       )}
       {yearStart === UK_YEAR_START ? (

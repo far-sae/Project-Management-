@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import type { PayrollItem, PayrollRun } from '@/services/supabase/payroll';
 
 const h = vi.hoisted(() => ({
-  org: { organizationId: 'org-1', country: 'PK' as string | undefined, settings: { timezone: 'UTC', currency: 'PKR', locale: 'en' } as Record<string, unknown> },
+  org: { organizationId: 'org-1', name: 'Sam Carter’s Workspace', country: 'PK' as string | undefined, settings: { timezone: 'UTC', currency: 'PKR', locale: 'en' } as Record<string, unknown> },
   updateOrganization: vi.fn(), refreshOrganization: vi.fn(), toast: { success: vi.fn(), error: vi.fn() },
 }));
 vi.mock('sonner', () => ({ toast: h.toast }));
@@ -28,7 +28,7 @@ beforeEach(() => {
   for (const fn of [h.updateOrganization, h.refreshOrganization, h.toast.success, h.toast.error]) fn.mockReset();
   h.updateOrganization.mockResolvedValue(undefined);
   h.refreshOrganization.mockResolvedValue(undefined);
-  h.org = { organizationId: 'org-1', country: 'PK', settings: { timezone: 'UTC', currency: 'PKR', locale: 'en' } };
+  h.org = { organizationId: 'org-1', name: 'Sam Carter’s Workspace', country: 'PK', settings: { timezone: 'UTC', currency: 'PKR', locale: 'en' } };
 });
 afterEach(cleanup);
 
@@ -82,9 +82,32 @@ describe('the payroll figures of a pay run', () => {
     await waitFor(() => expect(select().value).toBe('07-01'));
   });
 
+  it('keeps the company name for payslips, and shows the organisation’s own name until one is set', async () => {
+    show();
+    const box = screen.getByLabelText('Company name on payslips') as HTMLInputElement;
+    // Nothing set yet: the box is empty and says which name is printed now.
+    expect(box.value).toBe('');
+    expect(box.placeholder).toBe(String(h.org.name));
+    fireEvent.change(box, { target: { value: '  Kestrel Gym Ltd ' } });
+    fireEvent.blur(box);
+    await waitFor(() => expect(h.updateOrganization).toHaveBeenCalledTimes(1));
+    expect(h.updateOrganization.mock.calls[0][1].settings).toMatchObject({ payrollCompanyName: 'Kestrel Gym Ltd' });
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Saved. Payslips now say Kestrel Gym Ltd.'));
+  });
+
+  it('saves nothing when the company name was not changed', () => {
+    h.org.settings.payrollCompanyName = 'Kestrel Gym Ltd';
+    show();
+    const box = screen.getByLabelText('Company name on payslips') as HTMLInputElement;
+    expect(box.value).toBe('Kestrel Gym Ltd');
+    fireEvent.blur(box);
+    expect(h.updateOrganization).not.toHaveBeenCalled();
+  });
+
   it('does not offer the choice to somebody who cannot change payslips', () => {
     render(<PayrollFigures run={run} items={[] as PayrollItem[]} canEdit={false} money={(n) => String(n)} onDeductions={async () => {}} />);
     expect(screen.queryByLabelText('Pay year starts on')).toBeNull();
+    expect(screen.queryByLabelText('Company name on payslips')).toBeNull();
     expect(screen.getByTestId('lines')).toBeTruthy();
   });
 });

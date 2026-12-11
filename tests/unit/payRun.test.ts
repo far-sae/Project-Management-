@@ -3,7 +3,7 @@
 // the last run, the list for the bank, and what goes on each payslip.
 import { describe, expect, it } from 'vitest';
 import {
-  paymentListCsv, payslipOf, previousRunOf, runChecks, runSummary, variance,
+  paymentListCsv, payslipCompany, payslipOf, previousRunOf, runChecks, runSummary, variance,
 } from '@/lib/payRun';
 import type { PayrollItem, PayrollRun } from '@/services/supabase/payroll';
 
@@ -115,12 +115,18 @@ describe('the list for the bank', () => {
   });
 });
 
-describe('the filing label of a payslip', () => {
-  it('says it is an estimate, not filed with the tax office, until a partner files for the country', () => {
+describe('what an employee reads on a payslip', () => {
+  it('has no line about the tax office: that is for the people who run payroll, on their own pages', () => {
     const input = { company: 'Kestrel Gym', run: run(), item: item('u1', 'Priya Nair'), lines: [], profile: null, ytd: null };
-    expect(payslipOf(input).filing).toEqual({ label: 'Estimate — not filed with the tax office', note: expect.stringMatching(/has not been sent to the tax office/) });
-    expect(payslipOf({ ...input, country: 'IN' }).filing?.label).toBe('Estimate — not filed with the tax office');
-    expect(payslipOf({ ...input, country: 'GB', partnerCountries: new Set(['GB']) }).filing).toBeNull();
+    expect('filing' in payslipOf(input)).toBe(false);
+    expect(JSON.stringify(payslipOf({ ...input, country: 'IN' }))).not.toMatch(/estimate|tax office/i);
+  });
+
+  it('names the company: the name set for payslips, else the name of the organisation', () => {
+    expect(payslipCompany({ name: 'Sam Carter’s Workspace', settings: { payrollCompanyName: '  Kestrel Gym Ltd ' } })).toBe('Kestrel Gym Ltd');
+    expect(payslipCompany({ name: 'Kestrel Gym', settings: {} })).toBe('Kestrel Gym');
+    expect(payslipCompany({ name: 'Kestrel Gym', settings: { payrollCompanyName: '   ' } })).toBe('Kestrel Gym');
+    expect(payslipCompany(null)).toBe('');
   });
 });
 

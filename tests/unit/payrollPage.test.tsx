@@ -426,11 +426,13 @@ describe('Estimate — not filed with the tax office', () => {
     expect(figure('Deductions')).toBe('$60.00');
   });
 
-  it('is on every payslip PDF and in the payment list, and in the name of the file', async () => {
+  it('is in the payment list and its file name, and never on a payslip (an employee reads that)', async () => {
     openRun();
     fireEvent.click(screen.getByRole('button', { name: 'Payslip for Alice' }));
     await waitFor(() => expect(h.payslipPdf).toHaveBeenCalledTimes(1));
-    expect(h.payslipPdf.mock.calls[0]![0][0].filing).toEqual({ label: 'Estimate — not filed with the tax office', note: expect.stringMatching(/not been sent to the tax office/) });
+    expect('filing' in h.payslipPdf.mock.calls[0]![0][0]).toBe(false);
+    // The payslip names the company.
+    expect(h.payslipPdf.mock.calls[0]![0][0].company).toBe('Fieldway Logistics Ltd');
     expect(h.payslipPdf.mock.calls[0]![0][0].netPay).toBe(860);
     fireEvent.click(screen.getByRole('button', { name: 'Payment list' }));
     const [name, csv] = h.downloadCSV.mock.calls[0] as [string, string];

@@ -55,14 +55,10 @@ describe('payslip PDF', () => {
     expect(text).not.toContain('Expenses paid back');
   });
 
-  it('says under the title that it is an estimate, not filed with the tax office', async () => {
-    const filing = { label: 'Estimate — not filed with the tax office', note: 'The tax and deductions are your employer’s own figures. This payslip has not been sent to the tax office.' };
-    const text = await textOf(await payslipPdf([slip({ filing })]));
-    expect(text).toContain('Estimate — not filed with the tax office');
-    expect(text).toContain('has not been sent to the tax office');
-    // The figures are the same with and without the label.
+  it('says nothing about the tax office: an employee reads only their pay', async () => {
+    const text = await textOf(await payslipPdf([slip()]));
+    expect(text).not.toMatch(/Estimate|tax office/);
     for (const part of ['Gross pay GBP 2,500.00', 'Total deductions GBP 430.00', 'NET PAY GBP 2,110.00']) expect(text).toContain(part);
-    expect(await textOf(await payslipPdf([slip({ filing: null })]))).not.toContain('Estimate');
   });
 
   it('does not fail on letters the PDF font cannot draw', async () => {

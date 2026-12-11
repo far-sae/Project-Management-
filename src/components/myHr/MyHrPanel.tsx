@@ -1,3 +1,4 @@
+import { payslipCompany } from '@/lib/payRun';
 import React, { useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
@@ -89,7 +90,7 @@ export const MyHrPanel: React.FC<MyHrPanelProps> = ({ leave, readTabParam = fals
       <TabsContent value="payslips" className="mt-0">
         <MyPayslipsTab
           organizationId={orgId}
-          company={organization?.name ?? ''}
+          company={payslipCompany(organization)}
           country={organization?.country ?? null}
           payrollYearStart={settings?.payrollYearStart ?? null}
         />

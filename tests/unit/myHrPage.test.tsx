@@ -177,11 +177,10 @@ describe('My HR', () => {
     const [slips] = h.payslipPdf.mock.calls[0] as [Array<{ title: string; company: string; netPay: number }>];
     expect(slips).toHaveLength(1);
     expect(slips[0]).toMatchObject({ title: 'PAYSLIP', company: 'Northwind Studio', netPay: 2400 });
-    // Nobody files these payslips with the tax office yet: the person reads that on the screen and on the PDF.
-    const notice = screen.getByRole('note', { name: 'Filing status' });
-    expect(notice.textContent).toContain('Estimate — not filed with the tax office.');
-    expect(notice.textContent).toContain('has not been sent to the tax office');
-    expect((slips[0] as { filing?: { label: string } }).filing?.label).toBe('Estimate — not filed with the tax office');
+    // The line about the tax office is for the people who run payroll: an employee does not read it, on the screen or on the PDF.
+    expect(screen.queryByRole('note', { name: 'Filing status' })).toBeNull();
+    expect(screen.queryByText(/Estimate|tax office/)).toBeNull();
+    expect('filing' in slips[0]).toBe(false);
   });
 
   it('opens the tab named in the address under HR (/hr?me=payslips), and the old one too (?tab=payslips)', async () => {

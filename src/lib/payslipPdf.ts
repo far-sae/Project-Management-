@@ -42,14 +42,6 @@ export async function payslipPdf(slips: Payslip[]): Promise<Uint8Array> {
     right(slip.company, R, y + 4, 12, b);
     y -= 34;
 
-    // Until a payroll partner files for the country, the payslip says under its title that it is an estimate.
-    if (slip.filing) {
-      page.drawRectangle({ x: L, y: y - 20, width: R - L, height: 36, color: pale });
-      text(page, slip.filing.label, L + 8, y + 2, 10, b);
-      text(page, slip.filing.note.slice(0, 130), L + 8, y - 11, 8, f, muted);
-      y -= 42;
-    }
-
     // Details in two columns.
     const half = Math.ceil(slip.details.length / 2);
     slip.details.forEach(([label, value], n) => {
