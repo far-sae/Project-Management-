@@ -1,3 +1,4 @@
+import { brandText, escapeHtml, serviceEmailHtml } from './appBrand';
 import { buildMessage } from './message';
 
 /**
@@ -41,9 +42,19 @@ export function readTestDraft(body: unknown): TestDraft | null {
 
 export type TestEmail = { subject: string; text: string; html?: string };
 
+/** The plain line that only proves the mailbox can send. The app's own words, so in the app's own layout. */
+const PLAIN_TEST = 'This is a test message. Your sending account works.';
+
 export function buildTestEmail(draft: TestDraft | null): TestEmail {
-  if (!draft) return { subject: 'TaskCalendar test email', text: 'This is a test message. Your sending account works.' };
+  if (!draft) {
+    return {
+      subject: 'TaskCalendar test email',
+      text: brandText(PLAIN_TEST, { kind: 'service' }),
+      html: serviceEmailHtml({ title: 'TaskCalendar test email', contentHtml: `<p style="margin:0">${escapeHtml(PLAIN_TEST)}</p>` }),
+    };
+  }
   // "single": a test has no message to unsubscribe from, so it carries no link; the note says where the real one goes.
+  // The "Sent with TaskCalendar" line is there as in the real email (buildMessage adds it), above the note.
   const built = buildMessage({ kind: 'single', subject: draft.subject, bodyHtml: draft.bodyHtml, mergeData: draft.mergeData });
   return {
     subject: `[Test] ${built.subject.trim() || '(no subject yet)'}`,

@@ -7,6 +7,8 @@ import type { Workspace } from "./shared/types.js";
 import type { EmailOAuth } from "./store.js";
 import { refuseVerdict, spend as realSpend, workspaceLimitKey } from "./host/rateLimit.js";
 import { isOwnOrigin } from "./host/origin.js";
+import { brandHtml, brandText } from "../_lib/appBrand";
+import { htmlOf } from "./mailbox/content.js";
 import { decryptPassword, encryptPassword, KEY_UNAVAILABLE_MESSAGE } from "./mailbox/crypto.js";
 import { PLATFORM_CLIENT, PLATFORM_OFF_MESSAGE, platformApp, type PlatformApp } from "./platformEmailApp.js";
 import {
@@ -387,7 +389,8 @@ export async function testOAuth(d: MailDeps, ws: Workspace): Promise<{ ok: true;
       c.provider,
       token,
       { name: "", address: c.email },
-      { to: c.email, subject: TEST_SUBJECT, text: testText(code), replyTo: "" },
+      // The app's own email: in TaskCalendar's layout, with the same words as text.
+      { to: c.email, subject: TEST_SUBJECT, text: brandText(testText(code), { kind: "service" }), html: brandHtml(htmlOf(testText(code)), { kind: "service" }), replyTo: "" },
       randomBytes(16).toString("hex"),
     );
   } catch (e) {

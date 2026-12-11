@@ -1,6 +1,11 @@
 // Pure email helpers for the `send-email` Edge Function (no remote imports so
 // Vitest can load them). The function only ever sends these fixed templates —
 // callers pass data, never raw HTML — so it can't be used as an open relay.
+//
+// The name and logo on top and the footer under the card come from appBrand.ts,
+// the one place that says what TaskCalendar's own email looks like.
+
+import { BRAND_BLUE, BRAND_TEXT_LINE, serviceEmailHtml } from './appBrand.ts';
 
 export interface RenderedEmail {
   subject: string;
@@ -34,13 +39,10 @@ export function isValidEmail(value: string): boolean {
   return value.length <= 254 && /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]+$/.test(value);
 }
 
-const BRAND = 'TaskCalendar';
-const DEFAULT_LOGO = 'https://taskcalendar.co.uk/logo.png';
-
 /** Label colours. Text colours are dark enough for WCAG AA on their tint. */
 export type EmailTone = 'brand' | 'info' | 'warning' | 'danger' | 'success' | 'meeting' | 'neutral';
 const TONES: Record<EmailTone, { fg: string; bg: string; bar: string }> = {
-  brand: { fg: '#c2410c', bg: '#fff7ed', bar: '#f97316' },
+  brand: { fg: '#0a52cc', bg: '#eef4ff', bar: BRAND_BLUE },
   info: { fg: '#1d4ed8', bg: '#eff6ff', bar: '#3b82f6' },
   warning: { fg: '#b45309', bg: '#fffbeb', bar: '#f59e0b' },
   danger: { fg: '#b91c1c', bg: '#fef2f2', bar: '#ef4444' },
@@ -50,7 +52,7 @@ const TONES: Record<EmailTone, { fg: string; bg: string; bar: string }> = {
 };
 
 const FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
-const BUTTON_BG = '#c2410c'; // brand orange, dark enough for white text (AA)
+const BUTTON_BG = BRAND_BLUE; // the app's blue, dark enough for white text (AA)
 
 interface LayoutOptions {
   heading: string;
@@ -64,7 +66,6 @@ interface LayoutOptions {
   button?: { label: string; url: string };
   footer?: string;
   settingsUrl?: string;
-  logoUrl?: string;
 }
 
 function detailsTable(details: Array<[string, string]>): string {
@@ -87,36 +88,19 @@ function buttonHtml(button: { label: string; url: string }): string {
 
 function layout(o: LayoutOptions): string {
   const tone = TONES[o.tone ?? 'brand'];
-  const preheader = o.preheader
-    ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;mso-hide:all">${escapeHtml(o.preheader)}${'&#8204;&nbsp;'.repeat(20)}</div>`
-    : '';
   const eyebrow = o.eyebrow
     ? `<p style="margin:0 0 12px"><span style="display:inline-block;padding:4px 10px;border-radius:999px;background:${tone.bg};color:${tone.fg};font-size:12px;font-weight:700;letter-spacing:0.02em;text-transform:uppercase">${escapeHtml(o.eyebrow)}</span></p>`
     : '';
-  const footer = [
-    o.footer ? escapeHtml(o.footer) : '',
-    o.settingsUrl
-      ? `<a href="${escapeHtml(o.settingsUrl)}" style="color:#6b7280;text-decoration:underline">Email settings</a>`
-      : '',
-  ]
-    .filter(Boolean)
-    .join(' &middot; ');
-
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${escapeHtml(o.heading)}</title></head>
-<body style="margin:0;padding:0;background:#f3f4f6;-webkit-text-size-adjust:100%">
-${preheader}
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f6"><tr><td align="center" style="padding:32px 16px">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;font-family:${FONT};color:#111827">
-<tr><td style="padding:0 4px 16px"><img src="${escapeHtml(o.logoUrl ?? DEFAULT_LOGO)}" width="28" height="28" alt="${BRAND}" style="vertical-align:middle;border:0;border-radius:6px"> <span style="vertical-align:middle;font-size:16px;font-weight:700;color:#111827;margin-left:6px">${BRAND}</span></td></tr>
-<tr><td style="background:#ffffff;border:1px solid #e5e7eb;border-top:4px solid ${tone.bar};border-radius:12px;padding:32px 32px 28px">
-${eyebrow}<h1 style="margin:0 0 12px;font-size:21px;line-height:1.35;font-weight:700;color:#111827">${escapeHtml(o.heading)}</h1>
-${o.bodyHtml}${detailsTable(o.details ?? [])}${o.button ? buttonHtml(o.button) : ''}
-</td></tr>
-<tr><td style="padding:20px 8px 0;font-size:12px;line-height:1.6;color:#6b7280;text-align:center">${footer ? `${footer}<br>` : ''}Sent by ${BRAND}</td></tr>
-</table>
-</td></tr></table>
-</body></html>`;
+  // The shared layout draws the name and logo, the card and the footer; only the words in the card are made here.
+  return serviceEmailHtml({
+    title: o.heading,
+    preheader: o.preheader,
+    accent: tone.bar,
+    contentHtml: `${eyebrow}<h1 style="margin:0 0 12px;font-size:21px;line-height:1.35;font-weight:700;color:#111827">${escapeHtml(o.heading)}</h1>
+${o.bodyHtml}${detailsTable(o.details ?? [])}${o.button ? buttonHtml(o.button) : ''}`,
+    reason: o.footer,
+    links: o.settingsUrl ? [{ label: 'Email settings', url: o.settingsUrl }] : [],
+  });
 }
 
 const para = (html: string) => `<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#374151">${html}</p>`;
@@ -194,7 +178,7 @@ export function renderInvitationEmail(p: {
     '',
     expiry,
     '',
-    `— ${BRAND}`,
+    BRAND_TEXT_LINE,
   ]);
   return { subject, html, text };
 }
@@ -237,7 +221,7 @@ export function renderNotificationEmail(p: {
     p.footer ?? null,
     p.settingsUrl ? `Email settings: ${p.settingsUrl}` : null,
     '',
-    `— ${BRAND}`,
+    BRAND_TEXT_LINE,
   ]);
   return { subject: p.subject || p.title, html, text };
 }

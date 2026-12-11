@@ -76,7 +76,7 @@ describe("the choices", () => {
     const sent = sentBody(t);
     expect(sent).not.toHaveProperty("attachments");
     expect(tokens(t)).toHaveLength(1);
-    expect(sent.text).toMatch(/\n\nView it online \(you confirm your email first\):\nhttps:\/\/app\.example\.com\/invoice#billing=[A-Za-z0-9_-]+$/);
+    expect(sent.text).toMatch(/\n\nView it online \(you confirm your email first\):\nhttps:\/\/app\.example\.com\/invoice#billing=[A-Za-z0-9_-]+\n\nSent with TaskCalendar: https:\/\/taskcalendar\.co\.uk$/);
     expect(sent.text).not.toContain("The PDF is attached.");
   });
 

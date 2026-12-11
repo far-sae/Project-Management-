@@ -146,8 +146,11 @@ function sentCode(t: T, provider: Provider): string {
   if (provider === "google") {
     const raw = Buffer.from(body.raw, "base64url").toString("utf8");
     expect(raw).toContain("To: sender@example.test");
-    const [, encoded] = raw.split("\r\n\r\n");
+    // The test email is in TaskCalendar's layout, so it has a text part and a page part: the code is read from the text.
+    const encoded = /Content-Type: text\/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+?)\r\n--/.exec(raw)![1];
     textBody = Buffer.from(encoded.replace(/\r\n/g, ""), "base64").toString("utf8");
+    expect(textBody.endsWith("Sent with TaskCalendar: https://taskcalendar.co.uk")).toBe(true);
+    expect(raw).toContain("Content-Type: text/html; charset=UTF-8");
   } else {
     expect(body.message.toRecipients).toEqual([{ emailAddress: { address: "sender@example.test" } }]);
     textBody = body.message.body.content;

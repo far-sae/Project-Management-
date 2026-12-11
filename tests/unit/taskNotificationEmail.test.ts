@@ -96,7 +96,7 @@ describe('task email look', () => {
   const url = 'https://taskcalendar.co.uk';
   it('labels and colours each kind of email', () => {
     const cases: Array<[Partial<ClaimedNotificationEmail>, string, string]> = [
-      [{ type: 'task_assigned' }, 'Assigned', '#c2410c'],
+      [{ type: 'task_assigned' }, 'Assigned', '#0a52cc'],
       [{ type: 'task_overdue', title: 'Overdue' }, 'Overdue', '#b91c1c'],
       [{ type: 'task_reminder', title: 'Due tomorrow' }, 'Due soon', '#b45309'],
       [{ type: 'task_reminder', title: 'Meeting in 15 minutes' }, 'Meeting', '#6d28d9'],

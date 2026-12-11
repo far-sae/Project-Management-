@@ -18,7 +18,8 @@ import { refuseSendLimits } from "./mailLimits.js";
 import { accessFor } from "./oauthConnection.js";
 import { setupSentence } from "./setupMessages.js";
 import { PROVIDER_UNCONFIRMED_MESSAGE, RECONNECT_MESSAGE, sendViaProvider } from "./workEmail.js";
-import { crmEmailSettings, DEFAULT_CRM_EMAIL_SETTINGS, signHtml, UNSIGNED_PURPOSES, type CrmEmailSettings } from "./crmEmail.js";
+import { crmEmailSettings, DEFAULT_CRM_EMAIL_SETTINGS, LEAD_PURPOSES, signHtml, UNSIGNED_PURPOSES, type CrmEmailSettings } from "./crmEmail.js";
+import { brandHtml, brandText, type BrandKind } from "../_lib/appBrand";
 import type { CrmMailboxRow, MailboxRef } from "./crmEmailStore.js";
 import type { ImapReader } from "./crmImap.js";
 
@@ -277,14 +278,14 @@ export async function deliveryAddress(d: Pick<MailDeps, "store" | "key">, worksp
 }
 
 /** The Gmail or Graph send, after the hook: any failure here is unclear and is never retried by the caller. */
-async function viaProvider(d: MailDeps, ws: Workspace, mail: Mail, conn: EmailOAuth, accessToken: string, deliveryId: string): Promise<void> {
+async function viaProvider(d: MailDeps, ws: Workspace, mail: Words, conn: EmailOAuth, accessToken: string, deliveryId: string): Promise<void> {
   try {
     await sendViaProvider(
       d.fetch,
       conn.provider,
       accessToken,
       { name: senderName(ws), address: conn.email },
-      { to: mail.to, subject: mail.subject, text: mail.text, ...(mail.html ? { html: mail.html } : {}), replyTo: mail.lead ? conn.email : ws.replyTo || conn.email, attachments: filesOf(mail) },
+      { to: mail.to, subject: mail.subject, text: mail.text, ...(mail.textOnly ? {} : { html: mail.html }), replyTo: mail.lead ? conn.email : ws.replyTo || conn.email, attachments: filesOf(mail) },
       deliveryId,
     );
   } catch (e) {
@@ -295,7 +296,7 @@ async function viaProvider(d: MailDeps, ws: Workspace, mail: Mail, conn: EmailOA
   }
 }
 
-async function viaMailbox(d: MailDeps, ws: Workspace, mail: Mail, row: MailboxRow, password: string, mark: Marker): Promise<void> {
+async function viaMailbox(d: MailDeps, ws: Workspace, mail: Words, row: MailboxRow, password: string, mark: Marker): Promise<void> {
   const open = await openTransport(d, row, password);
   if (open.ok === false) throw new AppError(SERVER_UNREACHABLE_MESSAGE, 502);
   try {
@@ -304,7 +305,7 @@ async function viaMailbox(d: MailDeps, ws: Workspace, mail: Mail, row: MailboxRo
       to: mail.to,
       subject: mail.subject,
       text: mail.text,
-      html: mail.html ?? htmlOf(mail.text),
+      html: mail.html,
       attachments: filesOf(mail).map((a) => ({ filename: a.filename, content: Buffer.from(a.content), contentType: a.contentType ?? ("application/pdf" as const) })),
       // An email to a lead asks for its answer in this very mailbox, where the CRM reads it.
       ...(mail.lead ? { replyTo: row.from_email } : {}),
@@ -348,7 +349,7 @@ async function onPaidPlan(d: MailDeps, workspaceId: string): Promise<boolean> {
   }
 }
 
-async function viaResend(d: MailDeps, ws: Workspace, mail: Mail, from: string, deliveryId: string): Promise<void> {
+async function viaResend(d: MailDeps, ws: Workspace, mail: Words, from: string, deliveryId: string): Promise<void> {
   let status = 0;
   // The platform's address: only "<Team>" on Advanced and Premium; "<Team> via TaskCalendar" on Starter, Basic and the trial.
   const name = (await onPaidPlan(d, ws.id)) ? senderName(ws) : `${senderName(ws)} via ${PRODUCT_NAME}`;
@@ -363,7 +364,7 @@ async function viaResend(d: MailDeps, ws: Workspace, mail: Mail, from: string, d
         ...(ws.replyTo ? { reply_to: ws.replyTo } : {}),
         subject: mail.subject,
         text: mail.text,
-        html: mail.html ?? htmlOf(mail.text),
+        html: mail.html,
         ...(files.length
           ? { attachments: files.map((a) => ({ filename: a.filename, content: Buffer.from(a.content).toString("base64"), ...(a.contentType ? { content_type: a.contentType } : {}) })) }
           : {}),
@@ -435,7 +436,7 @@ export async function sendMail(
 ): Promise<{ route: Route; mailbox?: MailboxRef; address?: string }> {
   const from = deps.from;
   let way: Way = { route: ROUTE };
-  let words: Mail = mail;
+  let words: Words;
   try {
     const settings = await settingsForSending(deps, ws.id);
     words = signed(mail, settings.signature);
@@ -494,16 +495,49 @@ async function settingsForSending(d: MailDeps, workspaceId: string): Promise<Crm
   }
 }
 
-/** The words as they go: the signature under them (never on a code), then the footer. */
-function signed(mail: Mail, signature: string): Mail {
+/**
+ * The purposes that are the app's own email, not the company's: codes, tests,
+ * the notes a person gets about their own booking or agreement, and a
+ * booking's confirmation. They go out in TaskCalendar's layout.
+ */
+const SERVICE_PURPOSES = ["otp", "billing-otp", "test", "booking-note", "booking-confirmation", "notice"];
+
+/**
+ * Whose email it is, for TaskCalendar's own mark (../_lib/appBrand):
+ * `service` is the app's own email and gets the whole layout; `outreach` is
+ * what a company writes to its leads, and `document` is everything else (an
+ * agreement, an invoice, a receipt, a reminder of one): the company's words
+ * and name come first, and one small line goes under them. An email with a
+ * purpose that is not known here is a document, so a new kind of email is
+ * never left without the line.
+ */
+export function brandKindOf(purpose: string): BrandKind {
+  if (SERVICE_PURPOSES.includes(purpose)) return "service";
+  if ((LEAD_PURPOSES as readonly string[]).includes(purpose)) return "outreach";
+  return "document";
+}
+
+/** An email as it goes: always with a page version. `textOnly` says the page was made here from the text, for a mailbox that sends such an email as text alone. */
+type Words = Mail & { html: string; textOnly: boolean };
+
+/**
+ * The words as they go: the signature under them (never on a code), then
+ * "Sent with TaskCalendar" (once: brandText and brandHtml leave an email that
+ * already has it alone), then the footer (an agent email's opt-out lines).
+ * This is the one place every email of sendMail passes, so each of them
+ * carries the mark without its writer having to remember it.
+ */
+function signed(mail: Mail, signature: string): Words {
   const sign = !!signature && !UNSIGNED_PURPOSES.includes(mail.purpose);
-  if (!sign && !mail.footer) return mail;
+  const kind = brandKindOf(mail.purpose);
   const footer = mail.footer ?? "";
-  const text = mail.text + (sign ? `\n\n${signature}` : "") + footer;
-  let html = mail.html;
-  if (html && sign) html = signHtml(html, signature);
-  if (html && footer.trim()) html = signHtml(html, footer.trim());
-  return { ...mail, text, ...(html ? { html } : {}) };
+  const own = mail.text + (sign ? `\n\n${signature}` : "");
+  const text = brandText(own, { kind }) + footer;
+  let html = mail.html ? (sign ? signHtml(mail.html, signature) : mail.html) : htmlOf(own);
+  html = brandHtml(html, { kind });
+  if (footer.trim()) html = signHtml(html, footer.trim());
+  // An email written as text alone still goes as text alone through Gmail or Microsoft, unless it is the app's own (the layout is a page).
+  return { ...mail, text, html, textOnly: !mail.html && kind !== "service" };
 }
 
 /** One CRM mailbox as a route, or null when it cannot send. A Google or Microsoft row that must be signed in to again throws (reconnect). */

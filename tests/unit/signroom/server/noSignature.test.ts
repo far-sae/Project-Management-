@@ -163,9 +163,13 @@ describe("sending it", () => {
       expect(m!.text).toContain("No signature is asked for.");
       expect(m!.text).not.toMatch(/has been signed/);
       expect(m!.text).toContain("The PDF is attached to this email.");
-      // The PDF is all there is: no link to a page, in the words or behind a button.
-      expect(m!.text).not.toMatch(/https?:|#access=|short code/);
-      expect(m!.html).not.toMatch(/<a |https?:|#access=/);
+      // The PDF is all there is: no link to a page of the document, in the words or behind a button.
+      // The one address in the email is the site's own, in the "Sent with TaskCalendar" line.
+      expect(m!.text.endsWith("Sent with TaskCalendar: https://taskcalendar.co.uk")).toBe(true);
+      expect(m!.text.replace("Sent with TaskCalendar: https://taskcalendar.co.uk", "")).not.toMatch(/https?:|#access=|short code/);
+      expect(m!.html.match(/<a /g)).toHaveLength(1);
+      expect(m!.html.match(/https?:[^"<\s]*/g)).toEqual(["https://taskcalendar.co.uk"]);
+      expect(m!.html).not.toMatch(/#access=/);
       expect(m!.attachments).toHaveLength(1);
       expect(Buffer.from(m!.attachments![0].content, "base64").equals(Buffer.from(source))).toBe(true);
     }
@@ -182,7 +186,8 @@ describe("sending it", () => {
     a = await save(t.store, a, { message });
     await sendAgreement(t.deps, OWNER, a.id, sendBody(a), ORIGIN);
     const m = mails(t.resend).find((x) => x.to[0] === ELENA.email)!;
-    expect(m.text).toBe(message);
+    // The words as written, and under them only the small "Sent with TaskCalendar" line.
+    expect(m.text).toBe(`${message}\n\nSent with TaskCalendar: https://taskcalendar.co.uk`);
     expect(m.html).toContain("Here is the welcome pack for the new office.");
     for (const ours of ["Hi Elena", "has sent you", "No signature is asked for", "attached to this email"]) {
       expect(m.text, ours).not.toContain(ours);
@@ -359,7 +364,7 @@ describe("the person who gets it", () => {
     const sent = mails(t.resend);
     expect(sent).toHaveLength(1);
     expect(sent[0].to).toEqual([ELENA.email]);
-    expect(sent[0].text).not.toMatch(/https?:|#access=/);
+    expect(sent[0].text.replace("Sent with TaskCalendar: https://taskcalendar.co.uk", "")).not.toMatch(/https?:|#access=/);
     expect(sent[0].attachments).toHaveLength(1);
     expect(Buffer.from(sent[0].attachments![0].content, "base64").equals(Buffer.from(source))).toBe(true);
     expect(await t.store.listSignTokens(out.id)).toEqual([]);

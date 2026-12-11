@@ -74,11 +74,12 @@ describe('what the server accepts as a draft', () => {
 });
 
 describe('the test email', () => {
-  it('is the old plain line when there is no draft', () => {
-    expect(buildTestEmail(null)).toEqual({
-      subject: 'TaskCalendar test email',
-      text: 'This is a test message. Your sending account works.',
-    });
+  it('is the plain line when there is no draft, in TaskCalendar\'s own layout', () => {
+    const mail = buildTestEmail(null);
+    expect(mail.subject).toBe('TaskCalendar test email');
+    expect(mail.text).toBe('This is a test message. Your sending account works.\n\nSent with TaskCalendar: https://taskcalendar.co.uk');
+    expect(mail.html).toContain('This is a test message. Your sending account works.');
+    expect(mail.html).toContain('alt="TaskCalendar"');
   });
 
   it('is the email as written, with the fields filled in and marked as a test', () => {

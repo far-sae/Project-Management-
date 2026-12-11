@@ -57,7 +57,8 @@ describe("{{booking_link}} in a campaign", () => {
 
   it("resolves in the email, and leaves no braces behind without a page", () => {
     const send = (list: typeof people) =>
-      buildMessage({ kind: "single", subject: "A quick call", bodyHtml: "<p>Hi {{first_name}}, pick a time: {{booking_link}}</p>", mergeData: list[0].mergeData });
+      // brand: false leaves out the "Sent with TaskCalendar" line, so only the field itself is looked at.
+      buildMessage({ kind: "single", subject: "A quick call", bodyHtml: "<p>Hi {{first_name}}, pick a time: {{booking_link}}</p>", mergeData: list[0].mergeData, brand: false });
     expect(send(withBookingLink(people, LINK)).html).toBe(`<p>Hi Elena, pick a time: ${LINK}</p>`);
     expect(send(withBookingLink(people, null)).html).toBe("<p>Hi Elena, pick a time: </p>");
   });

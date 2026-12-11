@@ -1,3 +1,4 @@
+import { brandHtml, brandText } from "../../_lib/appBrand";
 import type { OutgoingMail } from "./transport.js";
 
 /**
@@ -24,15 +25,15 @@ export function displayName(company: string): string {
 export const htmlOf = (text: string): string =>
   `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.6;color:#111">${escapeHtml(text).replace(/\r\n|\r|\n/g, "<br>")}</div>`;
 
-/** A short email to the mailbox itself, proving it can send. */
+/** A short email to the mailbox itself, proving it can send. The app's own words, so in TaskCalendar's layout. */
 export function buildTestEmail(company: string, fromEmail: string): OutgoingMail {
   const message = `This is a test email from TaskCalendar.\n\nYour agreements, invoices and receipts will now be sent from ${fromEmail}.`;
   return {
     from: { name: displayName(company), address: fromEmail },
     to: fromEmail,
     subject: TEST_SUBJECT,
-    text: message,
-    html: htmlOf(message),
+    text: brandText(message, { kind: "service" }),
+    html: brandHtml(htmlOf(message), { kind: "service" }),
     attachments: [],
   };
 }

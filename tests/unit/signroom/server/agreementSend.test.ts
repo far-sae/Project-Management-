@@ -555,7 +555,7 @@ describe("cancelAgreement", () => {
     expect(notices.map((m) => m.to[0]).sort()).toEqual(a.participants.map((p) => p.email).sort());
     for (const m of notices) {
       expect(m.subject).toBe("Cancelled: " + a.title);
-      expect(m.text).toBe("The sender cancelled this agreement. Reason: Synthetic cancellation test");
+      expect(m.text).toBe("The sender cancelled this agreement. Reason: Synthetic cancellation test\n\nSent with TaskCalendar: https://taskcalendar.co.uk");
     }
     expect((await deps.store.listAgreementDeliveries(a.id)).filter((d) => d.purpose === "notice")).toHaveLength(2);
     await expect(cancelAgreement(deps, OWNER, a.id, { reason: "again" })).rejects.toMatchObject({
