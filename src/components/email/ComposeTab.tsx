@@ -37,6 +37,8 @@ import { campaignSender, isUsable, likelyPooledMailbox, pooledSendingSentence } 
 import { verifyAccount } from './verifyAccount';
 import { testDraftFor } from '@/lib/email/testDraft';
 import { AudiencePicker, type AudienceSelection } from './AudiencePicker';
+import { useMyBookingLink } from '@/hooks/useMyBookingLink';
+import { withBookingField, withBookingLink } from '@/lib/email/bookingLink';
 import { RichTextEditor } from './RichTextEditor';
 import { LaunchReview } from './LaunchReview';
 import { launchEstimate } from '@/lib/email/launchEstimate';
@@ -103,7 +105,14 @@ export const ComposeTab: React.FC<ComposeTabProps> = ({
   const [suppressions, setSuppressions] = useState<EmailSuppression[]>([]);
   const [form, setForm] = useState(EMPTY_FORM);
 
-  const [audience, setAudience] = useState<AudienceSelection>(EMPTY_AUDIENCE);
+  const [chosenAudience, setAudience] = useState<AudienceSelection>(EMPTY_AUDIENCE);
+  // {{booking_link}}: the sender's own booking link, carried by every recipient like a first name is.
+  // Somebody with no booking page has none: the word is then not offered.
+  const bookingLink = useMyBookingLink(workspaceId);
+  const audience = useMemo(
+    () => (bookingLink ? { ...chosenAudience, recipients: withBookingLink(chosenAudience.recipients, bookingLink) } : chosenAudience),
+    [chosenAudience, bookingLink],
+  );
   /**
    * Bumped after a successful send so the picker remounts and forgets what
    * was chosen. Clearing the audience is the one part of `resetForm` this
@@ -178,11 +187,11 @@ export const ComposeTab: React.FC<ComposeTabProps> = ({
     ];
     if (audience.mode === 'csv') {
       const base = ['first_name', 'last_name', 'full_name', 'email'];
-      return [...base, ...audience.csvColumns.filter((c) => !base.includes(c))];
+      return withBookingField([...base, ...audience.csvColumns.filter((c) => !base.includes(c))], bookingLink);
     }
-    if (audience.mode === 'paste') return ['email'];
-    return contactFields;
-  }, [audience.mode, audience.csvColumns]);
+    if (audience.mode === 'paste') return withBookingField(['email'], bookingLink);
+    return withBookingField(contactFields, bookingLink);
+  }, [audience.mode, audience.csvColumns, bookingLink]);
 
   const activeAccounts = accounts.filter((a) => a.status === 'active');
   const usesPool = form.accountId === WHOLE_POOL;

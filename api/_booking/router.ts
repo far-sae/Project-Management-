@@ -280,8 +280,9 @@ async function book(d: BookingDeps, r: BookingCall): Promise<BookingResult> {
   const zone = isTimeZone(r.body.timeZone) ? r.body.timeZone : found.timeZone;
   const start = startOf(r.body.start);
 
-  // A robot fills every field it finds. It is told all went well and nothing is kept.
+  // A robot fills every field it finds. It is told all went well and nothing is kept. It still counts against its sender's limit.
   if (text(r.body.website)) {
+    await limit(d, `book:${r.senderHash}`, BOOKS_PER_SENDER, SENDER_WINDOW_MINUTES);
     const pretend: BookingView = {
       status: "booked", title: found.title, hostName: host.name, start: Number.isFinite(start) ? new Date(start).toISOString() : now.toISOString(),
       durationMinutes: found.durationMinutes, location: found.locationKind, link: null, timeZone: zone, slug: found.slug, canChange: true, uid: calendarUid("0"), sequence: 0,

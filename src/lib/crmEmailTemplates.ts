@@ -15,6 +15,13 @@ export const TEMPLATE_KINDS: Array<{ kind: EmailTemplateKind; label: string }> =
 
 export const kindLabel = (kind: EmailTemplateKind): string => TEMPLATE_KINDS.find((k) => k.kind === kind)?.label ?? kind;
 
+/**
+ * The sender's own booking link (their page in the workspace, /crm/booking).
+ * Somebody with no page has no link: the word is then left out (leaveOut), it
+ * is never shown as something still to fill in.
+ */
+export const BOOKING_LINK = 'booking_link';
+
 /** The fill-in words each kind of email knows, and what each one becomes. */
 export const TEMPLATE_FIELDS: Record<EmailTemplateKind, Array<{ key: string; label: string }>> = {
   invoice: [
@@ -46,6 +53,7 @@ export const TEMPLATE_FIELDS: Record<EmailTemplateKind, Array<{ key: string; lab
     { key: 'name', label: 'Full name' },
     { key: 'lead_company', label: 'Their company' },
     { key: 'company', label: 'Your company' },
+    { key: BOOKING_LINK, label: 'Your booking link' },
   ],
   meeting: [
     { key: 'first_name', label: 'First name' },
@@ -53,8 +61,12 @@ export const TEMPLATE_FIELDS: Record<EmailTemplateKind, Array<{ key: string; lab
     { key: 'title', label: 'Meeting title' },
     { key: 'when', label: 'Date and time' },
     { key: 'company', label: 'Your company' },
+    { key: BOOKING_LINK, label: 'Your booking link' },
   ],
 };
+
+/** The kinds of email whose templates may carry the sender's booking link. */
+export const usesBookingLink = (kind: EmailTemplateKind): boolean => TEMPLATE_FIELDS[kind].some((f) => f.key === BOOKING_LINK);
 
 /** The words a new email of each kind starts with, before any template is chosen. */
 export const DEFAULT_EMAIL: Record<EmailTemplateKind, { subject: string; body: string }> = {
@@ -96,6 +108,25 @@ export function fillTemplate(text: string, values: Record<string, string | null 
     const value = values[key];
     return typeof value === 'string' && value.trim() ? value : whole;
   });
+}
+
+/**
+ * Takes a fill-in word out of a text for good, for a word that has no value
+ * and never will (a booking link for somebody with no booking page). In the
+ * words of an email the whole line goes with it ("Pick a time: {{booking_link}}"
+ * says nothing without the link) and the gap it leaves is closed; in a subject
+ * (`wholeLine: false`) only the word goes.
+ */
+export function leaveOut(text: string, key: string, opts: { wholeLine?: boolean } = {}): string {
+  const word = new RegExp(`\\{\\{\\s*${key}\\s*\\}\\}`);
+  if (!word.test(text)) return text;
+  if (opts.wholeLine === false) return text.replace(new RegExp(word.source, 'g'), '').replace(/[ \t]{2,}/g, ' ').trim();
+  return text
+    .split('\n')
+    .filter((line) => !word.test(line))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 /** The fill-in words still left in a text, once each: "{{due_date}}". */

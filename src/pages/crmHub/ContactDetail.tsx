@@ -63,6 +63,8 @@ import { LeadEmailDialog } from '@/components/crmHub/LeadEmailDialog';
 import { LeadReachDialog, type ReachKind } from '@/components/crmHub/LeadReachDialog';
 import { SmartFieldValue } from '@/components/crmHub/SmartFieldValue';
 import { LeadMeetings } from '@/components/crmHub/LeadMeetings';
+import { LeadBookings } from '@/components/crmHub/LeadBookings';
+import { useMyBookingLink } from '@/hooks/useMyBookingLink';
 import { ConvertLeadDialog } from '@/components/crmHub/ConvertLeadDialog';
 import { CustomFieldsEditor } from '@/components/crmHub/CustomFieldsEditor';
 import { rowsProblem } from '@/lib/crmFieldTypes';
@@ -311,6 +313,8 @@ export const CrmContactDetailPage: React.FC = () => {
     accounts: partOpen('crm_lead_accounts'), agreements: partOpen('crm_lead_agreements'), invoices: partOpen('crm_lead_invoices'),
     notes: partOpen('crm_lead_notes'), delete: partOpen('action_delete'),
   };
+  // The person's own booking page in this lead's workspace, when it is on and the Booking part is open for them.
+  const bookingLink = useMyBookingLink(contact?.workspaceId, partOpen('crm_booking'));
   const leadTabs = LEAD_TABS.filter((t) =>
     (t.key !== 'note' || can.notes) && (t.key !== 'meeting' || can.meetings) && (t.key !== 'accounts' || can.accounts)
     && (t.key !== 'edits' || Boolean(isAdmin)));
@@ -550,6 +554,17 @@ export const CrmContactDetailPage: React.FC = () => {
     if (!contact?.email) return;
     void navigator.clipboard.writeText(contact.email);
     toast.success('Email copied');
+  };
+
+  const copyBookingLink = async () => {
+    if (!bookingLink) return;
+    try {
+      await navigator.clipboard.writeText(bookingLink);
+      toast.success('Booking link copied. Whoever opens it can pick a time with you.');
+    } catch {
+      // The clipboard is blocked here: hand the link over so it can be copied by hand.
+      toast.message('Your booking link', { description: bookingLink, duration: 60_000 });
+    }
   };
 
   const saveStep = async (next: ManualStep, done?: string) => {
@@ -837,6 +852,11 @@ export const CrmContactDetailPage: React.FC = () => {
               />
             )}
 
+            {/* Meetings this lead booked on a booking page. Shown only when there is one. */}
+            {can.meetings && contact.workspaceId && (
+              <LeadBookings workspaceId={contact.workspaceId} leadId={contact.id} onChanged={refresh} />
+            )}
+
             <Section
               title="Follow-ups"
               meta={tasks.length}
@@ -1021,6 +1041,12 @@ export const CrmContactDetailPage: React.FC = () => {
                 {can.email && (
                   <Button variant="outline" size="sm" onClick={startEmail}>
                     <Mail aria-hidden />Email
+                  </Button>
+                )}
+                {/* Only for somebody whose own booking page is on: the link is theirs to send. */}
+                {bookingLink && (
+                  <Button variant="outline" size="sm" onClick={copyBookingLink}>
+                    <Copy aria-hidden />Copy booking link
                   </Button>
                 )}
                 {can.call && (

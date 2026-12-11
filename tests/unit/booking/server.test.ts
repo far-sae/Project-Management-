@@ -5,7 +5,7 @@ import {
   BOOKING_GONE_MESSAGE, EMAIL_MESSAGE, NAME_MESSAGE, NOT_YOURS_MESSAGE, PAGE_GONE_MESSAGE, PHONE_MESSAGE, SLOT_NOT_FREE_MESSAGE, SLOT_TAKEN_MESSAGE,
   TOO_LATE_MESSAGE, TOO_LONG_MESSAGE, TOO_MANY_MESSAGE, type BookReply, type BookingView, type ChangeReply, type PublicPage,
 } from "../../../api/_booking/shared/types";
-import type { BookingStore, BusyTime, NewBooking, StoredBooking, StoredPage } from "../../../api/_booking/store";
+import { pageFrom, slotTaken, type BookingStore, type BusyTime, type NewBooking, type StoredBooking, type StoredPage } from "../../../api/_booking/store";
 import { leadFormHandler, type LeadFormHandlerDeps } from "../../../api/lead-form";
 
 /**
@@ -516,6 +516,30 @@ describe("cancelling from the CRM", () => {
     expect((await w.call("host-cancel", { userId: null, body: { id: "booking-1" } })).status).toBe(401);
     expect((await w.call("host-cancel", { userId: SAM, body: { id: "booking-404" } })).status).toBe(404);
     expect(w.state.bookings[0].status).toBe("booked");
+  });
+});
+
+describe("what the server reads from the database", () => {
+  it("checks a page again, field by field: the browser wrote it", () => {
+    const clean = pageFrom({
+      id: PAGE, organization_id: ORG, workspace_id: WS, user_id: SAM, slug: "sam-harbour", enabled: "yes", title: "  ", intro: 7, duration_minutes: 20, time_zone: "Mars/Olympus",
+      hours: "nine to five", buffer_minutes: -5, notice_minutes: "soon", max_days: 5000, questions: ["  One?  ", 4, "", "Two?", "Three?", "Four?"],
+      location_kind: "link", location_detail: "javascript:alert(1)", confirm_email: "true", notify_email: null,
+    });
+    expect(clean).toMatchObject({
+      enabled: false, title: "Meeting", intro: "", durationMinutes: 30, timeZone: "UTC", bufferMinutes: 0, noticeMinutes: 240, maxDays: 30,
+      questions: ["One?", "Two?", "Three?"], locationKind: "link", locationDetail: "", confirmEmail: false, notifyEmail: true,
+    });
+    expect(clean.hours).toEqual([[], [], [], [], [], [], []]);
+  });
+
+  it("knows the database's two ways of saying the time is taken, and nothing else as that", () => {
+    expect(slotTaken({ code: "23P01", message: "booking_slot_taken" })).toBe(true);
+    expect(slotTaken({ code: "23505", message: 'duplicate key value violates unique constraint "crm_bookings_one_start"' })).toBe(true);
+    // The same private link twice (it cannot happen) is not a taken time.
+    expect(slotTaken({ code: "23505", message: 'duplicate key value violates unique constraint "crm_bookings_token_key"' })).toBe(false);
+    expect(slotTaken({ code: "42P01", message: "relation does not exist" })).toBe(false);
+    expect(slotTaken(null)).toBe(false);
   });
 });
 

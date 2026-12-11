@@ -60,6 +60,10 @@ const CrmCompanyDetailPage = React.lazy(() => import('@/pages/crmHub/CompanyDeta
 const CrmDealDetailPage = React.lazy(() => import('@/pages/crmHub/DealDetail').then((m) => ({ default: m.CrmDealDetailPage })));
 const CrmDashboardPage = React.lazy(() => import('@/pages/crmHub/Dashboard').then((m) => ({ default: m.CrmDashboardPage })));
 const CrmSettingsPage = React.lazy(() => import('@/pages/crmHub/Settings').then((m) => ({ default: m.CrmSettingsPage })));
+// A person's booking page: its set-up in the CRM, and the public pages a lead books and changes a meeting on.
+const CrmBookingPage = React.lazy(() => import('@/pages/crmHub/Booking').then((m) => ({ default: m.CrmBookingPage })));
+const BookingPage = React.lazy(() => import('@/pages/BookingPage').then((m) => ({ default: m.BookingPage })));
+const BookedPage = React.lazy(() => import('@/pages/BookingPage').then((m) => ({ default: m.BookedPage })));
 // Agreements with e-signing and invoices, raised from CRM companies and deals.
 const AgreementsPage = React.lazy(() => import('@/pages/signroom/Agreements').then((m) => ({ default: m.AgreementsPage })));
 const AgreementDetailPage = React.lazy(() => import('@/pages/signroom/AgreementDetail').then((m) => ({ default: m.AgreementDetailPage })));
@@ -214,6 +218,9 @@ const router = createBrowserRouter(
         { path: '/sign', element: lazyRoute(<GuestSignPage />) },
         // A web form's own page: public, for visitors who are not signed in.
         { path: '/f/:formId', element: lazyRoute(<LeadFormPage />) },
+        // A person's booking page, and a booking's own private page: public, for visitors who are not signed in.
+        { path: '/book/:slug', element: lazyRoute(<BookingPage />) },
+        { path: '/booked/:token', element: lazyRoute(<BookedPage />) },
         // Where Claude sends a person to say yes or no to its connection. It has
         // no menu and asks for the sign-in itself, so the request it came with is kept.
         { path: '/connect/authorize', element: lazyRoute(<ConnectClaude />) },
@@ -437,6 +444,8 @@ const router = createBrowserRouter(
                 { path: 'activity',     element: lazyAppRoute(<CrmActivityPage />) },
                 { path: 'tags',         element: lazyAppRoute(<CrmTagsPage />) },
                 { path: 'calendar',     element: <Navigate to="/calendar" replace /> },
+                // Closed for one person on the Team page ("Booking page"): the CRM layout then shows it as not open.
+                { path: 'booking',      element: lazyAppRoute(<CrmBookingPage />) },
                 { path: 'settings',     element: lazyAppRoute(<CrmSettingsPage />) },
               ],
             },

@@ -192,8 +192,12 @@ export function parseCrmEmailSettings(body: Record<string, unknown>, current: Cr
   return next;
 }
 
-/** The purposes that never carry the signature: codes and tests, which are the app's, not the company's. */
-export const UNSIGNED_PURPOSES = ["otp", "billing-otp", "test"];
+/**
+ * The purposes that never carry the signature: codes and tests, which are the
+ * app's, not the company's, and the note a person gets about their own
+ * booking (booking-note: it goes to a colleague, not to a customer).
+ */
+export const UNSIGNED_PURPOSES = ["otp", "billing-otp", "test", "booking-note"];
 
 /** The signature as it goes under the words of an email's page version. */
 export function signatureHtml(signature: string): string {
