@@ -93,7 +93,7 @@ export interface NewMeeting {
 }
 
 export async function createMeeting(input: NewMeeting): Promise<CrmMeeting> {
-  const row = {
+  const row: Record<string, unknown> = {
     organization_id: input.organizationId, workspace_id: input.workspaceId, contact_id: input.contactId, title: input.title,
     starts_at: input.startsAt.toISOString(), duration_minutes: input.durationMinutes, room_name: input.roomName, join_url: input.joinUrl,
     notes: input.notes ?? null,

@@ -58,6 +58,22 @@ describe("one pass over every reminder", () => {
     expect(REMINDER_BUDGET_MS).toBeLessThanOrEqual(60_000);
   });
 
+  it("a job with a share of the time stops there, so the reminders after it still get their turn", async () => {
+    const t = team("2026-12-14T08:05:00.000Z");
+    let clock = 0;
+    const seen: boolean[] = [];
+    const jobs = [
+      // Each look takes 10 seconds. With 60% of 45 seconds it is told to stop after 27.
+      { name: "long", share: 0.6, run: async (ctx: { outOfTime(): boolean }) => { let n = 0; while (!ctx.outOfTime()) { clock += 10_000; n += 1; } return n; } },
+      { name: "cannot wait", run: async (ctx: { outOfTime(): boolean }) => { seen.push(ctx.outOfTime()); return 1; } },
+    ];
+    const out = await runReminders(t.store, t.now(), { clock: () => clock, jobs });
+    expect(out).toEqual({ sent: { long: 3, "cannot wait": 1 }, failed: [], skipped: [] });
+    expect(seen).toEqual([false]);
+    // The morning pass is the one that has much to read for each person.
+    expect(REMINDER_JOBS.filter((j) => j.share).map((j) => [j.name, j.share])).toEqual([["morning", 0.6]]);
+  });
+
   it("a job stops at the next person when the time is up", async () => {
     const t = team("2026-12-14T08:05:00.000Z");
     await t.morningDone(SAM);

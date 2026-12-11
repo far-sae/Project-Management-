@@ -25,6 +25,13 @@ export type ReminderJob = {
   name: string;
   /** Sends what is owed now. Returns how many notices went out. */
   run: (ctx: ReminderContext<ReminderStore>) => Promise<number>;
+  /**
+   * The most of one run's time this job may use (0 to 1). For a job that has
+   * much to read for each person (the morning pass): it stops there and goes
+   * on in five minutes, so the reminders after it, some of which cannot wait
+   * (a meeting in a few minutes), still get their turn in every run.
+   */
+  share?: number;
 };
 
 /**
@@ -35,7 +42,7 @@ export type ReminderJob = {
 export const REMINDER_JOBS: ReminderJob[] = [
   { name: "lead replies", run: tellLeadReplies },
   { name: "failed posts", run: tellFailedPosts },
-  { name: "morning", run: runMorning },
+  { name: "morning", run: runMorning, share: 0.6 },
   { name: "follow-ups", run: remindFollowUps },
   { name: "meetings", run: remindMeetings },
   { name: "open shifts", run: remindOpenShifts },
@@ -70,7 +77,8 @@ export async function runReminders(
   opts: { budgetMs?: number; clock?: () => number; jobs?: ReminderJob[] } = {},
 ): Promise<ReminderRun> {
   const clock = opts.clock ?? Date.now;
-  const deadline = clock() + (opts.budgetMs ?? REMINDER_BUDGET_MS);
+  const budget = opts.budgetMs ?? REMINDER_BUDGET_MS;
+  const deadline = clock() + budget;
   const outOfTime = (): boolean => clock() >= deadline;
   const ctx = reminderContext(store, now, outOfTime);
   const out: ReminderRun = { sent: {}, failed: [], skipped: [] };
@@ -80,7 +88,9 @@ export async function runReminders(
       continue;
     }
     try {
-      out.sent[job.name] = await job.run(ctx);
+      // A job with a share stops when its own part of the time is used up; what it read in this run is kept for the others.
+      const until = job.share ? Math.min(deadline, clock() + budget * job.share) : deadline;
+      out.sent[job.name] = await job.run(job.share ? { ...ctx, outOfTime: () => clock() >= until } : ctx);
     } catch (e) {
       out.failed.push(job.name);
       // The name only: the text of an error can carry what somebody wrote.

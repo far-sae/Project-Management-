@@ -137,7 +137,9 @@ describe('which notices are emailed', () => {
   it('lists every reminder type with its switch, exactly as the server knows them', async () => {
     const d = await db();
     const rows = (await d.query<{ type: string; pref_key: string }>('select type, pref_key from notification_email_types order by type')).rows;
-    expect(Object.fromEntries(rows.map((r) => [r.type, r.pref_key]))).toEqual({ ...REMINDER_TYPES });
+    // This file lists the first eight; the social media alerts come with 287 (tests/sql/moreReminders.test.ts).
+    const { social_alert: _later, ...first } = REMINDER_TYPES;
+    expect(Object.fromEntries(rows.map((r) => [r.type, r.pref_key]))).toEqual(first);
   });
 
   it('queues the email of a reminder, and of a task notice as before', async () => {
@@ -159,9 +161,9 @@ describe('which notices are emailed', () => {
 
   it('a type added later is emailed with no other change to the database', async () => {
     const d = await db();
-    expect(await queued(d, await notice(d, 'social_alert'))).toBeUndefined();
-    await d.query(`insert into notification_email_types (type, pref_key) values ('social_alert', 'projectUpdates')`);
-    expect(await queued(d, await notice(d, 'social_alert'))).toBe('pending');
+    expect(await queued(d, await notice(d, 'something_new'))).toBeUndefined();
+    await d.query(`insert into notification_email_types (type, pref_key) values ('something_new', 'projectUpdates')`);
+    expect(await queued(d, await notice(d, 'something_new'))).toBe('pending');
   });
 });
 
@@ -276,11 +278,11 @@ describe('running the file where follow-ups were already announced', () => {
   it('a second run changes nothing', async () => {
     const d = await db();
     await claim(d, 'morning', SAM, SAM, '2026-12-11');
-    await d.query(`insert into notification_email_types (type, pref_key) values ('social_alert', 'projectUpdates')`);
+    await d.query(`insert into notification_email_types (type, pref_key) values ('something_new', 'projectUpdates')`);
     const id = await notice(d, 'crm_follow_up', { link: '/crm/tasks', details: { groups: [] } });
     await runFile(d, FILE);
     expect(await one<number>(d, 'select count(*)::int from reminder_log')).toBe(1);
-    expect(await one<number>(d, 'select count(*)::int from notification_email_types')).toBe(Object.keys(REMINDER_TYPES).length + 1);
+    expect(await one<number>(d, 'select count(*)::int from notification_email_types')).toBe(8 + 1);
     expect(await one(d, 'select details from notifications where notification_id = $1', [id])).toEqual({ groups: [] });
     expect(await queued(d, id)).toBe('pending');
   });
