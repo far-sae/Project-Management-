@@ -20,13 +20,18 @@ import { signroomClient } from '@/services/signroom/client';
 import type { Workspace } from '../../../api/_signroom/shared/types';
 import { EmailComposer, startEmail, type ComposedEmail } from './EmailComposer';
 import { FromMailboxField } from './email/FromMailboxField';
+import type { LanguageCode } from '../../../api/_automation/shared/drafts';
 
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   workspaceId: string;
   /** Who it is written to: the lead, or the company (then `id`, `name` and `email` are the company's). */
-  lead: { id: string; name: string; email: string; companyName?: string | null };
+  lead: {
+    id: string; name: string; email: string; companyName?: string | null;
+    /** The language set on the lead (migration 280): Write with AI then writes in it. Nothing: the same as ours. */
+    language?: LanguageCode | null;
+  };
   /** A lead (the default) or a company. */
   to?: 'lead' | 'company';
   /** Called after the email went out, so the timeline can be read again. */
@@ -149,7 +154,11 @@ ${body}`);
         </DialogHeader>
         <div className="space-y-3">
           <FromMailboxField workspaceId={workspaceId} open={open} value={fromMailbox} onChange={setFromMailbox} disabled={busy || checking} />
-          <EmailComposer kind="lead" workspaceId={workspaceId} values={values} value={email} onChange={setEmail} disabled={busy || checking} />
+          <EmailComposer
+            kind="lead" workspaceId={workspaceId} values={values} value={email} onChange={setEmail} disabled={busy || checking}
+            // A lead's own language; a company has none.
+            language={company ? null : lead.language}
+          />
           {body.length > BODY_MAX && <p role="alert" className="text-xs text-destructive">This is too long for one email. Shorten it a little.</p>}
           <p className="text-xs text-muted-foreground">
             {company

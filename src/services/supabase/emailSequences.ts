@@ -52,6 +52,8 @@ interface EmailSequenceStepRow {
   body_html_b?: string | null;
   campaign_b_id?: string | null;
   ab_winner?: "a" | "b" | null;
+  /** 280; absent on a database that has not had it, where version B goes to half the people. */
+  ab_share_b?: number | null;
 }
 
 /** Raw shape of an `email_sequence_enrollments` row (migration 158c). */
@@ -181,6 +183,8 @@ export const mapStepRow = (row: EmailSequenceStepRow): EmailSequenceStep => ({
   bodyHtmlB: row.body_html_b ?? null,
   campaignBId: row.campaign_b_id ?? null,
   abWinner: row.ab_winner ?? null,
+  // Left undefined when the database does not keep it yet: the editor then offers no share to choose.
+  ...(row.ab_share_b === undefined ? {} : { abShareB: row.ab_share_b }),
 });
 
 export const mapEnrollmentRow = (row: EmailEnrollmentRow): EmailEnrollment => ({

@@ -11,6 +11,8 @@ import type { MailDeps } from "./mail.js";
 import type { AiUsage } from "./store.js";
 import { stripEmphasis } from "./shared/agreementMarkup.js";
 import { minutes, peek as realPeek, refuseVerdict, spend as realSpend, userLimitKey } from "./host/rateLimit.js";
+import { makeTicket } from "../_automation/draftTicket.js";
+import { draftText, isLanguageCode, languageName, READER_LANGUAGE, writingLanguage, type LanguageCode } from "../_automation/shared/drafts.js";
 
 /**
  * Write with AI for an email (POST ai/email): Claude writes, or improves, a
@@ -19,6 +21,14 @@ import { minutes, peek as realPeek, refuseVerdict, spend as realSpend, userLimit
  * saved and nothing is sent: the subject and the message go back to the
  * screen for the person to read, change and send. The app adds the PDF and
  * any link itself, so the AI never writes one.
+ *
+ * When the lead has a language (migration 280), the email is written in it,
+ * and the same call gives the email in the reader's language too, to read
+ * only: what is sent stays in the lead's language.
+ *
+ * The answer carries a ticket for exactly the words the AI wrote, so the
+ * screen can have this one draft checked for unsupported claims as part of
+ * what writing it cost (api/_automation/drafts.ts).
  */
 
 export const EMAIL_KINDS = ["invoice", "receipt", "agreement", "document", "quote", "lead", "meeting"] as const;
@@ -80,8 +90,38 @@ export const EmailSchema = z.object({
   message: z.string().describe("The email's body in plain text, with a greeting and a sign-off. No links and no markdown."),
 });
 
+/**
+ * The kinds of email that are checked for unsupported claims: the ones that
+ * sell. An invoice, a receipt, a quote or an agreement states amounts and
+ * dates that come from the document itself, not from what the business
+ * offers, so checking those against the offer would flag true sentences.
+ */
+export const CHECKED_KINDS: readonly EmailKind[] = ["lead"];
+
+/** The same, with the email once more in the reader's language (asked for when the lead reads another one). */
+export const EmailInLanguageSchema = EmailSchema.extend({
+  english_subject: z.string().describe("The same subject in English, for the sender to read."),
+  english_message: z.string().describe("The same message in English, for the sender to read. Faithful: nothing added and nothing left out."),
+});
+
 type Body = Record<string, unknown>;
-type EmailInput = { kind: EmailKind; facts: [string, string][]; instructions: string; subject: string; message: string };
+type EmailInput = {
+  kind: EmailKind; facts: [string, string][]; instructions: string; subject: string; message: string;
+  /** The lead's language when it is not the reader's own; null to write as always. */
+  language: LanguageCode | null;
+};
+
+/** What goes back to the screen. */
+export type WrittenEmail = {
+  subject: string;
+  message: string;
+  /** The language it was written in, when that is the lead's and not the reader's own. */
+  language?: LanguageCode;
+  /** The same email in the reader's language, to read only. */
+  reading?: { subject: string; message: string };
+  /** Lets this draft be checked once for unsupported claims. Left out when the server cannot sign one. */
+  ticket?: string;
+};
 
 const optionalString = (v: unknown): string => {
   if (v === undefined || v === null) return "";
@@ -109,7 +149,11 @@ export function emailInputOf(b: Body): EmailInput {
   if (instructions.length > INSTRUCTIONS_MAX) throw new AppError(INSTRUCTIONS_MESSAGE);
   const subject = subjectOf(optionalString(b.subject));
   const message = messageOf(optionalString(b.message));
-  return { kind, facts, instructions, subject, message };
+  // One of the listed languages, or nothing: only the language's own name goes into the request, never the person's text.
+  const asked = b.language === undefined || b.language === null || b.language === "" ? null : b.language;
+  if (asked !== null && !isLanguageCode(asked)) throw new AppError(INPUT_MESSAGE);
+  const language = asked !== null && writingLanguage(asked) ? asked : null;
+  return { kind, facts, instructions, subject, message, language };
 }
 
 /** Text placed inside a tag cannot open or close one. */
@@ -130,6 +174,12 @@ export function emailPrompt(input: EmailInput, company: string): string {
       "Nobody signs this document. Take out everything in the current subject and message that asks the person to sign, or that speaks of what happens once it is signed, and write nothing about signing.",
     );
   parts.push(input.message ? "Improve the current email." : "Write the email.");
+  if (input.language) {
+    const reader = languageName(READER_LANGUAGE);
+    parts.push(
+      `Write the subject and the message in ${languageName(input.language)}. Then give the same email in ${reader} as english_subject and english_message, for the sender to read: faithful, with nothing added and nothing left out.`,
+    );
+  }
   return parts.join("\n");
 }
 
@@ -146,6 +196,21 @@ export function tidyEmail(text: string): { subject: string; message: string } | 
   const subject = subjectOf(stripEmphasis(parsed.data.subject)).slice(0, ANSWER_SUBJECT_MAX).trim();
   const message = stripEmphasis(parsed.data.message.replace(/\r\n?/g, "\n")).trim().slice(0, ANSWER_MESSAGE_MAX).trim();
   return subject && message ? { subject, message } : null;
+}
+
+/** The email in the reader's language, when the answer has one. */
+export function readingOf(text: string): { subject: string; message: string } | null {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const parsed = EmailInLanguageSchema.safeParse(json);
+  if (!parsed.success) return null;
+  const subject = subjectOf(stripEmphasis(parsed.data.english_subject)).slice(0, ANSWER_SUBJECT_MAX).trim();
+  const message = stripEmphasis(parsed.data.english_message.replace(/\r\n?/g, "\n")).trim().slice(0, ANSWER_MESSAGE_MAX).trim();
+  return message ? { subject, message } : null;
 }
 
 /** One sr_ai_usage row per reply. A failed write is logged by name and never fails the request. */
@@ -165,7 +230,7 @@ type EmailReply = Awaited<ReturnType<ReturnType<DraftClaude["beta"]["messages"][
  * limit is spent; short AI work is charged once the limits pass and given back
  * when no usable email came of it. The reply is recorded before it is judged.
  */
-export async function writeEmail(d: MailDeps, ai: DraftDeps, user: SignedInUser, b: Body): Promise<{ subject: string; message: string }> {
+export async function writeEmail(d: MailDeps, ai: DraftDeps, user: SignedInUser, b: Body): Promise<WrittenEmail> {
   const bill = billOf(ai.credits, "ai-email");
   try {
     return await writeBilled(d, ai, user, b, bill);
@@ -175,7 +240,7 @@ export async function writeEmail(d: MailDeps, ai: DraftDeps, user: SignedInUser,
   }
 }
 
-async function writeBilled(d: MailDeps, ai: DraftDeps, user: SignedInUser, b: Body, bill: Bill): Promise<{ subject: string; message: string }> {
+async function writeBilled(d: MailDeps, ai: DraftDeps, user: SignedInUser, b: Body, bill: Bill): Promise<WrittenEmail> {
   const { workspace } = await currentWorkspace(d.store, user);
   const input = emailInputOf(b);
   const claude = ai.claude;
@@ -198,8 +263,9 @@ async function writeBilled(d: MailDeps, ai: DraftDeps, user: SignedInUser, b: Bo
       .stream(
         {
           model: AI_EMAIL_MODEL,
-          max_tokens: 2000,
-          output_config: { effort: "low", format: betaZodOutputFormat(EmailSchema) },
+          // Twice the room when the email is also given in the reader's language.
+          max_tokens: input.language ? 4000 : 2000,
+          output_config: { effort: "low", format: betaZodOutputFormat(input.language ? EmailInLanguageSchema : EmailSchema) },
           betas: ["server-side-fallback-2026-07-01"],
           fallbacks: "default",
           system: AI_EMAIL_SYSTEM,
@@ -226,7 +292,18 @@ async function writeBilled(d: MailDeps, ai: DraftDeps, user: SignedInUser, b: Bo
 
   if (message.stop_reason === "refusal") throw new AppError(EMAIL_REFUSED_MESSAGE);
   if (message.stop_reason === "max_tokens") throw new AppError(EMAIL_FAILED_MESSAGE, 503);
-  const out = tidyEmail(message.content.map((block) => (block.type === "text" ? block.text : "")).join(""));
+  const text = message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
+  const out: WrittenEmail | null = tidyEmail(text);
   if (!out) throw new AppError(EMAIL_FAILED_MESSAGE, 503);
+  if (input.language) {
+    out.language = input.language;
+    const reading = readingOf(text);
+    if (reading) out.reading = reading;
+  }
+  // For exactly these words, this person and the workspace they are working in.
+  if (CHECKED_KINDS.includes(input.kind)) {
+    const ticket = makeTicket(ai.draftSecret, { workspaceId: user.workspaceId ?? workspace.id, userId: user.id, text: draftText(out.subject, out.message) }, new Date());
+    if (ticket) out.ticket = ticket;
+  }
   return out;
 }

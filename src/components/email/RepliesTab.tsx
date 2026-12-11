@@ -15,6 +15,7 @@ import { realReplies, type ReplyRow } from '@/lib/email/replies';
 import { LeadReplyDialog } from '@/components/crmHub/LeadReplyDialog';
 import { FullEmailDialog } from './FullEmailDialog';
 import { ReplyLabelPill } from './ReplyLabelPill';
+import { ReplyTranslator } from './ReplyTranslation';
 import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
 import { usePagedList } from '@/hooks/usePagedList';
 import { isReplyLabel, REPLY_LABELS, REPLY_LABEL_WORDS, type ReplyLabel } from '../../../api/_automation/shared/replyLabels';
@@ -35,9 +36,14 @@ import { isReplyLabel, REPLY_LABELS, REPLY_LABEL_WORDS, type ReplyLabel } from '
  * hand, and that choice wins. An automatic answer is "Out of office" by itself
  * and is never read by the AI.
  *
+ * Each reply can also be translated into the reader's language (migration
+ * 280): Translate shows it under the reply's own words, which are always
+ * kept (ReplyTranslation.tsx).
+ *
  * Motion: this list is read all day, so nothing moves when it loads. Only a
- * label that is made in front of the person moves: "Reading the reply" while
- * the AI reads, then the pill lands and the quote comes in, once.
+ * label or a translation that is made in front of the person moves: "Reading
+ * the reply" while the AI reads, then the pill lands and the quote comes in,
+ * once.
  */
 
 export type RepliesSource = 'campaigns' | 'crm';
@@ -228,6 +234,8 @@ export const RepliesTab: React.FC<Props> = ({ orgId, workspaceId, source = 'camp
                         )}
                         {view?.suppressedAt && <p className="mt-1 text-xs text-muted-foreground">Added to the do-not-email list.</p>}
                         {working && busy?.how === 'ai' && <AiWorking label="Reading the reply" className="mt-2" />}
+                        {/* The reply in the reader's language, under its own words. Short AI work, paid once for a reply. */}
+                        {!row.automatic && <ReplyTranslator workspaceId={workspaceId} source={labelSource} replyId={row.id} who={row.who} className="mt-1" />}
                       </div>
                       <div className="flex shrink-0 flex-wrap items-center gap-2">
                         <time dateTime={row.at.toISOString()} className="mr-1 text-xs tabular-nums text-muted-foreground">

@@ -2,7 +2,9 @@ import { AppError } from "../_signroom/errors.js";
 import { isUuid } from "../_signroom/validate.js";
 import { hasBlank } from "./actions.js";
 import { currentWorkspace, refuseUnlessMayDecide, type Ctx, type SignedInUser } from "./context.js";
-import type { AutoDeps } from "./deps.js";
+import { nowOf, type AutoDeps } from "./deps.js";
+import { makeTicket } from "./draftTicket.js";
+import { draftText } from "./shared/drafts.js";
 import { BUSY_MESSAGE, deliverEmail, envFor, isOver, performItem, settle, stopRun, withRun } from "./engine.js";
 import { ALREADY_DECIDED_MESSAGE, NOT_FOUND_MESSAGE, NOT_SET_UP_MESSAGE, RUN_OVER_MESSAGE, SWITCHED_OFF_MESSAGE } from "./messages.js";
 import { kick } from "./runs.js";
@@ -28,7 +30,14 @@ export const EMAIL_BLANK_MESSAGE = "The email still has a blank to fill in. Repl
 /** Pending approvals, oldest first. */
 export async function listApprovals(deps: AutoDeps, user: SignedInUser): Promise<Approval[]> {
   const ctx = await currentWorkspace(deps.store, user);
-  return approvalViews(deps.store, ctx, await deps.store.listApprovals(ctx.workspaceId, { states: ["pending"] }));
+  const views = await approvalViews(deps.store, ctx, await deps.store.listApprovals(ctx.workspaceId, { states: ["pending"] }));
+  // An email an agent wrote is an AI draft: the person who reviews it gets a ticket to have it checked
+  // against what the business offers (drafts.ts). The agent's step paid for the writing; the check is part of it.
+  return views.map((view) => {
+    if (view.action.type !== "send_email") return view;
+    const checkTicket = makeTicket(deps.draftSecret, { workspaceId: ctx.workspaceId, userId: ctx.userId, text: draftText(view.action.subject, view.action.body) }, nowOf(deps));
+    return checkTicket ? { ...view, checkTicket } : view;
+  });
 }
 
 async function open(store: AutoStore, ctx: Ctx, id: string): Promise<{ approval: StoredApproval; lead: Lead | null }> {

@@ -215,6 +215,8 @@ export type Lead = {
   created: string;
   /** A prospect of the Email page, not a CRM lead (migration 235): the automation leaves it alone. */
   isProspect?: boolean;
+  /** The language the lead reads, as a short code (migration 280). Empty or left out: the same as ours. */
+  language?: string;
 };
 
 export type Company = { id: string; name: string; website: string; industry: string; city: string; country: string; companySize: string; notes: string; /** The company's own address ("" when it has none). */ email: string };

@@ -114,6 +114,11 @@ export interface EmailSequenceStep {
   campaignBId?: string | null;
   /** The version picked as the winner; everybody after gets it. */
   abWinner?: 'a' | 'b' | null;
+  /**
+   * How many people in a hundred get version B (280). Null: half and half.
+   * Undefined: the database does not keep it yet, so it cannot be chosen.
+   */
+  abShareB?: number | null;
 }
 
 export interface EmailEnrollment {

@@ -1,3 +1,4 @@
+import { writingLanguage } from "./shared/drafts.js";
 import { ACTION_RIGHT, RIGHTS } from "./shared/types.js";
 import type { AgentKind, AssistantMessage, Autonomy, AutomationDraft, ProposedAction, Right } from "./shared/types.js";
 import type { Company, Deal, Lead, Stage, StoredAgent, TimelineItem } from "./store.js";
@@ -135,6 +136,8 @@ export function agentMessage(f: StepFacts): string {
       fields([
         ["Name", fullName(f.lead)],
         ["Job title", f.lead.jobTitle],
+        // Only a language of the list ever gets here, by its own name: never text somebody typed.
+        ["Language", writingLanguage(f.lead.language) ? `${writingLanguage(f.lead.language)}. Write every email to this lead in ${writingLanguage(f.lead.language)}; notes and follow-ups for our own people stay in English.` : ""],
         ["Email", f.lead.email || "none on file"],
         ["Phone", f.lead.phone],
         ["Status", f.lead.leadStatus],

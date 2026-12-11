@@ -234,7 +234,9 @@ function buildDeps(): RouteDeps | null {
     jobKey: readJobKey(process.env.SIGNROOM_JOB_KEY),
     evidenceKey: readEvidenceKey(process.env),
   };
-  return { mail, draft: { claude: claudeClient(process.env.ANTHROPIC_API_KEY || undefined), credits: creditsOf(sb) } };
+  // The same key the automation server checks a draft's ticket with (api/_automation/draftTicket.ts).
+  const draftSecret = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim() || undefined;
+  return { mail, draft: { claude: claudeClient(process.env.ANTHROPIC_API_KEY || undefined), credits: creditsOf(sb), ...(draftSecret ? { draftSecret } : {}) } };
 }
 
 /** refuseSignedOut already read the account with its token: its id and email go straight to the router. */

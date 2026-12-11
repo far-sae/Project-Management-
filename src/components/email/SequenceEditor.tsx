@@ -30,8 +30,11 @@ import {
   pauseEnrollments, resumeEnrollments, removeEnrollments, pickWinner, type StepStats,
 } from '@/services/supabase/emailSequences';
 import {
-  dayNumbers, isEmailKind, STEP_KINDS, stepKindLabel, stepTitle, winnerOf, type SequenceSchedule,
+  dayNumbers, isEmailKind, STEP_KINDS, stepKindLabel, stepTitle, type SequenceSchedule,
 } from '@/lib/email/sequenceView';
+import { abVerdict, shareWords } from '@/lib/email/abVerdict';
+import { interestedByVersion, saveShareB } from '@/services/supabase/emailAbTest';
+import { VersionBSection } from './VersionBSection';
 import { SequenceScheduleCard, SequenceStopRulesCard, type StopRules } from './SequenceSettingsCards';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -79,6 +82,8 @@ interface StepForm {
   bodyHtmlB: string;
   campaignBId: string | null;
   abWinner: 'a' | 'b' | null;
+  /** How many people in a hundred get version B (migration 280). Null: half and half. */
+  shareB: number | null;
 }
 
 /**
@@ -121,10 +126,11 @@ const toForm = (step: EmailSequenceStep): StepForm => ({
   bodyHtmlB: step.bodyHtmlB ?? '',
   campaignBId: step.campaignBId ?? null,
   abWinner: step.abWinner ?? null,
+  shareB: step.abShareB ?? null,
 });
 
 /** A new step, or a copy, has no version B of its own yet. */
-const NO_B = { hasB: false, subjectB: '', bodyHtmlB: '', campaignBId: null, abWinner: null } as const;
+const NO_B = { hasB: false, subjectB: '', bodyHtmlB: '', campaignBId: null, abWinner: null, shareB: null } as const;
 
 const sequenceStatusBadge = (status: SequenceStatus) => {
   switch (status) {
@@ -155,7 +161,9 @@ const differsFromSaved = (saved: EmailSequenceStep | undefined, form: StepForm):
     || (saved.kind ?? 'auto_email') !== form.kind
     || (saved.note ?? '') !== form.note
     || !!saved.campaignBId !== form.hasB
-    || (form.hasB && ((saved.subjectB ?? '') !== form.subjectB || (saved.bodyHtmlB ?? '') !== form.bodyHtmlB));
+    || (form.hasB && ((saved.subjectB ?? '') !== form.subjectB || (saved.bodyHtmlB ?? '') !== form.bodyHtmlB))
+    // The share counts only where the database keeps it (undefined: it does not yet).
+    || (form.hasB && saved.abShareB !== undefined && (saved.abShareB ?? null) !== form.shareB);
 };
 
 /** The delay in the words a person thinks in. Days where the hours divide
@@ -445,6 +453,8 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
   const [adding, setAdding] = useState(false);
   /** What each step did, by step index (migration 255). */
   const [stepStats, setStepStats] = useState<Record<number, StepStats>>({});
+  /** The Interested replies of each version of an A/B step, by step index. Null: no reply of the test has a label. */
+  const [abInterested, setAbInterested] = useState<Record<number, { a: number; b: number } | null>>({});
   /** Whether each step's wait is typed in days or hours. Days unless the hours do not divide. */
   const [delayUnits, setDelayUnits] = useState<Record<number, 'days' | 'hours'>>({});
   /** Steps opened for writing. A saved step shows as one line on the timeline until opened. */
@@ -496,6 +506,13 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
     ]);
     setSentCounts(counts);
     setStepStats(numbers);
+    // An extra, read afterwards and never in the way: which version's replies were labelled Interested.
+    const tests = steps.filter((s) => s.campaignId && s.campaignBId && numbers[s.stepIndex]?.a && numbers[s.stepIndex]?.b);
+    if (tests.length > 0) {
+      void Promise.all(tests.map(async (s) => [s.stepIndex, await interestedByVersion(s.campaignId as string, s.campaignBId as string)] as const))
+        .then((found) => setAbInterested(Object.fromEntries(found)))
+        .catch(() => undefined);
+    }
     // A step with nothing written yet opens for writing; a written one stays a line.
     setOpenSteps((prev) => {
       const next = new Set(prev);
@@ -587,7 +604,7 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
   const handleSaveStep = async (form: StepForm) => {
     setSavingStepIndex(form.stepIndex);
     try {
-      await saveStep({
+      const saved = await saveStep({
         sequenceId,
         stepIndex: form.stepIndex,
         delayHours: form.stepIndex === 0 ? 0 : Math.max(Number(form.delayHours) || 0, 0),
@@ -602,6 +619,9 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
             ? { subject: form.subjectB, bodyHtml: form.bodyHtmlB }
             : form.campaignBId ? null : undefined,
       });
+      // The share of version B, where the database keeps it (migration 280). A step without a version B has none.
+      const share = form.kind === 'auto_email' && form.hasB ? form.shareB : null;
+      if (saved?.id && saved.abShareB !== undefined && (saved.abShareB ?? null) !== share) await saveShareB(saved.id, share);
       await loadSequence();
       toast.success(`Step ${form.stepIndex + 1} saved`);
     } catch (err) {
@@ -868,7 +888,7 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
     try {
       await pickWinner(form.id, winner);
       await loadSequence();
-      toast.success(winner ? `Version ${winner.toUpperCase()} is the winner` : 'Back to half and half');
+      toast.success(winner ? `Version ${winner.toUpperCase()} is the winner` : 'Both versions are tested again');
     } catch (err) {
       toast.error(publicMessage(err, 'Could not pick the winner'));
     }
@@ -1173,18 +1193,20 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
                             <SequenceStepNumbers numbers={numbers[v]!} label={`Step ${form.stepIndex + 1} version ${v.toUpperCase()}`} />
                           </div>
                         ))}
+                        {/* Which version wins, in plain words, or that it is too early to say (the rule is in abVerdict.ts). */}
+                        <p role="status" aria-label={`Step ${form.stepIndex + 1}: which version wins`} className="text-sm text-foreground">
+                          {abVerdict(
+                            { ...numbers.a, interested: abInterested[form.stepIndex]?.a ?? null },
+                            { ...numbers.b, interested: abInterested[form.stepIndex]?.b ?? null },
+                          ).sentence}
+                        </p>
                         <p className="text-xs text-muted-foreground">
                           {form.abWinner
                             ? `Everybody who reaches this step now gets version ${form.abWinner.toUpperCase()}.`
-                            : (() => {
-                              const lead = winnerOf(numbers.a!, numbers.b!);
-                              return lead
-                                ? `Version ${lead.toUpperCase()} is doing better so far. Half get A, half get B, until you pick.`
-                                : 'Half get A, half get B, until you pick a winner.';
-                            })()}
+                            : `${shareWords(savedSteps.find((st) => st.stepIndex === form.stepIndex)?.abShareB)} You pick the winner.`}
                           {form.abWinner && (
                             <Button size="sm" variant="link" className="h-auto px-1 py-0" onClick={() => void handlePickWinner(form, null)}>
-                              Split half and half again
+                              Test both versions again
                             </Button>
                           )}
                         </p>
@@ -1347,56 +1369,19 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
                           Personalize with {mergeFields.map((f) => `{{${f}}}`).join(', ')} in the subject or body.
                         </p>
                       </div>
-                      {form.kind === 'auto_email' && !form.hasB && !frozen && (
-                        <div>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setForm(form.stepIndex, (f) => ({ ...f, hasB: true, subjectB: f.subjectB || f.subject, bodyHtmlB: f.bodyHtmlB || f.bodyHtml }))}
-                          >
-                            <Plus className="mr-2 h-4 w-4" />Add version B (A/B test)
-                          </Button>
-                        </div>
-                      )}
-                      {form.kind === 'auto_email' && form.hasB && (
-                        <div className="space-y-3 rounded-lg border border-dashed border-border p-3">
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="text-sm font-medium">Version B</p>
-                            {!frozen && (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setForm(form.stepIndex, (f) => ({ ...f, hasB: false }))}
-                              >
-                                Take version B off
-                              </Button>
-                            )}
-                          </div>
-                          <p className="text-xs text-muted-foreground">
-                            Half the people get version A above, half get this one. Each is counted on its own, and you pick the winner.
-                          </p>
-                          <div className="space-y-2">
-                            <Label htmlFor={`step-${form.stepIndex}-subject-b`}>Subject B</Label>
-                            <Input
-                              id={`step-${form.stepIndex}-subject-b`}
-                              value={form.subjectB}
-                              disabled={frozen}
-                              placeholder={form.stepIndex === 0 ? '' : 'Leave blank to reply in the same thread'}
-                              onChange={(e) => setForm(form.stepIndex, (f) => ({ ...f, subjectB: e.target.value }))}
-                            />
-                          </div>
-                          <div className="space-y-2">
-                            <Label>Message B</Label>
-                            <RichTextEditor
-                              value={form.bodyHtmlB}
-                              mergeFields={mergeFields}
-                              disabled={frozen}
-                              onChange={(html) => setForm(form.stepIndex, (f) => ({ ...f, bodyHtmlB: html }))}
-                            />
-                          </div>
-                        </div>
+                      {/* Version B of an A/B test: by hand, or written by the AI from version A ("your words
+                          versus AI words"), with the share of people who get it (VersionBSection.tsx). */}
+                      {form.kind === 'auto_email' && (
+                        <VersionBSection
+                          stepIndex={form.stepIndex}
+                          workspaceId={workspaceId}
+                          frozen={frozen}
+                          shareKnown={savedSteps.some((st) => st.abShareB !== undefined)}
+                          a={{ subject: form.subject, bodyHtml: form.bodyHtml }}
+                          b={{ hasB: form.hasB, subjectB: form.subjectB, bodyHtmlB: form.bodyHtmlB, shareB: form.shareB }}
+                          mergeFields={mergeFields}
+                          onChange={(patch) => setForm(form.stepIndex, (f) => ({ ...f, ...patch }))}
+                        />
                       )}
                       </>)}
                       {!frozen && (

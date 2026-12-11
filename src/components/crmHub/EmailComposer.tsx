@@ -20,6 +20,22 @@ import { Textarea } from '@/components/ui/textarea';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
+import { AiWorking } from '@/components/common/AiMotion';
+import { DraftCheckResult, useDraftCheck } from '@/components/email/DraftCheck';
+import { TranslatedText } from '@/components/email/TranslatedText';
+import { languageName, writingLanguage, type LanguageCode } from '../../../api/_automation/shared/drafts';
+
+/** What the documents server answers when the AI wrote an email. */
+interface AiEmail {
+  subject: string;
+  message: string;
+  /** The lead's language, when the email was written in it. */
+  language?: LanguageCode;
+  /** The same email in English, to read only. */
+  reading?: { subject: string; message: string };
+  /** Lets this draft be checked for unsupported claims. */
+  ticket?: string;
+}
 
 export interface ComposedEmail {
   subject: string;
@@ -52,10 +68,12 @@ interface Props {
   aiKind?: string;
   /** The words "No template" starts with, when they are not the kind's own. Fill-in words are filled. */
   start?: { subject: string; body: string };
+  /** The language set on the lead this email goes to (migration 280). AI then writes in it. Nothing: the same as ours. */
+  language?: LanguageCode | null;
 }
 
 export const EmailComposer: React.FC<Props> = ({
-  kind, workspaceId, values: given, value, onChange, disabled, subjectMax = 200, bodyMax = 20000, placeholders, aiKind, start,
+  kind, workspaceId, values: given, value, onChange, disabled, subjectMax = 200, bodyMax = 20000, placeholders, aiKind, start, language,
 }) => {
   const id = useId();
   // The documents server of this workspace: it writes the email with AI.
@@ -97,6 +115,15 @@ export const EmailComposer: React.FC<Props> = ({
   const [saving, setSaving] = useState(false);
   const [templateName, setTemplateName] = useState('');
   const [busySaving, setBusySaving] = useState(false);
+  // The lead's language, by name, when AI writes in it ("Italian"); null for our own.
+  const inLanguage = writingLanguage(language);
+  /** The AI's email in English, to read only, and the language it was written in. */
+  const [reading, setReading] = useState<{ language: string; subject: string; message: string } | null>(null);
+  const [writtenIn, setWrittenIn] = useState('');
+  const [showReading, setShowReading] = useState(false);
+  /** The check of the AI's draft against what the business offers: it follows the draft, and never changes it. */
+  const check = useDraftCheck(workspaceId);
+  const forgetAi = () => { setByAi(false); setReading(null); setWrittenIn(''); setShowReading(false); check.clear(); };
 
   useEffect(() => {
     if (!workspaceId) { setTemplates([]); return; }
@@ -110,7 +137,7 @@ export const EmailComposer: React.FC<Props> = ({
 
   const chooseTemplate = (next: string) => {
     setTemplateId(next === NO_TEMPLATE ? '' : next);
-    setByAi(false);
+    forgetAi();
     if (next === NO_TEMPLATE) {
       onChange(start ? { subject: fill(start.subject, 'subject'), body: fill(start.body, 'body') } : startEmail(kind, values));
       return;
@@ -122,16 +149,23 @@ export const EmailComposer: React.FC<Props> = ({
   const writeWithAi = async () => {
     setWriting(true);
     try {
-      const out = await client.call<{ subject: string; message: string }>('ai/email', {
+      check.clear();
+      const out = await client.call<AiEmail>('ai/email', {
         kind: aiKind ?? kind,
         facts: values,
         instructions: instructions.trim(),
         subject: value.subject,
         message: value.body,
+        ...(inLanguage && language ? { language } : {}),
       });
       onChange({ subject: (out.subject || value.subject).slice(0, subjectMax), body: out.message.slice(0, bodyMax) });
       setByAi(true);
       setAsking(false);
+      setWrittenIn(out.language ? languageName(out.language) : '');
+      setReading(out.language && out.reading ? { language: languageName(out.language), ...out.reading } : null);
+      setShowReading(false);
+      // The draft is on the screen already; its check comes in under it. Not awaited: writing is done.
+      void check.run({ subject: out.subject, body: out.message, ticket: out.ticket });
     } catch (error) {
       toast.error(errorSentence(error, 'The email could not be written just now. Please try again.'));
     } finally {
@@ -192,8 +226,12 @@ export const EmailComposer: React.FC<Props> = ({
             <Button type="button" size="sm" disabled={off} onClick={() => void writeWithAi()}>
               {writing && <Loader2 className="animate-spin" aria-hidden />} Write it
             </Button>
-            <span className="text-xs text-muted-foreground">It uses the details of this {aiKind ?? kind} and what is written now.</span>
+            <span className="text-xs text-muted-foreground">
+              It uses the details of this {aiKind ?? kind} and what is written now.
+              {inLanguage && <> It is written in {inLanguage}, the language set on this lead.</>}
+            </span>
           </div>
+          {writing && <AiWorking label={inLanguage ? `Writing the email in ${inLanguage}` : 'Writing the email'} />}
         </div>
       )}
 
@@ -212,6 +250,26 @@ export const EmailComposer: React.FC<Props> = ({
         />
       </div>
       {byAi && <p className="text-xs text-muted-foreground">Written by AI. Read it before you send it.</p>}
+      {byAi && writtenIn && (
+        <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+          Written in {writtenIn}, the language set on this lead.
+          {reading && (
+            <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" aria-expanded={showReading} onClick={() => setShowReading((v) => !v)}>
+              {showReading ? 'Hide the English' : 'Show in English'}
+            </Button>
+          )}
+        </p>
+      )}
+      {byAi && reading && showReading && (
+        <section aria-label="The email in English, to read only" className="rounded-md border border-border bg-secondary/40 p-3 text-sm">
+          <p className="text-xs text-muted-foreground">
+            In English, to read only. The email is sent in {reading.language}. This is the AI’s draft: what you change above is not in it.
+          </p>
+          {reading.subject && <p className="mt-2 font-medium text-foreground">{reading.subject}</p>}
+          <TranslatedText text={reading.message} fresh className="mt-1 text-foreground" />
+        </section>
+      )}
+      {byAi && <DraftCheckResult state={check.state} />}
       {blanks.length > 0 && (
         <p role="status" className="text-xs text-destructive">Still to fill in: {blanks.join(', ')}</p>
       )}
