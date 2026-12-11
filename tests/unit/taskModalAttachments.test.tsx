@@ -45,17 +45,18 @@ vi.mock('@/services/supabase', () => {
 });
 const db = vi.hoisted(() => ({ addComment: vi.fn(), updateTask: vi.fn().mockResolvedValue(undefined) }));
 const upload = vi.hoisted(() => vi.fn());
+const comments = vi.hoisted(() => ({ list: [] as unknown[] }));
 vi.mock('@/services/supabase/database', () => ({
   addCommentWithGlobalSync: db.addComment,
   updateTask: db.updateTask,
   deleteComment: vi.fn(),
   deleteCommentDraft: vi.fn(),
   getCommentDraft: vi.fn().mockResolvedValue(''),
-  getTaskComments: vi.fn().mockResolvedValue([]),
+  getTaskComments: vi.fn(async () => comments.list),
   markNotificationsReadByTask: vi.fn().mockResolvedValue(undefined),
   notifyTaskCommentMentions: vi.fn(),
   subscribeToComments: (_t: string, _o: string, cb: (c: unknown[]) => void) => {
-    cb([]);
+    cb(comments.list);
     return () => undefined;
   },
   upsertCommentDraft: vi.fn(),
@@ -84,6 +85,7 @@ import type { Task } from '@/types';
 afterEach(cleanup);
 beforeEach(() => {
   vi.clearAllMocks();
+  comments.list = [];
   db.updateTask.mockResolvedValue(undefined);
   upload.mockImplementation(async (file: File) => ({ fileId: `id-${file.name}`, fileName: file.name, fileUrl: `https://files.example/${file.name}`, fileType: file.type }));
 });
@@ -132,5 +134,20 @@ describe('Attachments on a task', () => {
     await waitFor(() => expect(toast.error.mock.calls.map((c: unknown[]) => c[0])).toContain('The files could not be attached. Please try again.'));
     expect(screen.getByRole('region', { name: 'Attachments' }).textContent).not.toContain('x.pdf');
     expect(db.addComment).not.toHaveBeenCalled();
+  });
+});
+
+describe('Attachments and comments stay apart', () => {
+  it('a file sent with a comment stays in the comment, and is not listed under Attachments', async () => {
+    comments.list = [{
+      commentId: 'c1', taskId: 't1', projectId: 'p1', userId: 'u1', displayName: 'Ana', photoURL: '', text: 'Here are the payslips',
+      createdAt: new Date(), attachments: [{ fileId: 'cf1', fileName: 'payslip-dana.pdf', fileUrl: 'https://files.example/payslip-dana.pdf', fileType: 'application/pdf' }],
+    }];
+    open();
+    const list = await screen.findByRole('region', { name: 'Attachments' });
+    await waitFor(() => expect(list.textContent).toContain('contract.pdf'));
+    expect(list.textContent).not.toContain('payslip-dana.pdf');
+    // The count is the task's own files only.
+    expect(list.textContent).toMatch(/Attachments\s*1/);
   });
 });

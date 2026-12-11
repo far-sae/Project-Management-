@@ -1273,7 +1273,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
     }
   }, [readOnlyTask, task, user, orgId, projectId, taskFiles, MAX_FILE_SIZE]);
 
-  /** Files from the task itself plus everything attached in comments. */
+  /** The task's own files only. Files sent with a comment stay in that comment. */
   const allAttachments = useMemo(() => {
     const seen = new Set<string>();
     const list: Array<{ fileId: string; fileName: string; fileUrl: string; fileType?: string }> = [];
@@ -1284,9 +1284,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       list.push(a);
     };
     for (const a of taskFiles ?? task?.attachments ?? []) push(a);
-    for (const c of taskComments) for (const a of c.attachments ?? []) push(a);
     return list;
-  }, [taskFiles, task?.attachments, taskComments]);
+  }, [taskFiles, task?.attachments]);
 
   const commentCount = taskComments.length;
 
@@ -2008,7 +2007,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 </div>
               </section>
 
-              {/* Attachments: the task's own files (Attach here), and the files of its comments. */}
+              {/* Attachments: the task's own files (Attach here). A comment's files stay in the comment. */}
               {isEditing && task && (
                 <section className="space-y-2" aria-labelledby={ids.attachmentsHeading}>
                   <div className="flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1">
@@ -2048,7 +2047,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                     <div className="h-8 w-40 rounded-md bg-secondary motion-safe:animate-pulse" role="status" aria-label="Loading attachments" />
                   ) : allAttachments.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
-                      No files yet{readOnlyTask ? '.' : ' — attach them here, or to a comment.'}
+                      No files yet{readOnlyTask ? '.' : ' — attach them here.'}
                     </p>
                   ) : (
                     <AttachmentChips attachments={allAttachments} />
