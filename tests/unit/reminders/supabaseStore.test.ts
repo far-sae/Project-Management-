@@ -23,7 +23,7 @@ function fakeSb(results: Record<string, Answer[]>) {
   };
   const builder = (call: Call, key: string) => {
     const b: Record<string, unknown> = {};
-    for (const m of ["select", "insert", "eq", "neq", "in", "is", "not", "contains", "order", "limit", "gte", "lte"]) {
+    for (const m of ["select", "insert", "eq", "neq", "in", "is", "not", "contains", "order", "limit", "gte", "lte", "gt", "lt"]) {
       b[m] = (...a: unknown[]) => {
         call.ops.push([m, ...a]);
         return b;
@@ -200,6 +200,34 @@ describe("a part of the product that is not set up", () => {
     expect(await store.repliesBetween(from, until, 10)).toEqual([]);
   });
 
+  it("has nothing for the later reminders either: no HR, no accounts, no plans, no numbers, no social media", async () => {
+    const gone = { __error: { code: "42P01", message: 'relation "public.x" does not exist' } };
+    const noColumn = { __error: { code: "42703", message: "column crm_client_accounts.due_day does not exist" } };
+    const { sb } = fakeSb({
+      leave_requests: [gone], hr_clock_out_requests: [gone], hr_time_fix_requests: [gone], expenses: [gone], social_content: [gone], social_accounts: [gone],
+      social_autopilot_notes: [gone], org_member_access: [gone], crm_client_accounts: [noColumn], crm_account_payments: [gone], sr_projects: [gone],
+      org_phone_numbers: [gone], subscriptions: [gone], time_entries: [gone], employee_documents: [gone], payroll_runs: [gone], crm_meetings: [gone],
+    });
+    const store = reminderStore(sb);
+    const [from, until] = ["2026-12-10T00:00:00.000Z", "2026-12-12T00:00:00.000Z"];
+    expect(await store.hrWaiting(ORG, from)).toEqual([]);
+    expect(await store.postsInReview([STUDIO], from)).toEqual({});
+    expect(await store.clientAccounts([STUDIO], null)).toEqual([]);
+    expect(await store.accountPayments(["a1"])).toEqual([]);
+    expect(await store.billingPlans([STUDIO], "2026-12")).toEqual([]);
+    expect(await store.numbersToWatch(until, 10)).toEqual([]);
+    expect(await store.subscriptionsToWatch(from, until, 10)).toEqual([]);
+    expect(await store.openShifts(from, 10)).toEqual([]);
+    expect(await store.documentsExpiring(ORG, "2026-12-11", "2027-01-10", null)).toEqual([]);
+    expect(await store.draftPayRuns(ORG, "2026-12-11", "2026-12-13")).toEqual([]);
+    expect(await store.failedPosts(from, 10)).toEqual([]);
+    expect(await store.postsToApproveSoon(from, until, 10)).toEqual([]);
+    expect(await store.socialAccounts(["x"])).toEqual([]);
+    expect(await store.socialGiven(ORG)).toEqual([]);
+    expect(await store.autopilotProblems("Your team is out of credits", from, 10)).toEqual([]);
+    expect(await store.plannedMeetings(from, until, 10)).toEqual([]);
+  });
+
   it("but a real failure is a failure", async () => {
     const { sb } = fakeSb({ crm_bookings: [BROKEN], crm_tasks: [BROKEN] });
     const store = reminderStore(sb);
@@ -252,5 +280,194 @@ describe("what the reads ask for", () => {
       { contactId: "l1", type: "email", at: "2026-12-11T12:00:00Z" },
       { contactId: "l1", type: "email", at: "2026-12-11T13:00:00Z" },
     ]);
+  });
+
+  it("the log can be asked for one person", async () => {
+    const { sb, calls } = fakeSb({ reminder_log: [[{ subject_id: "a1" }]] });
+    expect(await reminderStore(sb).claimed("fee_not_received", ["a1", "a2"], "2026-12", SAM)).toEqual(["a1"]);
+    expect(has(calls[0], "eq", "slot", "2026-12")).toBe(true);
+    expect(has(calls[0], "eq", "user_id", SAM)).toBe(true);
+  });
+
+  it("meetings planned by hand: not cancelled, with a host, and never one a booking made", async () => {
+    const { sb, calls } = fakeSb({
+      crm_meetings: [[
+        { id: "m1", title: "Website review", starts_at: "2026-12-12T15:00:00Z", organization_id: ORG, workspace_id: STUDIO, contact_id: "l1", created_by: SAM },
+        { id: "m2", title: "Intro call: Priya Nair", starts_at: "2026-12-12T16:00:00Z", organization_id: ORG, workspace_id: STUDIO, contact_id: "l2", created_by: SAM },
+      ]],
+      crm_bookings: [[{ meeting_id: "m2" }]],
+    });
+    const out = await reminderStore(sb).plannedMeetings("2026-12-11T09:00:00.000Z", "2026-12-13T11:00:00.000Z", 300);
+    expect(out).toEqual([{ id: "m1", title: "Website review", startsAt: "2026-12-12T15:00:00Z", hostId: SAM, organizationId: ORG, workspaceId: STUDIO, contactId: "l1" }]);
+    expect(has(calls[0], "is", "cancelled_at", null)).toBe(true);
+    expect(has(calls[0], "not", "created_by", "is", null)).toBe(true);
+    expect(has(calls[1], "in", "meeting_id", ["m1", "m2"])).toBe(true);
+  });
+
+  it("what waits in HR: each kind by its own open status, made before the moment", async () => {
+    const { sb, calls } = fakeSb({
+      leave_requests: [[{ user_id: "u1" }]], hr_clock_out_requests: [[{ user_id: "u2" }]], hr_time_fix_requests: [[{ user_id: "u3" }]], expenses: [[{ user_id: "u4" }, { user_id: "u5" }]],
+    });
+    expect(await reminderStore(sb).hrWaiting(ORG, "2026-12-10T09:00:00.000Z")).toEqual([
+      { kind: "leave", userId: "u1" }, { kind: "clock_out", userId: "u2" }, { kind: "time_fix", userId: "u3" }, { kind: "expense", userId: "u4" }, { kind: "expense", userId: "u5" },
+    ]);
+    const of = (table: string) => calls.find((c) => c.table === table) as Call;
+    expect(has(of("leave_requests"), "eq", "status", "pending")).toBe(true);
+    expect(has(of("hr_clock_out_requests"), "eq", "status", "pending")).toBe(true);
+    expect(has(of("hr_time_fix_requests"), "eq", "status", "open")).toBe(true);
+    expect(has(of("expenses"), "eq", "status", "pending")).toBe(true);
+    for (const table of ["leave_requests", "hr_clock_out_requests", "hr_time_fix_requests", "expenses"]) {
+      expect(has(of(table), "eq", "organization_id", ORG), table).toBe(true);
+      expect(has(of(table), "lte", "created_at", "2026-12-10T09:00:00.000Z"), table).toBe(true);
+    }
+  });
+
+  it("approvals and posts that wait are counted by workspace, only those older than the moment", async () => {
+    const { sb, calls } = fakeSb({ auto_approvals: [[{ workspace_id: SHOP }, { workspace_id: SHOP }]], social_content: [[{ workspace_id: STUDIO }]] });
+    const store = reminderStore(sb);
+    expect(await store.approvalsWaiting([STUDIO, SHOP], "2026-12-10T09:00:00.000Z")).toEqual({ [SHOP]: 2 });
+    expect(has(calls[0], "lte", "created_at", "2026-12-10T09:00:00.000Z")).toBe(true);
+    expect(await store.postsInReview([STUDIO, SHOP], "2026-12-10T09:00:00.000Z")).toEqual({ [STUDIO]: 1 });
+    expect(has(calls[1], "eq", "status", "in_review")).toBe(true);
+    expect(has(calls[1], "lte", "updated_at", "2026-12-10T09:00:00.000Z")).toBe(true);
+  });
+
+  it("client services come with their lead; with a lead owner, only that person's", async () => {
+    const dana = "0c000000-0000-4000-8000-000000000002";
+    const rows = {
+      crm_client_accounts: [[
+        { id: "a1", organization_id: ORG, workspace_id: STUDIO, contact_id: "l1", service_name: "Website care", billing_type: "monthly", agreed_amount: "450.00", opening_paid: "0", service_start: "2026-10-01", service_end: null, due_day: 5, due_date: null, currency: "USD" },
+        { id: "a2", organization_id: ORG, workspace_id: STUDIO, contact_id: "l2", service_name: "Logo", billing_type: "one_time", agreed_amount: 3000, opening_paid: 1000, service_start: null, service_end: null, due_day: null, due_date: "2026-12-10", currency: null },
+      ]],
+      crm_contacts: [[{ id: "l1", first_name: "Elena", last_name: "Rossi", owner_id: dana }, { id: "l2", first_name: "Tom", last_name: "Okafor", owner_id: null }]],
+    };
+    const all = await reminderStore(fakeSb(rows).sb).clientAccounts([STUDIO], null);
+    expect(all).toEqual([
+      { id: "a1", organizationId: ORG, workspaceId: STUDIO, contactId: "l1", serviceName: "Website care", billingType: "monthly", agreedAmount: 450, openingPaid: 0, serviceStart: "2026-10-01", serviceEnd: null, dueDay: 5, dueDate: null, currency: "USD", leadName: "Elena Rossi", leadOwnerId: dana },
+      { id: "a2", organizationId: ORG, workspaceId: STUDIO, contactId: "l2", serviceName: "Logo", billingType: "one_time", agreedAmount: 3000, openingPaid: 1000, serviceStart: null, serviceEnd: null, dueDay: null, dueDate: "2026-12-10", currency: "", leadName: "Tom Okafor", leadOwnerId: null },
+    ]);
+    expect((await reminderStore(fakeSb(rows).sb).clientAccounts([STUDIO], dana)).map((a) => a.id)).toEqual(["a1"]);
+    const { sb } = fakeSb({ crm_account_payments: [[{ account_id: "a1", amount: "450.00", paid_on: "2026-12-02", billing_month: null }]] });
+    expect(await reminderStore(sb).accountPayments(["a1"])).toEqual([{ accountId: "a1", amount: 450, paidOn: "2026-12-02", billingMonth: null }]);
+  });
+
+  it("billing plans: active ones, what the month should bring, and whether an invoice was issued in it", async () => {
+    const { sb, calls } = fakeSb({
+      sr_projects: [[
+        { id: "p1", workspace_id: STUDIO, client_id: "c1", name: "Retainer", billing_type: "Monthly", currency: "GBP", monthly_fee_minor: 120000, start_month: "2026-01", end_month: "", monthly_entries: {} },
+        { id: "p2", workspace_id: STUDIO, client_id: "c1", name: "Hosting", billing_type: "Monthly", currency: "GBP", monthly_fee_minor: 2000, start_month: "2026-01", end_month: "2026-11", monthly_entries: {} },
+        { id: "p3", workspace_id: STUDIO, client_id: "c1", name: "Care", billing_type: "Monthly", currency: "GBP", monthly_fee_minor: 5000, start_month: "2026-01", end_month: "", monthly_entries: { "2026-12": { paidMinor: 5000, expectedMinor: 5000 } } },
+      ]],
+      sr_clients: [[{ id: "c1", name: "Harbour Dental" }]],
+      sr_invoices: [[{ project_id: "p1", status: "Draft", currency: "GBP" }, { project_id: "p3", status: "Issued", currency: "GBP" }]],
+    });
+    expect(await reminderStore(sb).billingPlans([STUDIO], "2026-12")).toEqual([
+      // A draft is not an invoice that went out.
+      { id: "p1", name: "Retainer", clientName: "Harbour Dental", workspaceId: STUDIO, currency: "GBP", expectedMinor: 120000, recordedMinor: 0, invoiced: false },
+      // Ended in November: nothing is expected in December.
+      { id: "p2", name: "Hosting", clientName: "Harbour Dental", workspaceId: STUDIO, currency: "GBP", expectedMinor: 0, recordedMinor: 0, invoiced: false },
+      { id: "p3", name: "Care", clientName: "Harbour Dental", workspaceId: STUDIO, currency: "GBP", expectedMinor: 5000, recordedMinor: 5000, invoiced: true },
+    ]);
+    const plans = calls.find((c) => c.table === "sr_projects") as Call;
+    expect(has(plans, "eq", "status", "Active")).toBe(true);
+    expect(has(plans, "eq", "archived", false)).toBe(true);
+    const invoices = calls.find((c) => c.table === "sr_invoices") as Call;
+    expect(has(invoices, "gte", "issue_date", "2026-12-01")).toBe(true);
+    expect(has(invoices, "lt", "issue_date", "2027-01-01")).toBe(true);
+  });
+
+  it("phone numbers: with their price, their wallet, and whether the plan includes them; not knowing counts as included", async () => {
+    const { sb, calls } = fakeSb({
+      org_phone_numbers: [[
+        { id: "n1", organization_id: ORG, number: "+442079460000", country: "GB", status: "active", paid_until: "2026-12-14T05:00:00Z", unpaid_since: null },
+        { id: "n2", organization_id: ORG, number: "+14155550132", country: "US", status: "unpaid", paid_until: "2026-12-06T05:00:00Z", unpaid_since: "2026-12-06T05:20:00Z" },
+        { id: "n3", organization_id: ORG, number: "+14155550133", country: "US", status: "active", paid_until: "2026-12-14T06:00:00Z", unpaid_since: null },
+      ]],
+      credit_costs: [[{ action: "phone_number_month_us", credits: 300 }, { action: "phone_number_month_uk", credits: 500 }]],
+      organizations: [[{ organization_id: ORG, owner_id: SAM }]],
+      credit_wallets: [[{ owner_id: SAM, plan_credits: "120", topup_credits: 0, plan_grant: 1000, period_end: "2026-12-31T00:00:00Z", unlimited: false }]],
+      phone_number_included: [false, BROKEN],
+    });
+    const out = await reminderStore(sb).numbersToWatch("2026-12-14T09:00:00.000Z", 300);
+    const wallet = { ownerId: SAM, unlimited: false, planCredits: 120, topupCredits: 0, planGrant: 1000, periodEnd: "2026-12-31T00:00:00Z" };
+    expect(out).toEqual([
+      { id: "n1", number: "+442079460000", organizationId: ORG, status: "active", paidUntil: "2026-12-14T05:00:00Z", unpaidSince: null, included: false, cost: 500, wallet },
+      { id: "n2", number: "+14155550132", organizationId: ORG, status: "unpaid", paidUntil: "2026-12-06T05:00:00Z", unpaidSince: "2026-12-06T05:20:00Z", included: true, cost: 300, wallet },
+      { id: "n3", number: "+14155550133", organizationId: ORG, status: "active", paidUntil: "2026-12-14T06:00:00Z", unpaidSince: null, included: true, cost: 300, wallet },
+    ]);
+    expect(has(calls[0], "in", "status", ["active", "unpaid"])).toBe(true);
+    expect(has(calls[0], "lte", "paid_until", "2026-12-14T09:00:00.000Z")).toBe(true);
+    // Only the numbers in use are asked about, with a function that reads and changes nothing.
+    expect(calls.filter((c) => c.rpc).map((c) => c.rpc)).toEqual(["phone_number_included", "phone_number_included"]);
+  });
+
+  it("the owner and the active admins of an organisation", async () => {
+    const { sb } = fakeSb({ organizations: [[{ owner_id: SAM, members: [{ userId: "a1", role: "admin" }, { userId: "a2", role: "admin", status: "removed" }, { userId: "m1", role: "member" }] }]] });
+    expect(await reminderStore(sb).orgAdmins(ORG)).toEqual([SAM, "a1"]);
+  });
+
+  it("plans: the ones set to end in the window, and the ones that stopped lately; read from what the app stores", async () => {
+    const { sb, calls } = fakeSb({
+      subscriptions: [
+        [{ user_id: SAM, status: "active", plan: "advanced", cancel_at_period_end: true, current_period_end: "2026-12-14T00:00:00Z", updated_at: "2026-12-01T00:00:00Z" }],
+        [{ user_id: "u2", status: "expired", plan: "starter", cancel_at_period_end: false, current_period_end: "2026-12-11T00:00:00Z", updated_at: "2026-12-11T01:58:00Z" }],
+      ],
+    });
+    expect(await reminderStore(sb).subscriptionsToWatch("2026-12-09T09:00:00.000Z", "2026-12-14T09:00:00.000Z", 200)).toEqual([
+      { userId: SAM, status: "active", plan: "advanced", cancelAtPeriodEnd: true, periodEnd: "2026-12-14T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z" },
+      { userId: "u2", status: "expired", plan: "starter", cancelAtPeriodEnd: false, periodEnd: "2026-12-11T00:00:00Z", updatedAt: "2026-12-11T01:58:00Z" },
+    ]);
+    expect(has(calls[0], "eq", "cancel_at_period_end", true)).toBe(true);
+    expect(has(calls[1], "in", "status", ["expired", "cancelled"])).toBe(true);
+    expect(has(calls[1], "gte", "updated_at", "2026-12-09T09:00:00.000Z")).toBe(true);
+  });
+
+  it("the clock is only read: shifts that are still open and began before the moment", async () => {
+    const { sb, calls } = fakeSb({ time_entries: [[{ entry_id: "s1", user_id: SAM, organization_id: ORG, clocked_in_at: "2026-12-11T08:02:00Z" }]] });
+    expect(await reminderStore(sb).openShifts("2026-12-11T10:00:00.000Z", 300)).toEqual([{ id: "s1", userId: SAM, organizationId: ORG, clockedInAt: "2026-12-11T08:02:00Z" }]);
+    expect(has(calls[0], "is", "clocked_out_at", null)).toBe(true);
+    expect(has(calls[0], "lte", "clocked_in_at", "2026-12-11T10:00:00.000Z")).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].ops.map((o) => o[0])).toEqual(["select", "is", "lte", "order", "limit"]);
+  });
+
+  it("documents: by expiry date, with the person's name for somebody who sees everybody's; one's own without it", async () => {
+    const all = fakeSb({
+      employee_documents: [[{ id: "d1", title: "Work visa", user_id: "u1", organization_id: ORG, expires_on: "2027-01-10" }]],
+      organizations: [[{ members: [{ userId: "u1", displayName: "Priya Nair" }] }]],
+    });
+    expect(await reminderStore(all.sb).documentsExpiring(ORG, "2026-12-11", "2027-01-10", null)).toEqual([{ id: "d1", title: "Work visa", userId: "u1", personName: "Priya Nair", organizationId: ORG, expiresOn: "2027-01-10" }]);
+    const own = fakeSb({ employee_documents: [[{ id: "d1", title: "Work visa", user_id: "u1", organization_id: ORG, expires_on: "2027-01-10" }]] });
+    expect((await reminderStore(own.sb).documentsExpiring(ORG, "2026-12-11", "2027-01-10", "u1"))[0].personName).toBe("");
+    expect(has(own.calls[0], "eq", "user_id", "u1")).toBe(true);
+    expect(own.calls.some((c) => c.table === "organizations")).toBe(false);
+  });
+
+  it("pay runs: drafts only, by pay day", async () => {
+    const { sb, calls } = fakeSb({ payroll_runs: [[{ run_id: "r1", organization_id: ORG, period_start: "2026-12-01", period_end: "2026-12-31", pay_date: "2026-12-13" }]] });
+    expect(await reminderStore(sb).draftPayRuns(ORG, "2026-12-11", "2026-12-13")).toEqual([{ id: "r1", organizationId: ORG, periodStart: "2026-12-01", periodEnd: "2026-12-31", payDate: "2026-12-13" }]);
+    expect(has(calls[0], "eq", "status", "draft")).toBe(true);
+  });
+
+  it("social media: posts that failed lately, posts in review with a time, accounts, who was given all of it, and the autopilot's note", async () => {
+    const post = { id: "p1", title: "Winter offer", organization_id: ORG, workspace_id: STUDIO, created_by: SAM, account_id: "acc1", scheduled_at: "2026-12-12T08:00:00Z", updated_at: "2026-12-11T08:57:00Z", last_error: "The post could not be sent. Try again.", origin: "autopilot" };
+    const { sb, calls } = fakeSb({
+      social_content: [[post]],
+      social_accounts: [[{ id: "acc1", display_name: "", provider: "instagram", status: "error", last_error: "Connect this account again." }]],
+      org_member_access: [[{ user_id: "u1" }]],
+      social_autopilot_notes: [[{ organization_id: ORG, workspace_id: SHOP }, { organization_id: ORG, workspace_id: SHOP }]],
+    });
+    const store = reminderStore(sb);
+    const shaped = { id: "p1", title: "Winter offer", organizationId: ORG, workspaceId: STUDIO, createdBy: SAM, accountId: "acc1", scheduledAt: "2026-12-12T08:00:00Z", updatedAt: "2026-12-11T08:57:00Z", lastError: "The post could not be sent. Try again.", fromAutopilot: true };
+    expect(await store.failedPosts("2026-12-11T07:00:00.000Z", 100)).toEqual([shaped]);
+    expect(has(calls[0], "eq", "status", "failed")).toBe(true);
+    expect(has(calls[0], "gte", "updated_at", "2026-12-11T07:00:00.000Z")).toBe(true);
+    expect(await store.postsToApproveSoon("2026-12-11T09:00:00.000Z", "2026-12-12T09:00:00.000Z", 100)).toEqual([shaped]);
+    expect(has(calls[1], "eq", "status", "in_review")).toBe(true);
+    expect(await store.socialAccounts(["acc1"])).toEqual([{ id: "acc1", name: "instagram", status: "error", lastError: "Connect this account again." }]);
+    expect(await store.socialGiven(ORG)).toEqual(["u1"]);
+    expect(has(calls[3], "eq", "level", "manage")).toBe(true);
+    expect(await store.autopilotProblems("Your team is out of credits", "2026-12-10T09:00:00.000Z", 100)).toEqual([{ organizationId: ORG, workspaceId: SHOP }]);
+    expect(has(calls[4], "eq", "title", "Your team is out of credits")).toBe(true);
   });
 });

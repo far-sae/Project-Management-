@@ -6,6 +6,7 @@ import { remindOpenShifts } from "./hr.js";
 import { nudgeNewLeads, nudgeUnansweredReplies, tellLeadReplies } from "./leads.js";
 import { remindMeetings } from "./meetings.js";
 import { runMorning } from "./morning.js";
+import { nudgePostsToApprove, tellAutopilotPaused, tellFailedPosts } from "./social.js";
 import type { ReminderStore } from "./store.js";
 
 /**
@@ -33,15 +34,18 @@ export type ReminderJob = {
  */
 export const REMINDER_JOBS: ReminderJob[] = [
   { name: "lead replies", run: tellLeadReplies },
+  { name: "failed posts", run: tellFailedPosts },
   { name: "morning", run: runMorning },
   { name: "follow-ups", run: remindFollowUps },
   { name: "meetings", run: remindMeetings },
   { name: "open shifts", run: remindOpenShifts },
+  { name: "posts to approve", run: nudgePostsToApprove },
   { name: "unanswered replies", run: nudgeUnansweredReplies },
   { name: "new leads", run: nudgeNewLeads },
   { name: "cold deals", run: remindColdDeals },
   { name: "phone numbers", run: remindNumbers },
   { name: "plans", run: remindPlans },
+  { name: "autopilot paused", run: tellAutopilotPaused },
 ];
 
 /** The time one run gives the reminders. The scheduled run has 300 seconds for everything. */

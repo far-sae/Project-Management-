@@ -12,6 +12,7 @@ import { projectYear } from "../_signroom/shared/accounts.js";
 import type { ClientProject } from "../_signroom/shared/types.js";
 import type { DayTask } from "./morning.js";
 import { reachFrom } from "./reach.js";
+import type { SocialPost } from "./social.js";
 import type { ReminderStore } from "./store.js";
 import type { HrWaiting } from "./waiting.js";
 
@@ -83,6 +84,12 @@ const LEAD_COLUMNS = "id, first_name, last_name, email, owner_id, organization_i
 const leadOf = (r: Row): LeadInfo => ({
   id: text(r.id), name: leadName(r), email: text(r.email), ownerId: orNull(r.owner_id), organizationId: text(r.organization_id),
   workspaceId: orNull(r.workspace_id), isProspect: r.is_prospect === true, created: text(r.created_at),
+});
+
+/** A row of social_content as the reminders use it. `origin` is there since the autopilot (207). */
+const postOf = (r: Row): SocialPost => ({
+  id: text(r.id), title: text(r.title), organizationId: text(r.organization_id), workspaceId: text(r.workspace_id), createdBy: orNull(r.created_by), accountId: orNull(r.account_id),
+  scheduledAt: orNull(r.scheduled_at), updatedAt: text(r.updated_at), lastError: text(r.last_error), fromAutopilot: r.origin === "autopilot",
 });
 
 /** The key a person has in a jsonb list of people, as the app writes it. */
@@ -442,6 +449,32 @@ export function reminderStore(sb: SupabaseClient): ReminderStore {
           expectedMinor: sums.expectedMonths[m - 1] ?? 0, recordedMinor: sums.months[m - 1] ?? 0, invoiced: invoiced.has(text(p.id)),
         };
       });
+    },
+
+    // ── social media ──
+    async failedPosts(since, limit) {
+      return rowsIfThere("failed posts", await sb.from("social_content").select("*").eq("status", "failed").gte("updated_at", since).order("updated_at", { ascending: true }).limit(limit)).map(postOf);
+    },
+
+    async postsToApproveSoon(from, until, limit) {
+      return rowsIfThere("posts in review", await sb.from("social_content").select("*").eq("status", "in_review").gte("scheduled_at", from).lte("scheduled_at", until).order("scheduled_at", { ascending: true }).limit(limit)).map(postOf);
+    },
+
+    async socialAccounts(ids) {
+      if (ids.length === 0) return [];
+      return rowsIfThere("social accounts", await sb.from("social_accounts").select("id, display_name, provider, status, last_error").in("id", ids))
+        .map((a) => ({ id: text(a.id), name: text(a.display_name) || text(a.provider), status: text(a.status), lastError: text(a.last_error) }));
+    },
+
+    async socialGiven(organizationId) {
+      return rowsIfThere("social access", await sb.from("org_member_access").select("user_id").eq("organization_id", organizationId).eq("area", "social").eq("level", "manage").limit(500)).map((a) => text(a.user_id)).filter(Boolean);
+    },
+
+    async autopilotProblems(title, since, limit) {
+      const found = rowsIfThere("autopilot notes", await sb.from("social_autopilot_notes").select("organization_id, workspace_id").eq("kind", "problem").eq("title", title).gte("created_at", since).order("created_at", { ascending: true }).limit(limit));
+      const seen = new Map<string, { organizationId: string; workspaceId: string }>();
+      for (const n of found) seen.set(text(n.workspace_id), { organizationId: text(n.organization_id), workspaceId: text(n.workspace_id) });
+      return [...seen.values()];
     },
 
     // ── HR: the clock, documents, pay day ──

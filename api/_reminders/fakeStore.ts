@@ -10,6 +10,7 @@ import type { BillingPlan, ClientAccount } from "./money.js";
 import type { CollectionPayment } from "./shared/collections.js";
 import type { DayBooking, DayCrmMeeting, DayProject, DaySequenceTask, DayTask } from "./morning.js";
 import { reachFrom } from "./reach.js";
+import type { SocialAccount, SocialPost } from "./social.js";
 import type { ReminderStore } from "./store.js";
 import type { HrWaiting } from "./waiting.js";
 
@@ -33,10 +34,7 @@ type SeededLead = LeadInfo & { leadStatus: string; lastContactedAt: string | nul
 type SeededDeal = OpenDeal & { ownerId: string; status: string };
 type SeededAccount = Omit<ClientAccount, "leadName" | "leadOwnerId">;
 type SeededHrRequest = HrWaiting & { organizationId: string; createdAt: string; open: boolean };
-export type SeededPost = {
-  id: string; title: string; status: string; organizationId: string; workspaceId: string; createdBy: string | null; accountId: string | null;
-  scheduledAt: string | null; updatedAt: string; lastError: string;
-};
+export type SeededPost = SocialPost & { status: string };
 
 export type FakeReminderStore = ReminderStore & {
   /** False: as a database where migration 285 has not been run. */
@@ -66,6 +64,10 @@ export type FakeReminderStore = ReminderStore & {
   seedPayment(p: CollectionPayment): void;
   /** A billing plan as it stands for the month the test asks about. */
   seedPlan(p: Partial<BillingPlan> & { name: string; workspaceId: string; expectedMinor: number }): BillingPlan;
+  /** An account posts go out through. status "error": it needs connecting again. */
+  seedSocialAccount(a: Partial<SocialAccount> & { name: string }): SocialAccount;
+  /** The autopilot of a workspace wrote down that it stopped for a problem. */
+  seedAutopilotProblem(p: { organizationId: string; workspaceId: string; title: string; at: string }): void;
   /** A shift on the clock. `clockedOutAt` null: still open. */
   seedShift(s: { id?: string; userId: string; organizationId: string; clockedInAt: string; clockedOutAt?: string | null }): { id: string; clockedOutAt: string | null };
   /** An HR document with an expiry date. */
@@ -112,6 +114,8 @@ export function fakeReminderStore(): FakeReminderStore {
   const accounts: SeededAccount[] = [];
   const payments: CollectionPayment[] = [];
   const plans: BillingPlan[] = [];
+  const socialAccounts: SocialAccount[] = [];
+  const autopilotProblems: Array<{ organizationId: string; workspaceId: string; title: string; at: string }> = [];
   const shifts: Array<OpenShift & { clockedOutAt: string | null }> = [];
   const documents: ExpiringDocument[] = [];
   const payRuns: Array<DraftPayRun & { status: string }> = [];
@@ -188,6 +192,12 @@ export function fakeReminderStore(): FakeReminderStore {
       plans.push(row);
       return row;
     },
+    seedSocialAccount(a) {
+      const row: SocialAccount = { id: randomUUID(), status: "connected", lastError: "", ...a };
+      socialAccounts.push(row);
+      return row;
+    },
+    seedAutopilotProblem(p) { autopilotProblems.push(clone(p)); },
     seedShift(s) {
       const row = { id: randomUUID(), clockedOutAt: null, ...s };
       shifts.push(row);
@@ -219,7 +229,7 @@ export function fakeReminderStore(): FakeReminderStore {
       return row;
     },
     seedPost(p) {
-      const row: SeededPost = { id: randomUUID(), title: "Post", createdBy: null, accountId: null, scheduledAt: null, updatedAt: "2000-01-01T00:00:00.000Z", lastError: "", ...p };
+      const row: SeededPost = { id: randomUUID(), title: "Post", createdBy: null, accountId: null, scheduledAt: null, updatedAt: "2000-01-01T00:00:00.000Z", lastError: "", fromAutopilot: false, ...p };
       posts.push(row);
       return row;
     },
@@ -355,6 +365,32 @@ export function fakeReminderStore(): FakeReminderStore {
     async billingPlans(workspaceIds) {
       check("billingPlans");
       return plans.filter((p) => workspaceIds.includes(p.workspaceId)).map(clone);
+    },
+
+    // ── social media ──
+    async failedPosts(since, limit) {
+      check("failedPosts");
+      return posts.filter((p) => p.status === "failed" && Date.parse(p.updatedAt) >= Date.parse(since)).sort(byTime((p) => p.updatedAt)).slice(0, limit).map(({ status: _s, ...p }) => clone(p));
+    },
+    async postsToApproveSoon(from, until, limit) {
+      check("postsToApproveSoon");
+      return posts
+        .filter((p) => p.status === "in_review" && !!p.scheduledAt && between(p.scheduledAt, from, until))
+        .sort(byTime((p) => p.scheduledAt as string)).slice(0, limit).map(({ status: _s, ...p }) => clone(p));
+    },
+    async socialAccounts(ids) {
+      check("socialAccounts");
+      return socialAccounts.filter((a) => ids.includes(a.id)).map(clone);
+    },
+    async socialGiven(organizationId) {
+      check("socialGiven");
+      return [...access.entries()].filter(([key, rows]) => key.startsWith(`${organizationId}:`) && rows.social === "manage").map(([key]) => key.slice(organizationId.length + 1));
+    },
+    async autopilotProblems(title, since, limit) {
+      check("autopilotProblems");
+      const seen = new Map<string, { organizationId: string; workspaceId: string }>();
+      for (const p of autopilotProblems) if (p.title === title && Date.parse(p.at) >= Date.parse(since)) seen.set(p.workspaceId, { organizationId: p.organizationId, workspaceId: p.workspaceId });
+      return [...seen.values()].slice(0, limit);
     },
 
     // ── HR: the clock, documents, pay day ──
