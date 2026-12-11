@@ -2967,19 +2967,33 @@ export const addCommentWithGlobalSync = async (
 export const getUserComments = async (
   _userId: string,
   organizationId: string,
+  /** throwOnError: a failed read throws (Reports shows it) instead of giving an empty list. */
+  opts: { throwOnError?: boolean } = {},
 ): Promise<any[]> => {
-  const { data, error } = await supabase
-    .from("global_comments")
-    .select("*")
-    .eq("organization_id", organizationId)
-    .order("created_at", { ascending: false });
-
-  if (error) {
-    logger.error("Failed to get user comments:", error);
-    return [];
+  // The database hands out at most 1,000 rows a reply: read page by page until
+  // a short page, sorted by something that never ties (the id last).
+  const PAGE = 1000;
+  const MAX = 200_000;
+  const data: Record<string, any>[] = [];
+  for (let from = 0; from < MAX; from += PAGE) {
+    const { data: page, error } = await supabase
+      .from("global_comments")
+      .select("*")
+      .eq("organization_id", organizationId)
+      .order("created_at", { ascending: false })
+      .order("comment_id", { ascending: false })
+      .range(from, from + PAGE - 1);
+    if (error) {
+      logger.error("Failed to get user comments:", error);
+      if (opts.throwOnError) throw error;
+      return [];
+    }
+    const got = page ?? [];
+    data.push(...got);
+    if (got.length < PAGE) break;
   }
 
-  return (data || []).map((c) => ({
+  return data.map((c) => ({
     commentId: c.comment_id,
     taskId: c.task_id,
     taskTitle: c.task_title,

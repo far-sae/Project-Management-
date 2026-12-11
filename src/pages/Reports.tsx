@@ -2,8 +2,7 @@ import { SetupHint } from '@/components/common/SetupHint';
 import { MemberAvatar } from '@/components/common/MemberAvatar';
 import { publicText } from '@/lib/publicError';
 import { publicMessage } from '@/lib/publicError';
-import React, { useMemo, useState, useEffect } from 'react';
-import { formatMoneyGroups, sumByCurrency } from '@/lib/crmCurrency';
+import React, { useCallback, useMemo, useState, useEffect } from 'react';
 import { useOrgCurrency } from '@/hooks/useOrgCurrency';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -14,7 +13,7 @@ import {
 import {
   BarChart3, TrendingUp, Loader2, ArrowRight,
   Users, Briefcase, Timer, LayoutDashboard, FolderKanban, Lock,
-  FileText, RefreshCw, AlertTriangle, AlertCircle, X,
+  FileText, RefreshCw, AlertTriangle, AlertCircle, X, Download,
   Sparkles, Brain, ShieldAlert, Lightbulb, MessageSquare, Send, Trophy,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -33,14 +32,34 @@ import { useAuth } from '@/context/AuthContext';
 import { useProjects } from '@/hooks/useProjects';
 import { useAllTasks } from '@/hooks/useAllTasks';
 import { useSelectedWorkspace } from '@/hooks/useSelectedWorkspace';
-import { useUserComments } from '@/hooks/useComments';
-import { useWorkspaces } from '@/hooks/useWorkspaces';
 import { useOrganization } from '@/context/OrganizationContext';
 import { useSubscription } from '@/context/SubscriptionContext';
+import { usePartOpen } from '@/hooks/usePartOpen';
 import { removeOrganizationMember } from '@/services/supabase/organizations';
 import { canRemoveFromOrganization } from '@/lib/adminPowers';
-import { DEFAULT_COLUMNS } from '@/types';
-import { getOrganizationContracts, Contract } from '@/services/supabase/contracts';
+import { fenceOf } from '@/lib/adminHome';
+import { getOrganizationContracts, type Contract } from '@/services/supabase/contracts';
+import { getOrganizationTimeEntries, type TimeEntry } from '@/services/supabase/timeEntries';
+import { getUserComments } from '@/services/supabase/database';
+import { columnsOf, isTaskDone } from '@/lib/taskStats';
+import {
+  addedIn,
+  aiCounts,
+  contractMetrics,
+  decimalHours,
+  formatSeconds,
+  hoursReport,
+  projectRows,
+  statusColor,
+  statusTitle,
+  taskTotals,
+  teamInScope,
+  toCsv,
+  workloadRows,
+  workspaceCards,
+  type CsvCell,
+  type ReportComment,
+} from '@/lib/reportStats';
 import { format } from 'date-fns';
 import { getWorkspaceDisplayName } from '@/lib/workspaceDisplay';
 import {
@@ -60,69 +79,84 @@ import {
   DateRangeFilter,
   DateRangeValue,
   ALL_TIME,
-  inRange,
 } from '@/components/common/DateRangeFilter';
 
 const ALL_WORKSPACES_ID = '__all__';
 
-// Currency symbols mapping
-const CURRENCY_SYMBOLS: Record<string, { symbol: string, name: string; }> = {
-  USD: { symbol: '$', name: 'US Dollar' },
-  GBP: { symbol: '£', name: 'British Pound' },
-  EUR: { symbol: '€', name: 'Euro' },
-  INR: { symbol: '₹', name: 'Indian Rupee' },
-  AED: { symbol: 'د.إ', name: 'UAE Dirham' },
-};
+/** Hands a CSV file to the browser to save. */
+function downloadCsv(name: string, rows: CsvCell[][]): void {
+  const url = URL.createObjectURL(new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${name}-${format(new Date(), 'yyyy-MM-dd')}.csv`;
+  document.body.appendChild(link);
+  try {
+    link.click();
+  } catch {
+    /* a browser without downloads: nothing to do */
+  }
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const CsvButton: React.FC<{ onClick: () => void; label: string }> = ({ onClick, label }) => (
+  <Button variant="outline" size="sm" onClick={onClick} aria-label={`Download CSV: ${label}`}>
+    <Download className="w-3.5 h-3.5" />
+    Download CSV
+  </Button>
+);
+
+const th = 'py-2 pr-3 text-left text-xs font-medium text-muted-foreground';
+const thNum = 'py-2 pl-3 text-right text-xs font-medium text-muted-foreground';
+const td = 'py-2 pr-3 text-sm';
+const tdNum = 'py-2 pl-3 text-right text-sm tabular-nums';
 
 export const Reports: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { projects: allProjects } = useProjects();
-  const { tasks: allTasks, loading } = useAllTasks();
-  const { filterProjects, filterTasks, isAll, selected: sidebarWorkspace } = useSelectedWorkspace();
-  const projects = useMemo(() => filterProjects(allProjects), [allProjects, filterProjects]);
-  const tasks = useMemo(() => filterTasks(allTasks), [allTasks, filterTasks]);
-  const { comments } = useUserComments(user?.userId ?? null);
-  const { organization, refreshOrganization, isAdmin, isOwner: isOrgOwner } = useOrganization();
+  const { tasks: allTasks, loading, error: tasksError } = useAllTasks();
+  const {
+    filterProjects, filterTasks, isAll, selected: sidebarWorkspace, select: selectWorkspace, workspaces,
+  } = useSelectedWorkspace();
+  const org = useOrganization();
+  const { organization, refreshOrganization, isAdmin, isOwner: isOrgOwner, canAccessPage } = org;
   const { hasFeature } = useSubscription();
   const companyCurrency = useOrgCurrency();
-
-  const { workspaces, DEFAULT_WORKSPACE_ID: RAW_DEFAULT_WS_ID } = useWorkspaces();
-  const DEFAULT_WORKSPACE_ID = RAW_DEFAULT_WS_ID || '__default__';
+  const mayExport = usePartOpen()('action_export');
+  // Contracts are shown only to people who may open the Contracts page.
+  const mayContracts = Boolean(canAccessPage?.('contracts'));
 
   // Tab state
   const [activeTab, setActiveTab] = useState<'projects' | 'business'>('projects');
   const [reportWorkspaceId, setReportWorkspaceId] = useState<string>(ALL_WORKSPACES_ID);
-  // The sidebar already scopes `projects`/`tasks` to one workspace; a second,
-  // independent in-page filter on top of that can only subtract (and would
-  // report 0 for every other workspace). While the sidebar scopes, the report
-  // covers exactly that workspace: drop any stale in-page filter.
+  // The sidebar already scopes the projects and tasks to one workspace; while
+  // it does, the report covers exactly that workspace: drop any in-page choice.
   useEffect(() => {
     if (!isAll) setReportWorkspaceId(ALL_WORKSPACES_ID);
   }, [isAll]);
-  // Filters tasks/contracts by their creation date. AI snapshot windows
-  // (7d/14d) keep their absolute meaning — they're computed off `now`, not
-  // off this filter — so insights still show "what happened in the last 7
-  // days" even when the user is looking at a custom range above.
+  useEffect(() => {
+    if (!mayContracts) setActiveTab('projects');
+  }, [mayContracts]);
   const [dateRange, setDateRange] = useState<DateRangeValue>(ALL_TIME);
+  const range = useMemo(() => ({ start: dateRange.start, end: dateRange.end }), [dateRange]);
+  const rangeNote = dateRange.preset === 'all' ? 'All time' : 'In the chosen time';
 
   // Business reports state
-  const [businessContracts, setBusinessContracts] = useState<Contract[]>([]);
+  const [businessContracts, setBusinessContracts] = useState<Contract[] | null>(null);
   const [businessLoading, setBusinessLoading] = useState(false);
   const [businessError, setBusinessError] = useState<string | null>(null);
-  const [selectedCurrency, setSelectedCurrency] = useState<string>('ALL'); // 'ALL' or specific currency
+  const [selectedCurrency, setSelectedCurrency] = useState<string>('ALL');
+
+  // Hours: shifts from the clock and time noted with comments.
+  const [entries, setEntries] = useState<TimeEntry[]>([]);
+  const [noteComments, setNoteComments] = useState<ReportComment[]>([]);
+  const [hoursLoading, setHoursLoading] = useState(false);
+  const [hoursError, setHoursError] = useState<string | null>(null);
 
   // Remove member dialog state
   const [memberToRemove, setMemberToRemove] = useState<{ userId: string; displayName: string } | null>(null);
   const [removeMemberLoading, setRemoveMemberLoading] = useState(false);
-
-  // Confirmation dialog state
-  const [confirmDialog, setConfirmDialog] = useState<{
-    open: boolean;
-    title: string;
-    description: string;
-    onConfirm: () => void;
-  }>({ open: false, title: '', description: '', onConfirm: () => { } });
 
   // AI insights state
   const aiAvailable = isAIEnabled();
@@ -135,6 +169,7 @@ export const Reports: React.FC = () => {
   const [aiAskError, setAiAskError] = useState<string | null>(null);
 
   const orgId = organization?.organizationId || user?.organizationId || (user ? `local-${user.userId}` : '');
+  const userId = user?.userId ?? null;
 
   // Refresh organization (members, etc.) on mount and when tab becomes visible so report shows current users
   useEffect(() => {
@@ -144,257 +179,170 @@ export const Reports: React.FC = () => {
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Fetch business data when tab changes
-  useEffect(() => {
-    if (activeTab === 'business' && orgId && !orgId.startsWith('local-')) {
-      fetchBusinessData();
+  const loadHours = useCallback(async () => {
+    if (!userId || !orgId || orgId.startsWith('local-')) return;
+    setHoursLoading(true);
+    try {
+      const [shifts, comments] = await Promise.all([
+        getOrganizationTimeEntries(orgId, { throwOnError: true }),
+        getUserComments(userId, orgId, { throwOnError: true }),
+      ]);
+      setEntries(shifts);
+      setNoteComments(comments as ReportComment[]);
+      setHoursError(null);
+    } catch (err) {
+      setHoursError(publicMessage(err, 'Please try again.'));
+    } finally {
+      setHoursLoading(false);
     }
-  }, [activeTab, orgId]);
+  }, [orgId, userId]);
 
-  const fetchBusinessData = async () => {
-    if (!orgId) return;
+  useEffect(() => {
+    void loadHours();
+  }, [loadHours]);
 
+  const fetchBusinessData = useCallback(async () => {
+    if (!orgId || orgId.startsWith('local-')) return;
     setBusinessLoading(true);
     setBusinessError(null);
-    const toastId = toast.loading('Fetching business reports...');
-
     try {
-      const contracts = await getOrganizationContracts(orgId);
-      setBusinessContracts(contracts);
-      toast.success(`Loaded ${contracts.length} contracts`, { id: toastId });
+      setBusinessContracts(await getOrganizationContracts(orgId));
     } catch (error) {
-      const errorMsg = publicMessage(error, 'Failed to fetch contracts');
-      setBusinessError(errorMsg);
-      toast.error('Failed to load business data', {
-        description: errorMsg,
-        id: toastId,
-      });
+      setBusinessError(publicMessage(error, 'Please try again.'));
     } finally {
       setBusinessLoading(false);
     }
-  };
+  }, [orgId]);
 
-  // Workspace list for filter
-  const workspaceListForSelect = useMemo(() => {
-    const list = [...workspaces];
-    if (!list.some((w) => w.workspaceId === DEFAULT_WORKSPACE_ID)) {
-      list.unshift({
-        workspaceId: DEFAULT_WORKSPACE_ID,
-        name: 'Default',
-        organizationId: '',
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      } as (typeof workspaces)[0]);
-    }
-    return list;
-  }, [workspaces]);
+  // Fetch business data when the tab is opened (only for people who may see contracts).
+  useEffect(() => {
+    if (activeTab === 'business' && mayContracts) void fetchBusinessData();
+  }, [activeTab, mayContracts, fetchBusinessData]);
 
-  // Filter projects by workspace
-  const filteredProjects = useMemo(() => {
-    if (reportWorkspaceId === ALL_WORKSPACES_ID) return projects;
-    if (reportWorkspaceId === DEFAULT_WORKSPACE_ID) {
-      return projects.filter(
-        (p) => !(p as any).workspaceId || (p as any).workspaceId === '' || (p as any).workspaceId === DEFAULT_WORKSPACE_ID
-      );
-    }
-    return projects.filter((p) => (p as any).workspaceId === reportWorkspaceId);
-  }, [projects, reportWorkspaceId, DEFAULT_WORKSPACE_ID]);
-
+  // ── what the report covers ───────────────────────────────────────────────
+  const columns = useMemo(() => columnsOf(allProjects), [allProjects]);
+  const scopedProjects = useMemo(() => filterProjects(allProjects), [allProjects, filterProjects]);
+  const filteredProjects = useMemo(
+    () => (reportWorkspaceId === ALL_WORKSPACES_ID
+      ? scopedProjects
+      : scopedProjects.filter((p) => p.workspaceId === reportWorkspaceId)),
+    [scopedProjects, reportWorkspaceId],
+  );
   const filteredProjectIds = useMemo(() => new Set(filteredProjects.map((p) => p.projectId)), [filteredProjects]);
-  const filteredTasks = useMemo(
-    () =>
-      tasks
-        .filter((t) => filteredProjectIds.has(t.projectId))
-        .filter((t) => inRange(new Date(t.createdAt), dateRange)),
-    [tasks, filteredProjectIds, dateRange]
+  /** Every task of the projects covered, whenever it was added. */
+  const scopedTasks = useMemo(
+    () => filterTasks(allTasks).filter((t) => filteredProjectIds.has(t.projectId)),
+    [allTasks, filterTasks, filteredProjectIds],
+  );
+  const coversAll = isAll && reportWorkspaceId === ALL_WORKSPACES_ID;
+  const scopeName = coversAll
+    ? 'All workspaces'
+    : !isAll
+      ? (sidebarWorkspace ? getWorkspaceDisplayName(sidebarWorkspace) : 'This workspace')
+      : (() => {
+        const ws = workspaces.find((w) => w.workspaceId === reportWorkspaceId);
+        return ws ? getWorkspaceDisplayName(ws) : 'This workspace';
+      })();
+
+  const totals = useMemo(() => taskTotals(scopedTasks, columns, range, new Date()), [scopedTasks, columns, range]);
+  const totalProjects = filteredProjects.length;
+  const totalTasks = totals.added;
+  const perProject = useMemo(
+    () => projectRows(filteredProjects, scopedTasks, columns, range, new Date()),
+    [filteredProjects, scopedTasks, columns, range],
+  );
+  const workload = useMemo(() => workloadRows(scopedTasks, columns, range, new Date()), [scopedTasks, columns, range]);
+  const workloadOf = useMemo(() => new Map(workload.map((w) => [w.key, w])), [workload]);
+
+  const workspaceStats = useMemo(
+    () => workspaceCards(
+      workspaces.map((w) => ({ workspaceId: w.workspaceId, name: getWorkspaceDisplayName(w) })),
+      scopedProjects,
+      filterTasks(allTasks),
+      columns,
+      range,
+    ),
+    [workspaces, scopedProjects, allTasks, filterTasks, columns, range],
   );
 
-  /** Per-project task counts within the same dateRange + workspace as `filteredTasks`. */
-  const projectTaskStatsInRange = useMemo(() => {
-    const map = new Map<string, { totalTasks: number; completedTasks: number }>();
-    for (const t of filteredTasks) {
-      const cur = map.get(t.projectId) ?? { totalTasks: 0, completedTasks: 0 };
-      cur.totalTasks += 1;
-      if (t.status === 'done') cur.completedTasks += 1;
-      map.set(t.projectId, cur);
-    }
-    return map;
-  }, [filteredTasks]);
-  const totalProjects = filteredProjects.length;
-  const totalTasks = filteredTasks.length;
-  const completedTasks = filteredTasks.filter((t) => t.status === 'done').length;
-  const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+  const team = useMemo(
+    () => teamInScope(organization?.members ?? [], { all: coversAll, projects: filteredProjects, tasks: scopedTasks }),
+    [organization?.members, coversAll, filteredProjects, scopedTasks],
+  );
+  const memberName = useMemo(() => {
+    const names = new Map((organization?.members ?? []).map((m) => [m.userId, m.displayName || m.email]));
+    return (id: string) => names.get(id) || undefined;
+  }, [organization?.members]);
 
-  const statusLabels: Record<string, string> = {
-    undefined: 'Undefined', todo: 'To-do', inprogress: 'In Progress',
-    done: 'Done', needreview: 'Need Review',
-  };
+  // A shift on no project cannot be put in a workspace: it counts only for all
+  // workspaces, and never for an Org admin who sees only some of them.
+  const includeNoProject = coversAll && !fenceOf(org);
+  const hours = useMemo(
+    () => hoursReport({
+      entries,
+      comments: noteComments,
+      projects: filteredProjects,
+      tasks: scopedTasks,
+      range,
+      now: new Date(),
+      includeNoProject,
+      nameOf: memberName,
+    }),
+    [entries, noteComments, filteredProjects, scopedTasks, range, includeNoProject, memberName],
+  );
 
-  // Tasks by user
-  const tasksByUser = useMemo(() => {
-    const map = new Map<string, { displayName: string; count: number; done: number; }>();
-    filteredTasks.forEach((t) => {
-      if (t.assignees?.length) {
-        t.assignees.forEach((a) => {
-          const cur = map.get(a.userId) || { displayName: a.displayName || 'Unknown', count: 0, done: 0 };
-          cur.count++;
-          if (t.status === 'done') cur.done++;
-          map.set(a.userId, cur);
-        });
-      }
-    });
-    return Array.from(map.entries()).map(([userId, data]) => ({ userId, ...data }));
-  }, [filteredTasks]);
-
-  // Time logged
-  const timeLoggedMinutes = useMemo(() => {
-    const taskIds = new Set(filteredTasks.map((t) => t.taskId));
-    return (comments || []).reduce((sum, c) => (taskIds.has(c.taskId) ? sum + (c.timeSpentMinutes ?? 0) : sum), 0);
-  }, [comments, filteredTasks]);
-
-  // Workspace stats
-  const workspaceStats = useMemo(() => {
-    const withDefault = [...workspaces];
-    if (!withDefault.some((w) => w.workspaceId === DEFAULT_WORKSPACE_ID)) {
-      withDefault.unshift({
-        workspaceId: DEFAULT_WORKSPACE_ID,
-        name: 'Unassigned projects',
-        organizationId: '',
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
-    }
-    return withDefault.map((ws) => {
-      const wsProjects = projects.filter(
-        (p) => (p as { workspaceId?: string; }).workspaceId === ws.workspaceId ||
-          (!(p as { workspaceId?: string; }).workspaceId && ws.workspaceId === DEFAULT_WORKSPACE_ID)
-      );
-      const wsProjectIds = new Set(wsProjects.map((p) => p.projectId));
-      const wsTasks = tasks
-        .filter((t) => wsProjectIds.has(t.projectId))
-        .filter((t) => inRange(new Date(t.createdAt), dateRange));
-      return {
-        workspaceId: ws.workspaceId,
-        name: getWorkspaceDisplayName(ws),
-        projectCount: wsProjects.length,
-        taskCount: wsTasks.length,
-        completedCount: wsTasks.filter((t) => t.status === 'done').length,
-      };
-    });
-  }, [workspaces, projects, tasks, dateRange, DEFAULT_WORKSPACE_ID]);
-
-  // Recent tasks
+  // Latest changes among the tasks added in the chosen time.
   const recentTasks = useMemo(
-    () => [...filteredTasks].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()).slice(0, 8),
-    [filteredTasks]
+    () => scopedTasks
+      .filter((t) => addedIn(t, range))
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+      .slice(0, 8),
+    [scopedTasks, range],
   );
 
   /** Aggregated snapshot for the AI insight call. Recomputes when filters change. */
   const aiSnapshot = useMemo<ReportMetricsSnapshot>(() => {
-    const now = Date.now();
-    const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
-    const fourteenDaysMs = 14 * 24 * 60 * 60 * 1000;
-
-    const overdueTasks = filteredTasks.filter(
-      (t) => t.dueDate && new Date(t.dueDate).getTime() < now && t.status !== 'done',
-    ).length;
-
-    const stalledTasks = filteredTasks.filter(
-      (t) => t.status !== 'done' && now - new Date(t.updatedAt).getTime() > fourteenDaysMs,
-    ).length;
-
-    const unassignedTasks = filteredTasks.filter(
-      (t) => !t.assignees || t.assignees.length === 0,
-    ).length;
-
-    const highPriorityOpen = filteredTasks.filter(
-      (t) => t.priority === 'high' && t.status !== 'done',
-    ).length;
-
-    const recentlyCompleted7d = filteredTasks.filter(
-      (t) => t.status === 'done' && now - new Date(t.updatedAt).getTime() <= sevenDaysMs,
-    ).length;
-
-    const recentlyCreated7d = filteredTasks.filter(
-      (t) => now - new Date(t.createdAt).getTime() <= sevenDaysMs,
-    ).length;
-
+    const counts = aiCounts(scopedTasks, columns, new Date());
+    const inTime = scopedTasks.filter((t) => addedIn(t, range));
     const byStatus: Record<string, number> = {};
-    for (const t of filteredTasks) {
-      byStatus[t.status] = (byStatus[t.status] || 0) + 1;
+    for (const t of inTime) {
+      const title = statusTitle(t, columns);
+      byStatus[title] = (byStatus[title] || 0) + 1;
     }
-
     const byPriority = { high: 0, medium: 0, low: 0 } as { high: number; medium: number; low: number };
-    for (const t of filteredTasks) {
+    for (const t of inTime) {
       if (t.priority === 'high') byPriority.high++;
       else if (t.priority === 'low') byPriority.low++;
       else byPriority.medium++;
     }
-
-    const topAssignees = [...tasksByUser]
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 5)
-      .map((u) => ({ name: u.displayName, total: u.count, done: u.done }));
-
-    const topProjects = filteredProjects
-      .map((p) => {
-        const scoped = projectTaskStatsInRange.get(p.projectId) ?? {
-          totalTasks: 0,
-          completedTasks: 0,
-        };
-        const total = scoped.totalTasks;
-        const done = scoped.completedTasks;
-        return {
-          name: p.name,
-          total,
-          done,
-          rate: total > 0 ? Math.round((done / total) * 100) : 0,
-        };
-      })
-      .sort((a, b) => b.total - a.total)
-      .slice(0, 5);
-
-    const workspaceLabel =
-      reportWorkspaceId === ALL_WORKSPACES_ID
-        // The sidebar scope, when there is one, is what this report covers.
-        ? (isAll ? 'All workspaces' : sidebarWorkspace?.name || 'Workspace')
-        : workspaces.find((w) => w.workspaceId === reportWorkspaceId)?.name || 'Workspace';
-
     return {
-      workspaceLabel,
+      workspaceLabel: scopeName,
       totalProjects,
-      totalTasks,
-      completedTasks,
-      completionRate,
-      overdueTasks,
-      stalledTasks,
-      unassignedTasks,
-      highPriorityOpen,
-      timeLoggedMinutes,
-      recentlyCompleted7d,
-      recentlyCreated7d,
+      totalTasks: totals.added,
+      completedTasks: totals.finished,
+      completionRate: totals.rate,
+      overdueTasks: counts.overdue,
+      stalledTasks: counts.stalled,
+      unassignedTasks: workloadOf.get('unassigned')?.tasks ?? 0,
+      highPriorityOpen: scopedTasks.filter((t) => t.priority === 'high' && !isTaskDone(t, columns)).length,
+      timeLoggedMinutes: hours.totals.notedMinutes,
+      recentlyCompleted7d: counts.recentlyCompleted7d,
+      recentlyCreated7d: counts.recentlyCreated7d,
       byStatus,
       byPriority,
-      topAssignees,
-      topProjects,
+      topAssignees: workload
+        .filter((w) => w.userId)
+        .slice(0, 5)
+        .map((u) => ({ name: u.name, total: u.tasks, done: u.done })),
+      topProjects: [...perProject]
+        .sort((a, b) => b.added - a.added)
+        .slice(0, 5)
+        .map((p) => ({ name: p.name, total: p.added, done: p.doneOfAdded, rate: p.rate })),
     };
-  }, [
-    filteredTasks,
-    filteredProjects,
-    projectTaskStatsInRange,
-    tasksByUser,
-    totalProjects,
-    totalTasks,
-    completedTasks,
-    completionRate,
-    timeLoggedMinutes,
-    reportWorkspaceId,
-    workspaces,
-    isAll,
-    sidebarWorkspace,
-  ]);
+  }, [scopedTasks, columns, range, scopeName, totalProjects, totals, workloadOf, hours, workload, perProject]);
 
   const handleGenerateAiInsights = async () => {
     if (!user) return;
@@ -427,108 +375,28 @@ export const Reports: React.FC = () => {
     }
   };
 
-  // Business metrics calculations with multi-currency support
-  const businessMetrics = useMemo(() => {
-    const contracts = businessContracts;
+  const businessMetrics = useMemo(
+    () => contractMetrics(businessContracts ?? [], { currency: selectedCurrency, now: new Date(), companyCurrency }),
+    [businessContracts, selectedCurrency, companyCurrency],
+  );
 
-    // Get unique currencies
-    const currencies = Array.from(new Set(contracts.map(c => c.currency || 'USD')));
-
-    // Filter contracts by selected currency
-    const filteredContracts = selectedCurrency === 'ALL'
-      ? contracts
-      : contracts.filter(c => (c.currency || 'USD') === selectedCurrency);
-
-    // Basic stats
-    const totalContracts = filteredContracts.length;
-    const totalValue = filteredContracts.reduce((sum, c) => sum + (c.value || 0), 0);
-    const avgValue = totalContracts > 0 ? totalValue / totalContracts : 0;
-
-    // By status
-    const byStatus = {
-      draft: filteredContracts.filter(c => c.status === 'draft').length,
-      pending: filteredContracts.filter(c => c.status === 'pending').length,
-      accepted: filteredContracts.filter(c => c.status === 'accepted').length,
-      expired: filteredContracts.filter(c => c.status === 'expired').length,
-    };
-
-    // By currency (for all contracts)
-    const byCurrency = contracts.reduce((acc, c) => {
-      const curr = c.currency || 'USD';
-      if (!acc[curr]) {
-        acc[curr] = {
-          count: 0,
-          value: 0,
-          symbol: CURRENCY_SYMBOLS[curr]?.symbol || '$'
-        };
-      }
-      acc[curr].count += 1;
-      acc[curr].value += c.value || 0;
-      return acc;
-    }, {} as Record<string, { count: number; value: number; symbol: string; }>);
-
-    // Money in two currencies is never added together: "£4,200 + $1,150".
-    const moneyParts = (list: typeof filteredContracts) =>
-      list.map((c) => ({ amount: c.value || 0, currency: c.currency || 'USD' }));
-    const totalValueText = formatMoneyGroups(moneyParts(filteredContracts), companyCurrency);
-    // The average of each currency on its own.
-    const avgValueText = formatMoneyGroups(
-      sumByCurrency(moneyParts(filteredContracts), companyCurrency).map((g) => ({
-        currency: g.currency,
-        amount: g.amount / filteredContracts.filter((c) => (c.currency || 'USD').toUpperCase() === g.currency).length,
-      })),
-      companyCurrency,
-    );
-
-    // By client (filtered by selected currency)
-    const byClient = filteredContracts.reduce((acc, c) => {
-      const client = c.client;
-      if (!acc[client]) {
-        acc[client] = { count: 0, value: 0, contracts: [] as typeof filteredContracts };
-      }
-      acc[client].count += 1;
-      acc[client].value += c.value || 0;
-      acc[client].contracts.push(c);
-      return acc;
-    }, {} as Record<string, { count: number; value: number; contracts: typeof filteredContracts }>);
-
-    const topClients = Object.entries(byClient)
-      .map(([name, data]) => ({ name, count: data.count, value: data.value, valueText: formatMoneyGroups(moneyParts(data.contracts), companyCurrency) }))
-      .sort((a, b) => b.value - a.value)
-      .slice(0, 5);
-
-    // Expiring soon
-    const today = new Date();
-    const next30Days = new Date();
-    next30Days.setDate(today.getDate() + 30);
-
-    const expiringSoon = filteredContracts.filter(c =>
-      c.status === 'accepted' &&
-      c.endDate &&
-      new Date(c.endDate) >= today &&
-      new Date(c.endDate) <= next30Days
-    );
-
-    // Get the current currency symbol
-    const currentSymbol = selectedCurrency === 'ALL'
-      ? '$'
-      : CURRENCY_SYMBOLS[selectedCurrency]?.symbol || '$';
-
-    return {
-      totalContracts,
-      totalValue,
-      avgValue,
-      totalValueText,
-      avgValueText,
-      byStatus,
-      byCurrency,
-      topClients,
-      expiringSoon,
-      currencies,
-      currentSymbol,
-      selectedCurrency,
-    };
-  }, [businessContracts, selectedCurrency, companyCurrency]);
+  // ── CSV ──────────────────────────────────────────────────────────────────
+  const csvProjects = () =>
+    downloadCsv('report-projects', [
+      ['Project', 'Tasks added', 'Tasks finished', 'Open now', 'Overdue now', 'Done rate %'],
+      ...perProject.map((p) => [p.name, p.added, p.finished, p.open, p.overdue, p.rate]),
+    ]);
+  const csvWorkload = () =>
+    downloadCsv('report-workload', [
+      ['Person', 'Tasks', 'Done', 'Open', 'Overdue', 'On % of tasks'],
+      ...workload.map((w) => [w.name, w.tasks, w.done, w.open, w.overdue, w.share]),
+    ]);
+  const csvHours = () =>
+    downloadCsv('report-hours', [
+      ['Kind', 'Name', 'Hours clocked in', 'Hours noted on tasks'],
+      ...hours.byProject.map((r) => ['Project', r.name, decimalHours(r.clockSeconds), decimalHours(r.notedMinutes * 60)]),
+      ...hours.byPerson.map((r) => ['Person', r.name, decimalHours(r.clockSeconds), decimalHours(r.notedMinutes * 60)]),
+    ]);
 
   // Feature gate
   if (!hasFeature('reports')) {
@@ -555,6 +423,10 @@ export const Reports: React.FC = () => {
     );
   }
 
+  // A spinner only on the first read; once tasks are on screen they stay while being read again.
+  const firstLoad = loading && allTasks.length === 0 && !tasksError;
+  const nothingToShow = Boolean(tasksError) && allTasks.length === 0;
+
   return (
     <>
       <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
@@ -565,8 +437,8 @@ export const Reports: React.FC = () => {
           title="Reports"
           description={
             activeTab === 'projects'
-              ? 'Productivity insights – task overview, workload, time tracking, and workspace dashboard'
-              : 'Business metrics – contracts, values, and client insights'
+              ? 'Tasks, workload, hours and workspaces'
+              : 'Contracts: values and clients'
           }
           actions={
             activeTab === 'projects' ? (
@@ -583,7 +455,7 @@ export const Reports: React.FC = () => {
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value={ALL_WORKSPACES_ID}>All workspaces</SelectItem>
-                        {workspaceListForSelect.map((w) => (
+                        {workspaces.map((w) => (
                           <SelectItem key={w.workspaceId} value={w.workspaceId}>
                             {getWorkspaceDisplayName(w)}
                           </SelectItem>
@@ -609,15 +481,17 @@ export const Reports: React.FC = () => {
             >
               Project Analytics
             </button>
-            <button
-              onClick={() => setActiveTab('business')}
-              className={`-mb-px px-1 py-2 font-medium text-sm border-b-2 transition-colors ${activeTab === 'business'
-                ? 'border-primary text-foreground'
-                : 'border-transparent text-muted-foreground hover:text-foreground'
-                }`}
-            >
-              Business Reports
-            </button>
+            {mayContracts && (
+              <button
+                onClick={() => setActiveTab('business')}
+                className={`-mb-px px-1 py-2 font-medium text-sm border-b-2 transition-colors ${activeTab === 'business'
+                  ? 'border-primary text-foreground'
+                  : 'border-transparent text-muted-foreground hover:text-foreground'
+                  }`}
+              >
+                Business Reports
+              </button>
+            )}
             <button
               onClick={() => navigate('/workload')}
               className="-mb-px px-1 py-2 font-medium text-sm border-b-2 transition-colors border-transparent text-muted-foreground hover:text-foreground"
@@ -630,19 +504,27 @@ export const Reports: React.FC = () => {
         {/* Project Analytics Tab */}
         {activeTab === 'projects' && (
           <>
-            {loading ? (
+            {tasksError && (
+              <Alert variant="destructive">
+                <AlertCircle className="h-4 w-4" />
+                <AlertTitle>Tasks could not be loaded</AlertTitle>
+                <AlertDescription>{tasksError}</AlertDescription>
+              </Alert>
+            )}
+            {firstLoad ? (
               <div className="flex justify-center py-16">
                 <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
               </div>
-            ) : (
+            ) : nothingToShow ? null : (
               <>
                 {/* KPI Cards */}
                 <StatStrip
                   items={[
-                    { label: 'Total projects', value: totalProjects, note: reportWorkspaceId === ALL_WORKSPACES_ID ? 'Active projects' : 'In selected workspace' },
-                    { label: 'Total tasks', value: totalTasks, note: reportWorkspaceId === ALL_WORKSPACES_ID ? 'Across all projects' : 'In selected workspace' },
-                    { label: 'Completed', value: completedTasks, note: 'Tasks completed', tone: 'success' },
-                    { label: 'Completion rate', value: `${completionRate}%`, note: 'Overall progress' },
+                    { label: 'Projects', value: totalProjects, note: scopeName },
+                    { label: 'Tasks added', value: totals.added, note: rangeNote },
+                    { label: 'Tasks finished', value: totals.finished, note: rangeNote, tone: 'success' },
+                    { label: 'Done rate', value: `${totals.rate}%`, note: 'Of tasks added, done now' },
+                    { label: 'Overdue', value: totals.overdue, note: 'Open and past the due date', tone: totals.overdue > 0 ? 'danger' : 'default' },
                   ]}
                 />
 
@@ -866,21 +748,74 @@ export const Reports: React.FC = () => {
                   </CardContent>
                 </Card>
 
-                {/* Time Tracking Card */}
+                {/* Hours */}
                 <Card>
                   <CardHeader className="pb-2">
-                    <div className="flex items-center gap-2">
-                      <Timer className="h-4 w-4 text-muted-foreground" />
-                      <CardTitle>Time tracking</CardTitle>
-                    </div>
-                    <p className="text-sm text-muted-foreground">Time logged in comments</p>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="flex items-center gap-4">
-                      <div className="text-3xl font-semibold text-foreground">
-                        {Math.floor(timeLoggedMinutes / 60)}h {timeLoggedMinutes % 60}m
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <Timer className="h-4 w-4 text-muted-foreground" />
+                          <CardTitle>Hours</CardTitle>
+                        </div>
+                        <p className="text-sm text-muted-foreground">
+                          Clocked in: shifts from the clock. A shift still open counts until now (24 hours at most).
+                          Noted on tasks: time people wrote with a comment, on the day of the comment.
+                          {!isAdmin && ' You see only your own shifts.'}
+                        </p>
                       </div>
-                      <p className="text-sm text-muted-foreground">total from your comments</p>
+                      {mayExport && <CsvButton onClick={csvHours} label="hours" />}
+                    </div>
+                  </CardHeader>
+                  <CardContent className="space-y-4">
+                    {hoursError && (
+                      <Alert variant="destructive">
+                        <AlertCircle className="h-4 w-4" />
+                        <AlertTitle>Hours could not be loaded</AlertTitle>
+                        <AlertDescription>{hoursError}</AlertDescription>
+                      </Alert>
+                    )}
+                    <div className="flex flex-wrap gap-6">
+                      <div>
+                        <p className="text-xs text-muted-foreground">Clocked in</p>
+                        <p className="text-2xl font-semibold tabular-nums">{formatSeconds(hours.totals.clockSeconds)}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-muted-foreground">Noted on tasks</p>
+                        <p className="text-2xl font-semibold tabular-nums">{formatSeconds(hours.totals.notedMinutes * 60)}</p>
+                      </div>
+                      {hoursLoading && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground self-center" />}
+                    </div>
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                      {([
+                        { id: 'hours-by-project', title: 'By project', head: 'Project', rows: hours.byProject.map((r) => ({ key: r.projectId ?? 'none', ...r })) },
+                        { id: 'hours-by-person', title: 'By person', head: 'Person', rows: hours.byPerson.map((r) => ({ key: r.userId, ...r })) },
+                      ]).map((table) => (
+                        <div key={table.id} data-testid={table.id} className="min-w-0 overflow-x-auto">
+                          <p className="text-sm font-medium mb-1">{table.title}</p>
+                          {table.rows.length === 0 ? (
+                            <p className="text-sm text-muted-foreground py-2">No hours in this time</p>
+                          ) : (
+                            <table className="w-full">
+                              <thead>
+                                <tr className="border-b border-border">
+                                  <th className={th}>{table.head}</th>
+                                  <th className={thNum}>Clocked in</th>
+                                  <th className={thNum}>Noted on tasks</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {table.rows.map((r) => (
+                                  <tr key={r.key} className="border-b border-border/60 last:border-0">
+                                    <td className={td}>{r.name}</td>
+                                    <td className={tdNum}>{formatSeconds(r.clockSeconds)}</td>
+                                    <td className={tdNum}>{formatSeconds(r.notedMinutes * 60)}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          )}
+                        </div>
+                      ))}
                     </div>
                   </CardContent>
                 </Card>
@@ -891,11 +826,11 @@ export const Reports: React.FC = () => {
                     <CardHeader className="pb-2">
                       <div className="flex items-center gap-2">
                         <LayoutDashboard className="h-4 w-4 text-muted-foreground" />
-                        <CardTitle>Task overview</CardTitle>
+                        <CardTitle>Latest changes</CardTitle>
                       </div>
-                      <p className="text-sm text-muted-foreground">Recent activity</p>
+                      <p className="text-sm text-muted-foreground">Tasks added in this time, last changed first</p>
                     </CardHeader>
-                    <CardContent>
+                    <CardContent data-testid="recent-tasks">
                       {recentTasks.length === 0 ? (
                         <p className="text-sm text-muted-foreground py-4">No tasks yet</p>
                       ) : (
@@ -909,10 +844,10 @@ export const Reports: React.FC = () => {
                               <div className="min-w-0 flex-1">
                                 <p className="font-medium text-foreground truncate">{t.title}</p>
                                 <p className="text-xs text-muted-foreground">
-                                  {t.assignees?.length ? t.assignees.map((a) => a.displayName).join(', ') : 'Unassigned'} · {statusLabels[t.status] || t.status}
+                                  {t.assignees?.length ? t.assignees.map((a) => a.displayName).join(', ') : 'Unassigned'} · {statusTitle(t, columns)}
                                 </p>
                               </div>
-                              <div className="w-2 h-2 rounded-full shrink-0 ml-2" style={{ backgroundColor: DEFAULT_COLUMNS.find((c) => c.id === t.status)?.color || '#9E9E9E' }} />
+                              <div className="w-2 h-2 rounded-full shrink-0 ml-2" style={{ backgroundColor: statusColor(t, columns) }} />
                               <ArrowRight className="w-4 h-4 text-muted-foreground shrink-0 ml-2" />
                             </li>
                           ))}
@@ -923,187 +858,158 @@ export const Reports: React.FC = () => {
 
                   <Card>
                     <CardHeader className="pb-2">
-                      <div className="flex items-center gap-2">
-                        <Users className="h-4 w-4 text-muted-foreground" />
-                        <CardTitle>Tasks by user</CardTitle>
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <Users className="h-4 w-4 text-muted-foreground" />
+                            <CardTitle>Tasks by person</CardTitle>
+                          </div>
+                          <p className="text-sm text-muted-foreground">Tasks added in this time. A task with two people counts for both.</p>
+                        </div>
+                        {mayExport && <CsvButton onClick={csvWorkload} label="tasks by person" />}
                       </div>
-                      <p className="text-sm text-muted-foreground">Workload per assignee</p>
                     </CardHeader>
-                    <CardContent>
-                      {tasksByUser.length === 0 ? (
-                        <p className="text-sm text-muted-foreground py-4">No assigned tasks</p>
+                    <CardContent data-testid="workload">
+                      {workload.length === 0 ? (
+                        <p className="text-sm text-muted-foreground py-4">No tasks in this time</p>
                       ) : (
                         <div className="space-y-3">
-                          {tasksByUser.map(({ userId, displayName, count, done }) => {
-                            const pct = totalTasks > 0 ? Math.round((count / totalTasks) * 100) : 0;
-                            const donePct = count > 0 ? Math.round((done / count) * 100) : 0;
-                            return (
-                              <div key={userId} className="flex items-center justify-between p-3 rounded-lg bg-muted/50 hover:bg-muted/80 transition-colors">
-                                <div className="flex items-center gap-3 min-w-0">
-                                  <div className="w-8 h-8 rounded-full bg-info-soft flex items-center justify-center text-info-soft-foreground font-medium text-sm shrink-0">
-                                    {displayName.charAt(0).toUpperCase()}
-                                  </div>
-                                  <div>
-                                    <p className="font-medium text-foreground truncate">{displayName}</p>
-                                    <p className="text-xs text-muted-foreground">{count} tasks · {donePct}% done</p>
-                                  </div>
+                          {workload.map((w) => (
+                            <div key={w.key} className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className="w-8 h-8 rounded-full bg-info-soft flex items-center justify-center text-info-soft-foreground font-medium text-sm shrink-0">
+                                  {w.userId ? w.name.charAt(0).toUpperCase() : '–'}
                                 </div>
-                                <div className="text-right shrink-0">
-                                  <span className="font-semibold text-foreground">{count}</span>
-                                  <span className="text-xs text-muted-foreground ml-1">({pct}%)</span>
+                                <div className="min-w-0">
+                                  <p className="font-medium text-foreground truncate">{w.name}</p>
+                                  <p className="text-xs text-muted-foreground">
+                                    {w.done} done · {w.open} open{w.overdue > 0 ? ` · ${w.overdue} overdue` : ''}
+                                  </p>
                                 </div>
                               </div>
-                            );
-                          })}
+                              <div className="text-right shrink-0">
+                                <span className="font-semibold text-foreground">{w.tasks}</span>
+                                <span className="text-xs text-muted-foreground ml-1">tasks · on {w.share}%</span>
+                              </div>
+                            </div>
+                          ))}
                         </div>
                       )}
                     </CardContent>
                   </Card>
                 </div>
 
-                {/* Workspace Dashboard — a per-workspace breakdown only makes
-                    sense while the sidebar isn't already scoping to one. */}
-                {isAll && (
+                {/* Workspaces — a per-workspace breakdown only makes sense
+                    while the report covers all workspaces. Real workspaces only. */}
+                {coversAll && workspaceStats.length > 0 && (
                 <Card>
                   <CardHeader className="pb-2">
                     <div className="flex items-center gap-2">
                       <Briefcase className="h-4 w-4 text-muted-foreground" />
-                      <CardTitle>Workspace dashboard</CardTitle>
+                      <CardTitle>Workspaces</CardTitle>
                     </div>
-                    <p className="text-sm text-muted-foreground">Projects and tasks per workspace</p>
+                    <p className="text-sm text-muted-foreground">Projects, and tasks added in this time, per workspace</p>
                   </CardHeader>
                   <CardContent>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                      {workspaceStats.map((ws) => {
-                        const rate = ws.taskCount > 0 ? Math.round((ws.completedCount / ws.taskCount) * 100) : 0;
-                        return (
-                          <div key={ws.workspaceId} onClick={() => navigate('/dashboard')} className="p-4 rounded-lg border border-border hover:border-primary/50 hover:bg-primary/10 cursor-pointer transition-all">
-                            <div className="flex items-center gap-2 mb-2">
-                              <FolderKanban className="w-4 h-4 text-primary" />
-                              <span className="font-medium text-foreground">{ws.name}</span>
-                            </div>
-                            <div className="flex gap-4 text-sm">
-                              <span className="text-muted-foreground">{ws.projectCount} projects</span>
-                              <span className="text-muted-foreground">{ws.taskCount} tasks</span>
-                            </div>
-                            <div className="mt-2 h-1 bg-foreground/10 rounded-full overflow-hidden">
-                              <div className="h-full rounded-full bg-foreground/70" style={{ width: `${rate}%` }} />
-                            </div>
-                            <p className="text-xs text-muted-foreground mt-1">{rate}% complete</p>
+                      {workspaceStats.map((ws) => (
+                        <button
+                          type="button"
+                          key={ws.workspaceId}
+                          aria-label={`Open ${ws.name}`}
+                          onClick={() => {
+                            selectWorkspace(ws.workspaceId);
+                            navigate('/dashboard');
+                          }}
+                          className="text-left p-4 rounded-lg border border-border hover:border-primary/50 hover:bg-primary/10 cursor-pointer transition-all"
+                        >
+                          <div className="flex items-center gap-2 mb-2">
+                            <FolderKanban className="w-4 h-4 text-primary" />
+                            <span className="font-medium text-foreground">{ws.name}</span>
                           </div>
-                        );
-                      })}
+                          <div className="flex gap-4 text-sm">
+                            <span className="text-muted-foreground">{ws.projectCount} projects</span>
+                            <span className="text-muted-foreground">{ws.added} tasks added</span>
+                          </div>
+                          <div className="mt-2 h-1 bg-foreground/10 rounded-full overflow-hidden">
+                            <div className="h-full rounded-full bg-foreground/70" style={{ width: `${ws.rate}%` }} />
+                          </div>
+                          <p className="text-xs text-muted-foreground mt-1">{ws.rate}% of them done</p>
+                        </button>
+                      ))}
                     </div>
                   </CardContent>
                 </Card>
                 )}
 
-                {/* Organization Members */}
-                {organization?.members && organization.members.length > 0 && (
-                  <Card>
-                    <CardHeader className="pb-2">
-                      <div className="flex items-center gap-2">
-                        <Users className="h-4 w-4 text-muted-foreground" />
-                        <CardTitle>Users</CardTitle>
-                      </div>
-                      <p className="text-sm text-muted-foreground">Organization members</p>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="flex flex-wrap gap-3">
-                        {Array.from(
-                          new Map(
-                            organization.members.map((m: { userId: string; displayName?: string; email?: string; role?: string; photoURL?: string; }) => [m.userId, m])
-                          ).values()
-                        )
-                          // Hide stale members that have no workload, but always keep the owner visible
-                          .filter((m: { userId: string; }) => {
-                            const workload = tasksByUser.find((w) => w.userId === m.userId);
-                            const count = workload?.count ?? 0;
-                            return count > 0 || m.userId === organization.ownerId;
-                          })
-                          .map((m: { userId: string; displayName?: string; email?: string; role?: string; photoURL?: string; }) => {
-                          const workload = tasksByUser.find((w) => w.userId === m.userId);
-                          return (
-                            <div key={m.userId} className="flex items-center gap-2 px-3 py-2 rounded-lg bg-muted/40 border border-border">
-                              <MemberAvatar name={m.displayName || m.email || '?'} photoURL={m.photoURL} />
-                              <div>
-                                <p className="font-medium text-foreground text-sm">{m.displayName || m.email || 'Unknown'}</p>
-                                <p className="text-xs text-muted-foreground">{workload?.count ?? 0} tasks · {m.role || 'member'}</p>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </CardContent>
-                  </Card>
-                )}
-
-                {/* Project Progress and Task Distribution */}
+                {/* Tasks per project, and the team */}
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                   <Card>
                     <CardHeader>
-                      <CardTitle>Project progress</CardTitle>
-                      <p className="text-sm text-muted-foreground">Completion by project</p>
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <CardTitle>Tasks per project</CardTitle>
+                          <p className="text-sm text-muted-foreground">Added and finished in this time; open and overdue now</p>
+                        </div>
+                        {mayExport && <CsvButton onClick={csvProjects} label="tasks per project" />}
+                      </div>
                     </CardHeader>
-                    <CardContent>
-                      {filteredProjects.length === 0 ? (
+                    <CardContent data-testid="project-table" className="overflow-x-auto">
+                      {perProject.length === 0 ? (
                         <div className="text-center py-12 text-muted-foreground">
                           <BarChart3 className="h-5 w-5 mx-auto mb-3 text-muted-foreground" />
-                          <p>{reportWorkspaceId === ALL_WORKSPACES_ID ? 'No projects to display' : 'No projects in this workspace'}</p>
+                          <p>{coversAll ? 'No projects yet' : 'No projects in this workspace'}</p>
                         </div>
                       ) : (
-                        <div className="space-y-4">
-                          {filteredProjects.map((project) => {
-                            const scoped = projectTaskStatsInRange.get(project.projectId) ?? {
-                              totalTasks: 0,
-                              completedTasks: 0,
-                            };
-                            const progress = scoped.totalTasks > 0
-                              ? Math.round((scoped.completedTasks / scoped.totalTasks) * 100) : 0;
-                            return (
-                              <div key={project.projectId} onClick={() => navigate(`/project/${project.projectId}`)} className="cursor-pointer hover:bg-muted/50 rounded-lg p-2 -mx-2 transition-colors">
-                                <div className="flex items-center justify-between mb-2">
-                                  <span className="font-medium">{project.name}</span>
-                                  <span className="text-sm text-muted-foreground">{progress}%</span>
-                                </div>
-                                <div className="h-1 bg-foreground/10 rounded-full overflow-hidden">
-                                  <div className="h-full rounded-full bg-foreground/70 transition-all" style={{ width: `${progress}%` }} />
-                                </div>
-                                <p className="text-xs text-muted-foreground mt-1">{scoped.completedTasks} of {scoped.totalTasks} tasks completed</p>
-                              </div>
-                            );
-                          })}
-                        </div>
+                        <table className="w-full">
+                          <thead>
+                            <tr className="border-b border-border">
+                              <th className={th}>Project</th>
+                              <th className={thNum}>Added</th>
+                              <th className={thNum}>Finished</th>
+                              <th className={thNum}>Open</th>
+                              <th className={thNum}>Overdue</th>
+                              <th className={thNum}>Done rate</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {perProject.map((p) => (
+                              <tr
+                                key={p.projectId}
+                                onClick={() => navigate(`/project/${p.projectId}`)}
+                                className="border-b border-border/60 last:border-0 cursor-pointer hover:bg-muted/50"
+                              >
+                                <td className={`${td} font-medium`}>{p.name}</td>
+                                <td className={tdNum}>{p.added}</td>
+                                <td className={tdNum}>{p.finished}</td>
+                                <td className={tdNum}>{p.open}</td>
+                                <td className={`${tdNum} ${p.overdue > 0 ? 'text-destructive' : ''}`}>{p.overdue}</td>
+                                <td className={tdNum}>{p.rate}%</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       )}
                     </CardContent>
                   </Card>
 
                   <Card>
                     <CardHeader>
-                      <CardTitle>Team members</CardTitle>
-                      <p className="text-sm text-muted-foreground">Organization members</p>
+                      <CardTitle>Team</CardTitle>
+                      <p className="text-sm text-muted-foreground">
+                        {coversAll ? 'Everybody in the organisation' : `People on the projects of ${scopeName}`}
+                      </p>
                     </CardHeader>
-                    <CardContent>
-                      {!organization?.members || organization.members.length === 0 ? (
+                    <CardContent data-testid="team-list">
+                      {team.length === 0 || !organization ? (
                         <div className="text-center py-12 text-muted-foreground">
                           <Users className="h-5 w-5 mx-auto mb-3 text-muted-foreground" />
                           <p>No team members yet</p>
                         </div>
                       ) : (
-                        <div className="space-y-4">
-                          {Array.from(
-                            new Map(
-                              organization.members.map((m: { userId: string; displayName?: string; email?: string; role?: string; photoURL?: string; }) => [m.userId, m])
-                            ).values()
-                          )
-                            .filter((m: { userId: string }) => {
-                              const workload = tasksByUser.find((w) => w.userId === m.userId);
-                              const count = workload?.count ?? 0;
-                              return count > 0 || m.userId === organization.ownerId;
-                            })
-                            .map((m: { userId: string; displayName?: string; email?: string; role?: string; photoURL?: string; }) => {
-                            const workload = tasksByUser.find((w) => w.userId === m.userId);
-                            const count = workload?.count ?? 0;
+                        <div className="space-y-2">
+                          {team.map((m) => {
+                            const count = workloadOf.get(m.userId)?.tasks ?? 0;
                             const isOwner = m.userId === organization.ownerId;
                             const displayName = m.displayName || m.email || 'Unknown';
                             return (
@@ -1155,20 +1061,20 @@ export const Reports: React.FC = () => {
         )}
 
         {/* Business Reports Tab */}
-        {activeTab === 'business' && (
+        {activeTab === 'business' && mayContracts && (
           <>
             {businessError && (
               <Alert variant="destructive">
                 <AlertCircle className="h-4 w-4" />
-                <AlertTitle>Error loading business data</AlertTitle>
+                <AlertTitle>Contracts could not be loaded</AlertTitle>
                 <AlertDescription>{businessError}</AlertDescription>
               </Alert>
             )}
-            {businessLoading ? (
+            {businessLoading && businessContracts === null ? (
               <div className="flex justify-center py-16">
                 <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
               </div>
-            ) : businessContracts.length === 0 ? (
+            ) : businessContracts === null ? null : businessContracts.length === 0 ? (
               <div className="text-center py-16 text-muted-foreground border border-border rounded-lg">
                 <FileText className="h-5 w-5 mx-auto mb-3 text-muted-foreground" />
                 <p className="text-sm font-medium text-foreground">No contracts yet</p>
@@ -1186,24 +1092,24 @@ export const Reports: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-4">
                     <Select value={selectedCurrency} onValueChange={setSelectedCurrency}>
-                      <SelectTrigger className="w-[180px]">
-                        <SelectValue placeholder="All Currencies" />
+                      <SelectTrigger className="w-[220px]">
+                        <SelectValue placeholder="All currencies" />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="ALL">All Currencies</SelectItem>
-                        {businessMetrics.currencies.map((currency) => (
-                          <SelectItem key={currency} value={currency}>
-                            {CURRENCY_SYMBOLS[currency]?.symbol || '$'} {currency} - {CURRENCY_SYMBOLS[currency]?.name || currency}
+                        <SelectItem value="ALL">All currencies</SelectItem>
+                        {businessMetrics.byCurrency.map((c) => (
+                          <SelectItem key={c.currency} value={c.currency}>
+                            {c.symbol} {c.currency}{c.label !== c.currency ? ` - ${c.label}` : ''}
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
                     <p className="text-sm text-muted-foreground">
-                      Showing {businessMetrics.selectedCurrency === 'ALL' ? 'all currencies' : businessMetrics.selectedCurrency}
+                      Contracts are for the whole organisation, not one workspace. Rejected contracts are not counted as money.
                     </p>
                   </div>
-                  <Button variant="outline" size="sm" onClick={fetchBusinessData}>
-                    <RefreshCw className="w-4 h-4" />
+                  <Button variant="outline" size="sm" onClick={() => void fetchBusinessData()} disabled={businessLoading}>
+                    <RefreshCw className={`w-4 h-4 ${businessLoading ? 'animate-spin' : ''}`} />
                     Refresh
                   </Button>
                 </div>
@@ -1211,10 +1117,10 @@ export const Reports: React.FC = () => {
                 {/* KPI Cards */}
                 <StatStrip
                   items={[
-                    { label: 'Total contracts', value: businessMetrics.totalContracts },
+                    { label: 'Contracts', value: businessMetrics.total },
                     { label: 'Total value', value: businessMetrics.totalValueText },
                     { label: 'Average value', value: businessMetrics.avgValueText },
-                    { label: 'Active contracts', value: businessMetrics.byStatus.accepted, tone: 'success' },
+                    { label: 'Active', value: businessMetrics.active, note: 'Accepted and not ended', tone: 'success' },
                   ]}
                 />
 
@@ -1222,7 +1128,7 @@ export const Reports: React.FC = () => {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <Card>
                     <CardHeader>
-                      <CardTitle>Contract Status</CardTitle>
+                      <CardTitle>Contract status</CardTitle>
                     </CardHeader>
                     <CardContent>
                       <div className="space-y-3">
@@ -1230,7 +1136,8 @@ export const Reports: React.FC = () => {
                           { status: 'Draft', count: businessMetrics.byStatus.draft, color: 'bg-muted-foreground/40' },
                           { status: 'Pending', count: businessMetrics.byStatus.pending, color: 'bg-warning' },
                           { status: 'Accepted', count: businessMetrics.byStatus.accepted, color: 'bg-success' },
-                          { status: 'Expired', count: businessMetrics.byStatus.expired, color: 'bg-destructive' },
+                          { status: 'Rejected', count: businessMetrics.byStatus.rejected, color: 'bg-destructive' },
+                          { status: 'Expired', count: businessMetrics.byStatus.expired, color: 'bg-muted-foreground' },
                         ].map((item) => (
                           <div key={item.status} className="flex items-center justify-between">
                             <div className="flex items-center gap-2">
@@ -1246,18 +1153,16 @@ export const Reports: React.FC = () => {
 
                   <Card>
                     <CardHeader>
-                      <CardTitle>By Currency</CardTitle>
+                      <CardTitle>By currency</CardTitle>
                     </CardHeader>
                     <CardContent>
                       <div className="space-y-3">
-                        {Object.entries(businessMetrics.byCurrency).map(([currency, data]) => (
-                          <div key={currency} className="flex items-center justify-between">
-                            <span>{data.symbol} {currency}</span>
+                        {businessMetrics.byCurrency.map((c) => (
+                          <div key={c.currency} className="flex items-center justify-between">
+                            <span>{c.symbol} {c.currency}</span>
                             <div className="text-right">
-                              <span className="font-medium block">{data.count} contracts</span>
-                              <span className="text-sm text-muted-foreground">
-                                {data.symbol}{data.value.toLocaleString()}
-                              </span>
+                              <span className="font-medium block">{c.count} contracts</span>
+                              <span className="text-sm text-muted-foreground">{c.valueText}</span>
                             </div>
                           </div>
                         ))}
@@ -1266,26 +1171,30 @@ export const Reports: React.FC = () => {
                   </Card>
                 </div>
 
-                {/* Top Clients */}
+                {/* Top Clients, ranked inside each currency */}
                 {businessMetrics.topClients.length > 0 && (
                   <Card>
                     <CardHeader>
-                      <CardTitle>Top Clients by Value ({businessMetrics.selectedCurrency === 'ALL' ? 'All Currencies' : businessMetrics.selectedCurrency})</CardTitle>
+                      <CardTitle>Top clients by value</CardTitle>
+                      <p className="text-sm text-muted-foreground">Ranked inside each currency</p>
                     </CardHeader>
-                    <CardContent>
-                      <div className="space-y-3">
-                        {businessMetrics.topClients.map((client) => (
-                          <div key={client.name} className="flex items-center justify-between p-3 bg-muted/40 rounded-lg">
-                            <div>
-                              <p className="font-medium">{client.name}</p>
-                              <p className="text-sm text-muted-foreground">{client.count} contracts</p>
+                    <CardContent className="space-y-4">
+                      {businessMetrics.topClients.map((group) => (
+                        <div key={group.currency} className="space-y-2">
+                          {businessMetrics.topClients.length > 1 && (
+                            <p className="text-xs font-medium text-muted-foreground">{group.currency}</p>
+                          )}
+                          {group.clients.map((client) => (
+                            <div key={`${group.currency}-${client.name}`} className="flex items-center justify-between p-3 bg-muted/40 rounded-lg">
+                              <div>
+                                <p className="font-medium">{client.name}</p>
+                                <p className="text-sm text-muted-foreground">{client.count} contracts</p>
+                              </div>
+                              <p className="font-semibold text-primary">{client.valueText}</p>
                             </div>
-                            <p className="font-semibold text-primary">
-                              {client.valueText}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
+                          ))}
+                        </div>
+                      ))}
                     </CardContent>
                   </Card>
                 )}
@@ -1296,35 +1205,30 @@ export const Reports: React.FC = () => {
                     <CardHeader>
                       <div className="flex items-center gap-2">
                         <AlertTriangle className="h-4 w-4 text-warning-soft-foreground" />
-                        <CardTitle className="text-warning-soft-foreground">Contracts Expiring Soon</CardTitle>
+                        <CardTitle className="text-warning-soft-foreground">Contracts ending soon</CardTitle>
                       </div>
                       <p className="text-sm text-warning-soft-foreground">
-                        {businessMetrics.expiringSoon.length} contract(s) expiring in the next 30 days
+                        {businessMetrics.expiringSoon.length} contract(s) end in the next 30 days
                       </p>
                     </CardHeader>
                     <CardContent>
                       <div className="space-y-2">
-                        {businessMetrics.expiringSoon.slice(0, 5).map((contract) => {
-                          const currencySymbol = CURRENCY_SYMBOLS[contract.currency || 'USD']?.symbol || '$';
-                          return (
-                            <div key={contract.contractId} className="flex items-center justify-between p-2 bg-card rounded border border-warning/50">
-                              <div>
-                                <p className="font-medium">{contract.title}</p>
-                                <p className="text-sm text-muted-foreground">{contract.client}</p>
-                              </div>
-                              <div className="text-right">
-                                <p className="text-sm font-medium text-warning-soft-foreground">
-                                  {format(new Date(contract.endDate!), 'MMM d, yyyy')}
-                                </p>
-                                {contract.value && (
-                                  <p className="text-xs text-muted-foreground">
-                                    {currencySymbol}{contract.value.toLocaleString()}
-                                  </p>
-                                )}
-                              </div>
+                        {businessMetrics.expiringSoon.slice(0, 5).map((contract) => (
+                          <div key={contract.contractId} className="flex items-center justify-between p-2 bg-card rounded border border-warning/50">
+                            <div>
+                              <p className="font-medium">{contract.title}</p>
+                              <p className="text-sm text-muted-foreground">{contract.client}</p>
                             </div>
-                          );
-                        })}
+                            <div className="text-right">
+                              <p className="text-sm font-medium text-warning-soft-foreground">
+                                {format(new Date(contract.endDate!), 'MMM d, yyyy')}
+                              </p>
+                              {contract.valueText && (
+                                <p className="text-xs text-muted-foreground">{contract.valueText}</p>
+                              )}
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     </CardContent>
                   </Card>
@@ -1336,30 +1240,6 @@ export const Reports: React.FC = () => {
         </div>
         </div>
       </main>
-
-      {/* Confirmation Dialog */}
-      <AlertDialog open={confirmDialog.open} onOpenChange={(open) => !open && setConfirmDialog({ ...confirmDialog, open: false })}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{confirmDialog.title}</AlertDialogTitle>
-            <AlertDialogDescription>{confirmDialog.description}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => setConfirmDialog({ ...confirmDialog, open: false })}>
-              Cancel
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                confirmDialog.onConfirm();
-                setConfirmDialog({ ...confirmDialog, open: false });
-              }}
-              className="bg-destructive hover:bg-destructive/90"
-            >
-              Confirm
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
 
       {/* Remove Member Dialog */}
       <AlertDialog open={!!memberToRemove} onOpenChange={(open) => !open && setMemberToRemove(null)}>
