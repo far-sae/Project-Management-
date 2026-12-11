@@ -24,13 +24,14 @@ vi.mock('@/services/supabase/config', () => ({
       }
       const next = () => (h.queue.length > 0 ? h.queue.shift() : h.answer);
       b.single = () => Promise.resolve(next());
+      b.maybeSingle = () => Promise.resolve(next());
       b.then = (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve(next()).then(res, rej);
       return b;
     },
   },
 }));
 
-import { ChatsUnavailable, createChat, listChats, renameChat, titleFrom } from '@/services/aiChat';
+import { ChatsUnavailable, createChat, keepMessageMedia, listChats, renameChat, titleFrom } from '@/services/aiChat';
 
 beforeEach(() => {
   h.calls = [];
@@ -91,6 +92,34 @@ describe('the chats', () => {
     h.answer = { data: null, error: null };
     await renameChat('c2', '   ');
     expect(h.calls[1].ops[0][1]).toMatchObject({ title: 'New chat' });
+  });
+
+  it('keeps how a reel is doing with its message, and leaves the rest of the message as it is', async () => {
+    const saved = { picked: 'auto', results: [], media: { a2: { stage: 'done', url: 'https://files.example/picture.jpg' } } };
+    h.queue = [{ data: { payload: saved }, error: null }, { data: null, error: null }];
+    await keepMessageMedia('m-2', 'a1', { stage: 'making', jobId: 'job-1' });
+    expect(h.calls.map((c) => c.table)).toEqual(['ai_chat_messages', 'ai_chat_messages']);
+    expect(h.calls[0].ops).toEqual([['select', 'payload'], ['eq', 'id', 'm-2']]);
+    expect(h.calls[1].ops[0][0]).toBe('update');
+    expect((h.calls[1].ops[0][1] as { payload: unknown }).payload).toEqual({
+      picked: 'auto', results: [], media: { a2: saved.media.a2, a1: { stage: 'making', jobId: 'job-1' } },
+    });
+    expect(h.calls[1].ops).toContainEqual(['eq', 'id', 'm-2']);
+  });
+
+  it('two changes to the reels of one message wait for each other, and a message that is gone is left alone', async () => {
+    h.queue = [
+      { data: { payload: {} }, error: null }, { data: null, error: null },
+      { data: { payload: { media: { a1: { stage: 'making' } } } }, error: null }, { data: null, error: null },
+    ];
+    await Promise.all([keepMessageMedia('m-2', 'a1', { stage: 'making' }), keepMessageMedia('m-2', 'a2', { stage: 'writing' })]);
+    // Read, write, read, write: the second read sees what the first wrote.
+    expect(h.calls.map((c) => c.ops[0][0])).toEqual(['select', 'update', 'select', 'update']);
+    expect((h.calls[3].ops[0][1] as { payload: unknown }).payload).toEqual({ media: { a1: { stage: 'making' }, a2: { stage: 'writing' } } });
+    h.calls = [];
+    h.answer = { data: null, error: null };
+    await keepMessageMedia('m-gone', 'a1', { stage: 'making' });
+    expect(h.calls.map((c) => c.ops[0][0])).toEqual(['select']);
   });
 
   it('tables not there yet: one plain error the page knows', async () => {

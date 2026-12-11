@@ -4,6 +4,7 @@ import type { CreditAction } from "../_credits/shared/actions.js";
 import { orgRoleOf, type OrgRole } from "../_signroom/context.js";
 import { AppError } from "../_signroom/errors.js";
 import { isUuid } from "../_signroom/validate.js";
+import { usesSocial } from "../_social/access.js";
 import { AiError, aiAppError, askStructured } from "./ai.js";
 import type { SignedInUser } from "./context.js";
 import { nowOf, type AutoDeps } from "./deps.js";
@@ -17,10 +18,13 @@ import {
   AI_DATA_LINES_MAX,
   AI_DATA_SECTIONS_MAX,
   AI_PART,
+  MEDIA_CLOSED_MESSAGE,
+  MEDIA_PER_PLAN_MAX,
   VIEWER_AGENTS,
   agentOf,
   agentPart,
   isAgentId,
+  mediaAskOf,
   type AgentId,
   type AiActionKind,
   type AiDataSection,
@@ -104,6 +108,24 @@ export function agentOpen(agent: AgentId, role: OrgRole | null, rows: Record<str
   if (area === "dashboard") return rows.dashboard !== "off";
   if (role === "viewer") return false;
   return given(rows[area]);
+}
+
+/**
+ * Whether a person may have a reel or a picture made from the AI page ("make
+ * a reel for me"). It is the marketing agent's work and it is made by Social
+ * media's AI Studio, so both must be open for them: the marketing agent as
+ * agentOpen says it, and Social media with the right to make posts (the same
+ * rule as the Studio's own routes, usesSocial; the Studio tab not closed).
+ * So: the owner always; an Org admin unless the owner closed the AI page, the
+ * marketing agent or Social media for them; a member only when the owner gave
+ * them all three; a viewer never. The Studio's routes check Social media again
+ * when the reel is made, for the workspace it is made in.
+ */
+export function mediaOpen(role: OrgRole | null, rows: Record<string, string>): boolean {
+  if (!agentOpen("email", role, rows)) return false;
+  if (role === "owner") return true;
+  if (rows.social_studio === "off") return false;
+  return usesSocial(role, rows.social ?? null);
 }
 
 // ── the request ─────────────────────────────────────────────────────────────
@@ -385,6 +407,15 @@ const KIND_SCHEMAS: Record<AiActionKind, z.ZodObject> = {
     title: z.string().describe("A few words to know the post by."),
     text: z.string().describe("The words of the post, ready to post."),
   }),
+  // No field here may be nothing: a picture has 0 seconds, and a caption idea is always written.
+  make_media: z.object({
+    type: z.literal("make_media"),
+    media: z.enum(["video", "image"]).describe("video for a reel or any other video; image for a picture."),
+    seconds: z.number().describe("A video's length in seconds: 8, 15, 20 or 30. 8 when the person named none. 0 for a picture."),
+    speaks: z.boolean().describe("true only when the person asked for a voice that speaks a line, and the video is 8 seconds."),
+    about: z.string().describe("What it is about, in a few of the person's own words: the offer, the business, where it goes. At most 300 characters."),
+    caption: z.string().describe("The caption idea, in one short sentence."),
+  }),
   draft_invoice: z.object({
     type: z.literal("draft_invoice"),
     customer: opt("A lead ref (L1) who has an email, or null when the customer is not a lead."),
@@ -432,8 +463,8 @@ function blanksToNull(item: unknown, schema: z.ZodObject): unknown {
   return out;
 }
 
-function shapeOf(agent: AgentId, kindOf: Record<AiActionKind, z.ZodObject>) {
-  const kinds = agentOf(agent).kinds;
+function shapeOf(agent: AgentId, kindOf: Record<AiActionKind, z.ZodObject>, without: readonly AiActionKind[] = []) {
+  const kinds = agentOf(agent).kinds.filter((k) => !without.includes(k));
   const actions =
     kinds.length === 0
       ? z.array(z.object({ type: z.literal("none") })).describe("Always empty: this agent plans no changes.")
@@ -449,8 +480,12 @@ function shapeOf(agent: AgentId, kindOf: Record<AiActionKind, z.ZodObject>) {
 
 /** A reply as the rest of the app knows it, for one agent: null for what is missing. */
 export const outputSchemaOf = (agent: AgentId) => shapeOf(agent, KIND_SCHEMAS);
-/** The shape the AI is asked to answer in: the same, with "" for a missing text or choice. */
-export const sentShapeOf = (agent: AgentId) => shapeOf(agent, SENT_KINDS);
+/**
+ * The shape the AI is asked to answer in: the same, with "" for a missing text
+ * or choice. `without`: kinds of the agent this person may not have planned
+ * (a reel, for somebody without Social media), so the AI cannot write them.
+ */
+export const sentShapeOf = (agent: AgentId, without: readonly AiActionKind[] = []) => shapeOf(agent, SENT_KINDS, without);
 
 /** The reply as the server takes it: each change is checked on its own, so one bad change does not lose the rest. */
 const ReplySchema = z.object({ reply: z.string(), question: z.string().nullable(), actions: z.array(z.unknown()) });
@@ -465,7 +500,7 @@ How you answer:
 - question: one short question when you cannot tell what to do (for example which of two projects). Then plan no changes.
 - When something cannot be done with your changes, say so plainly and say which page of the app it is on. Never talk about set-up, settings of the server, databases or code.
 - In a change, write "" (an empty text) where these rules say null for a text or a choice. Only an amount or another number can be null.
-- Other agents may be working on this same message, each on its own part: Projects (projects, tasks, people of the team), Sales (leads, deals, companies, quotes), Email (email and social drafts), HR (leave, hours, pay), Money (invoices, payments, agreements, expenses), Reports (counting). Never say that you cannot do a thing another agent does: leave that part to that agent and say nothing about it, or one short sentence naming the agent that does it. When nothing in the message is yours, reply is an empty text and you plan nothing.
+- Other agents may be working on this same message, each on its own part: Projects (projects, tasks, people of the team), Sales (leads, deals, companies, quotes), Email (email and social drafts, and reels and pictures made with AI), HR (leave, hours, pay), Money (invoices, payments, agreements, expenses), Reports (counting). Never say that you cannot do a thing another agent does: leave that part to that agent and say nothing about it, or one short sentence naming the agent that does it. When nothing in the message is yours, reply is an empty text and you plan nothing.
 - Use only refs that are in the data (P1, T3, U2, L1…). To use something an earlier change of this same plan makes, write A and its number: A1 is the first change of the plan.
 - Dates: today and the next days are listed with their weekday names. "next Friday" is the first Friday after today; "tomorrow", "in two weeks" count from today. Write every date as YYYY-MM-DD.
 - At most ${AI_CHAT_MAX_ACTIONS} changes.`;
@@ -535,17 +570,33 @@ Totals: add up each currency on its own, never mix currencies. An invoice is ove
 Count carefully and say what you counted. When the data does not have what is needed, say so. You plan no changes: actions is always empty.`,
 };
 
+/**
+ * What the marketing agent is told about reels and pictures: how to plan one
+ * for a person who may have them made, and the one sentence to say to a person
+ * who may not. The server decides which (mediaOpen), never the page's data.
+ */
+const MEDIA_RULES = {
+  open: `You can also have a reel or a picture made with AI:
+- make_media: a reel (a short upright video) or a picture for social media, only when the person asks you to make one now ("make a reel about…", "make me a 15 second video for Instagram", "make a picture post for…"). Not for a task or a reminder about a video. media: video or image. seconds: 8, 15, 20 or 30 for a video (8 when the person named no length; the nearest of these when they named another), 0 for a picture. speaks: true only when the person asked for a voice that speaks a line and the video is 8 seconds; a longer video has music and natural sound only, and you say so when they asked for a voice. about: what it is about, in a few of the person's own words. caption: the caption idea in one short sentence. One make_media for each reel or picture asked for, at most ${MEDIA_PER_PLAN_MAX}.
+In reply say what will be made, how long it is, and the caption idea. Say that the plan shows what it costs in credits and that nothing is made or charged until they press "Yes, do it". Never name a number of credits yourself. It takes a few minutes and is never posted by you: when it is ready the person opens it in New post and posts it themself. When it is not clear what the reel is about, ask.`,
+  closed: `This person may not have reels, videos or pictures made with AI. When they ask for one, plan nothing for it and say exactly this sentence: "${MEDIA_CLOSED_MESSAGE}"`,
+};
+
 /** Text placed inside a tag cannot open or close one. */
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const weekdayOf = (day: string): string => WEEKDAYS[new Date(`${day}T12:00:00Z`).getUTCDay()];
 const addDays = (day: string, n: number): string => new Date(Date.parse(`${day}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
-export function systemOf(agent: AgentId, viewer: boolean): string {
+/** What is known of the person beyond "a viewer": `media`, whether they may have a reel or a picture made (mediaOpen). */
+export type TurnRights = { media?: boolean };
+
+export function systemOf(agent: AgentId, viewer: boolean, rights: TurnRights = {}): string {
   const name = agentOf(agent).name;
   const head = `You are the ${name} agent, one of the AI agents of a work app (projects, CRM, email, HR, invoices). ${AGENT_RULES[agent]}`;
+  const media = agent === "email" && !viewer ? `\n\n${rights.media ? MEDIA_RULES.open : MEDIA_RULES.closed}` : "";
   const look = viewer ? "\n\nThis person can only look at things in this team, not change them: plan no changes, only answer." : "";
-  return `${head}${look}\n\n${COMMON}`;
+  return `${head}${media}${look}\n\n${COMMON}`;
 }
 
 export function promptOf(input: Input, today: string): string {
@@ -571,12 +622,19 @@ function tidyStrings(v: unknown): unknown {
   return v;
 }
 
-export function checkedReply(raw: z.infer<typeof ReplySchema>, agent: AgentId, viewer: boolean): AiTurnReply {
-  const reply = clip(raw.reply, REPLY_MAX);
+/**
+ * `rights.media`: whether the person may have a reel or a picture made. When
+ * they may not, a make_media the AI still wrote is taken out and the person
+ * reads the one sentence that says who it is for.
+ */
+export function checkedReply(raw: z.infer<typeof ReplySchema>, agent: AgentId, viewer: boolean, rights: TurnRights = {}): AiTurnReply {
+  let reply = clip(raw.reply, REPLY_MAX);
   const question = clip(raw.question, QUESTION_MAX) || null;
   const kinds = agentOf(agent).kinds;
   const actions: RawAction[] = [];
   let dropped = 0;
+  let media = 0;
+  let refused = false;
   for (const item of raw.actions) {
     const type = item && typeof item === "object" ? (item as { type?: unknown }).type : null;
     const schema = typeof type === "string" && (kinds as readonly string[]).includes(type) ? KIND_SCHEMAS[type as AiActionKind] : null;
@@ -585,7 +643,26 @@ export function checkedReply(raw: z.infer<typeof ReplySchema>, agent: AgentId, v
       dropped++;
       continue;
     }
+    if (parsed.data.type === "make_media") {
+      if (!rights.media) {
+        refused = true;
+        continue;
+      }
+      // Only a kind and a length from the list, and words of the length the Studio takes.
+      const ask = mediaAskOf(parsed.data);
+      if (!ask || media >= MEDIA_PER_PLAN_MAX) {
+        dropped++;
+        continue;
+      }
+      media++;
+      if (actions.length < AI_CHAT_MAX_ACTIONS) actions.push({ type: "make_media", ...ask });
+      continue;
+    }
     if (actions.length < AI_CHAT_MAX_ACTIONS) actions.push(tidyStrings(parsed.data) as RawAction);
+  }
+  if (refused && !viewer && !reply.includes(MEDIA_CLOSED_MESSAGE)) {
+    // With nothing else planned, what the AI said was about the reel: the sentence takes its place.
+    reply = actions.length > 0 && reply ? `${reply}\n\n${MEDIA_CLOSED_MESSAGE}` : MEDIA_CLOSED_MESSAGE;
   }
   if (question || viewer) return { reply, question, actions: [], dropped: dropped + actions.length };
   return { reply, question: null, actions, dropped };
@@ -620,6 +697,8 @@ export async function aiTurn(deps: AutoDeps, user: SignedInUser, body: Record<st
   }
 
   const viewer = role === "viewer";
+  // A reel or a picture: only for somebody with the marketing agent and Social media. Decided here, never by the page's data.
+  const rights: TurnRights = { media: input.agent === "email" && mediaOpen(role, rows) };
   const today = dayIn(now, input.timeZone);
   const credits = deps.credits ?? FREE;
   const ref = newRef("ai-chat");
@@ -630,9 +709,9 @@ export async function aiTurn(deps: AutoDeps, user: SignedInUser, body: Record<st
       { store: workspaceId ? deps.store : { insertUsage: async () => undefined }, claude: deps.claude },
       {
         tag: { workspaceId: workspaceId ?? "", feature: AI_CHAT_FEATURE, userId: user.id },
-        system: systemOf(input.agent, viewer),
+        system: systemOf(input.agent, viewer, rights),
         messages: [{ role: "user", content: promptOf(input, today) }],
-        schema: sentShapeOf(input.agent),
+        schema: sentShapeOf(input.agent, rights.media ? [] : ["make_media"]),
         accept: ReplySchema,
         effort: "medium",
         maxTokens: AI_CHAT_MAX_TOKENS,
@@ -644,5 +723,5 @@ export async function aiTurn(deps: AutoDeps, user: SignedInUser, body: Record<st
     if (e instanceof AiError) throw aiAppError(e);
     throw e;
   }
-  return checkedReply(output, input.agent, viewer);
+  return checkedReply(output, input.agent, viewer, rights);
 }

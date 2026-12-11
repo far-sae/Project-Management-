@@ -6,16 +6,17 @@
 import { PageCredits } from '@/components/credits/PageCredits';
 import { creditsChanged } from '@/services/creditsSignal';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useReducedMotion } from 'framer-motion';
 import { ArrowUp, Menu, PanelLeftOpen, Sparkles, SquarePen, X } from 'lucide-react';
-import { agentOf, AI_CHAT_MESSAGE_MAX, isAgentId, routeAgents, type AgentId } from '../../api/_automation/shared/aiChat';
+import { agentOf, AI_CHAT_MESSAGE_MAX, asksForMedia, isAgentId, MEDIA_CLOSED_MESSAGE, mediaOnly, routeAgents, type AgentId } from '../../api/_automation/shared/aiChat';
 import { AppHeader } from '@/components/layout/AppHeader';
 import { AgentAvatar } from '@/components/aiChat/AgentAvatar';
 import { AgentCard } from '@/components/aiChat/AgentCard';
 import { AgentPanel } from '@/components/aiChat/AgentPanel';
 import { AgentPicker, type Picked } from '@/components/aiChat/AgentPicker';
 import { ChatList } from '@/components/aiChat/ChatList';
+import { MediaCard } from '@/components/aiChat/MediaCard';
 import { PlanList } from '@/components/aiChat/PlanList';
 import { useAiSetup } from '@/components/aiChat/useAiSetup';
 import { OutOfCreditsHint } from '@/components/credits/OutOfCreditsHint';
@@ -23,17 +24,25 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { useProjects } from '@/hooks/useProjects';
 import { applyItems } from '@/lib/aiChat/apply';
+import { againWork, composerStartOf, holdMedia, isMediaItem, mediaWorkOf, mediaWorksOf, startMedia, type MediaWork } from '@/lib/aiChat/media';
 import { realReaders } from '@/lib/aiChat/read';
 import { answerText, historyOf, newRun, routeBefore, runAgents, type AgentRun } from '@/lib/aiChat/run';
 import type { ItemResult, PlanItem } from '@/lib/aiChat/types';
 import { publicMessage } from '@/lib/publicError';
+import { handComposerStart } from '@/lib/socialStudio';
 import { cn } from '@/lib/utils';
 import {
-  addMessage, askAgent, ChatsUnavailable, createChat, deleteChat, listChats, listMessages, renameChat, updateMessage, type AiChat,
+  addMessage, askAgent, ChatsUnavailable, createChat, deleteChat, keepMessageMedia, listChats, listMessages, renameChat, updateMessage, type AiChat,
 } from '@/services/aiChat';
+import { studioMedia, studioWrite } from '@/services/social/studio';
 
-/** What an answer keeps: who worked on it, what they did, and what became of the plan. */
-type AnswerPayload = { picked?: Picked; runs?: AgentRun[]; results?: ItemResult[]; dismissed?: boolean };
+/**
+ * What an answer keeps: who worked on it, what they did, and what became of
+ * the plan. `media`: the reels and pictures the person said yes to, by the id
+ * of their plan item, each with its job and then its file. `notice`: a
+ * sentence the page itself adds under the agents' words.
+ */
+type AnswerPayload = { picked?: Picked; runs?: AgentRun[]; results?: ItemResult[]; dismissed?: boolean; media?: Record<string, MediaWork>; notice?: string };
 /** `key` stays the same for the life of the page (React's key, the side panel); `id` becomes the saved row's id. */
 type Shown = { key: string; id: string; role: 'user' | 'assistant'; content: string; payload: AnswerPayload; saved: boolean };
 
@@ -50,9 +59,11 @@ const chatsHiddenBefore = (): boolean => {
 /** The list of chats stands beside the conversation (not over it) from this width on. */
 const wideScreen = (): boolean => typeof window.matchMedia !== 'function' || window.matchMedia('(min-width: 768px)').matches;
 
-const EXAMPLES: Array<{ agent: AgentId; text: string }> = [
+/** `media`: only for somebody who may have a reel made. */
+const EXAMPLES: Array<{ agent: AgentId; text: string; media?: boolean }> = [
   { agent: 'projects', text: 'Create a project for our new website with 5 tasks, due next Friday' },
   { agent: 'reports', text: 'Which tasks are overdue, and who has them?' },
+  { agent: 'email', text: 'Make a reel about our December offer', media: true },
   { agent: 'sales', text: 'Add a lead Priya Nair from Northwind Studio and a follow-up for Friday' },
   { agent: 'email', text: 'Draft an email to welcome new clients' },
   { agent: 'hr', text: 'Book annual leave from 21 to 24 December' },
@@ -76,6 +87,7 @@ export const AiPage: React.FC = () => {
   const setup = useAiSetup();
   const { projects } = useProjects();
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const reduce = useReducedMotion();
 
   const [chats, setChats] = useState<AiChat[]>([]);
@@ -176,7 +188,11 @@ export const AiPage: React.FC = () => {
     setListOpen(false);
     try {
       const list = await listMessages(id);
-      setMessages(list.map((m) => ({ key: m.id, id: m.id, role: m.role, content: m.content, payload: m.payload as AnswerPayload, saved: true })));
+      setMessages(list.map((m) => {
+        // What was saved is data: a reel comes back only in the shape a reel has.
+        const payload = m.payload as AnswerPayload;
+        return { key: m.id, id: m.id, role: m.role, content: m.content, payload: payload.media ? { ...payload, media: mediaWorksOf(payload.media) } : payload, saved: true };
+      }));
     } catch (err) {
       setMessages([]);
       setError(publicMessage(err, 'This chat could not be opened.'));
@@ -233,13 +249,18 @@ export const AiPage: React.FC = () => {
     if (!message || busy || !setup.ready) return;
     const env = setup.env(focusProjectId);
     if (!env) return;
+    // "Make a reel…" from somebody who may not have one made: they are told so at once, and no agent is asked or paid for.
+    const noMedia = !setup.canMakeMedia && asksForMedia(message);
+    const declined = noMedia && mediaOnly(message);
     // On Auto the conversation goes on with the agent that is working on it: an answer to its question is its to finish.
     const before = routeBefore([...messages].reverse().find((m) => m.role === 'assistant')?.payload.runs);
-    const agents = onlyAgent ? [onlyAgent] : picked === 'auto' ? routeAgents(message, setup.agents, before) : setup.agents.includes(picked) ? [picked] : [];
-    if (agents.length === 0) {
+    const agents = declined ? [] : onlyAgent ? [onlyAgent] : picked === 'auto' ? routeAgents(message, setup.agents, before) : setup.agents.includes(picked) ? [picked] : [];
+    if (agents.length === 0 && !declined) {
       setError('No agent is open for you. Ask the owner of your team.');
       return;
     }
+    // Other work in the same message goes to its agents. The marketing agent says the sentence itself; without it the page does.
+    const notice = noMedia && !declined && !agents.includes('email') ? MEDIA_CLOSED_MESSAGE : undefined;
     setBusy(true);
     setError(null);
     setText('');
@@ -260,23 +281,29 @@ export const AiPage: React.FC = () => {
     const askedKey = localId();
     const asked: Shown = { key: askedKey, id: askedKey, role: 'user', content: message, payload: {}, saved: false };
     const answerId = localId();
-    const answer: Shown = { key: answerId, id: answerId, role: 'assistant', content: '', payload: { picked, runs: agents.map(newRun) }, saved: false };
+    const answer: Shown = declined
+      ? { key: answerId, id: answerId, role: 'assistant', content: MEDIA_CLOSED_MESSAGE, payload: {}, saved: false }
+      : { key: answerId, id: answerId, role: 'assistant', content: '', payload: { picked, runs: agents.map(newRun) }, saved: false };
     setMessages((list) => [...list, asked, answer]);
     const askedId = await keep(asked, chatId);
     if (askedId) patchMessage(askedKey, (m) => ({ ...m, id: askedId, saved: true }));
 
     let runs: AgentRun[] = [];
-    try {
-      const readers = await realReaders();
-      runs = await runAgents(agents, { message, history, env }, { readers, ask: askAgent }, (live) => {
-        patchMessage(answerId, (m) => ({ ...m, payload: { ...m.payload, runs: live } }));
-      });
-    } catch (err) {
-      setError(publicMessage(err, 'Something went wrong. Please try again.'));
+    if (!declined) {
+      try {
+        const readers = await realReaders();
+        runs = await runAgents(agents, { message, history, env }, { readers, ask: askAgent }, (live) => {
+          patchMessage(answerId, (m) => ({ ...m, payload: { ...m.payload, runs: live } }));
+        });
+      } catch (err) {
+        setError(publicMessage(err, 'Something went wrong. Please try again.'));
+      }
+      // Each agent's answer is paid for with credits: the balance at the top is read again.
+      creditsChanged();
     }
-    // Each agent's answer is paid for with credits: the balance at the top is read again.
-    creditsChanged();
-    const done: Shown = { ...answer, content: answerText(runs), payload: { picked, runs } };
+    const done: Shown = declined
+      ? answer
+      : { ...answer, content: [answerText(runs), notice].filter(Boolean).join('\n\n'), payload: { picked, runs, ...(notice ? { notice } : {}) } };
     patchMessage(answerId, () => done);
     const savedId = await keep(done, chatId);
     if (savedId) {
@@ -301,10 +328,72 @@ export const AiPage: React.FC = () => {
     }
   };
 
+  // ── a reel or a picture ──
+  /** The saved message each reel belongs to, for a start that gets its job after the chat was left. */
+  const mediaHome = useRef(new Map<string, string>());
+  const savingNow = useRef(saving);
+  useEffect(() => {
+    savingNow.current = saving;
+  }, [saving]);
+
+  /**
+   * How one reel is doing now: shown in its message when that is on screen, and
+   * kept with the saved message wherever the person is. Stable, so a reel that
+   * was started before the person looked elsewhere still tells it.
+   */
+  const keepMedia = useCallback((messageKey: string, itemId: string, work: MediaWork) => {
+    const home = mediaHome.current.get(messageKey);
+    const mine = (m: Shown) => m.key === messageKey || (Boolean(home) && m.id === home);
+    const shown = latest.current.find(mine);
+    if (shown?.saved) mediaHome.current.set(messageKey, shown.id);
+    const before = shown?.payload.media?.[itemId];
+    // An older copy of the same start never takes the place of a newer one.
+    if (before && before.runId === work.runId && before.rev >= work.rev) return;
+    if (shown) {
+      const put = (m: Shown): Shown => (mine(m) ? { ...m, payload: { ...m.payload, media: { ...m.payload.media, [itemId]: work } } } : m);
+      latest.current = latest.current.map(put);
+      setMessages((list) => list.map(put));
+    }
+    const savedId = mediaHome.current.get(messageKey);
+    if (savedId && savingNow.current) void keepMessageMedia(savedId, itemId, work as unknown as Record<string, unknown>).catch(() => undefined);
+  }, []);
+
+  /** Has the AI Studio write the post and start the video or picture. It goes on when the page is left. */
+  const runMedia = (messageKey: string, itemId: string, work: MediaWork) => {
+    // Where it is kept is remembered now: the person may have opened another chat by the time the maker answers.
+    const home = latest.current.find((m) => m.key === messageKey);
+    if (home?.saved) mediaHome.current.set(messageKey, home.id);
+    void startMedia(work, { write: studioWrite, media: studioMedia }, (next) => keepMedia(messageKey, itemId, next));
+  };
+
+  const makeAgain = (messageKey: string, itemId: string) => {
+    const now = latest.current.find((m) => m.key === messageKey)?.payload.media?.[itemId];
+    if (!now || !setup.canMakeMedia) return;
+    const next = againWork(now);
+    keepMedia(messageKey, itemId, next);
+    runMedia(messageKey, itemId, next);
+  };
+
+  /** "Open in New post": the reel is left for the Social media page of its workspace. Nothing is posted here. */
+  const openPost = (work: MediaWork) => {
+    const start = composerStartOf(work);
+    if (!start) return;
+    handComposerStart(work.workspaceId, start);
+    if (work.workspaceId !== setup.onlyWorkspaceId) setup.selectWorkspace(work.workspaceId);
+    navigate('/social');
+  };
+
   const apply = async (messageKey: string, items: PlanItem[], onProgress: (done: number) => void) => {
     if (!setup.actor) return;
-    const results = await applyItems(items, setup.actor, undefined, (n) => onProgress(n));
-    await change(messageKey, (p) => ({ ...p, results }));
+    // A reel or a picture is not one of the list's changes: the AI Studio makes it, and the chat shows it being made.
+    const reels = setup.canMakeMedia ? items.filter(isMediaItem) : [];
+    const rest = items.filter((i) => !isMediaItem(i));
+    const results = rest.length > 0 ? await applyItems(rest, setup.actor, undefined, (n) => onProgress(n)) : [];
+    const started: Record<string, MediaWork> = Object.fromEntries(reels.map((i) => [i.id, mediaWorkOf(i)]));
+    // The message is saved first (so the reel's own writes come after it); meanwhile the reels count as started.
+    for (const reel of reels) holdMedia(started[reel.id]);
+    await change(messageKey, (p) => ({ ...p, results, ...(reels.length > 0 ? { media: { ...p.media, ...started } } : {}) }));
+    for (const reel of reels) runMedia(messageKey, reel.id, started[reel.id]);
     // A change to the team itself (a role, the company's name, currency or time zone): the page reads the team again, so the next question starts from it.
     const made = new Set(results.filter((r) => r.ok).map((r) => r.id));
     if (items.some((i) => made.has(i.id) && (i.kind === 'set_person_role' || i.kind === 'update_company'))) {
@@ -341,7 +430,7 @@ export const AiPage: React.FC = () => {
     );
   }
 
-  const examples = EXAMPLES.filter((e) => setup.agents.includes(e.agent));
+  const examples = EXAMPLES.filter((e) => setup.agents.includes(e.agent) && (!e.media || setup.canMakeMedia));
   const canChange = setup.actor !== null && setup.agents.some((a) => agentOf(a).kinds.length > 0);
   const chosen = onlyAgent ?? picked;
   const started = messages.length > 0;
@@ -468,6 +557,10 @@ export const AiPage: React.FC = () => {
                       onOpen={(agent) => setPanel({ messageKey: m.key, agent })}
                       onApply={(items, progress) => apply(m.key, items, progress)}
                       onDismiss={() => void dismiss(m.key)}
+                      canMakeMedia={setup.canMakeMedia === true}
+                      onMedia={(itemId, work) => keepMedia(m.key, itemId, work)}
+                      onMediaAgain={(itemId) => makeAgain(m.key, itemId)}
+                      onOpenPost={openPost}
                     />
                   )))}
                   <div ref={bottom} />
@@ -555,10 +648,17 @@ const AnswerView: React.FC<{
   onOpen: (agent: AgentId) => void;
   onApply: (items: PlanItem[], onProgress: (done: number) => void) => Promise<void>;
   onDismiss: () => void;
-}> = ({ message, canApply, onOpen, onApply, onDismiss }) => {
+  canMakeMedia: boolean;
+  onMedia: (itemId: string, work: MediaWork) => void;
+  onMediaAgain: (itemId: string) => void;
+  onOpenPost: (work: MediaWork) => void;
+}> = ({ message, canApply, onOpen, onApply, onDismiss, canMakeMedia, onMedia, onMediaAgain, onOpenPost }) => {
   const runs = message.payload.runs ?? [];
   const busy = runs.some(working);
-  const items = runs.flatMap((r) => r.items);
+  const results = message.payload.results ?? null;
+  // Once the person said yes, a reel is no longer a line of the plan: it has its own card, with its steps and then its preview.
+  const items = runs.flatMap((r) => r.items).filter((i) => results === null || !isMediaItem(i));
+  const reels = Object.entries(message.payload.media ?? {});
   const leftOut = runs.some((r) => r.notes.length > 0);
   if (runs.length === 0) return <p className="ai-rise whitespace-pre-wrap text-[15px] leading-7 text-foreground">{message.content}</p>;
   return (
@@ -586,17 +686,29 @@ const AnswerView: React.FC<{
           </div>
         </div>
       ))}
+      {!busy && message.payload.notice && <p className="text-[15px] leading-7 text-foreground">{message.payload.notice}</p>}
       {!busy && leftOut && <p className="text-xs text-muted-foreground">Some things were left out. Press an agent to see why.</p>}
       {!busy && items.length > 0 && (
         <PlanList
           items={items}
-          results={message.payload.results ?? null}
+          results={results}
           dismissed={message.payload.dismissed === true}
           canApply={canApply}
           onApply={onApply}
           onDismiss={onDismiss}
         />
       )}
+      {/* A new card for each start, so "Make it again" begins its own watch of the maker. */}
+      {reels.map(([itemId, work]) => (
+        <MediaCard
+          key={`${itemId}-${work.runId}`}
+          work={work}
+          canMake={canMakeMedia}
+          onChange={(next) => onMedia(itemId, next)}
+          onAgain={() => onMediaAgain(itemId)}
+          onOpenPost={onOpenPost}
+        />
+      ))}
     </div>
   );
 };

@@ -9,6 +9,8 @@
  * page shows the plan, and only after "Yes, do it" makes the ticked changes
  * itself, with the person's own sign-in.
  */
+import { VIDEO_LENGTHS, VIDEO_SECONDS, VOICE_MAX_SECONDS } from "../../_social/shared/autopilot.js";
+import { ABOUT_MAX } from "../../_social/shared/compose.js";
 
 export type AgentId = "projects" | "sales" | "email" | "hr" | "money" | "reports";
 
@@ -54,6 +56,7 @@ export const AI_ACTION_KINDS = [
   "record_payment",
   "update_company",
   "draft_social_post",
+  "make_media",
 ] as const;
 export type AiActionKind = (typeof AI_ACTION_KINDS)[number];
 
@@ -103,8 +106,8 @@ export const AGENTS: readonly AgentDef[] = [
   },
   {
     id: "email", name: "Email", color: "#9333ea", icon: "mail",
-    line: "Email and social drafts: templates, campaigns, posts. It never sends.", reading: "Reading your email…", area: "email",
-    kinds: ["draft_template", "draft_campaign", "draft_social_post"],
+    line: "Email drafts, social posts and reels. It never sends or posts.", reading: "Reading your email…", area: "email",
+    kinds: ["draft_template", "draft_campaign", "draft_social_post", "make_media"],
   },
   {
     id: "hr", name: "HR", color: "#ea580c", icon: "user-check",
@@ -228,6 +231,8 @@ export type RawAction =
   | { type: "record_payment"; invoice: string; amount: number | null; date: string | null; method: string | null; reference: string | null }
   | { type: "update_company"; name: string | null; currency: string | null; time_zone: string | null }
   | { type: "draft_social_post"; title: string; text: string }
+  /** A reel (a short video) or a picture made with AI. `seconds`: 8, 15, 20 or 30 for a video, 0 for a picture. */
+  | { type: "make_media"; media: "video" | "image"; seconds: number; speaks: boolean; about: string; caption: string }
   | {
       type: "draft_invoice";
       /** A lead (L1), or null with a name and an email for somebody who is not a lead. */
@@ -244,6 +249,73 @@ export type AiTurnReply = {
   /** How many changes the AI wrote that were not of the allowed kinds or shape. */
   dropped: number;
 };
+
+// ── a reel or a picture ─────────────────────────────────────────────────────
+
+/**
+ * "Make a reel for me": the marketing agent (Email) plans it, the person says
+ * yes, and the page has the AI Studio of Social media write the post and make
+ * the video or picture. It is for the owner, Org admins, and a member who has
+ * the AI page, the marketing agent and Social media. Everybody else reads this
+ * one sentence, from the server and from the page.
+ */
+export const MEDIA_CLOSED_MESSAGE = "Making reels is for people with the marketing agent and Social media. Ask the owner on the Team page.";
+/** Most reels and pictures in one plan: each one costs credits. */
+export const MEDIA_PER_PLAN_MAX = 3;
+/** The longest caption idea kept. */
+export const MEDIA_CAPTION_MAX = 300;
+
+/** What to make, checked: a video of one of the Studio's lengths (a voice only up to eight seconds), or a picture. */
+export type MediaAsk = { media: "video" | "image"; seconds: number; speaks: boolean; about: string; caption: string };
+
+/**
+ * What the AI wrote about a reel or a picture, checked and cut to size. What a
+ * person typed and what the AI wrote are data: only a kind from the list, a
+ * length from the list and words of the length the Studio takes go on. Null
+ * when there is nothing to make.
+ */
+export function mediaAskOf(a: { media?: unknown; seconds?: unknown; speaks?: unknown; about?: unknown; caption?: unknown }): MediaAsk | null {
+  const line = (v: unknown, max: number): string => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max).trim() : "");
+  const caption = line(a.caption, MEDIA_CAPTION_MAX);
+  const about = line(a.about, ABOUT_MAX) || caption;
+  if (!about) return null;
+  if (a.media === "image") return { media: "image", seconds: 0, speaks: false, about, caption };
+  if (a.media !== "video") return null;
+  const asked = typeof a.seconds === "number" && Number.isFinite(a.seconds) && a.seconds > 0 ? a.seconds : VIDEO_SECONDS;
+  // The nearest of the Studio's lengths; between two, the shorter one (it costs less).
+  const seconds = [...VIDEO_LENGTHS].sort((x, y) => Math.abs(x - asked) - Math.abs(y - asked) || x - y)[0];
+  return { media: "video", seconds, speaks: a.speaks === true && seconds <= VOICE_MAX_SECONDS, about, caption };
+}
+
+/** "make a reel", "make me a 15 second video for Instagram", "create a picture post": the thing asked for comes right after the verb. */
+const MEDIA_ASK = new RegExp(
+  "\\b(?:make|create|generate|produce)\\b(?: (?:me|us))?(?: (?:an?|the|one|some|another))?"
+  + "(?: (?:new|short|quick|nice|good|cool|ai|promo|social(?: media)?|instagram|tiktok|facebook|youtube|\\d+[- ]?(?:s|secs?|seconds?)))*"
+  + " (?:reels?|videos?|clips?|pictures?(?: posts?)?|images?|photos?)\\b(?! (?:calls?|meetings?|chats?|tasks?|projects?)\\b)",
+);
+/** Before it, these make it a thing to do later ("a task to make a video"), not a reel to make now. */
+const MEDIA_LATER = /\b(tasks?|to-?dos?|reminders?|follow[- ]?ups?)\b[^.?!]{0,30}\bto$/;
+
+/** The words of a message that ask for a reel or a picture to be made now, or null. */
+function mediaPhrase(text: string): string | null {
+  const m = MEDIA_ASK.exec(text);
+  if (!m) return null;
+  return MEDIA_LATER.test(text.slice(0, m.index).trim()) ? null : m[0];
+}
+
+const plainText = (message: string): string => message.toLowerCase().replace(/\s+/g, " ").trim();
+
+/** Whether a message asks for a reel, a video or a picture to be made. */
+export const asksForMedia = (message: string): boolean => mediaPhrase(plainText(message)) !== null;
+
+/** Whether it asks for that and for no other part of the app (so one answer is the whole answer). */
+export function mediaOnly(message: string): boolean {
+  const text = plainText(message);
+  const phrase = mediaPhrase(text);
+  if (!phrase) return false;
+  const rest = text.replace(phrase, " ").replace(CUSTOMER_MENTION, " ");
+  return !(["projects", "sales", "hr", "money"] as const).some((id) => WORDS[id].test(rest));
+}
 
 // ── which agent ─────────────────────────────────────────────────────────────
 
@@ -309,6 +381,12 @@ export function routeAgents(message: string, available: readonly AgentId[], befo
   // The phrases that settle it are read first and taken out; the plain words are counted in what is left.
   const settled = new Map<AgentId, number>();
   let rest = text;
+  // "Make a reel…" is the marketing agent's, whatever else the sentence names (Instagram, the offer, who it is for).
+  const media = mediaPhrase(rest);
+  if (media) {
+    settled.set("email", 10);
+    rest = rest.replace(media, " ");
+  }
   for (const [phrase, id] of DECIDES) {
     if (!phrase.test(rest)) continue;
     settled.set(id, (settled.get(id) ?? 0) + 10);
@@ -316,7 +394,7 @@ export function routeAgents(message: string, available: readonly AgentId[], befo
   }
   // "An invoice for the client Harbour Dental": the customer is only who the paper is for, which is not work for
   // Sales. So where the message is about money, a customer named after "for", "to", "from"… is not counted for Sales.
-  const forSales = WORDS.money.test(rest) ? rest.replace(CUSTOMER_MENTION, " ") : rest;
+  const forSales = WORDS.money.test(rest) || media ? rest.replace(CUSTOMER_MENTION, " ") : rest;
   const scored = (Object.keys(WORDS) as Array<keyof typeof WORDS>)
     .map((id) => {
       const read = id === "sales" ? forSales : rest;

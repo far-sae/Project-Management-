@@ -3,7 +3,7 @@
 // each change is matched to the real thing the page read, checked, and given
 // the words the screen shows. Whatever does not fit is left out, with a note
 // in plain words. Nothing is changed here.
-import { agentOf, type RawAction } from '../../../api/_automation/shared/aiChat';
+import { agentOf, MEDIA_CLOSED_MESSAGE, MEDIA_PER_PLAN_MAX, mediaAskOf, type RawAction } from '../../../api/_automation/shared/aiChat';
 import type { ProjectAiChanges, ProjectAiPerson, ProjectAiPriority } from '../../../api/_automation/shared/projectAi';
 import { OUTCOMES, type CallOutcome } from '../../../api/_voice/shared/types';
 import { orgRoleChoices } from '@/lib/adminPowers';
@@ -1108,6 +1108,42 @@ export function resolvePlan(agent: AgentId, raw: RawAction[], ctx: AiCtx, firstN
           details: [
             `“${text.length > 300 ? `${text.slice(0, 300)}…` : text}”`,
             'Saved as a draft on the Social media page. You add the picture or video, choose where it goes and post it yourself.',
+          ],
+          needs: null,
+        });
+      }
+
+      case 'make_media': {
+        if (!ctx.rights.canMakeMedia) {
+          notes.add(MEDIA_CLOSED_MESSAGE);
+          return null;
+        }
+        // Checked again here as on the server: a kind and a length from the list, words cut to size.
+        const ask = mediaAskOf(a);
+        if (!ask) {
+          notes.add('A reel or picture was left out: it did not say what it is about.');
+          return null;
+        }
+        // It is made for the workspace the chat is in.
+        const workspace = ctx.workspaces.find((w) => w.id === ctx.workspaceId) ?? (ctx.workspaceId ? null : ctx.workspaces[0]) ?? null;
+        const workspaceId = ctx.workspaceId ?? workspace?.id ?? null;
+        if (!workspaceId) {
+          notes.add('The reel was left out: it is made for a workspace, and there is none yet.');
+          return null;
+        }
+        if (items.filter((i) => i.kind === 'make_media').length >= MEDIA_PER_PLAN_MAX) {
+          notes.add(`At most ${MEDIA_PER_PLAN_MAX} reels or pictures in one plan. The rest was left out.`);
+          return null;
+        }
+        const video = ask.media === 'video';
+        return push({
+          kind: 'make_media', workspaceId, workspaceName: workspace?.name ?? '', media: ask.media, seconds: ask.seconds, voice: ask.speaks, about: ask.about, caption: ask.caption,
+          head: video ? `Make a reel: ${ask.seconds} seconds${ask.speaks ? ', a voice speaks a line' : ''}, made with AI` : 'Make a picture, made with AI',
+          details: [
+            `About: “${ask.about.length > 200 ? `${ask.about.slice(0, 200)}…` : ask.about}”`,
+            ...(ask.caption && ask.caption !== ask.about ? [`Caption idea: “${ask.caption}”`] : []),
+            `${workspace?.name ? `For the workspace “${workspace.name}”. ` : ''}It takes about ${video ? '2–4 minutes' : 'a minute'}.`,
+            'Nothing is posted. When it is ready you open it in New post and post it yourself.',
           ],
           needs: null,
         });
