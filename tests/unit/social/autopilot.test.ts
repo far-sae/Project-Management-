@@ -8,11 +8,11 @@ import { FeedError, feedItemOf, numbersOf, readFeed } from "../../../api/_social
 import { IMAGE_MODEL, MakerError, VIDEO_MODEL, imageRequest, makerOn, startMaking, taskState, videoPrompt, videoRequest } from "../../../api/_social/autopilot/runway";
 import { TRENDS_SEARCHES, ownerBlock, ownerRules, recordLines, usable, type PlannedPost, type StudyPost } from "../../../api/_social/autopilot/brain";
 import {
-  DAY_MS, HOUR_MS, MEDIA_REFUSED, NO_TRENDS_TITLE, fitSchedule, improvePost, localTime, makeOne, nextThinking, optionsFor, refreshTrends, remake, runWorkspace, tick, weekdayIn,
+  DAY_MS, HOUR_MS, MEDIA_REFUSED, NO_TRENDS_TITLE, advanceJob, finishStudioJobs, fitSchedule, improvePost, localTime, nextThinking, optionsFor, refreshTrends, remake, runWorkspace, tick, weekdayIn,
   type EngineDeps, type JobRow, type NewNote, type NewPost, type PilotAccount, type PilotRow, type PilotStore,
 } from "../../../api/_social/autopilot/engine";
-import { BUSY, NOTHING_DUE, ONE_FAILED, ONE_NOTHING, RUN_FAILED, SAVE_FIRST, SITE_UNREADABLE, SWITCH_ON_FIRST, TRENDS_FAILED, TRENDS_NOTHING, WRITING_OFF, noAccountFor, pilotHandler } from "../../../api/_social/autopilot/router";
-import { sameFeedPost, settingsOf } from "../../../api/_social/autopilot/supabaseStore";
+import { BUSY, NOTHING_DUE, RUN_FAILED, SAVE_FIRST, SITE_UNREADABLE, SWITCH_ON_FIRST, TRENDS_FAILED, TRENDS_NOTHING, WRITING_OFF, pilotHandler } from "../../../api/_social/autopilot/router";
+import { jobOf, sameFeedPost, settingsOf } from "../../../api/_social/autopilot/supabaseStore";
 import {
   DEFAULT_CUSTOM, DEFAULT_SETTINGS, cleanCustom, cleanDays, cleanTimes, jobCredits, linkOf, noTrendsIn, readTags, readTimes, settingProblems, siteOf, verdictOf,
   type AutopilotCustom, type AutopilotSettings, type FeedPost,
@@ -21,6 +21,9 @@ import type { PostMedia } from "../../../api/_social/shared/platforms";
 import type { AutoClaude } from "../../../api/_automation/ai";
 
 import { OUT_OF_CREDITS_MESSAGE } from "../../../api/_credits/shared/actions";
+import { KLING_MODEL } from "../../../api/_social/autopilot/runway";
+import { MAKER_NO_CREDIT, MEDIA_PAUSED_SENTENCE, MEDIA_PAUSED_TITLE, packJobPrompt, unpackJobPrompt, videoLengthOf } from "../../../api/_social/shared/autopilot";
+import { STUDIO_REFUSED } from "../../../api/_social/shared/studio";
 import { fakeCredits } from "../credits/fakeCredits";
 
 const WS = "11111111-1111-4111-8111-111111111111";
@@ -266,7 +269,7 @@ type Kept = {
   notes: Array<NewNote & { createdAt: string }>;
   campaigns: Array<{ id: string; name: string; goal: string }>;
   posts: Array<NewPost & { id: string; status: string; media: PostMedia | null; lastError: string | null }>;
-  jobs: Array<JobRow & { status: string; credits: number; url?: string; error?: string | null }>;
+  jobs: Array<JobRow & { status: string; credits: number; url?: string | null; workspaceId: string; organizationId: string }>;
   files: Array<{ path: string; mime: string; bytes: number }>;
 };
 
@@ -308,10 +311,26 @@ function fakeStore(clock: { now: number }) {
     async recentTitles() { return k.posts.map((p) => p.title); },
     async createCampaign(_row, name, goal) { const id = `camp-${k.campaigns.length + 1}`; k.campaigns.push({ id, name, goal }); return id; },
     async createPosts(_row, posts) { for (const p of posts) k.posts.push({ ...p, id: `post-${k.posts.length + 1}`, status: "draft", media: null, lastError: null }); },
-    async createJob(_row, job) { k.jobs.push({ id: `job-${k.jobs.length + 1}`, ...job, taskId: null, attempts: 0, status: "waiting", credits: 0 }); },
+    async createJob(owner, job) {
+      const id = `job-${k.jobs.length + 1}`;
+      const at = new Date(clock.now).toISOString();
+      k.jobs.push({ id, groupId: job.groupId, kind: job.kind, prompt: job.prompt, withVoice: job.withVoice, seconds: job.kind === "video" ? job.seconds ?? 8 : 0, studio: job.studio === true, taskId: null, attempts: 0, status: "waiting", credits: 0, error: null, createdAt: at, updatedAt: at, workspaceId: owner.workspaceId, organizationId: owner.organizationId });
+      return id;
+    },
     async jobs(_id, status, limit) { return k.jobs.filter((j) => j.status === status).slice(0, limit).map((j) => ({ ...j })); },
+    async job(workspaceId, id) { const j = k.jobs.find((x) => x.id === id && x.workspaceId === workspaceId); return j ? { ...j, url: j.url ?? null } : null; },
+    async claimJob(id, attempts) {
+      const j = k.jobs.find((x) => x.id === id);
+      if (!j || j.status !== "waiting" || j.attempts !== attempts) return false;
+      j.status = "running"; j.taskId = null; j.attempts = attempts + 1; j.updatedAt = new Date(clock.now).toISOString();
+      return true;
+    },
+    async openStudioJobs(limit) { return k.jobs.filter((j) => j.studio && (j.status === "waiting" || j.status === "running")).slice(0, limit).map((j) => ({ ...j })); },
+    async makerPaused(since) { return k.jobs.some((j) => j.status === "waiting" && j.error === "maker_no_credit" && (j.updatedAt ?? "") >= since.toISOString()); },
+    async unpauseJobs() { for (const j of k.jobs) if (j.status === "waiting" && j.error === "maker_no_credit") j.error = null; },
     async updateJob(id, patch) {
       const j = k.jobs.find((x) => x.id === id); if (!j) return;
+      j.updatedAt = new Date(clock.now).toISOString();
       if (patch.status) j.status = patch.status;
       if (patch.taskId !== undefined) j.taskId = patch.taskId;
       if (patch.credits !== undefined) j.credits = patch.credits;
@@ -340,6 +359,13 @@ const IMPROVE_REPLY = {
   visual: "A dentist smiles and holds up a soft toothbrush, bright room.", spoken: "Soft circles. That is all.", change: "A face in the first second instead of an object", why: "Posts with a person were watched longer.",
 };
 
+const STUDIO_REPLY = {
+  title: "Whiter teeth for winter", text: "Winter parties are coming.\nBook a whitening visit at Harbour Dental.", tags: ["teeth whitening leeds"], hashtags: ["HarbourDental", "#smile"],
+  xText: "", madeForKids: false, youtubeCategory: "22",
+  imagePrompt: "A bright, clean dentist's room in Leeds, a smiling woman in the chair, soft daylight.",
+  videoPrompt: "Scene 1: a calm waiting room, slow push in. Scene 2: a dentist shows a shade guide. Scene 3: a bright smile in the mirror.",
+};
+
 /** A stand-in for Claude: a fixed reply in the asked shape, or a fixed text for a web look-up. */
 const SITE_NOTES = "What it is and where: Harbour Dental is a family dentist in Leeds. What it sells: check-ups from £45, whitening, clear braces.";
 
@@ -354,6 +380,7 @@ function fakeClaude(over: { plan?: unknown; fail?: boolean; site?: string; trend
           asked.push({ kind: "shape", system, user: String(params.messages[0].content) });
           if (over.fail) throw new Error("network");
           const parsed_output = system.startsWith("You plan one week") ? (over.plan ?? PLAN_REPLY) : system.startsWith("You make a second") ? IMPROVE_REPLY
+            : system.startsWith("You write one social media post") ? STUDIO_REPLY
             : system.startsWith("You fill in a short form") ? { brief: "Harbour Dental is a family dentist in Leeds. It offers check-ups, whitening and clear braces.", audience: "Families in Leeds", tone: "Friendly and calm", language: "English" }
               : STUDY_REPLY;
           return { model: "claude-opus-5-5", stop_reason: "end_turn", usage, content: [], parsed_output };
@@ -891,10 +918,10 @@ describe("the autopilot's routes", () => {
   it("says which parts are switched on, and nothing else", async () => {
     const out = res();
     await handler(world())(req("GET"), out as never, "ready");
-    expect(out.body).toEqual({ writing: true, media: true, posting: true });
+    expect(out.body).toEqual({ writing: true, media: true, posting: true, mediaPaused: false });
     const without = res();
     await handler(world({ claude: null, noMaker: true }))(req("GET"), without as never, "ready");
-    expect(without.body).toEqual({ writing: false, media: false, posting: true });
+    expect(without.body).toEqual({ writing: false, media: false, posting: true, mediaPaused: false });
     expect(JSON.stringify(without.body)).not.toMatch(/KEY|SECRET|rw_key|pfm_key/);
   });
 
@@ -1304,6 +1331,13 @@ describe("asking for the trends now", () => {
 });
 
 describe("the database's rows as the app reads them", () => {
+  it("reads a job's length and its Studio mark from the head of its prompt; an old job is an autopilot video of eight seconds", () => {
+    expect(jobOf({ id: "j1", post_group_id: "g1", kind: "video", prompt: "@@studio 30s@@ A beach at dawn", status: "waiting", error: "maker_no_credit", attempts: 0 }))
+      .toMatchObject({ prompt: "A beach at dawn", seconds: 30, studio: true, error: "maker_no_credit" });
+    expect(jobOf({ id: "j2", post_group_id: "g2", kind: "video", prompt: "A hand pours coffee." })).toMatchObject({ prompt: "A hand pours coffee.", seconds: 8, studio: false, error: null });
+    expect(jobOf({ id: "j3", post_group_id: "g3", kind: "image", prompt: "@@studio@@ A cup" })).toMatchObject({ prompt: "A cup", seconds: 0, studio: true });
+  });
+
   it("falls back to safe values for anything odd", () => {
     expect(settingsOf({ mode: "turbo", posts_per_week: 99, formats: ["image", "hologram"], voice: "loud", tiktok_privacy: "EVERYONE", budget_cents: -5, account_ids: ["a", 3] }))
       .toMatchObject({ mode: "off", postsPerWeek: 14, formats: ["image"], voice: "mixed", tiktokPrivacy: "", accountIds: ["a"], language: "English", timezone: "Europe/London", retryWeak: true });
@@ -1471,131 +1505,360 @@ describe("what the autopilot costs the team", () => {
   });
 });
 
-// ── One post, made now ───────────────────────────────────────────────────
+// ── Videos up to thirty seconds ──────────────────────────────────────────
 
-describe("one post, made now when the owner asks", () => {
+describe("a video's length", () => {
+  it("is what the maker can make: 4, 6 or 8 up to eight seconds, any whole second up to thirty", () => {
+    expect([8, 3, 5, 7, 15, 20, 29.2, 31, 300].map(videoLengthOf)).toEqual([8, 4, 6, 8, 15, 20, 30, 30, 30]);
+    expect(videoLengthOf("many")).toBe(8);
+    expect(videoLengthOf(undefined)).toBe(8);
+  });
+
+  it("asks the long-video model for more than eight seconds: upright, at 720p, with no voice switch", () => {
+    const prompt = videoPrompt("A calm waiting room. Then a bright smile.", "Book today", 30);
+    // A long video has music and natural sound, never a spoken line.
+    expect(prompt).not.toContain("Book today");
+    expect(prompt).toContain("No speech and no voice-over.");
+    expect(videoRequest(prompt, false, 30)).toEqual({ path: "/v1/text_to_video", body: { model: KLING_MODEL, promptText: prompt, ratio: "720:1280", duration: 30 } });
+    expect(KLING_MODEL).toBe("kling_4");
+    expect(videoPrompt("x".repeat(5000), "", 20).length).toBeLessThanOrEqual(2500);
+  });
+
+  it("keeps the speaking model for eight seconds or less, at the length asked", () => {
+    expect(videoRequest("A cup", true, 6).body).toEqual({ model: VIDEO_MODEL, promptText: "A cup", ratio: "1080:1920", duration: 6, audio: true });
+    expect(videoRequest("A cup", false).body).toMatchObject({ model: VIDEO_MODEL, duration: 8, audio: false });
+  });
+
+  it("costs the maker's price for each second of the model that makes it", () => {
+    expect(jobCredits("video", true, 8)).toBe(120);
+    expect(jobCredits("video", false, 4)).toBe(40);
+    expect(jobCredits("video", false, 15)).toBe(236);
+    expect(jobCredits("video", true, 20)).toBe(314);
+    expect(jobCredits("video", false, 30)).toBe(471);
+    expect(jobCredits("image", false, 30)).toBe(1);
+  });
+
+  it("is kept at the head of the job's prompt and taken off again before the prompt is sent", () => {
+    expect(packJobPrompt("A beach", { seconds: 30, studio: true })).toBe("@@studio 30s@@ A beach");
+    expect(unpackJobPrompt("@@studio 30s@@ A beach")).toEqual({ prompt: "A beach", seconds: 30, studio: true });
+    expect(unpackJobPrompt(packJobPrompt("A beach", { seconds: 15 }))).toEqual({ prompt: "A beach", seconds: 15, studio: false });
+    expect(unpackJobPrompt(packJobPrompt("A cup", { studio: true }))).toEqual({ prompt: "A cup", seconds: null, studio: true });
+    // A job made before the head existed: an autopilot job of eight seconds.
+    expect(unpackJobPrompt("A hand pours coffee.")).toEqual({ prompt: "A hand pours coffee.", seconds: null, studio: false });
+  });
+
+  it("is chosen by the owner (8, 15, 20 or 30) and kept with the other wishes, eight unless chosen", () => {
+    expect(cleanCustom({}).videoSeconds).toBe(8);
+    expect(cleanCustom({ videoSeconds: 30 }).videoSeconds).toBe(30);
+    expect(cleanCustom({ videoSeconds: 12 }).videoSeconds).toBe(8);
+    expect(settingsOf({ custom: { videoSeconds: 20 } }).custom.videoSeconds).toBe(20);
+  });
+
+  it("is planned for: scenes for the whole length, no voice, and a thirty-second video from the long-video model, charged for thirty seconds", async () => {
+    const c = fakeClaude();
+    const w = world({ claude: c.claude, settings: { custom: { ...DEFAULT_CUSTOM, videoSeconds: 30 } } });
+    const wallet = fakeCredits();
+    w.d.credits = wallet.credits;
+    await untilPlanned(w);
+    const ask = c.asked.find((a) => a.system.startsWith("You plan one week"));
+    expect(ask?.system).toContain("A video is an upright 30-second clip with music and natural sound and no voice.");
+    expect(ask?.system).toMatch(/scenes/);
+    expect(ask?.system).toContain("spoken: always empty.");
+    const video = w.k.jobs.find((j) => j.kind === "video");
+    expect(video).toMatchObject({ seconds: 30, withVoice: false });
+    expect(w.k.posts.find((p) => p.idea.format === "video")?.idea).toMatchObject({ seconds: 30, spoken: "" });
+    wallet.clear();
+    await w.run();
+    const asked = w.calls.find((x) => x.url.endsWith("/v1/text_to_video"));
+    expect(asked?.body).toMatchObject({ model: "kling_4", duration: 30, ratio: "720:1280" });
+    expect(String((asked?.body as { promptText: string }).promptText)).not.toContain("@@");
+    expect(wallet.of("charge")).toContainEqual(expect.objectContaining({ action: "social_video_second", units: 30, ref: `media:${video?.id}:1` }));
+    expect(w.k.jobs.find((j) => j.kind === "video")?.credits).toBe(471);
+  });
+
+  it("an eight-second video is planned and made as before", async () => {
+    const c = fakeClaude();
+    const w = world({ claude: c.claude });
+    await untilPlanned(w);
+    expect(c.asked.find((a) => a.system.startsWith("You plan one week"))?.system).toContain("A video is an upright 8-second clip.");
+    await w.run();
+    expect(w.calls.find((x) => x.url.endsWith("/v1/text_to_video"))?.body).toMatchObject({ model: VIDEO_MODEL, duration: 8, audio: true });
+  });
+
+  it("is kept when a picture or video is made again", async () => {
+    const w = world({ settings: { custom: { ...DEFAULT_CUSTOM, videoSeconds: 15 } } });
+    await untilPlanned(w);
+    const group = w.k.posts.find((p) => p.idea.format === "video")?.groupId as string;
+    await remake(w.store, w.d, w.row(), group, { change: "Warmer light" });
+    expect(w.k.jobs.at(-1)).toMatchObject({ kind: "video", seconds: 15, withVoice: false });
+  });
+});
+
+// ── The maker out of credit ──────────────────────────────────────────────
+
+const NO_CREDIT_REPLY = { status: 400, json: { error: "You do not have enough credits to run this task." } };
+
+describe("when the picture and video maker itself has no credit left", () => {
+  it("is told from its answer, without passing on its words", async () => {
+    const s = (status: number, json: unknown) => ({ env: { RUNWAYML_API_SECRET: "k" }, fetch: (async () => new Response(JSON.stringify(json), { status })) as unknown as typeof fetch });
+    await expect(startMaking(s(400, NO_CREDIT_REPLY.json), imageRequest("x"))).rejects.toMatchObject({ kind: "no credit", message: "no credit" });
+    await expect(startMaking(s(402, { error: "Insufficient credits" }), imageRequest("x"))).rejects.toMatchObject({ kind: "no credit" });
+    await expect(startMaking(s(400, { error: "promptText is too long" }), imageRequest("x"))).rejects.toMatchObject({ kind: "refused" });
+  });
+
+  const broke = () => {
+    const state = { empty: true };
+    const w = world({ maker: (url) => (state.empty && url.includes("/v1/text_to_") ? NO_CREDIT_REPLY : null) });
+    const wallet = fakeCredits();
+    w.d.credits = wallet.credits;
+    return { w, wallet, state };
+  };
+
+  it("pauses: the job waits with the reason, is not counted as a try, the team gets its credits back, and the owner is told once", async () => {
+    const { w, wallet } = broke();
+    await untilPlanned(w);
+    wallet.clear();
+    expect(await w.run()).toEqual([]);
+    // The first refusal stops the run: the next job would be refused as well.
+    expect(w.calls.filter((c) => c.url.includes("/v1/text_to_"))).toHaveLength(1);
+    expect(w.k.jobs.map((j) => [j.status, j.error ?? null, j.attempts])).toEqual([["waiting", MAKER_NO_CREDIT, 0], ["waiting", null, 0]]);
+    expect(wallet.of("refund").map((e) => ("ref" in e ? e.ref : ""))).toEqual(wallet.of("charge").map((e) => ("ref" in e ? e.ref : "")));
+    // Its posts are not failed: they wait.
+    expect(w.k.posts.every((p) => p.lastError === null && p.status === "draft")).toBe(true);
+    expect(w.k.notes.filter((n) => n.title === MEDIA_PAUSED_TITLE)).toHaveLength(1);
+    w.clock.now += 5 * 60_000;
+    await w.run();
+    expect(w.k.notes.filter((n) => n.title === MEDIA_PAUSED_TITLE)).toHaveLength(1);
+  });
+
+  it("does not ask again at every run, only after half an hour; after a top-up everything carries on", async () => {
+    const { w, state } = broke();
+    await untilPlanned(w);
+    await w.run();
+    const asked = () => w.calls.filter((c) => c.url.includes("/v1/text_to_")).length;
+    const first = asked();
+    w.clock.now += 10 * 60_000;
+    await w.run();
+    // The paused job is left alone; the job behind it tries once and pauses too.
+    expect(asked()).toBe(first + 1);
+    w.clock.now += 10 * 60_000;
+    await w.run();
+    expect(asked()).toBe(first + 1);
+    state.empty = false;
+    w.clock.now += 31 * 60_000;
+    expect(await w.run()).toEqual(["started a video", "started a picture"]);
+    expect(w.k.jobs.map((j) => [j.status, j.error ?? null])).toEqual([["running", null], ["running", null]]);
+  });
+
+  it("tells the screen through the ready answer, and stops telling it after a top-up", async () => {
+    type Res = { code: number; body: unknown; status(n: number): Res; json(b: unknown): Res; setHeader(): void };
+    const res = (): Res => ({ code: 0, body: null, status(n) { this.code = n; return this; }, json(b) { this.body = b; return this; }, setHeader() {} });
+    const get = { method: "GET", body: undefined, headers: { authorization: "" }, query: {} } as never;
+    const { w, state } = broke();
+    const handler = pilotHandler({ engine: w.d, store: w.store, isWorker: () => false, userOf: async () => "user-1", organizationOf: async () => ORG, isAdmin: async () => true });
+    await untilPlanned(w);
+    await w.run();
+    const paused = res();
+    await handler(get, paused as never, "ready");
+    expect(paused.body).toMatchObject({ media: true, mediaPaused: true });
+    state.empty = false;
+    w.clock.now += 31 * 60_000;
+    await w.run();
+    const again = res();
+    await handler(get, again as never, "ready");
+    expect(again.body).toMatchObject({ mediaPaused: false });
+  });
+});
+
+// ── The AI Studio ────────────────────────────────────────────────────────
+
+describe("the AI Studio's routes", () => {
   type Res = { code: number; body: unknown; status(n: number): Res; json(b: unknown): Res; setHeader(): void };
   const res = (): Res => ({ code: 0, body: null, status(n) { this.code = n; return this; }, json(b) { this.body = b; return this; }, setHeader() {} });
-  const req = (body: unknown = {}) => ({ method: "POST", body, headers: { authorization: "" }, query: {} }) as never;
-  const handler = (w: World, admin = true) => pilotHandler({
-    engine: w.d, store: w.store, isWorker: () => false, userOf: async () => "user-1", organizationOf: async (id) => (id === WS ? ORG : null), isAdmin: async () => admin,
+  const post = (body: unknown = {}) => ({ method: "POST", body, headers: { authorization: "" }, query: {} }) as never;
+  const handler = (w: World, over: { mayPost?: boolean } = {}) => pilotHandler({
+    engine: w.d, store: w.store,
+    isWorker: (r) => (r as { headers: { authorization: string } }).headers.authorization === "Bearer worker",
+    userOf: async () => "user-1", organizationOf: async (id) => (id === WS ? ORG : null),
+    // Only the owner and admins manage the autopilot; the Studio is for everybody who may post.
+    isAdmin: async () => false, mayPost: async () => over.mayPost ?? true,
   });
-
-  it("writes one picture post like the weekly plan does, for every account that takes a picture, and asks for its picture", async () => {
-    const c = fakeClaude();
-    const w = world({ claude: c.claude });
-    const result = await makeOne(w.store, w.d, w.row(), "image");
-    expect(result).toEqual({ status: "ok", title: "Meet the team", format: "image" });
-    // Instagram only: YouTube and TikTok take no pictures, and the Facebook page is not connected.
-    expect(w.k.posts.map((p) => [p.title, p.accountId, p.status])).toEqual([["Meet the team", "a1", "draft"]]);
-    expect(w.k.posts[0].scheduledAt).toBe("2026-11-27T12:15:00.000Z");
-    expect(w.k.jobs.map((j) => [j.kind, j.status, j.groupId])).toEqual([["image", "waiting", w.k.posts[0].groupId]]);
-    // Not a week's campaign: one post on its own.
-    expect(w.k.campaigns).toEqual([]);
-    expect(w.k.posts[0].campaignId).toBeNull();
-    // The same writing as the week's plan, asked for exactly one post of the chosen kind.
-    const ask = c.asked.find((a) => a.system.startsWith("You plan one week"));
-    expect(ask?.system).toContain("Plan exactly 1 post,");
-    expect(ask?.system).toContain("Allowed kinds: image.");
-    expect(w.k.notes.at(-1)).toMatchObject({ kind: "plan", title: "Made one post now: “Meet the team”" });
-    // The weekly plan's own time is not touched: the week is still planned at its turn.
-    expect(w.row().plannedAt).toBeNull();
-  });
-
-  it("makes a reel for every account that takes a video, with the voice when the settings allow one", async () => {
-    const w = world();
-    expect(await makeOne(w.store, w.d, w.row(), "video")).toEqual({ status: "ok", title: "Three brushing mistakes", format: "video" });
-    expect(w.k.posts.map((p) => p.accountId)).toEqual(["a1", "a2", "a3"]);
-    expect(w.k.jobs.map((j) => [j.kind, j.withVoice])).toEqual([["video", true]]);
-  });
-
-  it("may make a kind the week's plan does not use, when the owner asks for it", async () => {
-    const w = world({ settings: { formats: ["image"] } });
-    expect(await makeOne(w.store, w.d, w.row(), "video")).toMatchObject({ status: "ok", format: "video" });
-    expect(w.k.jobs.map((j) => j.kind)).toEqual(["video"]);
-  });
-
-  it("follows the switch: it waits for a yes, or is planned to go out by itself", async () => {
-    const ask = world();
-    await makeOne(ask.store, ask.d, ask.row(), "image");
-    await ask.run();
-    await ask.run();
-    expect(ask.k.posts.map((p) => p.status)).toEqual(["in_review"]);
-    const auto = world({ settings: { mode: "auto" } });
-    await makeOne(auto.store, auto.d, auto.row(), "image");
-    await auto.run();
-    await auto.run();
-    expect(auto.k.posts.map((p) => p.status)).toEqual(["scheduled"]);
-  });
-
-  it("asks nothing and charges nothing when no account takes that kind", async () => {
-    const c = fakeClaude();
-    const w = world({ claude: c.claude });
-    const wallet = fakeCredits();
-    w.d.credits = wallet.credits;
-    w.k.accounts = w.k.accounts.filter((a) => a.provider === "youtube");
-    expect(await makeOne(w.store, w.d, w.row(), "image")).toEqual({ status: "no account" });
-    expect(c.asked).toEqual([]);
-    expect(wallet.of("charge")).toEqual([]);
-    expect(w.k.posts).toEqual([]);
-  });
-
-  it("says so when the writing gave nothing that can be used", async () => {
-    const w = world({ claude: fakeClaude({ plan: { ...PLAN_REPLY, posts: [planned({ caption: "" })] } }).claude });
-    expect(await makeOne(w.store, w.d, w.row(), "video")).toEqual({ status: "nothing" });
-    expect(w.k.posts).toEqual([]);
-    expect(w.k.jobs).toEqual([]);
-  });
-
-  it("is charged as the week's plan is: research for the writing; the picture when it is started", async () => {
-    const w = world();
-    const wallet = fakeCredits();
-    w.d.credits = wallet.credits;
-    await makeOne(w.store, w.d, w.row(), "image");
-    expect(wallet.of("charge").map((e) => ("action" in e ? e.action : ""))).toEqual(["social_research"]);
-    await w.run();
-    expect(wallet.of("charge").map((e) => ("action" in e ? e.action : ""))).toContain("social_picture");
-  });
-
-  it("is made for the owner or an admin through the route, and its picture is started at once", async () => {
-    const w = world();
-    const member = res();
-    await handler(w, false)(req({ workspaceId: WS, format: "image" }), member as never, "one");
-    expect(member.code).toBe(403);
+  const ask = async (w: World, route: string, body: unknown, over: { mayPost?: boolean } = {}) => {
     const out = res();
-    await handler(w)(req({ workspaceId: WS, format: "image" }), out as never, "one");
-    expect([out.code, out.body]).toEqual([200, { ok: true, title: "Meet the team", format: "image" }]);
-    expect(w.k.jobs.map((j) => j.status)).toEqual(["running"]);
-    expect((w.k.rows.get(WS) as { busy: boolean }).busy).toBe(false);
+    await handler(w, over)(post(body), out as never, route);
+    return out;
+  };
+  const paid = (over: Parameters<typeof world>[0] = {}) => {
+    const w = world(over);
+    const wallet = fakeCredits();
+    w.d.credits = wallet.credits;
+    return { w, wallet };
+  };
+
+  describe("studio-media", () => {
+    it("queues a thirty-second video for somebody who may post, starts it at once on the long-video model, and charges thirty seconds", async () => {
+      const { w, wallet } = paid({ maker: (url) => (url.includes("/v1/tasks/") ? { json: { status: "RUNNING" } } : null) });
+      const out = await ask(w, "studio-media", { workspaceId: WS, kind: "video", prompt: "A calm waiting room, then a bright smile.", seconds: 30 });
+      expect(out.code).toBe(200);
+      const { jobId } = out.body as { jobId: string };
+      const job = w.k.jobs.find((j) => j.id === jobId);
+      expect(job).toMatchObject({ kind: "video", seconds: 30, studio: true, withVoice: false, status: "running", attempts: 1 });
+      // Not tied to any post.
+      expect(w.k.posts).toEqual([]);
+      expect(w.calls.find((c) => c.url.endsWith("/v1/text_to_video"))?.body).toMatchObject({ model: "kling_4", duration: 30 });
+      expect(wallet.of("charge")).toContainEqual(expect.objectContaining({ action: "social_video_second", units: 30, organizationId: ORG, workspaceId: WS }));
+    });
+
+    it("makes a short video with a voice, and a picture", async () => {
+      const w = world();
+      const short = await ask(w, "studio-media", { workspaceId: WS, kind: "video", prompt: "A dentist waves and says: see you soon.", seconds: 5, withVoice: true });
+      expect(short.code).toBe(200);
+      expect(w.calls.find((c) => c.url.endsWith("/v1/text_to_video"))?.body).toMatchObject({ model: VIDEO_MODEL, duration: 6, audio: true, promptText: "A dentist waves and says: see you soon." });
+      const picture = await ask(w, "studio-media", { workspaceId: WS, kind: "image", prompt: "A bright dentist's room." });
+      expect(picture.code).toBe(200);
+      expect(w.calls.find((c) => c.url.endsWith("/v1/text_to_image"))?.body).toMatchObject({ promptText: "A bright dentist's room." });
+    });
+
+    it("says in plain words what is wrong with the request", async () => {
+      const w = world();
+      expect((await ask(w, "studio-media", { workspaceId: WS, kind: "video", prompt: "x" }, { mayPost: false })).code).toBe(403);
+      expect((await ask(w, "studio-media", { workspaceId: "33333333-3333-4333-8333-333333333333", kind: "video", prompt: "x" })).code).toBe(403);
+      expect((await ask(w, "studio-media", { workspaceId: WS, kind: "gif", prompt: "x" })).code).toBe(400);
+      expect((await ask(w, "studio-media", { workspaceId: WS, kind: "image", prompt: "   " })).code).toBe(400);
+      expect((await ask(w, "studio-media", { workspaceId: WS, kind: "video", prompt: "x", seconds: 31 })).code).toBe(400);
+      expect((await ask(w, "studio-media", { workspaceId: WS, kind: "video", prompt: "x", seconds: 2 })).code).toBe(400);
+      const voice = await ask(w, "studio-media", { workspaceId: WS, kind: "video", prompt: "x", seconds: 15, withVoice: true });
+      expect(voice.code).toBe(400);
+      expect((voice.body as { error: string }).error).toBe("Only a video of 8 seconds or less can have a voice.");
+      expect((await ask(w, "studio-media", { workspaceId: WS, kind: "image", prompt: "x".repeat(4001) })).code).toBe(400);
+      expect(w.k.jobs).toEqual([]);
+    });
+
+    it("is refused when the maker is off, paused, or the team cannot pay; nothing is queued", async () => {
+      const off = world({ noMaker: true });
+      expect((await ask(off, "studio-media", { workspaceId: WS, kind: "image", prompt: "A cup" })).code).toBe(503);
+      const paused = world();
+      paused.k.jobs.push({ id: "old", groupId: "g", kind: "image", prompt: "x", withVoice: false, seconds: 0, studio: true, taskId: null, attempts: 0, status: "waiting", credits: 0, error: MAKER_NO_CREDIT, createdAt: new Date(NOW).toISOString(), updatedAt: new Date(NOW).toISOString(), workspaceId: WS, organizationId: ORG });
+      const out = await ask(paused, "studio-media", { workspaceId: WS, kind: "image", prompt: "A cup" });
+      expect(out).toMatchObject({ code: 503, body: { error: MEDIA_PAUSED_SENTENCE, paused: true } });
+      expect(paused.k.jobs).toHaveLength(1);
+      const broke = world();
+      broke.d.credits = fakeCredits({ empty: true }).credits;
+      expect(await ask(broke, "studio-media", { workspaceId: WS, kind: "video", prompt: "A cup", seconds: 30 })).toMatchObject({ code: 402, body: { error: OUT_OF_CREDITS_MESSAGE } });
+      expect(broke.k.jobs).toEqual([]);
+    });
   });
 
-  it("says in plain words why it could not: an odd kind, the switch is off, writing is off, the writing failed, no account, nothing usable, no credits", async () => {
-    const odd = res();
-    await handler(world())(req({ workspaceId: WS, format: "gif" }), odd as never, "one");
-    expect(odd.code).toBe(400);
-    const off = res();
-    await handler(world({ settings: { mode: "off" } }))(req({ workspaceId: WS, format: "image" }), off as never, "one");
-    expect(off).toMatchObject({ code: 409, body: { error: SWITCH_ON_FIRST } });
-    const mute = res();
-    await handler(world({ claude: null }))(req({ workspaceId: WS, format: "image" }), mute as never, "one");
-    expect(mute.code).toBe(503);
-    const failed = res();
-    await handler(world({ claude: fakeClaude({ fail: true }).claude }))(req({ workspaceId: WS, format: "image" }), failed as never, "one");
-    expect(failed).toMatchObject({ code: 503, body: { error: ONE_FAILED } });
-    const lonely = world();
-    lonely.k.accounts = lonely.k.accounts.filter((a) => a.provider === "youtube");
-    const none = res();
-    await handler(lonely)(req({ workspaceId: WS, format: "image" }), none as never, "one");
-    expect(none).toMatchObject({ code: 409, body: { error: noAccountFor("image") } });
-    expect(noAccountFor("image")).toBe("No connected account takes a picture. Connect one on the Accounts tab, or choose a reel.");
-    expect(noAccountFor("video")).toBe("No connected account takes a video. Connect one on the Accounts tab.");
-    const empty = res();
-    await handler(world({ claude: fakeClaude({ plan: { ...PLAN_REPLY, posts: [] } }).claude }))(req({ workspaceId: WS, format: "video" }), empty as never, "one");
-    expect(empty).toMatchObject({ code: 422, body: { error: ONE_NOTHING } });
-    const broke = world();
-    broke.d.credits = fakeCredits({ empty: true }).credits;
-    const spent = res();
-    await handler(broke)(req({ workspaceId: WS, format: "image" }), spent as never, "one");
-    expect(spent).toMatchObject({ code: 402, body: { error: OUT_OF_CREDITS_MESSAGE } });
+  describe("studio-job", () => {
+    it("says how a job is doing, and gives the kept file when it is done; no post is touched", async () => {
+      const w = world();
+      const { jobId } = (await ask(w, "studio-media", { workspaceId: WS, kind: "video", prompt: "A beach at dawn.", seconds: 20 })).body as { jobId: string };
+      const out = await ask(w, "studio-job", { workspaceId: WS, jobId });
+      expect(out.code).toBe(200);
+      expect(out.body).toEqual({ jobId, status: "done", kind: "video", seconds: 20, url: `https://files.example/social-media/${WS}/studio-${jobId}.mp4` });
+      expect(w.k.files.map((f) => f.path)).toEqual([`${WS}/studio-${jobId}.mp4`]);
+    });
+
+    it("answers a GET with the ids in the address", async () => {
+      const w = world({ maker: (url) => (url.includes("/v1/tasks/") ? { json: { status: "RUNNING" } } : null) });
+      const { jobId } = (await ask(w, "studio-media", { workspaceId: WS, kind: "image", prompt: "A cup" })).body as { jobId: string };
+      const out = res();
+      await handler(w)({ method: "GET", body: undefined, headers: { authorization: "" }, query: { workspaceId: WS, jobId } } as never, out as never, "studio-job");
+      expect(out.body).toEqual({ jobId, status: "running", kind: "image" });
+    });
+
+    it("says paused, with the plain sentence, while the maker has no credit; and failed, in plain words, when it would not make it", async () => {
+      const paused = world({ maker: (url) => (url.includes("/v1/text_to_") ? NO_CREDIT_REPLY : null) });
+      const { jobId } = (await ask(paused, "studio-media", { workspaceId: WS, kind: "image", prompt: "A cup" })).body as { jobId: string };
+      expect((await ask(paused, "studio-job", { workspaceId: WS, jobId })).body).toEqual({ jobId, status: "paused", kind: "image", reason: MEDIA_PAUSED_SENTENCE });
+      // No autopilot note for a Studio job.
+      expect(paused.k.notes).toEqual([]);
+
+      const refused = world({ maker: (url) => (url.includes("/v1/tasks/") ? { json: { status: "FAILED", failureCode: "SAFETY.INPUT.TEXT" } } : null) });
+      const made = (await ask(refused, "studio-media", { workspaceId: WS, kind: "image", prompt: "A cup" })).body as { jobId: string };
+      expect((await ask(refused, "studio-job", { workspaceId: WS, jobId: made.jobId })).body).toEqual({ jobId: made.jobId, status: "failed", kind: "image", reason: STUDIO_REFUSED });
+    });
+
+    it("knows no autopilot job, no odd id, and nobody who may not post", async () => {
+      const w = world();
+      await untilPlanned(w);
+      const autopilotJob = w.k.jobs[0].id;
+      expect((await ask(w, "studio-job", { workspaceId: WS, jobId: autopilotJob })).code).toBe(404);
+      expect((await ask(w, "studio-job", { workspaceId: WS, jobId: "nope'--" })).code).toBe(404);
+      expect((await ask(w, "studio-job", { workspaceId: WS, jobId: "x" }, { mayPost: false })).code).toBe(403);
+    });
+
+    it("is finished by the timer, also in a workspace whose autopilot is off", async () => {
+      const w: World = world({ settings: { mode: "off" }, maker: (url) => (url.includes("/v1/tasks/") && w.clock.now === NOW ? { json: { status: "RUNNING" } } : null) });
+      const { jobId } = (await ask(w, "studio-media", { workspaceId: WS, kind: "image", prompt: "A cup" })).body as { jobId: string };
+      expect(w.k.jobs[0].status).toBe("running");
+      w.clock.now += 5 * 60_000;
+      const tick = res();
+      await handler(w)({ method: "POST", body: {}, headers: { authorization: "Bearer worker" }, query: {} } as never, tick as never, "tick");
+      expect(tick.code).toBe(200);
+      expect(w.k.jobs.find((j) => j.id === jobId)?.status).toBe("done");
+      expect(await finishStudioJobs(w.store, w.d, w.clock.now + 1000)).toEqual([]);
+    });
+
+    it("starts a waiting job when asked how it is doing", async () => {
+      const w = world();
+      const id = await w.store.createJob({ organizationId: ORG, workspaceId: WS }, { groupId: "g-studio", kind: "image", prompt: "A cup", withVoice: false, studio: true });
+      const after = await advanceJob(w.store, w.d, { organizationId: ORG, workspaceId: WS }, id);
+      expect(after?.status).toBe("running");
+    });
+  });
+
+  describe("studio-write", () => {
+    const note = (w: World, daysOld: number) => w.k.notes.push({ kind: "trends", title: "What is working right now", body: "Instagram: short before-and-after reels with a question as the first line are doing well this month.", createdAt: new Date(NOW - daysOld * DAY_MS).toISOString() });
+
+    it("writes a post with the workspace's latest trends, and prompts for a picture and a video; charged as short writing", async () => {
+      const c = fakeClaude();
+      const { w, wallet } = paid({ claude: c.claude });
+      note(w, 1);
+      const out = await ask(w, "studio-write", { workspaceId: WS, about: "Whitening offer for winter", platforms: ["instagram", "youtube"], seconds: 30 });
+      expect(out.code).toBe(200);
+      expect(out.body).toMatchObject({
+        title: "Whiter teeth for winter", hashtags: ["HarbourDental", "smile"], tags: ["teeth whitening leeds"],
+        imagePrompt: STUDIO_REPLY.imagePrompt, videoPrompt: STUDIO_REPLY.videoPrompt, trendsUsed: true, trendsAt: new Date(NOW - DAY_MS).toISOString(),
+        youtube: { madeForKids: false, categoryId: "22" },
+      });
+      const asked = c.asked.find((a) => a.system.startsWith("You write one social media post"));
+      expect(asked?.user).toContain("<trends>Instagram: short before-and-after reels");
+      expect(asked?.system).toContain("30-second");
+      expect(c.asked.filter((a) => a.kind === "web")).toEqual([]);
+      expect(wallet.of("charge").map((e) => ("action" in e ? e.action : ""))).toEqual(["social_ai"]);
+    });
+
+    it("looks the trends up first when asked and they are old, keeps them, and charges that as research", async () => {
+      const c = fakeClaude();
+      const { w, wallet } = paid({ claude: c.claude });
+      note(w, 4);
+      const out = await ask(w, "studio-write", { workspaceId: WS, about: "Whitening offer for winter", freshTrends: true });
+      expect(out.code).toBe(200);
+      expect(c.asked.filter((a) => a.kind === "web")).toHaveLength(1);
+      expect(w.k.notes.at(-1)).toMatchObject({ kind: "trends" });
+      expect(out.body).toMatchObject({ trendsUsed: true, trendsAt: new Date(NOW).toISOString() });
+      expect(wallet.of("charge").map((e) => ("action" in e ? e.action : ""))).toEqual(["social_research", "social_ai"]);
+    });
+
+    it("does not look anything up unless asked, and writes without trends when there are none", async () => {
+      const c = fakeClaude();
+      const w = world({ claude: c.claude });
+      const out = await ask(w, "studio-write", { workspaceId: WS, about: "Whitening offer for winter" });
+      expect(out.body).toMatchObject({ trendsUsed: false, trendsAt: null });
+      expect(c.asked.filter((a) => a.kind === "web")).toEqual([]);
+    });
+
+    it("says in plain words why it could not write", async () => {
+      expect((await ask(world(), "studio-write", { workspaceId: WS, about: "" })).code).toBe(400);
+      expect((await ask(world(), "studio-write", { workspaceId: WS, about: "Whitening" }, { mayPost: false })).code).toBe(403);
+      expect((await ask(world({ claude: null }), "studio-write", { workspaceId: WS, about: "Whitening" })).code).toBe(503);
+      const failed = await ask(world({ claude: fakeClaude({ fail: true }).claude }), "studio-write", { workspaceId: WS, about: "Whitening" });
+      expect(failed.code).toBe(503);
+      expect(JSON.stringify(failed.body)).not.toMatch(/network/);
+      const broke = world();
+      broke.d.credits = fakeCredits({ empty: true }).credits;
+      expect((await ask(broke, "studio-write", { workspaceId: WS, about: "Whitening" })).code).toBe(402);
+    });
   });
 });

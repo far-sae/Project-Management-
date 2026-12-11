@@ -9,9 +9,9 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { SetupHint } from '@/components/common/SetupHint';
 import {
-  AUTOPILOT_MODES, CAPTION_NAME, CUSTOM_LIMITS, EMOJI_NAME, GOAL_NAME, MIX_NAME, MODE_HINT, MODE_NAME, SETTING_LIMITS, TRENDS_EVERY, TRENDS_EVERY_NAME, VOICE_NAME,
+  AUTOPILOT_MODES, CAPTION_NAME, CUSTOM_LIMITS, EMOJI_NAME, GOAL_NAME, MIX_NAME, MODE_HINT, MODE_NAME, SETTING_LIMITS, TRENDS_EVERY, TRENDS_EVERY_NAME, VIDEO_LENGTH_NAME, VOICE_MAX_SECONDS, VOICE_NAME,
   WEEKDAY_NAME, WEEK_ORDER, readTags, readTimes, siteOf,
-  type AutopilotCustom, type AutopilotSettings, type CaptionLength, type EmojiUse, type MediaFormat, type MediaMix, type PostGoal, type TrendsEvery, type VoiceChoice,
+  type AutopilotCustom, type AutopilotSettings, type CaptionLength, type EmojiUse, type MediaFormat, type MediaMix, type PostGoal, type TrendsEvery, type VideoLength, type VoiceChoice,
 } from '../../../api/_social/shared/autopilot';
 import { PLATFORM_NAME, TIKTOK_PRIVACY_LABEL, isPlatform, type TikTokPrivacy } from '../../../api/_social/shared/platforms';
 import type { SocialAccount } from '@/types/social';
@@ -186,7 +186,15 @@ export const AutopilotSettingsForm: React.FC<Props> = ({ form, onChange, postabl
           </div>
         </fieldset>
         <Choice<MediaMix> id="ap-mix" label="Pictures or videos more often" value={c.mix} names={MIX_NAME} onChange={(v) => setCustom('mix', v)} disabled={!both} hint={both ? undefined : 'Tick both kinds to choose this.'} />
-        <Choice<VoiceChoice> id="ap-voice" label="Voice in videos" value={form.voice} names={VOICE_NAME} onChange={(v) => set('voice', v)} disabled={!form.formats.includes('video')} />
+        <Choice<VideoLength>
+          id="ap-video-length" label="Video length" value={c.videoSeconds} names={VIDEO_LENGTH_NAME} onChange={(v) => setCustom('videoSeconds', v)} disabled={!form.formats.includes('video')}
+          hint={c.videoSeconds > VOICE_MAX_SECONDS ? `Longer than ${VOICE_MAX_SECONDS} seconds: music and natural sound, no voice. A longer video uses more credits.` : 'A longer video uses more credits.'}
+        />
+        <Choice<VoiceChoice>
+          id="ap-voice" label="Voice in videos" value={form.voice} names={VOICE_NAME} onChange={(v) => set('voice', v)}
+          disabled={!form.formats.includes('video') || c.videoSeconds > VOICE_MAX_SECONDS}
+          hint={c.videoSeconds > VOICE_MAX_SECONDS ? `Only a video of ${VOICE_MAX_SECONDS} seconds can have a voice.` : undefined}
+        />
         <div className={WIDE}>
           <Label htmlFor="ap-look">How pictures and videos should look</Label>
           <Textarea id="ap-look" rows={2} maxLength={CUSTOM_LIMITS.look} value={c.look} onChange={(e) => setCustom('look', e.target.value)} placeholder="Bright and clean, light blue and white, real-looking photos, never cartoons" />

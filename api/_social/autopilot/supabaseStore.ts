@@ -4,12 +4,12 @@
  * always part of the question.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { DEFAULT_SETTINGS, SETTING_LIMITS, cleanCustom, cleanDays, cleanTimes, type AutopilotMode, type AutopilotSettings, type MediaFormat, type PostIdea, type VoiceChoice } from "../shared/autopilot.js";
+import { DEFAULT_SETTINGS, MAKER_NO_CREDIT, SETTING_LIMITS, STUDIO_JOB_LIKE, VIDEO_SECONDS, cleanCustom, cleanDays, cleanTimes, packJobPrompt, unpackJobPrompt, type AutopilotMode, type JobStatus, type AutopilotSettings, type MediaFormat, type PostIdea, type VoiceChoice } from "../shared/autopilot.js";
 import { serviceIdOf } from "../service.js";
 import type { StudyPost } from "./brain.js";
 import type { FeedItem } from "./feed.js";
 import type { FeedOwner, FeedState, NumbersStore } from "./numbers.js";
-import { BUSY_FOR_MS, type JobRow, type PilotGroup, type PilotRow, type PilotStore } from "./engine.js";
+import { BUSY_FOR_MS, type JobRow, type PilotGroup, type PilotRow, type PilotStore, type StoredJob } from "./engine.js";
 
 type Row = Record<string, unknown>;
 
@@ -57,9 +57,21 @@ const rowOf = (r: Row): PilotRow => ({
   siteAt: timeOrNull(r.site_at),
 });
 
-const jobOf = (r: Row): JobRow => ({
-  id: text(r.id), groupId: text(r.post_group_id), kind: r.kind === "video" ? "video" : "image", prompt: text(r.prompt),
-  withVoice: r.with_voice === true, taskId: timeOrNull(r.task_id), attempts: num(r.attempts),
+/** A row of social_media_jobs: the length and the Studio mark are read from the head of its prompt (see packJobPrompt). */
+export function jobOf(r: Row): JobRow {
+  const kind = r.kind === "video" ? "video" : "image";
+  const head = unpackJobPrompt(text(r.prompt));
+  return {
+    id: text(r.id), groupId: text(r.post_group_id), kind, prompt: head.prompt,
+    withVoice: r.with_voice === true, taskId: timeOrNull(r.task_id), attempts: num(r.attempts),
+    seconds: kind === "video" ? head.seconds ?? VIDEO_SECONDS : 0, studio: head.studio, error: timeOrNull(r.error),
+    createdAt: timeOrNull(r.created_at), updatedAt: timeOrNull(r.updated_at),
+  };
+}
+
+const JOB_STATUSES: JobStatus[] = ["waiting", "running", "done", "failed"];
+const storedJobOf = (r: Row): StoredJob => ({
+  ...jobOf(r), status: JOB_STATUSES.includes(r.status as JobStatus) ? (r.status as JobStatus) : "waiting", url: timeOrNull(r.url),
 });
 
 /** Whether one of our own posts is this post on the platform: what we kept after posting is its address or its id. */
@@ -271,11 +283,41 @@ export function supabasePilotStore(db: SupabaseClient): PilotStore {
       })));
       fail("posts", error);
     },
-    async createJob(row, job) {
-      const { error } = await db.from("social_media_jobs").insert({
-        organization_id: row.organizationId, workspace_id: row.workspaceId, post_group_id: job.groupId, kind: job.kind, prompt: job.prompt, with_voice: job.withVoice,
-      });
+    async createJob(owner, job) {
+      const prompt = packJobPrompt(job.prompt, { seconds: job.kind === "video" ? job.seconds : undefined, studio: job.studio });
+      const { data, error } = await db.from("social_media_jobs").insert({
+        organization_id: owner.organizationId, workspace_id: owner.workspaceId, post_group_id: job.groupId, kind: job.kind, prompt, with_voice: job.withVoice,
+      }).select("id").single();
       fail("job", error);
+      return text((data as Row | null)?.id);
+    },
+    async job(workspaceId, id) {
+      const { data, error } = await db.from("social_media_jobs").select("*").eq("workspace_id", workspaceId).eq("id", id).maybeSingle();
+      fail("job read", error);
+      return data ? storedJobOf(data as Row) : null;
+    },
+    async claimJob(id, attempts) {
+      // Only while it still waits with this many tries: of two runs at the same moment, one gets it.
+      const { data, error } = await db.from("social_media_jobs")
+        .update({ status: "running", task_id: null, attempts: attempts + 1, updated_at: new Date().toISOString() })
+        .eq("id", id).eq("status", "waiting").eq("attempts", attempts).select("id");
+      fail("job claim", error);
+      return (data ?? []).length > 0;
+    },
+    async openStudioJobs(limit) {
+      const { data, error } = await db.from("social_media_jobs").select("*").in("status", ["waiting", "running"]).like("prompt", STUDIO_JOB_LIKE)
+        .order("created_at", { ascending: true }).limit(limit);
+      fail("studio jobs", error);
+      return ((data ?? []) as Row[]).map((r) => ({ ...storedJobOf(r), organizationId: text(r.organization_id), workspaceId: text(r.workspace_id) }));
+    },
+    async makerPaused(since) {
+      const { data, error } = await db.from("social_media_jobs").select("id").eq("status", "waiting").eq("error", MAKER_NO_CREDIT).gte("updated_at", since.toISOString()).limit(1);
+      fail("paused", error);
+      return (data ?? []).length > 0;
+    },
+    async unpauseJobs() {
+      const { error } = await db.from("social_media_jobs").update({ error: null, updated_at: new Date().toISOString() }).eq("status", "waiting").eq("error", MAKER_NO_CREDIT);
+      fail("unpause", error);
     },
     async jobs(workspaceId, status, limit) {
       const { data, error } = await db.from("social_media_jobs").select("*").eq("workspace_id", workspaceId).eq("status", status).order("created_at", { ascending: true }).limit(limit);

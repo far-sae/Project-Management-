@@ -34,6 +34,36 @@ export const TRENDS_EVERY = [7, 3, 1] as const;
 export type TrendsEvery = (typeof TRENDS_EVERY)[number];
 export const TRENDS_EVERY_NAME: Record<TrendsEvery, string> = { 7: "Once a week", 3: "Twice a week", 1: "Every day" };
 
+/**
+ * How long a video is, in seconds. Up to eight seconds a video can speak a
+ * line (the maker's `veo3.1_fast`); a longer one has music and natural sound
+ * only (`kling_4`). Eight is the default: what the autopilot always made.
+ */
+export const VIDEO_SECONDS = 8;
+/** The longest video that can have a voice. */
+export const VOICE_MAX_SECONDS = 8;
+/** The lengths the autopilot offers. */
+export const VIDEO_LENGTHS = [8, 15, 20, 30] as const;
+export type VideoLength = (typeof VIDEO_LENGTHS)[number];
+export const VIDEO_LENGTH_NAME: Record<VideoLength, string> = { 8: "8 seconds (can have a voice)", 15: "15 seconds", 20: "20 seconds", 30: "30 seconds" };
+/** What the AI Studio may ask for. */
+export const STUDIO_SECONDS = { min: 4, max: 30 } as const;
+
+/**
+ * The length the maker really makes, in whole seconds, from 4 to 30. Up to
+ * eight seconds only 4, 6 or 8 can be made: an odd length goes up to the next.
+ * Anything that is not a number is the default eight.
+ */
+export function videoLengthOf(seconds: unknown): number {
+  const n = Number(seconds);
+  if (!Number.isFinite(n) || n <= 0) return VIDEO_SECONDS;
+  const whole = Math.min(STUDIO_SECONDS.max, Math.max(STUDIO_SECONDS.min, Math.ceil(n)));
+  return whole <= VOICE_MAX_SECONDS ? Math.min(VOICE_MAX_SECONDS, whole + (whole % 2)) : whole;
+}
+
+/** Whether a video of this length can have a voice. */
+export const canSpeak = (seconds: number): boolean => videoLengthOf(seconds) <= VOICE_MAX_SECONDS;
+
 /** The owner's own wishes for the posts. Everything is optional: left alone, the autopilot chooses. */
 export type AutopilotCustom = {
   goal: PostGoal;
@@ -56,10 +86,12 @@ export type AutopilotCustom = {
   trendsEveryDays: TrendsEvery;
   /** The owner's own rules, followed in every post. */
   rules: string;
+  /** How long its videos are, in seconds. Kept with the other wishes (no column of its own). */
+  videoSeconds: VideoLength;
 };
 
 export const DEFAULT_CUSTOM: AutopilotCustom = {
-  goal: "auto", topics: "", avoid: "", callToAction: "", link: "", captionLength: "auto", emoji: "auto", fixedTags: [], look: "", mix: "auto", trendsEveryDays: 7, rules: "",
+  goal: "auto", topics: "", avoid: "", callToAction: "", link: "", captionLength: "auto", emoji: "auto", fixedTags: [], look: "", mix: "auto", trendsEveryDays: 7, rules: "", videoSeconds: VIDEO_SECONDS,
 };
 
 export const CUSTOM_LIMITS = { topics: 600, avoid: 600, callToAction: 120, link: 300, look: 400, rules: 800, fixedTags: 5, tag: 40 } as const;
@@ -104,6 +136,7 @@ export function cleanCustom(raw: unknown): AutopilotCustom {
     mix: oneOf<MediaMix>(r.mix, ["auto", "pictures", "even", "videos"], "auto"),
     trendsEveryDays: oneOf<TrendsEvery>(Number(r.trendsEveryDays), TRENDS_EVERY, 7),
     rules: words(r.rules, CUSTOM_LIMITS.rules),
+    videoSeconds: oneOf<VideoLength>(Number(r.videoSeconds), VIDEO_LENGTHS, VIDEO_SECONDS),
   };
 }
 
@@ -228,6 +261,8 @@ export type PostIdea = {
   visual: string;
   /** The words spoken in a video. "" for none. */
   spoken: string;
+  /** A video's length in seconds. Left out: eight (every post made before lengths could be chosen). */
+  seconds?: number;
   /** A second try was made for this post already. */
   retried?: boolean;
   /** This post is the second try of the post with this title. */
@@ -298,12 +333,58 @@ export function verdictOf(post: FeedPost, sameAccount: FeedPost[], now: number):
 
 /** One credit of the picture and video maker is one US cent. */
 export const CREDIT_CENTS = 1;
-/** What one picture and one second of video cost, in credits (the maker's price list). */
+/**
+ * What one picture and one second of video cost, in the maker's credits (its
+ * price list, docs.dev.runwayml.com/guides/pricing, read 2026-12-11):
+ * `veo3.1_fast` 15 a second with sound, 10 without; `kling_4` at 720p 15.7 a
+ * second, always with sound.
+ */
 export const IMAGE_CREDITS = 1;
-export const VIDEO_SECONDS = 8;
-export const VIDEO_CREDITS_PER_SECOND = { voice: 15, silent: 10 } as const;
-export const jobCredits = (kind: MediaFormat, withVoice: boolean): number =>
-  kind === "image" ? IMAGE_CREDITS : VIDEO_SECONDS * (withVoice ? VIDEO_CREDITS_PER_SECOND.voice : VIDEO_CREDITS_PER_SECOND.silent);
+export const VIDEO_CREDITS_PER_SECOND = { voice: 15, silent: 10, long: 15.7 } as const;
+/** What one picture or video costs at the maker, in its credits, rounded up. `seconds`: the video's length (eight when left out). */
+export function jobCredits(kind: MediaFormat, withVoice: boolean, seconds: number = VIDEO_SECONDS): number {
+  if (kind === "image") return IMAGE_CREDITS;
+  const length = videoLengthOf(seconds);
+  if (length > VOICE_MAX_SECONDS) return Math.ceil(length * VIDEO_CREDITS_PER_SECOND.long);
+  return length * (withVoice ? VIDEO_CREDITS_PER_SECOND.voice : VIDEO_CREDITS_PER_SECOND.silent);
+}
+
+/**
+ * A picture or video job keeps two facts at the head of its prompt, because
+ * the jobs table has no column for them: the video's length, and that it was
+ * asked for in the AI Studio (not for an autopilot post). "@@studio 30s@@ A
+ * beach at dawn…". The head is taken off again before the prompt is sent.
+ * A prompt without a head is an autopilot job of eight seconds (every job made
+ * before the head existed).
+ */
+const JOB_HEAD = /^@@(studio)?(?: ?(\d{1,2})s)?@@ /;
+/** The start of every AI Studio job's prompt, for a database filter (`like`). */
+export const STUDIO_JOB_LIKE = "@@studio%";
+
+export function packJobPrompt(prompt: string, head: { seconds?: number; studio?: boolean }): string {
+  const parts = [head.studio ? "studio" : "", head.seconds ? `${videoLengthOf(head.seconds)}s` : ""].filter(Boolean);
+  return parts.length ? `@@${parts.join(" ")}@@ ${prompt}` : prompt;
+}
+
+export function unpackJobPrompt(stored: string): { prompt: string; seconds: number | null; studio: boolean } {
+  const m = stored.match(JOB_HEAD);
+  if (!m || (!m[1] && !m[2])) return { prompt: stored, seconds: null, studio: false };
+  return { prompt: stored.slice(m[0].length), seconds: m[2] ? videoLengthOf(Number(m[2])) : null, studio: m[1] === "studio" };
+}
+
+/**
+ * The picture and video maker itself has no credit left (our account there,
+ * not the team's credits). A job it refused for that reason waits with this
+ * as its error, and is asked for again a little later.
+ */
+export const MAKER_NO_CREDIT = "maker_no_credit";
+/** What everybody reads while the maker has no credit. */
+export const MEDIA_PAUSED_SENTENCE = "Making pictures and videos is paused for now. You can still make a simple video from your own picture.";
+/** What the people who run the site read (with the "Only you see this" mark): what to do about it. */
+export const MEDIA_PAUSED_OWNER = "Top up Runway. The picture and video maker has no credit left. What waits starts again by itself within half an hour of the top-up.";
+/** The note the autopilot writes while its pictures and videos wait for the maker. */
+export const MEDIA_PAUSED_TITLE = "Making pictures and videos is paused for now";
+export const MEDIA_PAUSED_BODY = "The posts wait for their picture or video, and carry on by themselves.";
 
 /**
  * The note the autopilot writes when the team cannot pay for its next piece of
@@ -314,8 +395,12 @@ export const NO_CREDITS_TITLE = "Your team is out of credits";
 export const NO_CREDITS_BODY = "The autopilot carries on after a top-up.";
 export const NO_CREDITS_SENTENCE = `${NO_CREDITS_TITLE}. ${NO_CREDITS_BODY}`;
 
-/** What the screen is told about the set-up, without any setting's name or value. */
-export type AutopilotReady = { writing: boolean; media: boolean; posting: boolean };
+/**
+ * What the screen is told about the set-up, without any setting's name or value.
+ * `mediaPaused`: the maker is switched on but has no credit left just now, so
+ * no picture or video can be made (offer the simple video instead).
+ */
+export type AutopilotReady = { writing: boolean; media: boolean; posting: boolean; mediaPaused: boolean };
 
 /** What the autopilot proposes after reading the business's website. */
 export type SiteReading = { brief: string; audience: string; tone: string; language: string; notes: string };

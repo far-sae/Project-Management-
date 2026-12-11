@@ -9,7 +9,7 @@
 import { supabase } from '@/services/supabase/config';
 import { creditsChanged } from '@/services/creditsSignal';
 import {
-  DEFAULT_SETTINGS, SETTING_LIMITS, cleanCustom, cleanDays, cleanTimes, linkOf,
+  DEFAULT_SETTINGS, SETTING_LIMITS, STUDIO_JOB_LIKE, cleanCustom, cleanDays, cleanTimes, linkOf,
   type AutopilotMode, type AutopilotNote, type AutopilotReady, type AutopilotSettings, type FeedPost, type JobStatus,
   type MediaFormat, type NoteKind, type RunReport, type SiteReading, type VoiceChoice,
 } from '../../../api/_social/shared/autopilot';
@@ -106,7 +106,9 @@ export async function loadAutopilot(workspaceId: string): Promise<AutopilotData>
     supabase.from('social_autopilot').select('*').eq('workspace_id', workspaceId).maybeSingle(),
     supabase.from('social_autopilot_notes').select('id, kind, title, body, data, created_at').eq('workspace_id', workspaceId).order('created_at', { ascending: false }).limit(40),
     supabase.from('social_feed_posts').select('*').eq('workspace_id', workspaceId).order('posted_at', { ascending: false, nullsFirst: false }).limit(200),
-    supabase.from('social_media_jobs').select('id, post_group_id, kind, status, attempts, error, created_at, updated_at').eq('workspace_id', workspaceId).order('updated_at', { ascending: false }).limit(500),
+    // The AI Studio's pictures and videos are no post's: they are left out (see packJobPrompt).
+    supabase.from('social_media_jobs').select('id, post_group_id, kind, status, attempts, error, created_at, updated_at').eq('workspace_id', workspaceId).not('prompt', 'like', STUDIO_JOB_LIKE)
+      .order('updated_at', { ascending: false }).limit(500),
   ]);
   const error = settings.error ?? notes.error ?? feed.error ?? jobs.error;
   if (error) throw new Error(missing(error) ? AUTOPILOT_NOT_SET_UP_MESSAGE : AUTOPILOT_FAILED_MESSAGE);
@@ -178,7 +180,7 @@ export async function saveAutopilot(organizationId: string, workspaceId: string,
   return { customKept };
 }
 
-async function call<T>(route: 'ready' | 'run' | 'remake' | 'improve' | 'learn' | 'trends' | 'one', body?: unknown): Promise<T> {
+async function call<T>(route: 'ready' | 'run' | 'remake' | 'improve' | 'learn' | 'trends', body?: unknown): Promise<T> {
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
   if (!token) throw new Error(SIGNED_OUT_MESSAGE);
@@ -193,7 +195,11 @@ async function call<T>(route: 'ready' | 'run' | 'remake' | 'improve' | 'learn' |
   return answer;
 }
 
-/** Which parts the site has switched on: writing, pictures and videos, posting. */
+/**
+ * Which parts the site has switched on: writing, pictures and videos, posting;
+ * and `mediaPaused`: pictures and videos are switched on but paused for now
+ * (the maker has no credit), so offer the simple video instead.
+ */
 export const autopilotReady = (): Promise<AutopilotReady> => call<AutopilotReady>('ready');
 
 /** One run for this workspace, now. It can take a few minutes when it plans a week. */
@@ -246,14 +252,6 @@ export const learnFromWebsite = (workspaceId: string, website: string): Promise<
 export const remakeAutopilotMedia = async (workspaceId: string, groupId: string, change: string, spoken?: string): Promise<void> => {
   await call<{ ok: boolean }>('remake', { workspaceId, groupId, change, ...(spoken === undefined ? {} : { spoken }) });
 };
-
-/**
- * "Make one post now": one picture post or one reel, written now like the
- * week's plan writes its posts. Its picture or video is started at once. It
- * takes a minute or two.
- */
-export const makeOneAutopilotPost = (workspaceId: string, format: MediaFormat): Promise<{ ok: boolean; title: string; format: MediaFormat }> =>
-  call<{ ok: boolean; title: string; format: MediaFormat }>('one', { workspaceId, format });
 
 /** A second try for a post that is out: a better version, posted as a new post. */
 export const improveAutopilotPost = async (workspaceId: string, contentId: string): Promise<void> => {

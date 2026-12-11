@@ -14,7 +14,7 @@ import { setInternalsVisible } from '@/lib/publicError';
 
 const h = vi.hoisted(() => ({
   load: vi.fn(), save: vi.fn(), ready: vi.fn(), run: vi.fn(), approve: vi.fn(), postNow: vi.fn(), publish: vi.fn(),
-  remake: vi.fn(), improve: vi.fn(), learn: vi.fn(), saveText: vi.fn(), setMedia: vi.fn(), upload: vi.fn(), trends: vi.fn(), one: vi.fn(),
+  remake: vi.fn(), improve: vi.fn(), learn: vi.fn(), saveText: vi.fn(), setMedia: vi.fn(), upload: vi.fn(), trends: vi.fn(),
   internals: { visible: false },
   credits: null as CreditsOverview | null,
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
@@ -27,7 +27,6 @@ vi.mock('@/services/social/autopilot', async (original) => ({
   ...(await original<typeof import('@/services/social/autopilot')>()),
   loadAutopilot: h.load, saveAutopilot: h.save, autopilotReady: h.ready, runAutopilot: h.run, approveAutopilotPosts: h.approve, postAutopilotNow: h.postNow,
   remakeAutopilotMedia: h.remake, improveAutopilotPost: h.improve, learnFromWebsite: h.learn, saveAutopilotText: h.saveText, setAutopilotMedia: h.setMedia, refreshAutopilotTrends: h.trends,
-  makeOneAutopilotPost: h.one,
 }));
 vi.mock('@/services/supabase/social', () => ({ uploadSocialMedia: h.upload, runSocialPublish: h.publish }));
 
@@ -74,7 +73,7 @@ async function open(d: AutopilotData, props: { content?: SocialContent[]; canEdi
 }
 
 beforeEach(() => {
-  for (const f of [h.load, h.save, h.ready, h.run, h.approve, h.postNow, h.publish, h.remake, h.improve, h.learn, h.saveText, h.setMedia, h.upload, h.trends, h.one, h.toast.success, h.toast.error, h.toast.warning, onChanged, onDelete]) f.mockReset();
+  for (const f of [h.load, h.save, h.ready, h.run, h.approve, h.postNow, h.publish, h.remake, h.improve, h.learn, h.saveText, h.setMedia, h.upload, h.trends, h.toast.success, h.toast.error, h.toast.warning, onChanged, onDelete]) f.mockReset();
   for (const f of [h.remake, h.improve, h.saveText, h.setMedia]) f.mockResolvedValue(undefined);
   h.ready.mockResolvedValue({ writing: true, media: true, posting: true });
   h.save.mockResolvedValue({ customKept: true });
@@ -266,7 +265,7 @@ describe('posts that wait for a yes', () => {
 
   it('says plainly when nothing is being made', async () => {
     await open(data());
-    expect(within(screen.getByRole('region', { name: 'Being made now' })).getByText('Nothing is being made right now. New posts appear here after the next plan, or press Make one post now.')).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Being made now' })).getByText('Nothing is being made right now. New posts appear here after the next plan.')).toBeTruthy();
   });
 
   it('does not list posts a person made', async () => {
@@ -596,7 +595,7 @@ describe('the owner’s own wishes', () => {
     await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
     expect(h.save.mock.calls[0][2].custom).toEqual({
       goal: 'leads', callToAction: 'Book a free check-up', topics: 'Whitening, braces', avoid: 'Other dentists', link: 'harbourdental.co.uk/book', rules: 'Always name Leeds.',
-      captionLength: 'short', emoji: 'none', fixedTags: ['HarbourDental', 'leeds'], mix: 'videos', look: 'Bright and clean', trendsEveryDays: 1,
+      captionLength: 'short', emoji: 'none', fixedTags: ['HarbourDental', 'leeds'], mix: 'videos', look: 'Bright and clean', trendsEveryDays: 1, videoSeconds: 8,
     });
   });
 
@@ -935,76 +934,51 @@ describe('the list keeps itself up to date while something is being made', () =>
 });
 
 describe('Make one post now', () => {
-  const menu = async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Make one post now' }));
-    return screen.findByRole('menu', { name: 'Make one post now' });
-  };
-
-  it('offers a picture or a reel, the kind the settings allow first', async () => {
+  it('is gone: the AI Studio tab makes single posts now, and Run now stays', async () => {
     await open(data());
-    expect(within(await menu()).getAllByRole('menuitem').map((b) => b.textContent)).toEqual(['Picture', 'Reel (video)']);
-    cleanup();
-    await open(data({ settings: settings({ mode: 'ask', brief: 'Harbour Dental is a family dentist in Leeds.', formats: ['video'] }) }));
-    expect(within(await menu()).getAllByRole('menuitem').map((b) => b.textContent)).toEqual(['Reel (video)', 'Picture']);
-  });
-
-  it('writes the post now, shows it being written, then reads the lists again', async () => {
-    let finish: (v: unknown) => void = () => undefined;
-    h.one.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
-    await open(data());
-    fireEvent.click(within(await menu()).getByRole('menuitem', { name: 'Reel (video)' }));
-    await waitFor(() => expect(h.one).toHaveBeenCalledWith(WS, 'video'));
-    const live = screen.getByRole('region', { name: 'Being made now' });
-    const writing = within(live).getByRole('listitem', { name: 'A new reel' });
-    expect(within(writing).getByText('Writing')).toBeTruthy();
-    expect(writing.textContent).toContain('It writes the post and what the video shows.');
-    expect((screen.getByRole('button', { name: 'Make one post now' }) as HTMLButtonElement).disabled).toBe(true);
-    finish({ ok: true, title: 'Three brushing mistakes', format: 'video' });
-    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Written: “Three brushing mistakes”. The video is being made now. You can watch it here.'));
-    expect(h.load).toHaveBeenCalledTimes(2);
-    expect(onChanged).toHaveBeenCalled();
-    expect(within(live).queryByRole('listitem', { name: 'A new reel' })).toBeNull();
-  });
-
-  it('says in plain words when it could not, and never shows a raw error', async () => {
-    h.one.mockRejectedValue(new Error('No connected account takes a picture. Connect one on the Accounts tab, or choose a reel.'));
-    await open(data());
-    fireEvent.click(within(await menu()).getByRole('menuitem', { name: 'Picture' }));
-    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith('No connected account takes a picture. Connect one on the Accounts tab, or choose a reel.'));
-    h.one.mockRejectedValue(new Error('relation "public.social_media_jobs" does not exist'));
-    fireEvent.click(within(await menu()).getByRole('menuitem', { name: 'Picture' }));
-    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith('The post could not be made just now. Please try again.'));
-  });
-
-  it('while it is off, offers to switch it on (Ask me first) and then makes the post', async () => {
-    h.one.mockResolvedValue({ ok: true, title: 'Meet the team', format: 'image' });
-    const saved = settings({ mode: 'off', brief: 'Harbour Dental is a family dentist in Leeds.' });
-    await open(data({ settings: saved }));
-    fireEvent.click(within(await menu()).getByRole('menuitem', { name: 'Picture' }));
-    const dialog = await screen.findByRole('alertdialog');
-    expect(within(dialog).getByText('Switch the autopilot on and make the post?')).toBeTruthy();
-    expect(dialog.textContent).toContain('Ask me first');
-    expect(dialog.textContent).toContain('waits for your yes');
-    expect(h.one).not.toHaveBeenCalled();
-    h.load.mockResolvedValue(data({ settings: { ...saved, mode: 'ask' } }));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Switch on and make it' }));
-    await waitFor(() => expect(h.one).toHaveBeenCalledWith(WS, 'image'));
-    expect(h.save.mock.calls[0]?.[2]).toMatchObject({ mode: 'ask' });
-    expect(h.save.mock.invocationCallOrder[0]).toBeLessThan(h.one.mock.invocationCallOrder[0]);
-    expect(h.run).not.toHaveBeenCalled();
-  });
-
-  it('while it is off and the business is not described yet, says what to fill in and makes nothing', async () => {
-    await open(data({ saved: false, settings: settings() }));
-    fireEvent.click(within(await menu()).getByRole('menuitem', { name: 'Picture' }));
-    const dialog = await screen.findByRole('alertdialog');
-    expect(dialog.textContent).toContain('Say in a sentence or two what your business does');
-    expect(within(dialog).queryByRole('button', { name: 'Switch on and make it' })).toBeNull();
-    expect(h.one).not.toHaveBeenCalled();
-  });
-
-  it('is the owner’s and the admins’ alone', async () => {
-    await open(data(), { canEdit: false });
     expect(screen.queryByRole('button', { name: 'Make one post now' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Run now' })).toBeTruthy();
+    cleanup();
+    await open(data({ settings: settings({ mode: 'off', brief: 'Harbour Dental is a family dentist in Leeds.' }) }));
+    expect(screen.queryByRole('button', { name: 'Make one post now' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Run now' })).toBeTruthy();
+  });
+});
+
+describe('the length of its videos', () => {
+  it('is chosen in the settings (8, 15, 20 or 30 seconds) and saved with the other wishes', async () => {
+    h.load.mockResolvedValue(data());
+    await open(data());
+    const box = screen.getByLabelText('Video length') as HTMLSelectElement;
+    expect(box.value).toBe('8');
+    expect([...box.options].map((o) => o.value)).toEqual(['8', '15', '20', '30']);
+    fireEvent.change(box, { target: { value: '30' } });
+    expect(screen.getByRole('region', { name: 'Autopilot settings' }).textContent).toContain('Longer than 8 seconds: music and natural sound, no voice.');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.save.mock.calls[0]?.[2]).toMatchObject({ custom: { videoSeconds: 30 } }));
+  });
+
+  it('counts in the monthly credits', () => {
+    // Thirty seconds at 3 credits a second, four posts a week, about four and a half weeks.
+    expect(monthlyMediaCeiling(settings({ postsPerWeek: 4, formats: ['video'], custom: { ...DEFAULT_CUSTOM, videoSeconds: 30 } }), COSTS)).toBe(1620);
+  });
+});
+
+describe('when making pictures and videos is paused', () => {
+  it('tells everybody in a plain sentence, and nothing about the maker', async () => {
+    h.ready.mockResolvedValue({ writing: true, media: true, posting: true, mediaPaused: true });
+    await open(data());
+    const box = await screen.findByRole('status', { name: 'Pictures and videos paused' });
+    expect(box.textContent).toContain('Making pictures and videos is paused for now. You can still make a simple video from your own picture.');
+    expect(box.textContent).not.toMatch(/Runway|top up/i);
+  });
+
+  it('tells the people who run the site to top up Runway', async () => {
+    h.internals.visible = true;
+    h.ready.mockResolvedValue({ writing: true, media: true, posting: true, mediaPaused: true });
+    await open(data());
+    const box = await screen.findByRole('status', { name: 'Pictures and videos paused' });
+    expect(box.textContent).toContain('Only you see this');
+    expect(box.textContent).toContain('Top up Runway');
   });
 });

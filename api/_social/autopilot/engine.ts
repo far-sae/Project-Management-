@@ -4,7 +4,9 @@
  * A run does the cheap work every time and at most one piece of thinking:
  *
  *   media    looks at the pictures and videos being made: a finished one is
- *            kept and its posts are released; a waiting one is started;
+ *            kept and its posts are released; a waiting one is started. (The
+ *            AI Studio's pictures and videos are made by the same steps, see
+ *            `advanceJob`; they belong to no post.)
  *   read     every six hours, reads the workspace's pages and keeps the day's
  *            numbers of every post;
  *   think    one of: look up the trends, study the records, plan the week.
@@ -29,8 +31,9 @@ import type { AutoClaude, AiDeps } from "../../_automation/ai.js";
 import { AiError } from "../../_automation/ai.js";
 import { isPlatform, startingOptions, type Platform, type PlatformOptions, type PostMedia } from "../shared/platforms.js";
 import {
-  CHANGE_MAX, CREDIT_CENTS, NO_CREDITS_BODY, NO_CREDITS_TITLE, SPOKEN_MAX, jobCredits, median, score, siteOf, verdictOf,
-  type AutopilotSettings, type MediaFormat, type NoteKind, type PostIdea, VIDEO_SECONDS } from "../shared/autopilot.js";
+  CHANGE_MAX, CREDIT_CENTS, MAKER_NO_CREDIT, MEDIA_PAUSED_BODY, MEDIA_PAUSED_TITLE, NO_CREDITS_BODY, NO_CREDITS_TITLE, SPOKEN_MAX, VIDEO_SECONDS,
+  canSpeak, jobCredits, median, videoLengthOf, score, siteOf, verdictOf,
+  type AutopilotSettings, type JobStatus, type MediaFormat, type NoteKind, type PostIdea } from "../shared/autopilot.js";
 import { FeedError, readFeed, type FeedItem } from "./feed.js";
 import type { FeedOwner } from "./numbers.js";
 import { MakerError, fetchMade, imageRequest, makerOn, startMaking, taskState, videoPrompt, videoRequest } from "./runway.js";
@@ -57,6 +60,14 @@ export const START_PER_RUN = 3;
 export const WATCH_PER_RUN = 10;
 /** A picture or video is asked for at most this often. */
 export const MAX_ATTEMPTS = 3;
+/** A job the maker refused for want of credit (its own, not the team's) is asked for again after this long. */
+export const PAUSE_RETRY_MS = 30 * 60_000;
+/** An AI Studio job that waited this long for the maker's credit is given up: the person has long gone. */
+export const STUDIO_PAUSE_GIVE_UP_MS = DAY_MS;
+/** A job taken to be started has no task yet: for this long it is being started, after that the start died half-way. */
+export const START_GRACE_MS = 3 * 60_000;
+/** How many AI Studio pictures and videos one timed run looks at, across all workspaces. */
+export const STUDIO_PER_TICK = 10;
 /** A run that stopped half-way leaves its workspace marked busy: after this long another run may take it. */
 export const BUSY_FOR_MS = 10 * 60_000;
 
@@ -91,7 +102,22 @@ export type PilotGroup = {
 
 export type PilotAccount = { id: string; provider: string; name: string; status: string; serviceId: string | null };
 
-export type JobRow = { id: string; groupId: string; kind: MediaFormat; prompt: string; withVoice: boolean; taskId: string | null; attempts: number };
+/**
+ * A picture or video asked of the maker. `prompt` is without its head (see
+ * `packJobPrompt`). `seconds`: a video's length (eight for one made before
+ * lengths existed), 0 for a picture. `studio`: asked for in the AI Studio, for
+ * no post. `error`: why it failed, or MAKER_NO_CREDIT while it waits for the
+ * maker's credit. `updatedAt`: when it last changed.
+ */
+export type JobRow = {
+  id: string; groupId: string; kind: MediaFormat; prompt: string; withVoice: boolean; taskId: string | null; attempts: number;
+  seconds: number; studio: boolean; error: string | null; createdAt: string | null; updatedAt: string | null;
+};
+/** A job as it is now, with its state and (when done) its kept file. */
+export type StoredJob = JobRow & { status: JobStatus; url: string | null };
+/** The workspace and organisation a job belongs to. */
+export type JobOwner = { organizationId: string; workspaceId: string };
+export type NewJob = { groupId: string; kind: MediaFormat; prompt: string; withVoice: boolean; seconds?: number; studio?: boolean };
 
 export type NewPost = {
   accountId: string;
@@ -130,14 +156,29 @@ export type PilotStore = {
   saveFeed(owner: FeedOwner, accountId: string, platform: string, items: FeedItem[], now: Date): Promise<void>;
   /** The latest posts of the workspace's pages, newest first. */
   feed(workspaceId: string, limit: number): Promise<StudyPost[]>;
-  addNote(row: PilotRow, note: NewNote): Promise<void>;
+  addNote(row: JobOwner, note: NewNote): Promise<void>;
   latestNote(workspaceId: string, kind: NoteKind): Promise<{ title: string; body: string; createdAt: string } | null>;
   /** Titles of the workspace's posts made since `since`. */
   recentTitles(workspaceId: string, since: string): Promise<string[]>;
   createCampaign(row: PilotRow, name: string, goal: string): Promise<string>;
   createPosts(row: PilotRow, posts: NewPost[]): Promise<void>;
-  createJob(row: PilotRow, job: { groupId: string; kind: MediaFormat; prompt: string; withVoice: boolean }): Promise<void>;
+  /** Asks for a picture or video. Returns the job's id. */
+  createJob(owner: JobOwner, job: NewJob): Promise<string>;
   jobs(workspaceId: string, status: "waiting" | "running", limit: number): Promise<JobRow[]>;
+  /** One job of one workspace, or null. */
+  job(workspaceId: string, id: string): Promise<StoredJob | null>;
+  /**
+   * Takes a waiting job to start it: running, no task yet, one more try. Only
+   * when it is still waiting with this many tries: of two runs at the same
+   * moment, one gets it. False: somebody else has it.
+   */
+  claimJob(id: string, attempts: number): Promise<boolean>;
+  /** AI Studio jobs still waiting or being made, in every workspace, the oldest first. */
+  openStudioJobs(limit: number): Promise<Array<StoredJob & JobOwner>>;
+  /** Whether a job waits for the maker's credit and was refused for it since `since`. */
+  makerPaused(since: Date): Promise<boolean>;
+  /** The maker has credit again: every job that waited for it may start at once. */
+  unpauseJobs(): Promise<void>;
   updateJob(id: string, patch: { status?: "waiting" | "running" | "done" | "failed"; taskId?: string | null; credits?: number; url?: string; error?: string | null; attempts?: number }): Promise<void>;
   /** Puts the finished file on the posts of one idea and releases them: waiting for a yes, or scheduled. */
   attachMedia(groupId: string, media: PostMedia, release: "in_review" | "scheduled", now: Date): Promise<void>;
@@ -249,7 +290,7 @@ export function fitSchedule(day: number, time: string, s: Pick<AutopilotSettings
   return { day: fitDay, time: fitTime };
 }
 
-const todayWords = (now: number, timeZone: string): string =>
+export const todayWords = (now: number, timeZone: string): string =>
   new Intl.DateTimeFormat("en-GB", { timeZone: safeZone(timeZone), weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date(now));
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -286,71 +327,170 @@ export function optionsFor(platform: Platform, shared: { title: string; text: st
 
 // ── Media ────────────────────────────────────────────────────────────────
 
+/**
+ * Where a job's finished file goes. An autopilot job's file goes on the posts
+ * of its idea, which are released (waiting for a yes, or scheduled); an AI
+ * Studio job belongs to no post. `row`: the autopilot's row, for its notes;
+ * null where a job is looked at outside a run (AI Studio).
+ */
+type MediaCtx = JobOwner & { release: "in_review" | "scheduled"; row: PilotRow | null };
+
+/** The name a finished file is kept under. */
+export const mediaFileName = (job: Pick<JobRow, "id" | "kind" | "studio">): string =>
+  `${job.studio ? "studio" : "autopilot"}-${job.id}.${job.kind === "video" ? "mp4" : "jpg"}`;
+
+/** The length a job's video is charged and made for (0 for a picture). */
+const lengthOf = (job: JobRow): number => (job.kind === "video" ? job.seconds || VIDEO_SECONDS : 0);
+
+/** Looks at one job the maker is working on: kept when finished; asked for again, or failed, when it failed. */
+async function watchJob(store: PilotStore, d: EngineDeps, ctx: MediaCtx, job: JobRow, did: string[]): Promise<void> {
+  try {
+    // Taken to be started a moment ago (by this or another run): its task is not there yet.
+    if (!job.taskId && job.updatedAt && d.now() - new Date(job.updatedAt).getTime() < START_GRACE_MS) return;
+    const state = job.taskId ? await taskState(d, job.taskId) : ({ state: "failed", refused: false } as const);
+    if (state.state === "working") return;
+    if (state.state === "done") {
+      const file = await fetchMade(d, state.url, job.kind);
+      const name = mediaFileName(job);
+      const url = await store.saveFile(ctx.workspaceId, name, file.bytes, file.mime);
+      if (!job.studio) await store.attachMedia(job.groupId, { url, kind: job.kind, mime: file.mime, bytes: file.bytes.length, name }, ctx.release, new Date(d.now()));
+      await store.updateJob(job.id, { status: "done", url, error: null, ...(state.credits > 0 ? { credits: state.credits } : {}) });
+      did.push(job.kind === "video" ? "finished a video" : "finished a picture");
+      return;
+    }
+    // It failed: nothing was made, so what this try cost the team comes back.
+    await (d.credits ?? FREE).refund(`media:${job.id}:${job.attempts}`);
+    // Ask once more unless the maker refuses this one for good.
+    if (!state.refused && job.attempts < MAX_ATTEMPTS) {
+      await store.updateJob(job.id, { status: "waiting", taskId: null, credits: 0 });
+    } else {
+      await store.updateJob(job.id, { status: "failed", credits: 0, error: state.refused ? "refused" : "failed" });
+      if (!job.studio) {
+        await store.failGroup(job.groupId, state.refused ? MEDIA_REFUSED : MEDIA_FAILED);
+        if (ctx.row) await problem(store, ctx.row, "A picture or video could not be made", "One planned post has no picture or video. Open it in the posts list to add your own, or delete it.", d.now());
+      }
+    }
+  } catch (e) {
+    // The maker or the storage could not be reached: the job stays as it is for the next look.
+    if (!(e instanceof MakerError)) console.error("[autopilot] a finished file was not kept", e instanceof Error ? e.name : "unknown");
+  }
+}
+
+/**
+ * What came of trying to start one job.
+ *   started      the maker is working on it
+ *   skipped      not now: it waits for the maker's credit, or another run took it
+ *   no credits   the team cannot pay (nothing after it can be paid either)
+ *   paused       the maker has no credit (nothing after it can be made either)
+ *   not started  the maker would not take it this time, or ever
+ */
+type Started = "started" | "skipped" | "no credits" | "paused" | "not started";
+
+async function startJob(store: PilotStore, d: EngineDeps, ctx: MediaCtx, job: JobRow, did: string[]): Promise<Started> {
+  const now = d.now();
+  if (job.error === MAKER_NO_CREDIT) {
+    // A Studio job that waited a whole day for the maker is given up; nothing was charged for it.
+    if (job.studio && job.createdAt && now - new Date(job.createdAt).getTime() >= STUDIO_PAUSE_GIVE_UP_MS) {
+      await store.updateJob(job.id, { status: "failed" });
+      return "not started";
+    }
+    if (job.updatedAt && now - new Date(job.updatedAt).getTime() < PAUSE_RETRY_MS) return "skipped";
+  }
+  const seconds = lengthOf(job);
+  const cost = jobCredits(job.kind, job.withVoice, seconds || VIDEO_SECONDS) * CREDIT_CENTS;
+  // The team's credits: a picture, or each second of a video. Named by this try of this job,
+  // so a try that failed and was given back is not confused with the next one.
+  const ref = `media:${job.id}:${job.attempts + 1}`;
+  try {
+    await (d.credits ?? FREE).charge({
+      organizationId: ctx.organizationId, workspaceId: ctx.workspaceId, ref,
+      ...(job.kind === "video" ? { action: "social_video_second" as const, units: seconds } : { action: "social_picture" as const, units: 1 }),
+    });
+  } catch (e) {
+    if (!outOfCredits(e)) throw e;
+    if (job.studio) await store.updateJob(job.id, { status: "failed", error: "no credits" });
+    else if (ctx.row) await problem(store, ctx.row, NO_CREDITS_TITLE, NO_CREDITS_BODY, now);
+    return "no credits";
+  }
+  // Of two runs at the same moment, one starts it. The other's charge had the same name:
+  // it was taken once, so nothing is given back here.
+  if (!(await store.claimJob(job.id, job.attempts))) return "skipped";
+  try {
+    const taskId = await startMaking(d, job.kind === "video" ? videoRequest(job.prompt, job.withVoice, seconds) : imageRequest(job.prompt));
+    await store.updateJob(job.id, { status: "running", taskId, attempts: job.attempts + 1, credits: cost / CREDIT_CENTS, error: null });
+    // The maker has credit again: whatever waited for it may start now.
+    if (job.error === MAKER_NO_CREDIT) await store.unpauseJobs();
+    did.push(job.kind === "video" ? "started a video" : "started a picture");
+    return "started";
+  } catch (e) {
+    // Not started: nothing was made, the credits come back.
+    await (d.credits ?? FREE).refund(ref);
+    if (!(e instanceof MakerError)) throw e;
+    if (e.kind === "no credit") {
+      // Our account at the maker is empty: not this job's fault, so not counted as a try.
+      // It waits, and is asked for again after PAUSE_RETRY_MS.
+      await store.updateJob(job.id, { status: "waiting", taskId: null, attempts: job.attempts, error: MAKER_NO_CREDIT });
+      if (!job.studio && ctx.row) await problem(store, ctx.row, MEDIA_PAUSED_TITLE, MEDIA_PAUSED_BODY, now);
+      return "paused";
+    }
+    if (e.kind === "refused" || job.attempts + 1 >= MAX_ATTEMPTS) {
+      await store.updateJob(job.id, { status: "failed", attempts: job.attempts + 1, error: e.kind });
+      if (!job.studio) await store.failGroup(job.groupId, e.kind === "refused" ? MEDIA_REFUSED : MEDIA_FAILED);
+    } else {
+      await store.updateJob(job.id, { status: "waiting", taskId: null, attempts: job.attempts + 1 });
+    }
+    return "not started";
+  }
+}
+
 async function media(store: PilotStore, d: EngineDeps, row: PilotRow, did: string[]): Promise<void> {
   if (!makerOn(d.env)) return;
-  const now = new Date(d.now());
-  const release = row.settings.mode === "auto" ? "scheduled" : "in_review";
-
-  for (const job of await store.jobs(row.workspaceId, "running", WATCH_PER_RUN)) {
-    try {
-      const state = job.taskId ? await taskState(d, job.taskId) : ({ state: "failed", refused: false } as const);
-      if (state.state === "working") continue;
-      if (state.state === "done") {
-        const file = await fetchMade(d, state.url, job.kind);
-        const name = `autopilot-${job.id}.${job.kind === "video" ? "mp4" : "jpg"}`;
-        const url = await store.saveFile(row.workspaceId, name, file.bytes, file.mime);
-        await store.attachMedia(job.groupId, { url, kind: job.kind, mime: file.mime, bytes: file.bytes.length, name }, release, now);
-        await store.updateJob(job.id, { status: "done", url, error: null, ...(state.credits > 0 ? { credits: state.credits } : {}) });
-        did.push(job.kind === "video" ? "finished a video" : "finished a picture");
-        continue;
-      }
-      // It failed: nothing was made, so what this try cost the team comes back.
-      await (d.credits ?? FREE).refund(`media:${job.id}:${job.attempts}`);
-      // Ask once more unless the maker refuses this one for good.
-      if (!state.refused && job.attempts < MAX_ATTEMPTS) {
-        await store.updateJob(job.id, { status: "waiting", taskId: null, credits: 0 });
-      } else {
-        await store.updateJob(job.id, { status: "failed", credits: 0, error: state.refused ? "refused" : "failed" });
-        await store.failGroup(job.groupId, state.refused ? MEDIA_REFUSED : MEDIA_FAILED);
-        await problem(store, row, "A picture or video could not be made", "One planned post has no picture or video. Open it in the posts list to add your own, or delete it.", d.now());
-      }
-    } catch (e) {
-      // The maker or the storage could not be reached: the job stays as it is for the next run.
-      if (!(e instanceof MakerError)) console.error("[autopilot] a finished file was not kept", e instanceof Error ? e.name : "unknown");
-    }
-  }
-
+  const ctx: MediaCtx = { organizationId: row.organizationId, workspaceId: row.workspaceId, release: row.settings.mode === "auto" ? "scheduled" : "in_review", row };
+  for (const job of await store.jobs(row.workspaceId, "running", WATCH_PER_RUN)) await watchJob(store, d, ctx, job, did);
   for (const job of await store.jobs(row.workspaceId, "waiting", START_PER_RUN)) {
-    const cost = jobCredits(job.kind, job.withVoice) * CREDIT_CENTS;
-    // The team's credits: a picture, or each second of a video. Named by this try of this job,
-    // so a try that failed and was given back is not confused with the next one.
-    const ref = `media:${job.id}:${job.attempts + 1}`;
+    const started = await startJob(store, d, ctx, job, did);
+    // The team cannot pay, or the maker cannot make: the jobs behind this one would fare no better.
+    if (started === "no credits" || started === "paused") break;
+  }
+}
+
+/**
+ * One AI Studio job, one step further: a waiting one is started, a running
+ * one is looked at (and kept when it is finished). Returns the job as it is
+ * afterwards, or null when the workspace has no such job. With the maker
+ * switched off it is only read. (Meant for Studio jobs: an autopilot job's
+ * posts would be released as "waiting for a yes" whatever the switch says.)
+ */
+export async function advanceJob(store: PilotStore, d: EngineDeps, owner: JobOwner, jobId: string): Promise<StoredJob | null> {
+  const job = await store.job(owner.workspaceId, jobId);
+  if (!job || !makerOn(d.env) || (job.status !== "waiting" && job.status !== "running")) return job;
+  const ctx: MediaCtx = { ...owner, release: "in_review", row: null };
+  if (job.status === "running") await watchJob(store, d, ctx, job, []);
+  else await startJob(store, d, ctx, job, []);
+  return store.job(owner.workspaceId, jobId);
+}
+
+/**
+ * The timer's look at the AI Studio's jobs, in every workspace (also where the
+ * autopilot is off, which a timed run never takes). Nothing is looked at after
+ * `until` (on d.now()'s clock). Returns what it did, in words.
+ */
+export async function finishStudioJobs(store: PilotStore, d: EngineDeps, until: number): Promise<string[]> {
+  if (!makerOn(d.env)) return [];
+  const did: string[] = [];
+  let paused = false;
+  for (const job of await store.openStudioJobs(STUDIO_PER_TICK)) {
+    if (d.now() >= until) break;
+    const ctx: MediaCtx = { organizationId: job.organizationId, workspaceId: job.workspaceId, release: "in_review", row: null };
     try {
-      await (d.credits ?? FREE).charge({
-        organizationId: row.organizationId, workspaceId: row.workspaceId, ref,
-        ...(job.kind === "video" ? { action: "social_video_second" as const, units: VIDEO_SECONDS } : { action: "social_picture" as const, units: 1 }),
-      });
+      if (job.status === "running") await watchJob(store, d, ctx, job, did);
+      // Once the maker has said it has no credit, nothing more is started in this run.
+      else if (!paused) paused = (await startJob(store, d, ctx, job, did)) === "paused";
     } catch (e) {
-      if (!outOfCredits(e)) throw e;
-      await problem(store, row, NO_CREDITS_TITLE, NO_CREDITS_BODY, d.now());
-      break;
-    }
-    try {
-      const taskId = await startMaking(d, job.kind === "video" ? videoRequest(job.prompt, job.withVoice) : imageRequest(job.prompt));
-      await store.updateJob(job.id, { status: "running", taskId, attempts: job.attempts + 1, credits: cost / CREDIT_CENTS });
-      did.push(job.kind === "video" ? "started a video" : "started a picture");
-    } catch (e) {
-      // Not started: nothing was made, the credits come back.
-      await (d.credits ?? FREE).refund(ref);
-      if (!(e instanceof MakerError)) throw e;
-      if (e.kind === "refused" || job.attempts + 1 >= MAX_ATTEMPTS) {
-        await store.updateJob(job.id, { status: "failed", attempts: job.attempts + 1, error: e.kind });
-        await store.failGroup(job.groupId, e.kind === "refused" ? MEDIA_REFUSED : MEDIA_FAILED);
-      } else {
-        await store.updateJob(job.id, { attempts: job.attempts + 1 });
-      }
+      console.error("[studio] a picture or video was not looked at", e instanceof Error ? e.name : "unknown");
     }
   }
+  return did;
 }
 
 /** Looks at the pictures and videos of one workspace now (after one was asked for again). */
@@ -358,6 +498,17 @@ export async function runMedia(store: PilotStore, d: EngineDeps, row: PilotRow):
   const did: string[] = [];
   await media(store, d, row, did);
   return did;
+}
+
+/**
+ * The job that makes an idea's picture or video: what is asked of the maker,
+ * with the video's length. A video too long to speak has no voice.
+ */
+export function jobOf(groupId: string, format: MediaFormat, visual: string, spoken: string, seconds: number = VIDEO_SECONDS): NewJob {
+  if (format !== "video") return { groupId, kind: "image", prompt: visual, withVoice: false };
+  const length = videoLengthOf(seconds);
+  const said = canSpeak(length) ? spoken.trim() : "";
+  return { groupId, kind: "video", prompt: videoPrompt(visual, said, length), withVoice: said !== "", seconds: length };
 }
 
 const NOT_OUT_YET = ["draft", "in_review", "scheduled"];
@@ -377,10 +528,10 @@ export async function remake(store: PilotStore, d: EngineDeps, row: PilotRow, gr
   // Only the latest wish is kept: a row of wishes on top of each other confuses the maker.
   const base = idea.visual.split(" Change: ")[0];
   const visual = change ? `${cut(base, 1500 - change.length - 9)} Change: ${change}` : base;
-  const spoken = idea.format === "video" ? (input.spoken === undefined ? idea.spoken : cut(input.spoken.trim(), SPOKEN_MAX)) : "";
+  const spoken = idea.format === "video" && canSpeak(idea.seconds ?? VIDEO_SECONDS) ? (input.spoken === undefined ? idea.spoken : cut(input.spoken.trim(), SPOKEN_MAX)) : "";
   await store.cancelJobs(groupId);
   await store.resetGroup(row.workspaceId, groupId, { ...idea, visual, spoken });
-  await store.createJob(row, { groupId, kind: idea.format, prompt: idea.format === "video" ? videoPrompt(visual, spoken) : visual, withVoice: idea.format === "video" && spoken !== "" });
+  await store.createJob(row, jobOf(groupId, idea.format, visual, spoken, idea.seconds));
   return "ok";
 }
 
@@ -417,11 +568,11 @@ export async function improvePost(store: PilotStore, d: EngineDeps, row: PilotRo
   const slot = fitSchedule(1, clockIn(group.scheduledAt, s.timezone), s, d.now());
   const when = localTime(d.now(), slot.day, slot.time, s.timezone).toISOString();
   const shared = { title: answer.title, text: answer.caption, tags: answer.tags };
-  const next: PostIdea = { format: idea.format, hook: answer.hook, why: answer.why, experiment: `Second try: ${answer.change}`, tags: answer.tags, visual: answer.visual, spoken: answer.spoken, improves: group.title };
+  const next: PostIdea = { format: idea.format, hook: answer.hook, why: answer.why, experiment: `Second try: ${answer.change}`, tags: answer.tags, visual: answer.visual, spoken: answer.spoken, improves: group.title, ...(idea.seconds ? { seconds: idea.seconds } : {}) };
   await store.createPosts(row, accounts.map((a) => ({
     accountId: a.id, groupId, campaignId: group.campaignId, title: answer.title, body: answer.caption, options: optionsFor(a.provider, shared, s), scheduledAt: when, idea: next,
   })));
-  await store.createJob(row, { groupId, kind: idea.format, prompt: idea.format === "video" ? videoPrompt(answer.visual, answer.spoken) : answer.visual, withVoice: idea.format === "video" && answer.spoken !== "" });
+  await store.createJob(row, jobOf(groupId, idea.format, answer.visual, answer.spoken, idea.seconds));
   await store.markRetried(row.workspaceId, group.groupId);
   await store.addNote(row, { kind: "plan", title: `A second try for “${group.title}”`.slice(0, 200), body: `${answer.why} This time: ${answer.change}.`, costMicroUsd: meter.cost(), data: { improves: contentId } });
   return "ok";
@@ -574,8 +725,7 @@ async function planWeek(store: PilotStore, d: EngineDeps, row: PilotRow, did: st
     }));
     if (rows.length === 0) continue;
     await store.createPosts(row, rows);
-    const withVoice = post.format === "video" && post.spoken !== "";
-    await store.createJob(row, { groupId, kind: post.format, prompt: post.format === "video" ? videoPrompt(post.visual, post.spoken) : post.visual, withVoice });
+    await store.createJob(row, jobOf(groupId, post.format, post.visual, post.spoken, post.idea.seconds));
   }
   await store.addNote(row, {
     kind: "plan", title: answer.campaignName.trim().slice(0, 120) || "The week's plan", body: answer.summary.trim(), costMicroUsd: meter.cost(),
@@ -583,51 +733,6 @@ async function planWeek(store: PilotStore, d: EngineDeps, row: PilotRow, did: st
   });
   await store.stamp(row.workspaceId, "planned_at", new Date(d.now()));
   did.push(`planned ${posts.length} ${posts.length === 1 ? "post" : "posts"}`);
-}
-
-/**
- * "Make one post now": one post of the chosen kind, written now the way the
- * week's plan writes its posts (the same brief, playbook, trends and website,
- * the same charge), without waiting for the week. Its picture or video is
- * asked for like any planned post, and when it is there the post follows the
- * switch: it waits for a yes, or is planned to go out. The week's own plan is
- * left at its turn.
- *   "no account"  no connected account takes this kind (nothing asked, nothing charged)
- *   "nothing"     the writing gave nothing that can be used
- * Throws AiError when the writing failed, AppError 402 when the team cannot pay.
- */
-export type MadeOne = { status: "ok"; title: string; format: MediaFormat } | { status: "no account" } | { status: "nothing" };
-
-export async function makeOne(store: PilotStore, d: EngineDeps, row: PilotRow, format: MediaFormat, userId?: string | null): Promise<MadeOne> {
-  // Exactly one post, of the kind the owner chose (also one the week's plan does not use).
-  const s: AutopilotSettings = { ...row.settings, postsPerWeek: 1, formats: [format] };
-  const accounts = chosenAccounts(s, await store.accounts(row.workspaceId))
-    .filter((a) => (a.provider !== "tiktok" || s.tiktokPrivacy !== "") && takes(a.provider, format));
-  const platforms = [...new Set(accounts.map((a) => a.provider))];
-  if (platforms.length === 0) return { status: "no account" };
-
-  const meter = metered(d.claude);
-  const trendsNote = await store.latestNote(row.workspaceId, "trends");
-  const recent = await store.recentTitles(row.workspaceId, new Date(d.now() - 30 * DAY_MS).toISOString());
-  const answer = await paidThinking(d, { ...row, userId }, "social_research", () => askPlan(meter.ai, { workspaceId: row.workspaceId, feature: "step" }, {
-    settings: s, playbook: row.playbook, trends: trendsNote?.body ?? "", site: row.siteNotes, platforms, recent: recent.slice(0, 40), today: todayWords(d.now(), s.timezone),
-  }));
-  const post = answer.posts.map((p) => usable(p, s, platforms)).find((p): p is NonNullable<typeof p> => p !== null);
-  if (!post) return { status: "nothing" };
-
-  const groupId = d.uuid();
-  const slot = fitSchedule(post.day, post.time, s, d.now());
-  const when = localTime(d.now(), slot.day, slot.time, s.timezone).toISOString();
-  const shared = { title: post.title, text: post.caption, tags: post.tags };
-  await store.createPosts(row, accounts.filter((a) => post.platforms.includes(a.provider)).map((a) => ({
-    accountId: a.id, groupId, campaignId: null, title: post.title, body: post.caption, options: optionsFor(a.provider, shared, s), scheduledAt: when, idea: post.idea,
-  })));
-  await store.createJob(row, { groupId, kind: format, prompt: format === "video" ? videoPrompt(post.visual, post.spoken) : post.visual, withVoice: format === "video" && post.spoken !== "" });
-  await store.addNote(row, {
-    kind: "plan", title: `Made one post now: “${post.title}”`.slice(0, 200), body: post.why || answer.summary.trim(), costMicroUsd: meter.cost(),
-    data: { one: true, groupId, posts: [{ title: post.title, day: post.day, time: post.time, format, platforms: post.platforms, experiment: post.idea.experiment }] },
-  });
-  return { status: "ok", title: post.title, format };
 }
 
 /** Which piece of thinking is due, in the order a new workspace needs them. */
