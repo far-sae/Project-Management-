@@ -8,10 +8,10 @@ import { calendarFile, calendarFileName } from "./shared/ics.js";
 import { freeSlots, isTimeZone, rangeWords, slotIsFree, type SlotRules } from "./shared/slots.js";
 import {
   BOOKING_GONE_MESSAGE, EMAIL_MAX, EMAIL_MESSAGE, NAME_MAX, NAME_MESSAGE, NOT_YOURS_MESSAGE, PAGE_GONE_MESSAGE,
-  SLOT_NOT_FREE_MESSAGE, SLOT_TAKEN_MESSAGE, SLUG_RULE, TOO_LATE_MESSAGE, TOO_LONG_MESSAGE, TOO_MANY_MESSAGE, calendarUid, hostBookingPath, isJoinLink, isMeetingLink, managePath,
+  HOST_MEETINGS_PATH, SLOT_NOT_FREE_MESSAGE, SLOT_TAKEN_MESSAGE, SLUG_RULE, TOO_LATE_MESSAGE, TOO_LONG_MESSAGE, TOO_MANY_MESSAGE, calendarUid, hostBookingPath, isJoinLink, isMeetingLink, managePath,
   type BookReply, type BookingView, type ChangeReply, type HostOptions, type PublicPage,
 } from "./shared/types.js";
-import type { BookingStore, BusyTime, StoredBooking, StoredPage } from "./store.js";
+import type { BookingEvent, BookingStore, BusyTime, StoredBooking, StoredPage } from "./store.js";
 
 /**
  * A person's booking page. Public: anyone with the link can read the page and
@@ -150,13 +150,13 @@ async function busyFor(d: BookingDeps, page: StoredPage, now: Date, except?: str
 }
 
 /** The person's name as a visitor reads it: their own, else the workspace's. */
-async function hostNameOf(d: BookingDeps, page: { userId: string; workspaceId: string }): Promise<{ name: string; email: string | null }> {
+export async function hostNameOf(d: Pick<BookingDeps, "store">, page: { userId: string; workspaceId: string }): Promise<{ name: string; email: string | null }> {
   const host = await d.store.host(page.userId);
   return { name: host.name || (await d.store.workspaceName(page.workspaceId)), email: host.email };
 }
 
 /** The link the booker opens for the meeting: the person's own meeting link, or the join link of this booking's video call. Null when there is none. */
-function meetingLinkOf(b: Pick<StoredBooking, "locationKind" | "locationDetail" | "joinUrl" | "status">): string | null {
+export function meetingLinkOf(b: Pick<StoredBooking, "locationKind" | "locationDetail" | "joinUrl" | "status">): string | null {
   if (b.locationKind === "link") return isMeetingLink(b.locationDetail) ? b.locationDetail : null;
   // A cancelled video call has no room to join any more.
   if (b.locationKind === "video") return b.status === "booked" && isJoinLink(b.joinUrl) ? b.joinUrl : null;
@@ -182,7 +182,7 @@ function viewOf(b: StoredBooking, hostName: string, page: StoredPage | null, now
 }
 
 /** Where the meeting happens, as the booker reads it. */
-function whereWords(b: Pick<StoredBooking, "locationKind" | "locationDetail" | "phone" | "joinUrl" | "status">, hostName: string): string {
+export function whereWords(b: Pick<StoredBooking, "locationKind" | "locationDetail" | "phone" | "joinUrl" | "status">, hostName: string): string {
   if (b.locationKind === "link") return isMeetingLink(b.locationDetail) ? `Where: ${b.locationDetail}` : "Where: a video call. The link will be sent to you.";
   if (b.locationKind === "video") {
     const link = meetingLinkOf(b);
@@ -306,6 +306,19 @@ async function step<T>(what: string, run: () => Promise<T>): Promise<T | null> {
     console.error(`[booking] ${what} failed`, e instanceof Error ? e.name : "unknown");
     return null;
   }
+}
+
+/**
+ * One line for the Activity tab of the Booking page: what happened to a
+ * booking, and who did it. Who is decided here, on the server: the person
+ * who booked (they hold the private link), or the signed-in member.
+ */
+async function record(d: BookingDeps, b: StoredBooking, kind: BookingEvent["kind"], actor: BookingEvent["actor"], detail: BookingEvent["detail"]): Promise<void> {
+  const log = d.store.logEvent;
+  if (!log) return;
+  await step("activity log", () =>
+    log.call(d.store, { organizationId: b.organizationId, workspaceId: b.workspaceId, userId: b.userId, pageId: b.pageId, bookingId: b.id, kind, actor, detail }),
+  );
 }
 
 /**
@@ -435,9 +448,10 @@ async function book(d: BookingDeps, r: BookingCall): Promise<BookingResult> {
     d.store.notify(
       [found.userId], "New booking",
       `${name} booked “${found.title}” for ${hostWhen}.${hostLink ? " It is a video call: open it to join." : ""}`,
-      hostLink ?? (leadId ? `/crm/contacts/${leadId}` : "/crm/booking"),
+      hostLink ?? (leadId ? `/crm/contacts/${leadId}` : HOST_MEETINGS_PATH),
     ),
   );
+  await record(d, booking, "booked", { kind: "booker" }, { startsAt });
   const mailed = await sendEmails(d, "booked", booking, found, host, { token, leadId, now });
 
   const reply: BookReply = { ok: true, token, emailed: mailed.booker, booking: viewOf(booking, host.name, found, now) };
@@ -488,10 +502,11 @@ async function cancelBooking(d: BookingDeps, booking: StoredBooking, by: "booker
       d.store.notify(
         [booking.userId], "Booking cancelled",
         by === "booker" ? `${booking.name} cancelled “${booking.title}”, ${when}.` : `“${booking.title}” with ${booking.name}, ${when}, was cancelled.`,
-        leadId ? `/crm/contacts/${leadId}` : "/crm/booking",
+        leadId ? `/crm/contacts/${leadId}` : HOST_MEETINGS_PATH,
       ),
     );
   }
+  await record(d, after, "cancelled", by === "booker" ? { kind: "booker" } : actorId ? { kind: "member", id: actorId } : { kind: "system" }, { startsAt: booking.startsAt, by });
   const mailed = await sendEmails(d, "cancelled", after, found, host, { leadId, cancelledBy: by, tellHost: actorId !== booking.userId, now });
   const reply: ChangeReply = { ok: true, emailed: mailed.booker, booking: viewOf(after, host.name, found, now) };
   return { status: 200, json: reply };
@@ -526,7 +541,8 @@ async function move(d: BookingDeps, r: BookingCall): Promise<BookingResult> {
   const startsAt = new Date(start).toISOString();
   const endsAt = new Date(start + found.durationMinutes * MINUTE).toISOString();
   const zone = isTimeZone(r.body.timeZone) ? r.body.timeZone : booking.timeZone;
-  const changed = await d.store.changeBooking(booking.id, { startsAt, endsAt, timeZone: zone, sequence: booking.sequence + 1 });
+  // When it got this time is kept: the reminders of the new time are planned from it.
+  const changed = await d.store.changeBooking(booking.id, { startsAt, endsAt, timeZone: zone, sequence: booking.sequence + 1, movedAt: now.toISOString() });
   if (changed === "taken") throw new AppError(SLOT_TAKEN_MESSAGE, 409);
 
   const after: StoredBooking = { ...booking, startsAt, endsAt, timeZone: zone, sequence: booking.sequence + 1 };
@@ -556,9 +572,10 @@ async function move(d: BookingDeps, r: BookingCall): Promise<BookingResult> {
   await step("notice", () =>
     d.store.notify(
       [booking.userId], "Booking moved", `${booking.name} moved “${booking.title}” to ${when}.`,
-      booking.roomName ? hostBookingPath(booking.id) : leadId ? `/crm/contacts/${leadId}` : "/crm/booking",
+      booking.roomName ? hostBookingPath(booking.id) : leadId ? `/crm/contacts/${leadId}` : HOST_MEETINGS_PATH,
     ),
   );
+  await record(d, after, "moved", { kind: "booker" }, { from: booking.startsAt, to: startsAt });
   const mailed = await sendEmails(d, "moved", after, found, host, { token: r.token, leadId, now });
   const reply: ChangeReply = { ok: true, emailed: mailed.booker, booking: viewOf(after, host.name, found, now) };
   return { status: 200, json: reply };

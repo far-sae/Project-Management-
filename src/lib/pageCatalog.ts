@@ -12,7 +12,7 @@ export type PageKey =
   | 'project_management' | 'my_tasks' | 'calendar' | 'workload' | 'inbox'
   | 'team' | 'files' | 'comments' | 'contracts'
   | 'timeline' | 'reports'
-  | 'crm' | 'calls'
+  | 'crm' | 'booking' | 'calls'
   | 'email' | 'social'
   | 'hr' | 'my_hr' | 'settings';
 
@@ -46,6 +46,8 @@ export const PAGE_CATALOG: PageDef[] = [
   { key: 'timeline',           label: 'Timeline',           group: 'Work',           routes: ['/timeline'], feature: 'timeline_overview' },
   { key: 'reports',            label: 'Reports',            group: 'Work',           routes: ['/reports'] },
   { key: 'crm',                label: 'CRM',                group: 'CRM',            routes: ['/crm', '/find-leads'], feature: 'crm' },
+  // A person's own booking page, the meetings booked on it and what happened. Its own page in the menu, after the CRM.
+  { key: 'booking',            label: 'Booking',            group: 'CRM',            routes: ['/booking'], feature: 'crm' },
   { key: 'calls',              label: 'Calls',              group: 'CRM',            routes: ['/calls'], feature: 'crm' },
   { key: 'email',              label: 'Email',              group: 'CRM',            routes: ['/email'], feature: 'email_campaigns' },
   { key: 'social',             label: 'Social media',       group: 'Marketing',      routes: ['/social'] },

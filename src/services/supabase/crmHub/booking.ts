@@ -1,6 +1,7 @@
 /**
  * A person's booking page and the meetings booked on it (crm_booking_pages
- * and crm_bookings, migrations 277 and 281), as the CRM reads and changes them.
+ * and crm_bookings, migrations 277 and 281), as the app reads and changes
+ * them, and the log of what happened (crm_booking_events, migration 284).
  *
  * The page is the person's own: they read and write it straight from here.
  * A booking is only read here. It is written by the server, so cancelling one
@@ -43,6 +44,8 @@ export interface BookingPage {
   locationDetail: string;
   confirmEmail: boolean;
   notifyEmail: boolean;
+  /** The person's yes to reminders before the meeting (a day and an hour before). On until they switch it off. */
+  sendReminders?: boolean;
 }
 
 export type BookingPageInput = Omit<BookingPage, 'id'>;
@@ -68,6 +71,8 @@ export const newBookingPage = (slug: string, timeZone: string): BookingPageInput
   locationDetail: '',
   confirmEmail: false,
   notifyEmail: true,
+  // The owner asked for reminders: they are on, and the set-up page says exactly what goes to whom.
+  sendReminders: true,
 });
 
 export interface Booking {
@@ -88,11 +93,18 @@ export interface Booking {
   meetingId?: string | null;
   joinUrl?: string | null;
   status: 'booked' | 'cancelled';
+  /** When it was booked, and for a cancelled one when and by whom (the person who booked, or somebody of the team). */
+  createdAt?: Date | null;
+  cancelledAt?: Date | null;
+  cancelledBy?: 'booker' | 'host' | null;
 }
 
 export const BOOKING_NOT_SET_UP_MESSAGE = 'Booking pages are not set up yet. Run supabase/crm_setup.sql in the Supabase SQL editor, then reload.';
 /** The page works as before; what was added later (the form builder, dates, video calls) waits for the SQL of migration 281. */
 export const BOOKING_NEWER_MESSAGE = 'Choosing the fields, dates off and video calls need a newer database. Run supabase/crm_setup.sql in the Supabase SQL editor, then reload.';
+/** Reminders before a meeting, and the Activity tab, wait for the SQL of migration 284. Until then no reminder is sent. */
+export const BOOKING_REMINDERS_SETUP_MESSAGE = 'Reminders before a meeting need a newer database: none is sent yet. Run supabase/crm_setup.sql in the Supabase SQL editor, then reload.';
+export const BOOKING_ACTIVITY_SETUP_MESSAGE = 'The activity list needs a newer database. Run supabase/crm_setup.sql in the Supabase SQL editor, then reload.';
 /** What the people who run the site read where a video call would be offered, while the server cannot sign its links. */
 export const VIDEO_SETUP_MESSAGE = 'Add CALL_INVITE_SECRET to Vercel (same value as the Supabase function secret), then redeploy.';
 
@@ -124,7 +136,14 @@ const pageFrom = (r: Row): BookingPage => ({
   locationDetail: String(r.location_detail ?? ''),
   confirmEmail: r.confirm_email === true,
   notifyEmail: r.notify_email !== false,
+  sendReminders: r.send_reminders !== false,
 });
+
+const dateOrNull = (v: unknown): Date | null => {
+  if (typeof v !== 'string' || !v) return null;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
 
 const bookingFrom = (r: Row): Booking => ({
   id: String(r.id),
@@ -145,6 +164,9 @@ const bookingFrom = (r: Row): Booking => ({
   meetingId: typeof r.meeting_id === 'string' && r.meeting_id ? r.meeting_id : null,
   joinUrl: isJoinLink(r.join_url) ? r.join_url : null,
   status: r.status === 'cancelled' ? 'cancelled' : 'booked',
+  createdAt: dateOrNull(r.created_at),
+  cancelledAt: dateOrNull(r.cancelled_at),
+  cancelledBy: r.cancelled_by === 'booker' || r.cancelled_by === 'host' ? r.cancelled_by : null,
 });
 
 /** A column is not in the database yet: a later part of the SQL has not been run. */
@@ -157,26 +179,32 @@ const noColumn = (error: { code?: string; message?: string }): boolean =>
  * is not switched on, and offers nothing that would fail. `extras` is false
  * when the tables are there but not what migration 281 added (the form, the
  * dates, video calls): the page then works as it did, and offers none of it.
+ * `reminders` is false while the database does not have what migration 284
+ * added: the reminder switch is then not offered (and no reminder is sent).
  */
-export async function getMyBookingPage(workspaceId: string, userId: string): Promise<{ page: BookingPage | null; ready: boolean; extras?: boolean }> {
+export async function getMyBookingPage(workspaceId: string, userId: string): Promise<{ page: BookingPage | null; ready: boolean; extras?: boolean; reminders?: boolean }> {
   const { data, error } = await supabase.from('crm_booking_pages').select('*').eq('workspace_id', workspaceId).eq('user_id', userId).maybeSingle();
   if (error) {
-    if (notSetUp(error)) return { page: null, ready: false, extras: false };
+    if (notSetUp(error)) return { page: null, ready: false, extras: false, reminders: false };
     throw error;
   }
-  if (data) return { page: pageFrom(data as Row), ready: true, extras: 'form' in (data as Row) };
-  // No page yet, so no row to look at: ask for the new column by name.
-  const probe = await supabase.from('crm_booking_pages').select('form').limit(1);
-  return { page: null, ready: true, extras: !(probe.error && noColumn(probe.error)) };
+  if (data) return { page: pageFrom(data as Row), ready: true, extras: 'form' in (data as Row), reminders: 'send_reminders' in (data as Row) };
+  // No page yet, so no row to look at: ask for the new columns by name.
+  const [probe, later] = await Promise.all([
+    supabase.from('crm_booking_pages').select('form').limit(1),
+    supabase.from('crm_booking_pages').select('send_reminders').limit(1),
+  ]);
+  return { page: null, ready: true, extras: !(probe.error && noColumn(probe.error)), reminders: !(later.error && noColumn(later.error)) };
 }
 
 /**
  * What goes to the database: trimmed, in range, and only questions that say
  * something. With `extras` false (migration 281 not run) only what the first
  * tables know is written: the questions as plain questions, no dates, and
- * never a video call.
+ * never a video call. With `reminders` false (migration 284 not run) the
+ * reminder switch is not written.
  */
-const rowOf = (input: BookingPageInput, extras: boolean): Row => {
+const rowOf = (input: BookingPageInput, extras: boolean, reminders: boolean): Row => {
   const link = input.locationKind === 'link';
   const form = cleanForm(input.form);
   const kind: LocationKind = !extras && input.locationKind === 'video' ? 'phone' : input.locationKind;
@@ -207,6 +235,7 @@ const rowOf = (input: BookingPageInput, extras: boolean): Row => {
     location_detail: link ? (isMeetingLink(input.locationDetail.trim()) ? input.locationDetail.trim() : '') : kind === 'video' ? '' : input.locationDetail.trim(),
     confirm_email: input.confirmEmail,
     notify_email: input.notifyEmail,
+    ...(reminders ? { send_reminders: input.sendReminders !== false } : {}),
     updated_at: new Date().toISOString(),
   };
 };
@@ -218,8 +247,10 @@ export async function saveBookingPage(
   input: BookingPageInput,
   /** False while the database does not have what migration 281 added. */
   extras = true,
+  /** False while the database does not have what migration 284 added. */
+  reminders = true,
 ): Promise<BookingPage> {
-  const row = rowOf(input, extras);
+  const row = rowOf(input, extras, reminders);
   const query = pageId
     ? supabase.from('crm_booking_pages').update(row).eq('id', pageId).select('*').single()
     : supabase.from('crm_booking_pages').insert({ ...row, organization_id: scope.organizationId, workspace_id: scope.workspaceId, user_id: scope.userId }).select('*').single();
@@ -270,15 +301,88 @@ export async function myBookingLink(workspaceId: string | null | undefined, user
   }
 }
 
-/** The meetings booked in a workspace that have not ended, the soonest first. The database shows a person their own, and the owner and admins everybody's. */
-export async function listUpcomingBookings(workspaceId: string, now: Date = new Date()): Promise<Booking[]> {
+/** The most meetings the list of booked meetings reads at once: the latest ones by their time. */
+export const BOOKINGS_LIST_MAX = 1000;
+
+/**
+ * Every meeting booked in a workspace: those to come, those that were, and
+ * the cancelled ones, the latest first. The "Booked meetings" tab sorts and
+ * filters them. The database shows a person their own, and the owner and
+ * admins everybody's.
+ */
+export async function listBookings(workspaceId: string): Promise<Booking[]> {
   const { data, error } = await supabase.from('crm_bookings').select('*')
-    .eq('workspace_id', workspaceId).eq('status', 'booked').gte('ends_at', now.toISOString()).order('starts_at', { ascending: true }).limit(200);
+    .eq('workspace_id', workspaceId).order('starts_at', { ascending: false }).limit(BOOKINGS_LIST_MAX);
   if (error) {
     if (notSetUp(error)) return [];
     throw error;
   }
   return ((data ?? []) as Row[]).map(bookingFrom);
+}
+
+// ── What happened (the Activity tab) ────────────────────────────────────────
+
+export const BOOKING_EVENT_KINDS = [
+  'page_created', 'page_on', 'page_off', 'link_changed', 'settings_changed', 'booked', 'moved', 'cancelled', 'reminder_sent', 'reminder_failed',
+] as const;
+export type BookingEventKind = (typeof BOOKING_EVENT_KINDS)[number];
+
+/** One line of the log. It was written by the database or the server, never by a page: who did it can be trusted. */
+export interface BookingActivity {
+  id: string;
+  kind: BookingEventKind;
+  at: Date;
+  /** Whose page or meeting it is. */
+  userId: string;
+  /** Who did it: a member of the team (actorId), the person who booked, or the app itself. */
+  actorKind: 'member' | 'booker' | 'system';
+  actorId: string | null;
+  detail: Record<string, unknown>;
+  /** The meeting it is about, when the person may still read it. Words of a stranger: shown as text only. */
+  booking: { name: string; title: string; startsAt: Date | null } | null;
+}
+
+export const ACTIVITY_LIST_MAX = 500;
+
+const activityFrom = (r: Row): BookingActivity | null => {
+  const kind = r.kind as BookingEventKind;
+  const at = dateOrNull(r.created_at);
+  if (!BOOKING_EVENT_KINDS.includes(kind) || !at) return null;
+  const booking = r.booking && typeof r.booking === 'object' && !Array.isArray(r.booking) ? (r.booking as Row) : null;
+  return {
+    id: String(r.id),
+    kind,
+    at,
+    userId: String(r.user_id ?? ''),
+    actorKind: r.actor_kind === 'member' || r.actor_kind === 'booker' ? r.actor_kind : 'system',
+    actorId: typeof r.actor_id === 'string' && r.actor_id ? r.actor_id : null,
+    detail: r.detail && typeof r.detail === 'object' && !Array.isArray(r.detail) ? (r.detail as Record<string, unknown>) : {},
+    booking: booking ? { name: String(booking.name ?? ''), title: String(booking.title ?? ''), startsAt: dateOrNull(booking.starts_at) } : null,
+  };
+};
+
+/**
+ * What happened on the booking pages of a workspace, the latest first: a page
+ * created, switched on or off, its link name or settings changed, somebody
+ * booked, moved or cancelled, a reminder sent. The database shows a person
+ * their own lines, and the owner and admins the workspace's. `ready` is false
+ * while the log is not in the database yet (migration 284): the tab then says
+ * there is nothing yet.
+ */
+export async function listBookingActivity(workspaceId: string): Promise<{ ready: boolean; events: BookingActivity[] }> {
+  const read = (columns: string) =>
+    supabase.from('crm_booking_events').select(columns).eq('workspace_id', workspaceId).order('created_at', { ascending: false }).limit(ACTIVITY_LIST_MAX);
+  let got = await read('id, kind, created_at, user_id, actor_kind, actor_id, detail, booking:crm_bookings(name, title, starts_at)');
+  // The table itself is not there: nothing to read. Anything else (the meetings could not be read with the
+  // lines, say) is tried again without them: the lines alone still say what happened.
+  if (got.error && (got.error.code === '42P01' || got.error.code === 'PGRST205')) return { ready: false, events: [] };
+  if (got.error) got = await read('id, kind, created_at, user_id, actor_kind, actor_id, detail');
+  if (got.error) {
+    if (notSetUp(got.error)) return { ready: false, events: [] };
+    throw got.error;
+  }
+  const rows = (got.data ?? []) as unknown as Row[];
+  return { ready: true, events: rows.flatMap((r) => { const e = activityFrom(r); return e ? [e] : []; }) };
 }
 
 /**

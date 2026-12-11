@@ -8,6 +8,7 @@ import {
   UserCheck,
   Calendar,
   BarChart3,
+  CalendarClock,
   Settings,
   LogOut,
   CreditCard,
@@ -73,6 +74,10 @@ const QUICK_ITEMS_FULL = [
   // AREA_OF_HREF, so no member is given it), where the CRM is shown.
   { icon: UserSearch, label: 'Find leads', href: '/find-leads', feature: 'crm' as const, page: 'crm' as PageKey },
   { icon: Handshake, label: 'CRM', href: '/crm', feature: 'crm' as const, page: 'crm' as PageKey },
+  // A person's own booking page, the meetings booked on it and what happened. Its own page, right after the CRM
+  // (it was a tab inside it). The owner gives it to one person on the Team page ('booking' in AREA_OF_HREF); in a
+  // workspace's menu setting it goes with the CRM, like Calls and Email.
+  { icon: CalendarClock, label: 'Booking', href: '/booking', feature: 'crm' as const, page: 'crm' as PageKey },
   // Calling and bulk email work on the CRM's leads; each has its own page here. Both go with
   // the CRM in a workspace's menu setting: where the CRM is shown, they are shown.
   { icon: Phone, label: 'Calls', href: '/calls', feature: 'crm' as const, page: 'crm' as PageKey },
@@ -94,7 +99,7 @@ const HR_ITEM = { icon: UserCheck, label: 'HR', href: '/hr', page: 'my_hr' as Pa
 
 // Which of the owner's per-person choices (Team page, "Pages") opens which menu item.
 const AREA_OF_HREF: Record<string, AccessArea> = {
-  '/dashboard': 'dashboard', '/dashboard/projects': 'projects_analytics', '/inbox': 'inbox', '/crm': 'crm', '/calls': 'calls',
+  '/dashboard': 'dashboard', '/dashboard/projects': 'projects_analytics', '/inbox': 'inbox', '/crm': 'crm', '/booking': 'booking', '/calls': 'calls',
   '/email': 'email', '/social': 'social', '/workload': 'workload', '/reports': 'reports',
 };
 
@@ -194,6 +199,7 @@ export const Sidebar: React.FC = () => {
             !closedAdmin.has(i.href) &&
             (i.href !== '/team' || hasFeature('team_collaboration')) &&
             (i.href !== '/crm' || hasFeature('crm')) &&
+            (i.href !== '/booking' || hasFeature('crm')) &&
             (i.href !== '/find-leads' || hasFeature('crm')) &&
             (i.href !== '/calls' || hasFeature('crm')) &&
             (i.href !== '/email' || hasFeature('email_campaigns')),

@@ -10,7 +10,7 @@ import { AGENTS, AGENT_PARTS, AI_KEYS, AI_PART } from '../../api/_automation/sha
 /** The pages the owner can open or close for one person. Each is also a page key. */
 export type AccessArea =
   | 'dashboard' | 'projects_analytics' | 'inbox' | 'workload' | 'reports'
-  | 'crm' | 'calls' | 'email' | 'social' | 'hr';
+  | 'crm' | 'booking' | 'calls' | 'email' | 'social' | 'hr';
 
 /**
  * What a row says. off: the person does not see the page and cannot open it.
@@ -48,6 +48,8 @@ export const ACCESS_PAGES: AccessPage[] = [
   { area: 'inbox', label: 'Inbox', group: 'Work', hint: 'Messages and mentions.' },
   { area: 'reports', label: 'Reports', group: 'Work', hint: 'Reports on tasks and projects.' },
   { area: 'crm', label: 'CRM', group: 'Sales and marketing', hint: 'Leads, companies, deals, follow-ups, agreements and invoices.', feature: 'crm' },
+  // A page of its own since migration 284 (it was a part of the CRM). It works on the CRM's leads, so it needs a plan with the CRM.
+  { area: 'booking', label: 'Booking', group: 'Sales and marketing', hint: 'Their own booking page: people pick a free time for a meeting.', feature: 'crm' },
   {
     area: 'calls', label: 'Calls', group: 'Sales and marketing', hint: 'Ring leads from the app. Calls are recorded.', feature: 'crm',
     manage: { use: 'Own calls only', manage: 'All calls and recordings' },
@@ -138,6 +140,26 @@ export function pagesFor(access: MemberAccess | undefined, who: { admin?: boolea
   return out;
 }
 
+/** Booking was a part of the CRM until it became a page of its own: the key its switch had then. */
+export const OLD_BOOKING_PART = 'crm_booking';
+
+/**
+ * Booking for somebody whose rows were written while it was a part of the CRM
+ * (they have no row for 'booking'): they have it as they had it then. The CRM
+ * closed, or the old part closed: Booking is closed. The CRM given: Booking
+ * is given. No choice for the CRM: none for Booking either. A row for
+ * 'booking' itself always wins, and the old part's key is taken out. The
+ * database copies the same into rows, once: 284_booking_page_activity_reminders.sql.
+ */
+export function withBookingCarriedOver<T extends Record<string, AccessLevel | undefined>>(rows: T): T {
+  const { [OLD_BOOKING_PART]: oldPart, ...rest } = rows as Record<string, AccessLevel | undefined>;
+  if (rest.booking === undefined) {
+    if (oldPart === 'off' || rest.crm === 'off') rest.booking = 'off';
+    else if (rest.crm === 'use' || rest.crm === 'manage') rest.booking = 'use';
+  }
+  return rest as T;
+}
+
 /** How many of the pages are on. */
 export const pagesOn = (pages: Record<AccessArea, AccessLevel>): number => ACCESS_AREAS.filter((a) => pages[a] !== 'off').length;
 
@@ -220,7 +242,6 @@ export const ACCESS_PARTS: AccessPart[] = [
     hint: 'In Find leads. Uses credits. Off unless you switch it on.',
     adminHint: 'In Find leads. Uses credits. On for an admin until you switch it off.',
   },
-  crm('booking', 'Booking page', '/crm/booking'),
   tabOf('email', 'prospects', 'Prospects'), tabOf('email', 'groups', 'Groups'), tabOf('email', 'templates', 'Templates'),
   tabOf('email', 'campaigns', 'Campaigns'), tabOf('email', 'sequences', 'Sequences'), tabOf('email', 'tasks', 'Tasks'), tabOf('email', 'replies', 'Inbox'),
   tabOf('email', 'accounts', 'Accounts'), tabOf('email', 'suppression', 'Suppression'), tabOf('email', 'settings', 'Settings'),

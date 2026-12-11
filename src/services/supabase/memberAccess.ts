@@ -6,7 +6,10 @@
 // tax), which an admin who has them may set too (262_ai_access_by_admins.sql,
 // 275_buyer_groups.sql).
 import { supabase } from '@/services/supabase/config';
-import { ACCESS_AREAS, ACCESS_NOT_SET_UP_MESSAGE, ADMIN_GIVABLE_KEYS, isAccessKey, isAccessLevel, isPartKey, type AccessArea, type AccessLevel, type MemberAccess } from '@/lib/memberAccess';
+import {
+  ACCESS_AREAS, ACCESS_NOT_SET_UP_MESSAGE, ADMIN_GIVABLE_KEYS, OLD_BOOKING_PART, isAccessKey, isAccessLevel, isPartKey, withBookingCarriedOver,
+  type AccessArea, type AccessLevel, type MemberAccess,
+} from '@/lib/memberAccess';
 
 type Row = Record<string, unknown>;
 type DbError = { code?: string; message?: string } | null;
@@ -15,9 +18,17 @@ type DbError = { code?: string; message?: string } | null;
 const notSetUp = (error: DbError): boolean =>
   Boolean(error && (error.code === '42P01' || error.code === 'PGRST205' || error.code === '23514' || /does not exist|schema cache|level_check/i.test(error.message ?? '')));
 
+/**
+ * The rows of one person as the app uses them: only pages and parts it knows.
+ * Booking was a part of the CRM once: somebody whose rows are from then has
+ * Booking as they had it (withBookingCarriedOver), so nothing changes for them
+ * before the database has copied it too (migration 284).
+ */
 const accessOf = (rows: Row[]): MemberAccess => {
+  const read: Record<string, AccessLevel> = {};
+  for (const r of rows) if (typeof r.area === 'string' && isAccessLevel(r.level)) read[r.area] = r.level;
   const out: MemberAccess = {};
-  for (const r of rows) if (isAccessKey(r.area) && isAccessLevel(r.level)) out[r.area as AccessArea] = r.level;
+  for (const [area, level] of Object.entries(withBookingCarriedOver(read))) if (isAccessKey(area)) out[area as AccessArea] = level;
   return out;
 };
 
@@ -41,10 +52,15 @@ export async function loadOrgAccess(organizationId: string): Promise<OrgAccess> 
     if (notSetUp(error)) return { ready: false, byUser: {} };
     throw new Error('The pages of your people could not be read. Please try again.');
   }
-  const byUser: Record<string, MemberAccess> = {};
+  const rowsOf: Record<string, Row[]> = {};
   for (const r of (data ?? []) as Row[]) {
     const id = typeof r.user_id === 'string' ? r.user_id : '';
-    if (id && isAccessKey(r.area) && isAccessLevel(r.level)) byUser[id] = { ...byUser[id], [r.area as string]: r.level };
+    if (id) (rowsOf[id] ??= []).push(r);
+  }
+  const byUser: Record<string, MemberAccess> = {};
+  for (const [id, rows] of Object.entries(rowsOf)) {
+    const access = accessOf(rows);
+    if (Object.keys(access).length) byUser[id] = access;
   }
   return { ready: true, byUser };
 }
@@ -102,6 +118,8 @@ export async function saveAdminPages(
     if (error) throw failure(error);
   }
   const opened = [...new Set(open.filter((key) => isAccessKey(key) && !shut.includes(key) && !giving.some(([g]) => g === key)))];
+  // Booking opened again: a row from when it was a part of the CRM must not close it again.
+  if (opened.includes('booking')) opened.push(OLD_BOOKING_PART);
   if (opened.length) {
     const { error } = await supabase.from('org_member_access').delete().eq('organization_id', organizationId).eq('user_id', userId).in('area', opened);
     if (error) throw failure(error);

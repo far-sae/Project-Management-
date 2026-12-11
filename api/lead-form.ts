@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { adminClient, siteOrigin } from "./_signroom/host/admin.js";
 import { refuseSignedOut } from "./_signroom/host/auth.js";
@@ -10,8 +10,9 @@ import { nodemailerTransport } from "./_signroom/mailbox/transport.js";
 import { supabaseStore as documentsStore } from "./_signroom/store.js";
 import { needsSignIn, route as realBookingRoute, type BookingCall, type BookingDeps, type BookingMailer, type BookingResult } from "./_booking/router.js";
 import { videoSigner } from "./_booking/invite.js";
+import { reminderLinks, runReminders as realRunReminders, type ReminderDeps, type ReminderRun } from "./_booking/reminders.js";
 import { ANSWERS_BYTES_MAX, BOOKING_FAILED_MESSAGE } from "./_booking/shared/types.js";
-import { supabaseStore as bookingStore } from "./_booking/store.js";
+import { supabaseStore as bookingStore, type BookingStore, type ReminderStore } from "./_booking/store.js";
 import { route as realRoute, type FormRequest, type FormResult, type LeadFormDeps } from "./_leadForm/router.js";
 import { FORM_FAILED_MESSAGE } from "./_leadForm/shared/types.js";
 import { supabaseStore } from "./_leadForm/store.js";
@@ -28,6 +29,10 @@ import { supabaseStore } from "./_leadForm/store.js";
  * Booking pages come in through the same door (?booking=<action>): a visitor
  * reads a person's page and its free times and books one. That hands out the
  * page's words, its fields and the start of each free time, and nothing else.
+ *
+ * One more thing comes through here, for the scheduler only: the reminders
+ * before booked meetings (?booking=ops/run, every five minutes). It needs the
+ * scheduler's secret and hands out nothing but three counts.
  */
 export const config = { maxDuration: 60 };
 
@@ -44,7 +49,19 @@ export type BookingHandlerDeps = {
   build: () => BookingDeps | null;
   /** The signed-in account, or null once it has answered (401, 403 or 503). Asked only for cancelling from the CRM. */
   signedIn: (req: VercelRequest, res: VercelResponse) => Promise<{ userId: string } | null>;
+  /**
+   * The reminders before booked meetings (?booking=ops/run): Vercel's cron
+   * call every five minutes. It has no sign-in and no Origin, and is checked
+   * by its "Authorization: Bearer <CRON_SECRET>" header instead. `deps` gives
+   * null when the database is not configured.
+   */
+  reminders?: { deps: () => ReminderDeps | null; run?: (deps: ReminderDeps) => Promise<ReminderRun> };
+  /** CRON_SECRET when omitted (tests pass their own). */
+  cronSecret?: () => string | undefined;
 };
+
+/** The action of the scheduler's call. It is not one of the page's own actions: nobody else can ask for it. */
+export const BOOKING_CRON_ACTION = "ops/run";
 
 export type LeadFormHandlerDeps = {
   route: (deps: LeadFormDeps, r: FormRequest) => Promise<FormResult>;
@@ -96,6 +113,10 @@ export function leadFormHandler(d: LeadFormHandlerDeps) {
     const length = Number(first(req.headers["content-length"]) || 0);
     if (length > (bookingAction ? MAX_BOOKING_BODY_BYTES : MAX_BODY_BYTES)) {
       res.status(413).json({ error: bookingAction ? BOOKING_FAILED_MESSAGE : FORM_FAILED_MESSAGE });
+      return;
+    }
+    if (bookingAction === BOOKING_CRON_ACTION) {
+      await bookingCron(d.booking, req, res);
       return;
     }
     if (bookingAction) {
@@ -166,6 +187,56 @@ async function bookingRequest(b: BookingHandlerDeps | undefined, action: string,
   res.status(out.status).json(out.json ?? {});
 }
 
+/**
+ * "Authorization: Bearer <secret>" against the cron secret, in constant time
+ * over their sha256 (so any length compares, and nothing about the secret's
+ * length or prefix leaks through timing). The same check as the other
+ * scheduled runs (api/automation.ts, api/voice.ts).
+ */
+function cronSecretMatches(req: VercelRequest, secret: string): boolean {
+  const h = req.headers.authorization;
+  const m = /^Bearer (\S+)$/.exec((Array.isArray(h) ? h[0] : h) ?? "");
+  if (!m) return false;
+  const digest = (s: string) => createHash("sha256").update(s, "utf8").digest();
+  return timingSafeEqual(digest(m[1]), digest(secret));
+}
+
+/**
+ * ?booking=ops/run, Vercel's cron call (a GET every 5 minutes; a POST is
+ * accepted too): the reminders before booked meetings. The cron secret stands
+ * in for a sign-in. The answer is three counts and nothing about anybody.
+ */
+async function bookingCron(b: BookingHandlerDeps | undefined, req: VercelRequest, res: VercelResponse): Promise<void> {
+  if (req.method !== "GET" && req.method !== "POST") {
+    res.status(405).json({ error: "Method not allowed" });
+    return;
+  }
+  const secret = b?.cronSecret ? b.cronSecret() : process.env.CRON_SECRET;
+  if (!b?.reminders || !secret) {
+    res.status(503).json({ error: BOOKING_FAILED_MESSAGE });
+    return;
+  }
+  if (!cronSecretMatches(req, secret)) {
+    res.status(403).json({ error: "forbidden" });
+    return;
+  }
+  let out: ReminderRun;
+  try {
+    const deps = b.reminders.deps();
+    if (!deps) {
+      res.status(503).json({ error: BOOKING_FAILED_MESSAGE });
+      return;
+    }
+    out = await (b.reminders.run ?? realRunReminders)(deps);
+  } catch (e) {
+    // The name only: the text of a database error can carry an address.
+    console.error("[booking] reminders failed", e instanceof Error ? e.name : "unknown");
+    res.status(500).json({ error: BOOKING_FAILED_MESSAGE });
+    return;
+  }
+  res.status(200).json({ ok: true, sent: out.sent, failed: out.failed, skipped: out.skipped });
+}
+
 function buildDeps(): LeadFormDeps | null {
   const sb = adminClient();
   return sb ? { store: supabaseStore(sb) } : null;
@@ -177,7 +248,7 @@ function buildDeps(): LeadFormDeps | null {
  * exactly as the workspace's other email does: its own mailbox when one is
  * connected, else the app's sender, with the same limits and delivery log).
  */
-function buildBookingDeps(): BookingDeps | null {
+function buildBookingDeps(): (BookingDeps & { store: BookingStore & ReminderStore }) | null {
   const sb = adminClient();
   if (!sb) return null;
   const mail: MailDeps = {
@@ -220,9 +291,26 @@ function buildBookingDeps(): BookingDeps | null {
 
 export const BOOKING_LIMIT_TOOL = "booking";
 
+/**
+ * The real deps of the reminder run: the same store and the same mail as a
+ * booking. The private link a reminder carries is made from the scheduler's
+ * own secret (read by name, kept inside the maker, never logged): without
+ * that secret no run happens at all, so nothing new has to be set up.
+ */
+function buildReminderDeps(): ReminderDeps | null {
+  const booking = buildBookingDeps();
+  if (!booking) return null;
+  const started = Date.now();
+  return { store: booking.store, mail: booking.mail, site: booking.site, linkToken: reminderLinks(process.env.CRON_SECRET), elapsed: () => Date.now() - started };
+}
+
 async function bookingSignedIn(req: VercelRequest, res: VercelResponse): Promise<{ userId: string } | null> {
   const who = await refuseSignedOut(req, res);
   return who ? { userId: who.userId } : null;
 }
 
-export default leadFormHandler({ route: realRoute, build: buildDeps, booking: { route: realBookingRoute, build: buildBookingDeps, signedIn: bookingSignedIn } });
+export default leadFormHandler({
+  route: realRoute,
+  build: buildDeps,
+  booking: { route: realBookingRoute, build: buildBookingDeps, signedIn: bookingSignedIn, reminders: { deps: buildReminderDeps } },
+});

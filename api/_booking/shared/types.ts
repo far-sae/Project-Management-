@@ -212,6 +212,11 @@ export const bookingPath = (slug: string): string => `/book/${slug}`;
 /** The private address of one booking, for the person who made it. */
 export const managePath = (token: string): string => `/booked/${token}`;
 
+/** The Booking page in the app: its set-up, the booked meetings and what happened. */
+export const HOST_PAGE_PATH = "/booking";
+/** The list of booked meetings on it: where a notice about a booking leads when the booking has no lead and no video call. */
+export const HOST_MEETINGS_PATH = `${HOST_PAGE_PATH}?tab=meetings`;
+
 /** Where the person the meeting is with opens one booking in the app (and joins its video call). */
 export const hostBookingPath = (bookingId: string): string => `/calendar?booking=${encodeURIComponent(bookingId)}`;
 

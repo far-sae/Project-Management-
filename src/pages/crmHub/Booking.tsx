@@ -1,10 +1,18 @@
-// The set-up of a person's booking page (/crm/booking). Each person has their
-// own page in each workspace: people open its link, pick a free time, and the
-// meeting is in the CRM (a lead, a follow-up, a line on the lead's timeline).
+// The Booking page (/booking): its own page in the menu, right after the CRM.
+// Each person has their own booking page in each workspace: people open its
+// link, pick a free time, and the meeting is in the CRM (a lead, a follow-up,
+// a line on the lead's timeline).
 //
-// The page follows the selected workspace. It is saved by the person
-// themself; nobody else can change it. The meetings booked on it are listed
-// at the bottom and can be cancelled from there.
+// Three tabs (?tab=):
+//   Set-up           the person's own page. It is saved by the person
+//                    themself; nobody else can change it.
+//   Booked meetings  the meetings people booked, with search and dates
+//                    (components/booking/BookedMeetings).
+//   Activity         who created the page and what happened since
+//                    (components/booking/BookingActivity).
+//
+// The page follows the selected workspace. It is outside the CRM's own frame,
+// so it picks a workspace itself when none is selected, as the CRM does.
 //
 // The person who sends the link chooses, like an appointment schedule:
 //   - when: weekly hours, dates off, extra dates with their own hours, how
@@ -15,13 +23,18 @@
 //     TaskCalendar with a join link of its own for every booking. That last
 //     one is offered only when the server can sign such links.
 //
-// What migration 281 added is offered only when the database has it; before
-// that the page works as it did, and the people who run the site are told.
+// What migrations 281 and 284 added (the form builder, the dates, video
+// calls; the reminders) is offered only when the database has it; before that
+// the page works as it did, and the people who run the site are told.
+//
+// No motion is added for the tabs and the lists: they are used every day, so
+// they are simply there.
 import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { ExternalLink, Loader2, Plus, X } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
-import { BookingAnswers, JoinBookingButton, canJoin } from '@/components/booking/BookingParts';
+import { BookedMeetings } from '@/components/booking/BookedMeetings';
+import { BookingActivity } from '@/components/booking/BookingActivity';
 import { DateChoices, datesProblem, nextStretch } from '@/components/booking/DateChoices';
 import { FormBuilder } from '@/components/booking/FormBuilder';
 import { ShareBox } from '@/components/booking/ShareBox';
@@ -29,14 +42,11 @@ import { TimePicker } from '@/components/booking/TimePicker';
 import { PageHeader } from '@/components/common/PageHeader';
 import { SetupHint } from '@/components/common/SetupHint';
 import { useCrmMailboxes } from '@/components/crmHub/email/FromMailboxField';
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
-  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
@@ -45,12 +55,12 @@ import { useInternalsVisible } from '@/hooks/useInternalsVisible';
 import { fromChoices, timeZones } from '@/lib/crmEmail';
 import { publicMessage } from '@/lib/publicError';
 import {
-  BOOKING_NEWER_MESSAGE, BOOKING_NOT_SET_UP_MESSAGE, VIDEO_SETUP_MESSAGE, bookingOptions, bookingUrl, cancelBookingFromCrm, getMyBookingPage, listUpcomingBookings,
+  BOOKING_NEWER_MESSAGE, BOOKING_NOT_SET_UP_MESSAGE, BOOKING_REMINDERS_SETUP_MESSAGE, VIDEO_SETUP_MESSAGE, bookingOptions, bookingUrl, getMyBookingPage,
   newBookingPage, saveBookingPage,
-  type Booking, type BookingPage, type BookingPageInput,
+  type BookingPage, type BookingPageInput,
 } from '@/services/supabase/crmHub/booking';
 import { cleanForm, formProblem } from '../../../api/_booking/shared/form';
-import { cleanDaysOff, cleanExtraDays, cleanHours, freeSlots, rangeWords, slotStep } from '../../../api/_booking/shared/slots';
+import { cleanDaysOff, cleanExtraDays, cleanHours, freeSlots, slotStep } from '../../../api/_booking/shared/slots';
 import {
   INTRO_MAX, LINK_MAX, MEETING_LENGTHS, RANGES_PER_DAY, SLOT_STEPS, SLUG_MESSAGE, SLUG_RULE, TITLE_MAX, bookingPath, isMeetingLink, locationKindOf, slugFrom,
   type DayRange, type MeetingLength,
@@ -75,6 +85,15 @@ const DAILY = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20];
 
 export const LINK_MESSAGE = 'Enter your meeting link, starting with https://';
 
+/** The tabs of the page; the first is the one an address without ?tab= opens. */
+export const BOOKING_TABS = [
+  { value: 'setup', label: 'Set-up' },
+  { value: 'meetings', label: 'Booked meetings' },
+  { value: 'activity', label: 'Activity' },
+] as const;
+export type BookingTab = (typeof BOOKING_TABS)[number]['value'];
+const isBookingTab = (value: string | null): value is BookingTab => BOOKING_TABS.some((t) => t.value === value);
+
 /** One box of the page: a titled, bordered section. */
 const Section: React.FC<{ title: string; description?: React.ReactNode; children: React.ReactNode }> = ({ title, description, children }) => (
   <section className="overflow-hidden rounded-lg border border-border bg-background">
@@ -92,6 +111,8 @@ const inputOf = (page: BookingPage): BookingPageInput => ({
   bufferMinutes: page.bufferMinutes, noticeMinutes: page.noticeMinutes, maxDays: page.maxDays, stepMinutes: page.stepMinutes, dailyMax: page.dailyMax,
   daysOff: page.daysOff, extraDays: page.extraDays, form: page.form, locationKind: page.locationKind,
   locationDetail: page.locationDetail, confirmEmail: page.confirmEmail, notifyEmail: page.notifyEmail,
+  // On for a page saved before there were reminders, as the database has it.
+  sendReminders: page.sendReminders !== false,
 });
 
 const browserTimeZone = (): string => {
@@ -101,8 +122,10 @@ const browserTimeZone = (): string => {
 export const CrmBookingPage: React.FC = () => {
   const id = useId();
   const { user } = useAuth();
-  const { organization } = useOrganization();
-  const { selected } = useSelectedWorkspace();
+  const { organization, canAccessPage } = useOrganization();
+  // Booking can be given without the CRM page: the way to a lead's page is then left out.
+  const canOpenLead = typeof canAccessPage !== 'function' || canAccessPage('crm');
+  const { selected, isAll, isUnassigned, select, DEFAULT_WORKSPACE_ID, workspaces, loading: workspacesLoading } = useSelectedWorkspace();
   const workspaceId = selected?.workspaceId ?? null;
   const organizationId = organization?.organizationId ?? null;
   const userId = user?.userId ?? null;
@@ -110,6 +133,8 @@ export const CrmBookingPage: React.FC = () => {
   const [ready, setReady] = useState(true);
   /** False while the database does not have what migration 281 added: the form builder, the dates and video calls are then not offered. */
   const [extras, setExtras] = useState(true);
+  /** False while the database does not have what migration 284 added: the reminder switch is then not offered, and no reminder is sent. */
+  const [reminders, setReminders] = useState(true);
   /** True when the server can sign the join link of a video call (it has CALL_INVITE_SECRET). */
   const [videoReady, setVideoReady] = useState(false);
   const internals = useInternalsVisible();
@@ -118,10 +143,26 @@ export const CrmBookingPage: React.FC = () => {
   const [form, setForm] = useState<BookingPageInput | null>(null);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [bookings, setBookings] = useState<Booking[]>([]);
-  const [cancelling, setCancelling] = useState<Booking | null>(null);
-  const [cancelBusy, setCancelBusy] = useState(false);
   const mailboxes = useCrmMailboxes(workspaceId);
+
+  // The open tab lives in the address (?tab=meetings), so a notice or an email can lead straight to it.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const tab: BookingTab = isBookingTab(tabParam) ? tabParam : 'setup';
+  const openTab = (next: string) => {
+    const params = new URLSearchParams(searchParams);
+    if (next === 'setup' || !isBookingTab(next)) params.delete('tab');
+    else params.set('tab', next);
+    setSearchParams(params, { replace: true });
+  };
+
+  // A booking page belongs to one workspace. Under "All workspaces" one is picked, as the CRM does
+  // (this page was inside the CRM's frame, which did it).
+  useEffect(() => {
+    if (workspacesLoading || (!isAll && !isUnassigned) || !workspaces || typeof select !== 'function') return;
+    const target = workspaces.find((workspace) => workspace.workspaceId === DEFAULT_WORKSPACE_ID) ?? workspaces[0];
+    if (target) select(target.workspaceId);
+  }, [DEFAULT_WORKSPACE_ID, isAll, isUnassigned, workspacesLoading, select, workspaces]);
 
   const firstSlug = useMemo(() => slugFrom(user?.displayName || (user?.email ?? '').split('@')[0] || ''), [user?.displayName, user?.email]);
 
@@ -130,16 +171,16 @@ export const CrmBookingPage: React.FC = () => {
     setLoading(true);
     setProblem(null);
     try {
-      const [got, booked] = await Promise.all([getMyBookingPage(workspaceId, userId), listUpcomingBookings(workspaceId)]);
+      const got = await getMyBookingPage(workspaceId, userId);
       setReady(got.ready);
       setExtras(got.extras !== false);
+      setReminders(got.reminders !== false);
       setSaved(got.page);
       if (got.page) {
         setForm(inputOf(got.page));
       } else {
         setForm(newBookingPage(firstSlug, browserTimeZone()));
       }
-      setBookings(booked);
     } catch (error) {
       setProblem(publicMessage(error, 'Your booking page could not be loaded. Please try again.'));
     } finally {
@@ -189,7 +230,8 @@ export const CrmBookingPage: React.FC = () => {
     try {
       // What is saved is what is kept: hours joined, dates in order, questions trimmed, empty choices gone.
       const clean = { ...form, hours: cleanHours(form.hours), daysOff: cleanDaysOff(form.daysOff), extraDays: cleanExtraDays(form.extraDays), form: cleanForm(form.form) };
-      const page = await saveBookingPage({ organizationId, workspaceId, userId }, saved?.id ?? null, clean, extras);
+      // The reminder switch is written only to a database that has it (migration 284).
+      const page = await saveBookingPage({ organizationId, workspaceId, userId }, saved?.id ?? null, clean, extras, reminders);
       setSaved(page);
       setForm(inputOf(page));
       toast.success(page.enabled ? 'Saved. Your booking page is on.' : 'Saved. Switch the page on when you are ready.');
@@ -201,21 +243,6 @@ export const CrmBookingPage: React.FC = () => {
   };
 
   const link = saved ? bookingUrl(saved.slug) : '';
-
-  const cancel = async () => {
-    if (!cancelling) return;
-    setCancelBusy(true);
-    try {
-      const out = await cancelBookingFromCrm(cancelling.id);
-      toast.success(out.emailed ? `Cancelled. ${cancelling.name} was told by email.` : `Cancelled. No email went to ${cancelling.name}: please tell them yourself.`);
-      setCancelling(null);
-      setBookings((old) => old.filter((b) => b.id !== cancelling.id));
-    } catch (error) {
-      toast.error(publicMessage(error, 'The booking could not be cancelled. Please try again.'));
-    } finally {
-      setCancelBusy(false);
-    }
-  };
 
   // What a visitor would be offered with these settings, before anything busy is taken out.
   // Worked out again only when one of the settings it depends on changes: typing a title or a question leaves the times alone.
@@ -229,14 +256,33 @@ export const CrmBookingPage: React.FC = () => {
   const [previewPick, setPreviewPick] = useState<string | null>(null);
 
   const sender = fromChoices(mailboxes)[0]?.email ?? null;
-  /** Whose meeting it is, for the owner and admins, who see everybody's. */
-  const hostOf = (id: string): string => organization?.members?.find((m) => m.userId === id)?.displayName ?? '';
+  /** A member of the team by their id: whose meeting it is, and who did what, for the owner and admins, who see everybody's. */
+  const members = organization?.members;
+  const nameOf = useCallback((memberId: string): string => members?.find((m) => m.userId === memberId)?.displayName ?? '', [members]);
+  /** The zone the two lists say their times in: the person's own page's, as it is saved. */
+  const listZone = saved?.timeZone ?? browserTimeZone();
+
+  // No workspace to show a page of: one is being picked, or the team has none yet.
+  if (!workspaceId) {
+    return (
+      <main className="min-w-0 flex-1 overflow-y-auto bg-background">
+        <div className="flex w-full flex-col gap-6 px-4 py-6 lg:px-6">
+          <PageHeader title="Booking" clock />
+          <div className="rounded-lg border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
+            {workspaces && workspaces.length === 0 && !workspacesLoading
+              ? 'Create a workspace to set up a booking page.'
+              : <Loader2 className="mx-auto h-5 w-5 animate-spin motion-reduce:animate-none" aria-label="Loading" />}
+          </div>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="min-w-0 flex-1 overflow-y-auto bg-background">
       <div className="flex w-full flex-col gap-6 px-4 py-6 lg:px-6">
         <PageHeader
-          title="Booking page"
+          title="Booking"
           description={
             <>
               People open your link, pick a free time, and the meeting is in your CRM. This is your own page for{' '}
@@ -248,13 +294,31 @@ export const CrmBookingPage: React.FC = () => {
               <a href={bookingPath(saved.slug)} target="_blank" rel="noopener noreferrer"><ExternalLink aria-hidden />Open page</a>
             </Button>
           )}
+          clock
         />
 
         {!ready ? (
           <p role="status" className="max-w-3xl rounded-lg border border-border bg-muted/40 p-4 text-sm text-muted-foreground">
             <SetupHint>{BOOKING_NOT_SET_UP_MESSAGE}</SetupHint>
           </p>
-        ) : loading || !form ? (
+        ) : (
+          <Tabs value={tab} onValueChange={openTab} className="flex min-w-0 flex-col">
+            <div className="overflow-x-auto overflow-y-hidden">
+              <TabsList className="flex w-max min-w-full">
+                {BOOKING_TABS.map((t) => <TabsTrigger key={t.value} value={t.value}>{t.label}</TabsTrigger>)}
+              </TabsList>
+            </div>
+
+            <TabsContent value="meetings" className="mt-6">
+              <BookedMeetings workspaceId={workspaceId} userId={userId} timeZone={listZone} nameOf={nameOf} canOpenLead={canOpenLead} />
+            </TabsContent>
+
+            <TabsContent value="activity" className="mt-6">
+              <BookingActivity workspaceId={workspaceId} userId={userId} timeZone={listZone} nameOf={nameOf} />
+            </TabsContent>
+
+            <TabsContent value="setup" className="mt-6">
+        {loading || !form ? (
           <div className="flex items-center gap-2 py-12 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden />Loading…
           </div>
@@ -480,7 +544,7 @@ export const CrmBookingPage: React.FC = () => {
               <FormBuilder form={form.form} onChange={(next) => set('form', next)} location={form.locationKind} plain={!extras} />
             </Section>
 
-            <Section title="Emails" description="Nothing is emailed to people who book unless you switch it on here.">
+            <Section title="Emails and reminders" description="You choose here what is sent to people who book, and to you.">
               <div className="flex flex-col divide-y divide-border">
                 <div className="flex items-start justify-between gap-3 p-4">
                   <div className="min-w-0">
@@ -503,6 +567,26 @@ export const CrmBookingPage: React.FC = () => {
                   </div>
                   <Switch id={`${id}-notify`} checked={form.notifyEmail} onCheckedChange={(on) => set('notifyEmail', on)} />
                 </div>
+                {/* The person's own yes to reminders, said in full: what goes, when, and to whom. On unless they switch it off. */}
+                {reminders ? (
+                  <div className="flex items-start justify-between gap-3 p-4">
+                    <div className="min-w-0">
+                      <Label htmlFor={`${id}-remind`} className="text-sm font-medium">Send reminders before the meeting</Label>
+                      <p className="mt-1 text-pretty text-xs text-muted-foreground">
+                        Two reminders for every booked meeting: one a day before and one an hour before. The person who booked gets an email each time,
+                        with the time in their own time zone, how to join, and their private link to move or cancel. You get a notice in the app, and
+                        an email too when &quot;Email me when somebody books&quot; is on.
+                      </p>
+                      <p className="mt-1 text-pretty text-xs text-muted-foreground">
+                        A meeting booked less than a day ahead gets only the reminder an hour before; one booked less than about an hour ahead gets none.
+                        These reminders go also when the confirmation email above is off: this switch is their own yes.
+                      </p>
+                    </div>
+                    <Switch id={`${id}-remind`} checked={form.sendReminders !== false} onCheckedChange={(on) => set('sendReminders', on)} />
+                  </div>
+                ) : internals && (
+                  <p role="note" className="p-4 text-xs text-muted-foreground"><SetupHint>{BOOKING_REMINDERS_SETUP_MESSAGE}</SetupHint></p>
+                )}
               </div>
             </Section>
 
@@ -540,59 +624,12 @@ export const CrmBookingPage: React.FC = () => {
 
             </div>
             </div>
-
-            <Section title="Booked meetings" description="Meetings booked on a booking page that have not happened yet.">
-              {bookings.length === 0 ? (
-                <p className="p-4 text-sm text-muted-foreground">Nobody has booked yet.</p>
-              ) : (
-                <ul className="divide-y divide-border">
-                  {bookings.map((b) => (
-                    <li key={b.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium">
-                          {b.name} <span className="font-normal text-muted-foreground">· {b.title}{b.userId !== userId && hostOf(b.userId) ? ` · with ${hostOf(b.userId)}` : ''}</span>
-                        </p>
-                        <p className="text-xs text-muted-foreground">{rangeWords(b.startsAt.getTime(), Math.round((b.endsAt.getTime() - b.startsAt.getTime()) / 60_000), form.timeZone)}</p>
-                        <p className="truncate text-xs text-muted-foreground">{b.email}{b.phone ? ` · ${b.phone}` : ''}{b.locationKind === 'video' ? ' · Video call in TaskCalendar' : ''}</p>
-                        {b.answers.length > 0 && (
-                          <details className="mt-1">
-                            <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">Their answers ({b.answers.length})</summary>
-                            <BookingAnswers answers={b.answers} className="mt-1.5" />
-                          </details>
-                        )}
-                      </div>
-                      <div className="flex shrink-0 items-center gap-2">
-                        {/* A video call in TaskCalendar: the person joins its room from here. */}
-                        {canJoin(b) && <JoinBookingButton booking={b} />}
-                        {b.contactId && <Button asChild variant="outline" size="sm"><Link to={`/crm/contacts/${b.contactId}`}>Open lead</Link></Button>}
-                        <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => setCancelling(b)}>Cancel</Button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Section>
           </form>
         )}
+            </TabsContent>
+          </Tabs>
+        )}
       </div>
-
-      <AlertDialog open={!!cancelling} onOpenChange={(open) => { if (!open && !cancelBusy) setCancelling(null); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Cancel this meeting?</AlertDialogTitle>
-            <AlertDialogDescription>
-              {cancelling && `${cancelling.name}, ${rangeWords(cancelling.startsAt.getTime(), Math.round((cancelling.endsAt.getTime() - cancelling.startsAt.getTime()) / 60_000), form?.timeZone ?? 'UTC')}. `}
-              The time becomes free again. They are told by email only when the page sends confirmation emails.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={cancelBusy}>Keep it</AlertDialogCancel>
-            <AlertDialogAction disabled={cancelBusy} onClick={(e) => { e.preventDefault(); void cancel(); }}>
-              {cancelBusy && <Loader2 className="animate-spin" aria-hidden />}Cancel meeting
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </main>
   );
 };

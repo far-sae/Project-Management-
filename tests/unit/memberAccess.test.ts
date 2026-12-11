@@ -172,7 +172,8 @@ describe('who may connect accounts and change the autopilot', () => {
 describe('what the browser reads', () => {
   it('gives a person their own areas, and nothing for a value it does not know', async () => {
     h.rows = [{ area: 'social', level: 'use' }, { area: 'crm', level: 'off' }, { area: 'payroll', level: 'manage' }, { area: 'email', level: 'boss' }];
-    expect(await loadMyAccess(ORG, 'u-junaid')).toEqual({ social: 'use', crm: 'off' });
+    // Booking was a part of the CRM: with the CRM closed and no choice for Booking itself, Booking is closed too.
+    expect(await loadMyAccess(ORG, 'u-junaid')).toEqual({ social: 'use', crm: 'off', booking: 'off' });
     expect(h.calls[0]).toMatchObject({ table: 'org_member_access', op: 'select', filters: [['organization_id', ORG], ['user_id', 'u-junaid']] });
   });
 

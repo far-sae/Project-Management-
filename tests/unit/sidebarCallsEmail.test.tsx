@@ -42,7 +42,7 @@ const labels = () => {
 };
 const hrefOf = (name: string) => labels().find((l) => l.text === name)?.href ?? null;
 /** The pages of the quick menu, in the order they are shown (the logo and the footer links are left out). */
-const MENU = ['Project Management', 'Projects analytics', 'My Tasks', 'Inbox', 'CRM', 'Calls', 'Email', 'Social', 'Calendar', 'Workload', 'Reports', 'Team', 'HR'];
+const MENU = ['Project Management', 'Projects analytics', 'My Tasks', 'Inbox', 'CRM', 'Booking', 'Calls', 'Email', 'Social', 'Calendar', 'Workload', 'Reports', 'Team', 'HR'];
 const menu = () => labels().map((l) => l.text).filter((text) => MENU.includes(text));
 
 const OWNER = { isAdmin: true, isViewer: false, isOwner: true, areaLevel: () => 'manage', canAccessPage: () => true };
@@ -61,12 +61,12 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('sidebar: Calls and Email', () => {
-  it('shows Calls and Email right after the CRM for an owner or admin', () => {
+  it('shows Calls and Email after the CRM and Booking for an owner or admin', () => {
     const all = labels();
     const names = all.map((l) => l.text);
     expect(all.find((l) => l.text === 'Calls')?.href).toBe('/calls');
     expect(all.find((l) => l.text === 'Email')?.href).toBe('/email');
-    expect(names.indexOf('Calls')).toBe(names.indexOf('CRM') + 1);
+    expect(names.indexOf('Calls')).toBe(names.indexOf('Booking') + 1);
     expect(names.indexOf('Email')).toBe(names.indexOf('Calls') + 1);
   });
 
@@ -133,8 +133,8 @@ describe('sidebar: Calls and Email', () => {
   });
 
   it('gives a member every page the owner switched on, in the order of the full menu, and their own HR last', () => {
-    state.organization = member({ dashboard: 'use', projects_analytics: 'use', inbox: 'use', crm: 'use', calls: 'use', email: 'use', social: 'manage', reports: 'use' });
-    expect(menu()).toEqual(['Project Management', 'Projects analytics', 'My Tasks', 'Inbox', 'CRM', 'Calls', 'Email', 'Social', 'Calendar', 'Workload', 'Reports', 'HR']);
+    state.organization = member({ dashboard: 'use', projects_analytics: 'use', inbox: 'use', crm: 'use', booking: 'use', calls: 'use', email: 'use', social: 'manage', reports: 'use' });
+    expect(menu()).toEqual(['Project Management', 'Projects analytics', 'My Tasks', 'Inbox', 'CRM', 'Booking', 'Calls', 'Email', 'Social', 'Calendar', 'Workload', 'Reports', 'HR']);
   });
 
   it('shows HR to a member the owner gave it to, at either level', () => {
@@ -174,6 +174,65 @@ describe('sidebar: Calls and Email', () => {
     expect(without).not.toContain('CRM');
     expect(without).not.toContain('Calls');
     expect(without).not.toContain('Email');
+  });
+});
+
+// Booking is a page of its own in the menu, right after the CRM (it was a tab inside the CRM).
+describe('sidebar: Booking', () => {
+  it('has its own entry for an owner or admin, right after the CRM', () => {
+    const all = labels();
+    const names = all.map((l) => l.text);
+    expect(all.find((l) => l.text === 'Booking')?.href).toBe('/booking');
+    expect(names.indexOf('Booking')).toBe(names.indexOf('CRM') + 1);
+  });
+
+  it('needs a plan with the CRM, like the CRM itself', () => {
+    state.features = new Set(['email_campaigns', 'team_collaboration']);
+    expect(hrefOf('Booking')).toBeNull();
+    cleanup();
+    state.organization = member({ booking: 'use' });
+    expect(hrefOf('Booking')).toBeNull();
+  });
+
+  it('is shown to a member the owner gave it to, with or without the CRM', () => {
+    state.organization = member({ booking: 'use' });
+    expect(menu()).toEqual(['My Tasks', 'Booking', 'Calendar', 'Workload', 'HR']);
+    cleanup();
+    state.organization = member({ crm: 'use', booking: 'use' });
+    expect(menu()).toEqual(['My Tasks', 'CRM', 'Booking', 'Calendar', 'Workload', 'HR']);
+  });
+
+  it('is not shown to a member who has the CRM but not Booking, or nothing at all', () => {
+    state.organization = member({ crm: 'use', booking: 'off' });
+    expect(menu()).toEqual(['My Tasks', 'CRM', 'Calendar', 'Workload', 'HR']);
+    cleanup();
+    state.organization = member();
+    expect(hrefOf('Booking')).toBeNull();
+  });
+
+  it('leaves the menu of an admin the owner closed it for, and stays when only the CRM was closed', () => {
+    state.organization = { isAdmin: true, isViewer: false, isOwner: false, areaLevel: () => 'manage', canAccessPage: (page: string) => page !== 'booking' };
+    const closed = labels().map((l) => l.text);
+    expect(closed).toContain('CRM');
+    expect(closed).not.toContain('Booking');
+    cleanup();
+    state.organization = { isAdmin: true, isViewer: false, isOwner: false, areaLevel: () => 'manage', canAccessPage: (page: string) => page !== 'crm' };
+    const kept = labels().map((l) => l.text);
+    expect(kept).not.toContain('CRM');
+    expect(kept).toContain('Booking');
+  });
+
+  it('is never shown to a viewer', () => {
+    state.organization = { isAdmin: false, isViewer: true, isOwner: false, areaLevel: () => 'none', canAccessPage: () => true };
+    expect(hrefOf('Booking')).toBeNull();
+  });
+
+  it('goes with the CRM in a workspace that chose its own menu', () => {
+    state.scope = { ...state.scope, menuPages: ['my_tasks', 'crm'] };
+    expect(hrefOf('Booking')).toBe('/booking');
+    cleanup();
+    state.scope = { ...state.scope, menuPages: ['my_tasks', 'calendar'] };
+    expect(hrefOf('Booking')).toBeNull();
   });
 });
 

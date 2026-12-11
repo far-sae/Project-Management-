@@ -16,7 +16,7 @@ export const TEMPLATE_KINDS: Array<{ kind: EmailTemplateKind; label: string }> =
 export const kindLabel = (kind: EmailTemplateKind): string => TEMPLATE_KINDS.find((k) => k.kind === kind)?.label ?? kind;
 
 /**
- * The sender's own booking link (their page in the workspace, /crm/booking).
+ * The sender's own booking link (their page in the workspace, set up on /booking).
  * Somebody with no page has no link: the word is then left out (leaveOut), it
  * is never shown as something still to fill in.
  */

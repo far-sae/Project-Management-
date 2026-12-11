@@ -2,7 +2,7 @@
 // the meetings people booked on a booking page.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import type { Booking } from '@/services/supabase/crmHub/booking';
 
 const today = new Date();
@@ -167,13 +167,16 @@ describe('Calendar page: the meetings people booked', () => {
   const phoneCall = booking({ id: 'b2', name: 'Harbour Dental', userId: 'dana', contactId: null, startsAt: at(14), endsAt: at(14, 30), locationKind: 'phone', roomName: null, meetingId: null, joinUrl: null, phone: '+44 20 7946 0000', answers: [] });
   const chip = (b: Booking) => `Booking: ${b.name}, ${time(b.startsAt)}`;
 
+  /** Stands for the Booking page: it says which of its tabs was asked for. */
+  const BookingPlace = () => <p>the Booking page {useLocation().search}</p>;
+
   const renderAt = (path = '/calendar') =>
     render(
       <MemoryRouter initialEntries={[path]}>
         <Routes>
           <Route path="/calendar" element={<Calendar />} />
           <Route path="/crm/contacts/:id" element={<p>the lead’s page</p>} />
-          <Route path="/crm/booking" element={<p>the set-up page</p>} />
+          <Route path="/booking" element={<BookingPlace />} />
         </Routes>
       </MemoryRouter>,
     );
@@ -291,8 +294,9 @@ describe('Calendar page: the meetings people booked', () => {
     expect(within(dialog).getByText('Phone call: +44 20 7946 0000')).toBeTruthy();
     expect(within(dialog).queryByRole('button', { name: 'Join' })).toBeNull();
     expect(within(dialog).queryByRole('button', { name: 'Open lead' })).toBeNull();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Open booking page' }));
-    expect(await screen.findByText('the set-up page')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Open booked meetings' }));
+    // The Booking page is a page of its own now, and the list of meetings is one of its tabs.
+    expect(await screen.findByText('the Booking page ?tab=meetings')).toBeTruthy();
   });
 
   it('has a button that copies the person’s own booking link, with the way to the set-up page next to it', async () => {
@@ -301,13 +305,13 @@ describe('Calendar page: the meetings people booked', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Copy booking link' }));
     await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledWith('https://taskcalendar.co.uk/book/me'));
     expect(await screen.findByRole('button', { name: 'Copied' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Set up booking page' }).getAttribute('href')).toBe('/crm/booking');
+    expect(screen.getByRole('link', { name: 'Set up booking page' }).getAttribute('href')).toBe('/booking');
   });
 
   it('leads to the set-up page when the person has no booking link yet, and shows nothing while that is not known', async () => {
     renderAt();
     const setUp = await screen.findByRole('link', { name: 'Set up booking link' });
-    expect(setUp.getAttribute('href')).toBe('/crm/booking');
+    expect(setUp.getAttribute('href')).toBe('/booking');
     expect(screen.queryByRole('button', { name: 'Copy booking link' })).toBeNull();
     cleanup();
     h.link = { known: false, link: null };
