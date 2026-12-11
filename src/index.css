@@ -797,6 +797,48 @@ html.app-shell body {
 .ai-rise {
   animation: ai-rise 360ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
+/* The shared AI motion kit (src/components/common/AiMotion.tsx): rows that
+   come in one after another, a tick that lands, words that appear as written. */
+@keyframes ai-rise-sm {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes ai-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes ai-word {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.ai-rise-sm {
+  animation: ai-rise-sm 240ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+.ai-pop {
+  animation: ai-pop 160ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+.ai-word {
+  display: inline-block;
+  animation: ai-word 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
 /* The list of chats comes in from the left, where it lives. */
 .ai-slide {
   animation: ai-slide 260ms cubic-bezier(0.23, 1, 0.32, 1) both;
@@ -842,6 +884,13 @@ html.app-shell body {
   }
   .ai-slide {
     animation: ai-fade 200ms ease both;
+  }
+  .ai-rise-sm,
+  .ai-pop,
+  .ai-word {
+    animation-name: ai-fade;
+    animation-duration: 200ms;
+    animation-timing-function: ease;
   }
   .ai-sheen {
     animation: none;

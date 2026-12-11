@@ -213,11 +213,25 @@ export const ACCESS_PARTS: AccessPart[] = [
   crm('tags', 'Tags', '/crm/tags'),
   crm('settings', 'Settings', '/crm/settings'),
   crm('find_leads', 'Find leads', '/find-leads'),
+  // The AI finds who to sell to (from the website, or like the clients already won). It uses credits, so a
+  // member and a viewer have it only when it is given (OPT_IN_PARTS); it needs Find leads.
+  {
+    key: 'crm_buyer_groups', area: 'crm', label: 'Buyer groups and lookalikes (AI)', needs: 'crm_find_leads',
+    hint: 'In Find leads. Uses credits. Off unless you switch it on.',
+    adminHint: 'In Find leads. Uses credits. On for an admin until you switch it off.',
+  },
+  crm('booking', 'Booking page', '/crm/booking'),
   tabOf('email', 'prospects', 'Prospects'), tabOf('email', 'groups', 'Groups'), tabOf('email', 'templates', 'Templates'),
   tabOf('email', 'campaigns', 'Campaigns'), tabOf('email', 'sequences', 'Sequences'), tabOf('email', 'tasks', 'Tasks'), tabOf('email', 'replies', 'Inbox'),
   tabOf('email', 'accounts', 'Accounts'), tabOf('email', 'suppression', 'Suppression'), tabOf('email', 'settings', 'Settings'),
   tabOf('hr', 'overview', 'Overview'), tabOf('hr', 'people', 'People'), tabOf('hr', 'attendance', 'Attendance'), tabOf('hr', 'leave', 'Leave'),
-  tabOf('hr', 'time-tracking', 'Time tracking'), tabOf('hr', 'payroll', 'Payroll'), tabOf('hr', 'expenses', 'Expenses'),
+  tabOf('hr', 'time-tracking', 'Time tracking'), tabOf('hr', 'payroll', 'Payroll'),
+  // The tax numbers of the business and the files for the government: nobody but the owner has this until it is given.
+  {
+    key: 'hr_payroll_tax', area: 'hr', label: 'Payroll tax and filing', needs: 'hr_payroll',
+    hint: 'The tax numbers of the business and the files for the government. Off unless you switch it on.',
+  },
+  tabOf('hr', 'expenses', 'Expenses'),
   tabOf('hr', 'income', 'Income'), tabOf('hr', 'documents', 'Documents'),
   tabOf('social', 'library', 'Posts'), tabOf('social', 'calendar', 'Calendar'), tabOf('social', 'accounts', 'Accounts'),
   tabOf('social', 'analytics', 'Analytics'), tabOf('social', 'autopilot', 'Autopilot'), tabOf('social', 'studio', 'AI Studio'),
@@ -300,9 +314,9 @@ export type AccessRole = 'member' | 'admin' | 'viewer';
  * access_part_open); the AI is checked by the server (api/_automation/aiChat.ts).
  */
 export const OPT_IN_PARTS: Readonly<Record<AccessRole, readonly string[]>> = {
-  member: AI_KEYS,
-  viewer: ['messages_anyone', ...AI_KEYS],
-  admin: [],
+  member: [...AI_KEYS, 'crm_buyer_groups', 'hr_payroll_tax'],
+  viewer: ['messages_anyone', ...AI_KEYS, 'crm_buyer_groups', 'hr_payroll_tax'],
+  admin: ['hr_payroll_tax'],
 };
 export const VIEWER_OPT_IN_PARTS: readonly string[] = OPT_IN_PARTS.viewer;
 /** True when a part is closed for this role until the owner gives it. */

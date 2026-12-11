@@ -1,15 +1,16 @@
 // The parts of a page (its tabs and windows) that the owner can close for one
 // person: which there are, which path belongs to which, and what is open.
 import { describe, expect, it } from 'vitest';
-import { ACCESS_PARTS, ACCESS_PAGES, PART_SECTIONS, isAccessKey, partForPath, partOpen, partsOf } from '@/lib/memberAccess';
+import { ACCESS_PARTS, ACCESS_PAGES, PART_SECTIONS, isAccessKey, isOptIn, partForPath, partOpen, partOpenFor, partsOf } from '@/lib/memberAccess';
 
 describe('the parts of a page', () => {
   it('are the tabs and windows of CRM, Email, HR and Social media, each with a key the database takes', () => {
     expect(partsOf('crm').filter((p) => !p.sub).map((p) => p.label)).toEqual([
       'Overview', 'Leads', 'Inbox', 'Companies', 'Deals', 'Agreements', 'Invoices', 'Accounts', 'Follow-ups', 'Automation', 'Activity', 'Reports', 'Tags', 'Settings', 'Find leads',
+      'Buyer groups and lookalikes (AI)', 'Booking page',
     ]);
     expect(partsOf('email').map((p) => p.label)).toEqual(['Prospects', 'Groups', 'Templates', 'Campaigns', 'Sequences', 'Tasks', 'Inbox', 'Accounts', 'Suppression', 'Settings']);
-    expect(partsOf('hr').map((p) => p.label)).toEqual(['Overview', 'People', 'Attendance', 'Leave', 'Time tracking', 'Payroll', 'Expenses', 'Income', 'Documents']);
+    expect(partsOf('hr').map((p) => p.label)).toEqual(['Overview', 'People', 'Attendance', 'Leave', 'Time tracking', 'Payroll', 'Payroll tax and filing', 'Expenses', 'Income', 'Documents']);
     expect(partsOf('social').map((p) => p.label)).toEqual(['Posts', 'Calendar', 'Accounts', 'Analytics', 'Autopilot', 'AI Studio']);
     for (const part of ACCESS_PARTS) {
       expect(part.key).toMatch(/^[a-z][a-z_]{1,29}$/);
@@ -31,6 +32,7 @@ describe('the parts of a page', () => {
     expect(partForPath('/crm/templates')).toBe('crm_agreements');
     expect(partForPath('/find-leads')).toBe('crm_find_leads');
     expect(partForPath('/crm/contacts/7')).toBe('crm_leads');
+    expect(partForPath('/crm/booking')).toBe('crm_booking');
     expect(partForPath('/calendar')).toBeNull();
   });
 
@@ -39,5 +41,23 @@ describe('the parts of a page', () => {
     expect(partOpen({ crm: 'use' }, 'crm_invoices')).toBe(true);
     expect(partOpen({ crm: 'use', crm_invoices: 'off' }, 'crm_invoices')).toBe(false);
     expect(partOpen({ crm_invoices: 'use' }, 'crm_invoices')).toBe(true);
+  });
+
+  it('the AI lead finding is given to a member; payroll tax is given to everybody but the owner', () => {
+    // Buyer groups and lookalikes spend credits: a member and a viewer get them only when given; an admin has them until closed.
+    expect(isOptIn('crm_buyer_groups', 'member')).toBe(true);
+    expect(isOptIn('crm_buyer_groups', 'viewer')).toBe(true);
+    expect(isOptIn('crm_buyer_groups', 'admin')).toBe(false);
+    expect(partOpenFor(undefined, 'crm_buyer_groups', 'member')).toBe(false);
+    expect(partOpenFor({ crm_buyer_groups: 'use' }, 'crm_buyer_groups', 'member')).toBe(true);
+    expect(partOpenFor(undefined, 'crm_buyer_groups', 'admin')).toBe(true);
+    // The tax numbers of the business: nobody but the owner has them until they are given, an admin included.
+    for (const role of ['member', 'viewer', 'admin'] as const) {
+      expect(isOptIn('hr_payroll_tax', role)).toBe(true);
+      expect(partOpenFor(undefined, 'hr_payroll_tax', role)).toBe(false);
+      expect(partOpenFor({ hr_payroll_tax: 'use' }, 'hr_payroll_tax', role)).toBe(true);
+    }
+    // A booking page is open like the rest of the CRM, until closed.
+    expect(isOptIn('crm_booking', 'member')).toBe(false);
   });
 });

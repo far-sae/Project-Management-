@@ -352,7 +352,8 @@ describe('the pages of one person, chosen by the owner', () => {
     await waitFor(() => expect(h.saveAdminPages).toHaveBeenCalledTimes(1));
     const [org, who, shut, open, by, given] = h.saveAdminPages.mock.calls[0];
     expect([org, who, by]).toEqual(['org1', 'tom', 'me']);
-    expect(shut).toEqual(['crm', 'action_delete']);
+    // The payroll tax part is the owner's to give: it stays closed for an admin too.
+    expect(shut).toEqual(['crm', 'hr_payroll_tax', 'action_delete']);
     expect(open).toContain('reports');
     expect(open).toContain('hr');
     expect(open).not.toContain('crm');
@@ -524,14 +525,14 @@ describe('the pages of one person, chosen by the owner', () => {
     expect(within(dialog).queryByRole('switch', { name: 'CRM: Invoices' })).toBeNull();
     fireEvent.click(toggle(dialog, 'CRM'));
     for (const part of ['Leads', 'Deals', 'Agreements', 'Invoices', 'Find leads']) expect(isOn(dialog, `CRM: ${part}`)).toBe(true);
-    expect(within(dialog).getByText('Parts of CRM · 22 of 22 open')).toBeTruthy();
+    expect(within(dialog).getByText('Parts of CRM · 23 of 24 open')).toBeTruthy();
   });
 
   it('closes one part of a page and keeps the rest open', async () => {
     const dialog = await openPages();
     fireEvent.click(toggle(dialog, 'CRM'));
     fireEvent.click(toggle(dialog, 'CRM: Invoices'));
-    expect(within(dialog).getByText('Parts of CRM · 21 of 22 open')).toBeTruthy();
+    expect(within(dialog).getByText('Parts of CRM · 22 of 24 open')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(h.saveMemberPages).toHaveBeenCalledTimes(1));
     expect(h.saveMemberPages.mock.calls[0]).toEqual(['org1', 'alice', { ...ALL_OFF, workload: 'use', crm: 'use' }, 'me', { crm_invoices: 'off' }]);
@@ -551,7 +552,7 @@ describe('the pages of one person, chosen by the owner', () => {
     const dialog = await openPages();
     fireEvent.click(toggle(dialog, 'HR'));
     fireEvent.click(within(within(dialog).getByText(/Parts of HR/).parentElement as HTMLElement).getByRole('button', { name: 'Close all' }));
-    expect(within(dialog).getByText('Parts of HR · 0 of 9 open')).toBeTruthy();
+    expect(within(dialog).getByText('Parts of HR · 0 of 10 open')).toBeTruthy();
     fireEvent.change(within(dialog).getByLabelText('Find a page or a part'), { target: { value: 'payroll' } });
     expect(within(dialog).getByRole('switch', { name: 'HR' })).toBeTruthy();
     expect(within(dialog).queryByRole('switch', { name: 'CRM' })).toBeNull();

@@ -74,11 +74,13 @@ describe('who has what before the owner chooses', () => {
       expect(partOpenFor({}, key, 'admin')).toBe(true);
       expect(partOpenFor({ [key]: 'off' }, key, 'admin')).toBe(false);
     }
+    // With the AI: the AI lead finding and the payroll tax part, which are also given, not closed.
+    const GIVEN = { crm_buyer_groups: 'off', hr_payroll_tax: 'off' };
     const allOff = Object.fromEntries(AI_KEYS.map((k) => [k, 'off']));
-    expect(closedParts({}, 'member')).toEqual(allOff);
+    expect(closedParts({}, 'member')).toEqual({ ...allOff, ...GIVEN });
     const { action_ai: _page, ai_email: _email, ...rest } = allOff;
-    expect(closedParts({ action_ai: 'use', ai_email: 'use' }, 'member')).toEqual(rest);
-    expect(closedParts({}, 'admin')).toEqual({});
+    expect(closedParts({ action_ai: 'use', ai_email: 'use' }, 'member')).toEqual({ ...rest, ...GIVEN });
+    expect(closedParts({}, 'admin')).toEqual({ hr_payroll_tax: 'off' });
   });
 
   it('a viewer: Messages, only to people in their projects, and no AI', () => {
@@ -100,10 +102,12 @@ describe('who has what before the owner chooses', () => {
 
   it('the parts a viewer has closed are the ones the window shows as off', () => {
     const aiOff = Object.fromEntries(AI_KEYS.map((k) => [k, 'off']));
-    expect(closedParts({}, 'viewer')).toEqual({ messages_anyone: 'off', ...aiOff });
+    const GIVEN = { crm_buyer_groups: 'off', hr_payroll_tax: 'off' };
+    expect(closedParts({}, 'viewer')).toEqual({ messages_anyone: 'off', ...aiOff, ...GIVEN });
     const { action_ai: _page, ...agentsOff } = aiOff;
-    expect(closedParts({ action_ai: 'use', messages: 'off' }, 'viewer')).toEqual({ messages: 'off', messages_anyone: 'off', ...agentsOff });
-    expect(closedParts({ messages_anyone: 'off' }, 'admin')).toEqual({ messages_anyone: 'off' });
+    expect(closedParts({ action_ai: 'use', messages: 'off' }, 'viewer')).toEqual({ messages: 'off', messages_anyone: 'off', ...agentsOff, ...GIVEN });
+    // An admin has everything until closed, but the payroll tax part, which only the owner gives.
+    expect(closedParts({ messages_anyone: 'off' }, 'admin')).toEqual({ messages_anyone: 'off', hr_payroll_tax: 'off' });
   });
 });
 

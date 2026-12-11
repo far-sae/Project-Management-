@@ -68,11 +68,11 @@ describe('the new parts', () => {
   it('are open unless a row says off, and are kept as closed rows', () => {
     expect(partOpen({}, 'action_delete')).toBe(true);
     expect(partOpen({ action_delete: 'off' }, 'action_delete')).toBe(false);
-    expect(closedParts({ action_delete: 'off', project_chat: 'off', crm: 'use' }, 'admin')).toEqual({ action_delete: 'off', project_chat: 'off' });
+    expect(closedParts({ action_delete: 'off', project_chat: 'off', crm: 'use' }, 'admin')).toEqual({ action_delete: 'off', project_chat: 'off', hr_payroll_tax: 'off' });
     // For a member the AI and every agent are closed until somebody gives them.
     const member = closedParts({ action_delete: 'off', project_chat: 'off', crm: 'use' });
     expect(Object.keys(member).sort()).toEqual(
-      ['action_ai', 'action_delete', 'ai_email', 'ai_hr', 'ai_money', 'ai_projects', 'ai_reports', 'ai_sales', 'project_chat'],
+      ['action_ai', 'action_delete', 'ai_email', 'ai_hr', 'ai_money', 'ai_projects', 'ai_reports', 'ai_sales', 'crm_buyer_groups', 'hr_payroll_tax', 'project_chat'],
     );
     expect(closedParts({ action_ai: 'use', ai_sales: 'use' }).ai_sales).toBeUndefined();
   });
