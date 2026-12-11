@@ -110,7 +110,7 @@ describe("who opens which workspace", () => {
     expect(await names(DANA)).toEqual(["Studio"]);
     expect(await names(VIC)).toEqual(["Studio"]);
     expect(await names(OLGA)).toEqual(["Elsewhere"]);
-    expect((await store.reach(ADA)).orgs).toEqual([{ organizationId: ORG, role: "admin", fenced: true, ownerId: SAM }]);
+    expect((await store.reach(ADA)).orgs).toEqual([{ organizationId: ORG, role: "admin", fenced: true, ownerId: SAM, access: {} }]);
   });
 
   it("an Org admin with no fence opens every workspace; one who was given nothing opens none", () => {

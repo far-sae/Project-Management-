@@ -36,6 +36,8 @@ export type FakeReminderStore = ReminderStore & {
   seedWorkspace(w: { id: string; organizationId: string; name: string }): void;
   /** The workspaces an Org admin opens in an organisation (their fence). */
   setFence(organizationId: string, userId: string, workspaceIds: string[]): void;
+  /** A row of the Team page's "Pages" for one person: a page (or part) 'off', 'use' or 'manage'. */
+  setAccess(organizationId: string, userId: string, area: string, level: "off" | "use" | "manage"): void;
   seedPerson(p: { userId: string; timeZone?: string | null; prefs?: Record<string, unknown> }): void;
   seedProject(p: Partial<SeededProject> & { id: string; organizationId: string; workspaceId: string | null }): SeededProject;
   seedFollowUp(f: Partial<SeededFollowUp> & { title: string; dueDate: string; assignedTo: string; organizationId: string }): SeededFollowUp;
@@ -67,6 +69,7 @@ export function fakeReminderStore(): FakeReminderStore {
   const orgs: Array<{ organization_id: string; owner_id: string; members: Array<{ userId: string; role: OrgRole; status?: string }> }> = [];
   const workspaces: Array<{ workspace_id: string; organization_id: string; name: string }> = [];
   const fences = new Map<string, string[]>();
+  const access = new Map<string, Record<string, string>>();
   const projects: SeededProject[] = [];
   const followUps: SeededFollowUp[] = [];
   const leads: SeededLead[] = [];
@@ -95,6 +98,7 @@ export function fakeReminderStore(): FakeReminderStore {
     seedOrg(o) { orgs.push({ organization_id: o.id, owner_id: o.ownerId, members: o.members ?? [] }); },
     seedWorkspace(w) { workspaces.push({ workspace_id: w.id, organization_id: w.organizationId, name: w.name }); },
     setFence(organizationId, userId, workspaceIds) { fences.set(`${organizationId}:${userId}`, workspaceIds); },
+    setAccess(organizationId, userId, area, level) { access.set(`${organizationId}:${userId}`, { ...(access.get(`${organizationId}:${userId}`) ?? {}), [area]: level }); },
     seedPerson(p) { people.set(p.userId, { timeZone: p.timeZone ?? null, prefs: p.prefs ?? {} }); },
     seedProject(p) {
       const row: SeededProject = { name: "Project", ownerId: null, members: [], ...p };
@@ -175,6 +179,7 @@ export function fakeReminderStore(): FakeReminderStore {
       const fence: Record<string, string[] | null> = {};
       for (const o of mine) fence[o.organization_id] = fences.get(`${o.organization_id}:${userId}`) ?? null;
       return reachFrom(userId, {
+        access: Object.fromEntries(mine.map((o) => [o.organization_id, access.get(`${o.organization_id}:${userId}`)])),
         orgs: mine,
         workspaces: workspaces.filter((w) => mine.some((o) => o.organization_id === w.organization_id)),
         fences: fence,

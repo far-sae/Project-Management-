@@ -140,7 +140,7 @@ describe("who opens what", () => {
     });
     const reach = await reminderStore(sb).reach(SAM);
     expect(reach.workspaces.map((w) => [w.name, w.role])).toEqual([["Studio", "owner"], ["Shop", "owner"]]);
-    expect(reach.orgs).toEqual([{ organizationId: ORG, role: "owner", fenced: false, ownerId: SAM }]);
+    expect(reach.orgs).toEqual([{ organizationId: ORG, role: "owner", fenced: false, ownerId: SAM, access: {} }]);
     // Asked by owner and by the members list; no project is read for an owner.
     expect(has(calls[0], "eq", "owner_id", SAM)).toBe(true);
     expect(has(calls[1], "contains", "members", [{ userId: SAM }])).toBe(true);
@@ -156,6 +156,16 @@ describe("who opens what", () => {
       projects: [[], [{ workspace_id: STUDIO }]],
     });
     expect((await reminderStore(sb).reach(dana)).workspaces.map((w) => w.name)).toEqual(["Studio"]);
+
+    // The pages the owner chose for her on the Team page come with it; a database from before them has none.
+    const chosen = fakeSb({
+      organizations: [[], [org]], workspaces: [[]], projects: [[], []],
+      org_member_access: [[{ organization_id: ORG, area: "crm", level: "off" }, { organization_id: ORG, area: "hr", level: "use" }]],
+    });
+    expect((await reminderStore(chosen.sb).reach(dana)).orgs[0].access).toEqual({ crm: "off", hr: "use" });
+    expect(has(chosen.calls.find((c) => c.table === "org_member_access") as Call, "eq", "user_id", dana)).toBe(true);
+    const before = fakeSb({ organizations: [[], [org]], workspaces: [[]], projects: [[], []], org_member_access: [MISSING] });
+    expect((await reminderStore(before.sb).reach(dana)).orgs[0].access).toEqual({});
 
     const gone = fakeSb({ organizations: [[], [{ ...org, members: [{ userId: dana, role: "member", status: "removed" }] }]] });
     expect(await reminderStore(gone.sb).reach(dana)).toEqual({ workspaces: [], orgs: [] });

@@ -6,6 +6,7 @@
 // and 242_owner_controls_access.sql.
 import type { PageKey } from './pageCatalog';
 import { AGENTS, AGENT_PARTS, AI_KEYS, AI_PART } from '../../api/_automation/shared/aiChat';
+import { hrGiven } from '../../api/_reminders/shared/pageAccess';
 
 /** The pages the owner can open or close for one person. Each is also a page key. */
 export type AccessArea =
@@ -80,15 +81,10 @@ export const givenIn = (access: MemberAccess, area: AccessArea): AreaAccess => {
   return level === 'use' || level === 'manage' ? level : 'none';
 };
 
-/**
- * What somebody who was given HR may do there. `use` is the HR work without
- * anybody's pay; `manage` is all of it. Nothing for a level that is not known
- * (a screen that was not told).
- */
-export const hrGiven = (level: AreaAccess | undefined | null): { use: boolean; manage: boolean } => ({
-  use: level === 'use' || level === 'manage',
-  manage: level === 'manage',
-});
+// What somebody who was given HR may do there: `use` is the HR work without anybody's pay, `manage` is
+// all of it; nothing for a level that is not known (a screen that was not told). One rule, read by the
+// servers that write HR reminders too: api/_reminders/shared/pageAccess.ts.
+export { hrGiven };
 
 /**
  * Who may do what in HR, in one place. The owner: everything. A member or an

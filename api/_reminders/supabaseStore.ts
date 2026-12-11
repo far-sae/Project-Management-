@@ -137,7 +137,13 @@ export function reminderStore(sb: SupabaseClient): ReminderStore {
         ]);
         projectWorkspaces = [...rows("projects", own), ...rows("projects", on)].map((p) => text(p.workspace_id)).filter(Boolean);
       }
+      // The pages the owner opened or closed for the person (Team page). Before migration 213 there are none.
+      const access: Record<string, Record<string, string>> = {};
+      for (const a of rowsIfThere("page access", await sb.from("org_member_access").select("organization_id, area, level").eq("user_id", userId).in("organization_id", orgIds))) {
+        (access[text(a.organization_id)] ??= {})[text(a.area)] = text(a.level);
+      }
       return reachFrom(userId, {
+        access,
         orgs: mine.map((o) => ({ organization_id: text(o.organization_id), owner_id: o.owner_id, members: o.members })),
         workspaces: workspaces.map((w) => ({ workspace_id: text(w.workspace_id), organization_id: text(w.organization_id), name: text(w.name) })),
         fences,

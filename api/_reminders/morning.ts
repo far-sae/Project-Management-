@@ -1,4 +1,4 @@
-import { claimReminder, MORNING, notifyPerson, opens, opensCrm, plain, type Notice, type Reach, type ReminderBase, type ReminderContext, type ReminderPerson } from "./core.js";
+import { claimReminder, MORNING, notifyPerson, opens, opensCrm, plain, usesPage, type Notice, type Reach, type ReminderBase, type ReminderContext, type ReminderPerson } from "./core.js";
 import { FOLLOW_UPS_PAGE, followUpLink, leadLink, type CrmReads } from "./crm.js";
 import { FOLLOW_UP_DUE, followUpTitle, type FollowUp, type FollowUpReads } from "./followUps.js";
 import { groupOf, type NoticeItem } from "./shared/types.js";
@@ -242,7 +242,8 @@ export const sequencePart: DayPart<Store> = async ({ ctx, person, reach, today }
   const tasks = await ctx.store.sequenceTasks(person.userId, new Date(ctx.now.getTime() + 24 * HOUR).toISOString(), LIST_LIMIT);
   const items: NoticeItem[] = [];
   for (const t of tasks) {
-    if (!opensCrm(reach, t.organizationId, t.workspaceId) || localDate(new Date(t.dueAt), person.timeZone) > today) continue;
+    // Sequences are on the Email page: somebody whose Email is switched off has no email tasks to be told about.
+    if (!usesPage(reach, t.organizationId, t.workspaceId, "email") || localDate(new Date(t.dueAt), person.timeZone) > today) continue;
     items.push({ text: `${SEQUENCE_TASK_WORDS[t.kind] ?? "Task"}${t.sequenceName ? `: ${plain(t.sequenceName, 80)}` : ""}`, link: EMAIL_TASKS_PAGE, note: reach.workspaces.find((w) => w.workspaceId === t.workspaceId)?.name });
   }
   if (items.length === 0) return [];

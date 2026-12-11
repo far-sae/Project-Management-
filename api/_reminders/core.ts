@@ -1,4 +1,5 @@
 import type { OrgRole } from "../_signroom/context.js";
+import { areaPageOpen, type AccessRows } from "./shared/pageAccess.js";
 import { REMINDER_TYPES, type NoticeDetails, type ReminderPrefKey, type ReminderType } from "./shared/types.js";
 import { safeTimeZone } from "./times.js";
 
@@ -18,6 +19,9 @@ import { safeTimeZone } from "./times.js";
  *   reach / opens    which workspaces a person opens, by the same rule as the
  *                    database (can_access_workspace): never a notice about a
  *                    workspace somebody cannot open.
+ *   usesPage         whether the page a notice is about is open for the person
+ *                    (Team page, "Pages"): somebody whose CRM is switched off
+ *                    gets no CRM reminders, somebody without HR no HR ones.
  *
  * A reminder never decides anything, never writes to a person outside the
  * team, and uses fixed words (no AI).
@@ -62,8 +66,11 @@ export type OpenWorkspace = { workspaceId: string; name: string; organizationId:
 /** Everything a person opens. */
 export type Reach = {
   workspaces: OpenWorkspace[];
-  /** Their organisations. `fenced`: an Org admin who opens some workspaces only (267, 272). */
-  orgs: Array<{ organizationId: string; role: OrgRole; fenced: boolean; ownerId: string | null }>;
+  /**
+   * Their organisations. `fenced`: an Org admin who opens some workspaces only (267, 272).
+   * `access`: the pages the owner opened or closed for them on the Team page (org_member_access), by page.
+   */
+  orgs: Array<{ organizationId: string; role: OrgRole; fenced: boolean; ownerId: string | null; access: AccessRows }>;
 };
 
 /** The bell row a reminder writes. */
@@ -196,12 +203,27 @@ export function opens(reach: Reach, organizationId: string | null | undefined, w
   return !!org && (org.role === "owner" || (org.role === "admin" && !org.fenced));
 }
 
-/** The same, for something of the CRM: a viewer (a client) is never told about leads and deals. */
-export function opensCrm(reach: Reach, organizationId: string | null | undefined, workspaceId: string | null | undefined): boolean {
-  if (!opens(reach, organizationId, workspaceId)) return false;
-  const role = workspaceId ? reach.workspaces.find((w) => w.workspaceId === workspaceId)?.role : reach.orgs.find((o) => o.organizationId === organizationId)?.role;
-  return role !== undefined && role !== "viewer";
+/** The person's place in the organisation a thing belongs to (found by its workspace when it has one), or undefined. */
+export function orgOf(reach: Reach, organizationId: string | null | undefined, workspaceId: string | null | undefined): Reach["orgs"][number] | undefined {
+  const id = (workspaceId ? reach.workspaces.find((w) => w.workspaceId === workspaceId)?.organizationId : undefined) ?? organizationId;
+  return reach.orgs.find((o) => o.organizationId === id);
 }
+
+/**
+ * True when the person opens this workspace and the page is open for them
+ * ("crm", "email", "social", "calls", "hr": the pages of the Team page). The
+ * one rule the app's menu uses (shared/pageAccess.ts): the owner has every
+ * page, an admin until one is closed, a member what was given, a viewer none.
+ */
+export function usesPage(reach: Reach, organizationId: string | null | undefined, workspaceId: string | null | undefined, page: string): boolean {
+  if (!opens(reach, organizationId, workspaceId)) return false;
+  const org = orgOf(reach, organizationId, workspaceId);
+  return !!org && areaPageOpen(org.role, org.access, page);
+}
+
+/** The same, for something of the CRM: a viewer (a client) and somebody whose CRM is switched off are never told about leads and deals. */
+export const opensCrm = (reach: Reach, organizationId: string | null | undefined, workspaceId: string | null | undefined): boolean =>
+  usesPage(reach, organizationId, workspaceId, "crm");
 
 // ── one scheduled run ───────────────────────────────────────────────────
 
@@ -219,8 +241,10 @@ export type ReminderContext<S extends ReminderBase = ReminderBase> = {
   reach(userId: string): Promise<Reach>;
   /** True when the person opens this workspace (anybody of the team, a viewer too). */
   canOpen(userId: string, organizationId: string | null | undefined, workspaceId: string | null | undefined): Promise<boolean>;
-  /** True when the person opens this workspace's CRM (never a viewer). */
+  /** True when the person opens this workspace's CRM (never a viewer, never somebody whose CRM page is switched off). */
   canOpenCrm(userId: string, organizationId: string | null | undefined, workspaceId: string | null | undefined): Promise<boolean>;
+  /** True when the person opens this workspace and this page is open for them ("crm", "email", "social", "calls", "hr"). */
+  canUsePage(userId: string, organizationId: string | null | undefined, workspaceId: string | null | undefined, page: string): Promise<boolean>;
 };
 
 export function reminderContext<S extends ReminderBase>(store: S, now: Date, outOfTime: () => boolean = () => false): ReminderContext<S> {
@@ -259,5 +283,6 @@ export function reminderContext<S extends ReminderBase>(store: S, now: Date, out
     reach,
     canOpen: async (userId, organizationId, workspaceId) => opens(await reach(userId), organizationId, workspaceId),
     canOpenCrm: async (userId, organizationId, workspaceId) => opensCrm(await reach(userId), organizationId, workspaceId),
+    canUsePage: async (userId, organizationId, workspaceId, page) => usesPage(await reach(userId), organizationId, workspaceId, page),
   };
 }
