@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { NumberDue, SubscriptionInfo } from "./billing.js";
 import type { NoticeRow } from "./core.js";
 import type { LeadInfo } from "./crm.js";
 import type { OpenDeal } from "./deals.js";
@@ -64,6 +65,10 @@ export type FakeReminderStore = ReminderStore & {
   seedPayment(p: CollectionPayment): void;
   /** A billing plan as it stands for the month the test asks about. */
   seedPlan(p: Partial<BillingPlan> & { name: string; workspaceId: string; expectedMinor: number }): BillingPlan;
+  /** One of a team's own phone numbers, with the wallet it is paid from. */
+  seedNumber(n: Partial<NumberDue> & { number: string; organizationId: string; paidUntil: string }): NumberDue;
+  /** The plan an organisation's owner holds, as the app stores it. */
+  seedSubscription(s: Partial<SubscriptionInfo> & { userId: string; status: string }): SubscriptionInfo;
   /** A social post. `updatedAt` is when its status last changed. */
   seedPost(p: Partial<SeededPost> & { organizationId: string; workspaceId: string; status: string }): SeededPost;
   seedReply(r: Partial<SeededReply> & { organizationId: string; at: string }): SeededReply;
@@ -100,6 +105,8 @@ export function fakeReminderStore(): FakeReminderStore {
   const accounts: SeededAccount[] = [];
   const payments: CollectionPayment[] = [];
   const plans: BillingPlan[] = [];
+  const numbers: NumberDue[] = [];
+  const subscriptions: SubscriptionInfo[] = [];
   const hrRequests: SeededHrRequest[] = [];
   const posts: SeededPost[] = [];
   const replies: SeededReply[] = [];
@@ -169,6 +176,16 @@ export function fakeReminderStore(): FakeReminderStore {
     seedPlan(p) {
       const row: BillingPlan = { id: randomUUID(), clientName: "", currency: "GBP", recordedMinor: 0, invoiced: false, ...p };
       plans.push(row);
+      return row;
+    },
+    seedNumber(n) {
+      const row: NumberDue = { id: randomUUID(), status: "active", unpaidSince: null, included: false, cost: 500, wallet: null, ...n };
+      numbers.push(row);
+      return row;
+    },
+    seedSubscription(s) {
+      const row: SubscriptionInfo = { plan: "advanced", cancelAtPeriodEnd: false, periodEnd: null, updatedAt: null, ...s };
+      subscriptions.push(row);
       return row;
     },
     seedHrRequest(r) {
@@ -313,6 +330,26 @@ export function fakeReminderStore(): FakeReminderStore {
     async billingPlans(workspaceIds) {
       check("billingPlans");
       return plans.filter((p) => workspaceIds.includes(p.workspaceId)).map(clone);
+    },
+
+    // ── phone numbers and the plan ──
+    async numbersToWatch(until, limit) {
+      check("numbersToWatch");
+      return numbers.filter((n) => Date.parse(n.paidUntil) <= Date.parse(until)).sort(byTime((n) => n.paidUntil)).slice(0, limit).map(clone);
+    },
+    async orgAdmins(organizationId) {
+      check("orgAdmins");
+      const org = orgs.find((o) => o.organization_id === organizationId);
+      if (!org) return [];
+      return [...new Set([org.owner_id, ...org.members.filter((m) => (m.role === "owner" || m.role === "admin") && (m.status ?? "active") === "active").map((m) => m.userId)])];
+    },
+    async subscriptionsToWatch(since, until, limit) {
+      check("subscriptionsToWatch");
+      return subscriptions
+        .filter((s) =>
+          (s.status === "active" && s.cancelAtPeriodEnd && !!s.periodEnd && Date.parse(s.periodEnd) > Date.parse(since) && Date.parse(s.periodEnd) <= Date.parse(until))
+          || ((s.status === "expired" || s.status === "cancelled") && !!s.updatedAt && Date.parse(s.updatedAt) >= Date.parse(since)))
+        .slice(0, limit).map(clone);
     },
 
     // ── meetings planned by hand ──

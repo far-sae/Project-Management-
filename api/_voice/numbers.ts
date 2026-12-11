@@ -5,7 +5,7 @@ import { AppError, StoreError } from "../_signroom/errors.js";
 import { isUuid } from "../_signroom/validate.js";
 import { incomingAddress } from "./inbound.js";
 import { ProviderRefusal, type Offered } from "./numbersProvider.js";
-import { dialable, formatNumber, COUNTRY_NAME, type CallCountry } from "./shared/numbers.js";
+import { dialable, formatNumber, COUNTRY_NAME, UNPAID_DAYS, type CallCountry } from "./shared/numbers.js";
 import {
   BUSINESS_TYPES, type NumberBuyAnswer, type NumberDetails, type NumberRequestView, type NumberReviewItem, type NumberReviewList, type NumbersOverview, type TeamNumber,
 } from "./shared/types.js";
@@ -37,7 +37,8 @@ import {
  */
 
 export const NUMBERS_MAX = 10;
-export const UNPAID_DAYS = 7;
+/** How long a number that is not paid for is kept: shared with the reminder that warns before it is given back. */
+export { UNPAID_DAYS };
 /** A purchase that is still "being bought" after this long was left half way. */
 export const STALE_PENDING_MS = 10 * 60_000;
 

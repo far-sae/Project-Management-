@@ -1,3 +1,4 @@
+import { remindNumbers, remindPlans } from "./billing.js";
 import { reminderContext, type ReminderContext } from "./core.js";
 import { remindColdDeals } from "./deals.js";
 import { remindFollowUps } from "./followUps.js";
@@ -37,6 +38,8 @@ export const REMINDER_JOBS: ReminderJob[] = [
   { name: "unanswered replies", run: nudgeUnansweredReplies },
   { name: "new leads", run: nudgeNewLeads },
   { name: "cold deals", run: remindColdDeals },
+  { name: "phone numbers", run: remindNumbers },
+  { name: "plans", run: remindPlans },
 ];
 
 /** The time one run gives the reminders. The scheduled run has 300 seconds for everything. */

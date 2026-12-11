@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { withProspectColumn } from "../_lib/prospectColumn.js";
 import { adminReach } from "../_signroom/adminFence.js";
 import { orgRoleOf } from "../_signroom/context.js";
+import type { NumberDue } from "./billing.js";
 import type { LeadInfo } from "./crm.js";
 import type { FollowUp } from "./followUps.js";
 import type { LeadReply, LeadTouch } from "./leads.js";
@@ -441,6 +442,67 @@ export function reminderStore(sb: SupabaseClient): ReminderStore {
           expectedMinor: sums.expectedMonths[m - 1] ?? 0, recordedMinor: sums.months[m - 1] ?? 0, invoiced: invoiced.has(text(p.id)),
         };
       });
+    },
+
+    // ── phone numbers and the plan ──
+    async numbersToWatch(until, limit) {
+      const found = rowsIfThere("phone numbers", await sb.from("org_phone_numbers").select("id, organization_id, number, country, status, paid_until, unpaid_since").in("status", ["active", "unpaid"]).lte("paid_until", until).order("paid_until", { ascending: true }).limit(limit));
+      if (found.length === 0) return [];
+      // What a month costs, as the database charges it. A price that cannot be read is no price: nothing is said.
+      const costs: Record<string, number> = {};
+      for (const c of rowsIfThere("number prices", await sb.from("credit_costs").select("action, credits").in("action", ["phone_number_month_us", "phone_number_month_uk"]))) {
+        if (Number.isFinite(Number(c.credits))) costs[text(c.action) === "phone_number_month_uk" ? "GB" : "US"] = Number(c.credits);
+      }
+      const owners = new Map<string, string>();
+      for (const o of rows("number organisations", await sb.from("organizations").select("organization_id, owner_id").in("organization_id", [...new Set(found.map((n) => text(n.organization_id)))]))) {
+        if (orNull(o.owner_id)) owners.set(text(o.organization_id), text(o.owner_id));
+      }
+      const wallets = new Map<string, Row>();
+      if (owners.size > 0) {
+        for (const w of rowsIfThere("wallets", await sb.from("credit_wallets").select("owner_id, plan_credits, topup_credits, plan_grant, period_end, unlimited").in("owner_id", [...new Set(owners.values())]))) wallets.set(text(w.owner_id), w);
+      }
+      const out: NumberDue[] = [];
+      for (const n of found) {
+        const status = n.status === "unpaid" ? "unpaid" : "active";
+        // Free with the plan? Asked of the database, as the monthly run does. Not knowing counts as free: no false alarm.
+        let included = true;
+        if (status === "active") {
+          const asked = await sb.rpc("phone_number_included", { p_id: text(n.id) });
+          included = asked.error ? true : asked.data === true;
+        }
+        const owner = owners.get(text(n.organization_id));
+        const w = owner ? wallets.get(owner) : undefined;
+        out.push({
+          id: text(n.id), number: text(n.number), organizationId: text(n.organization_id), status, paidUntil: text(n.paid_until), unpaidSince: orNull(n.unpaid_since),
+          included, cost: costs[text(n.country) === "GB" ? "GB" : "US"] ?? 0,
+          wallet: owner && w ? { ownerId: owner, unlimited: w.unlimited === true, planCredits: Number(w.plan_credits) || 0, topupCredits: Number(w.topup_credits) || 0, planGrant: Number(w.plan_grant) || 0, periodEnd: orNull(w.period_end) } : null,
+        });
+      }
+      return out;
+    },
+
+    async orgAdmins(organizationId) {
+      const [org] = rows("organisation", await sb.from("organizations").select("owner_id, members").eq("organization_id", organizationId).limit(1));
+      if (!org) return [];
+      const ids = new Set<string>();
+      if (orNull(org.owner_id)) ids.add(text(org.owner_id));
+      for (const m of Array.isArray(org.members) ? (org.members as Row[]) : []) {
+        const id = text(m?.userId);
+        const role = id ? orgRoleOf(org, id) : null;
+        if (role === "owner" || role === "admin") ids.add(id);
+      }
+      return [...ids];
+    },
+
+    async subscriptionsToWatch(since, until, limit) {
+      const columns = "user_id, status, plan, cancel_at_period_end, current_period_end, updated_at";
+      const [ending, stopped] = await Promise.all([
+        sb.from("subscriptions").select(columns).eq("status", "active").eq("cancel_at_period_end", true).gt("current_period_end", since).lte("current_period_end", until).limit(limit),
+        sb.from("subscriptions").select(columns).in("status", ["expired", "cancelled"]).gte("updated_at", since).limit(limit),
+      ]);
+      return [...rowsIfThere("plans that end", ending), ...rowsIfThere("plans that stopped", stopped)].filter((s) => orNull(s.user_id)).map((s) => ({
+        userId: text(s.user_id), status: text(s.status), plan: text(s.plan), cancelAtPeriodEnd: s.cancel_at_period_end === true, periodEnd: orNull(s.current_period_end), updatedAt: orNull(s.updated_at),
+      }));
     },
 
     // ── meetings planned by hand ──

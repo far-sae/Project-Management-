@@ -1,3 +1,4 @@
+import type { BillingReads } from "./billing.js";
 import type { ReminderBase } from "./core.js";
 import type { CrmReads } from "./crm.js";
 import type { DealReads } from "./deals.js";
@@ -17,4 +18,4 @@ import type { WaitingReads } from "./waiting.js";
  * core.ts) and the reads of each reminder, kept beside its rules. A new
  * reminder adds its own reads interface here.
  */
-export type ReminderStore = ReminderBase & CrmReads & FollowUpReads & DayReads & LeadReads & DealReads & MeetingReads & WaitingReads & MoneyReads;
+export type ReminderStore = ReminderBase & CrmReads & FollowUpReads & DayReads & LeadReads & DealReads & MeetingReads & WaitingReads & MoneyReads & BillingReads;
