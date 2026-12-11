@@ -69,6 +69,7 @@ import {
   normalizeNotificationPreferences,
   invalidateNotificationPreferencesCache,
 } from "@/lib/notificationPreferences";
+import { REMINDER_PREF_KEYS, REMINDER_PREFS } from "../../api/_reminders/shared/types";
 
 const NOTIFICATIONS_KEY = "user_notification_prefs";
 
@@ -345,6 +346,10 @@ export const Settings: React.FC = () => {
       taskCompleted: checked,
       projectUpdates: checked,
       projectChatMessage: checked,
+      crmReminders: checked,
+      hrReminders: checked,
+      moneyAlerts: checked,
+      dailySummary: checked,
     };
     setNotifications(next);
     try {
@@ -814,6 +819,37 @@ export const Settings: React.FC = () => {
                             <p className="text-xs text-muted-foreground">{desc}</p>
                           </div>
                           <Switch
+                            checked={value}
+                            onCheckedChange={(checked) => handleNotificationChange(key, checked)}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                {/* The reminders the server sends by itself. Each switch stops the notice in the app and its email. */}
+                <section>
+                  <p className="text-xs font-medium text-muted-foreground mb-3">
+                    Reminders
+                  </p>
+                  <div className="rounded-lg border border-border divide-y divide-border/60 overflow-hidden bg-card">
+                    {REMINDER_PREF_KEYS.map((key) => {
+                      const { label, desc } = REMINDER_PREFS[key];
+                      const value = notifications[key] !== false;
+                      return (
+                        <div
+                          key={key}
+                          className={`flex items-center justify-between px-4 py-3 transition-colors ${
+                            value ? '' : 'bg-muted/30'
+                          }`}
+                        >
+                          <div className="min-w-0 pr-4">
+                            <p className="font-medium text-sm">{label}</p>
+                            <p className="text-xs text-muted-foreground">{desc}</p>
+                          </div>
+                          <Switch
+                            aria-label={label}
                             checked={value}
                             onCheckedChange={(checked) => handleNotificationChange(key, checked)}
                           />

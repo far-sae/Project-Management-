@@ -24,6 +24,7 @@ import { replyLabelStore } from "./_automation/replyLabelStore.js";
 import { draftStore } from "./_automation/draftStore.js";
 import { supabaseStore } from "./_automation/supabaseStore.js";
 import { supabaseAiChatStore } from "./_automation/aiChatStore.js";
+import { reminderStore } from "./_reminders/supabaseStore.js";
 
 /**
  * CRM automation (the agents that carry a new lead to a running project): one
@@ -166,7 +167,7 @@ function buildDeps(keepAlive?: (work: Promise<unknown>) => void): AutoDeps | nul
   const draftSecret = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim() || undefined;
   return {
     store: supabaseStore(sb), aiChat: supabaseAiChatStore(sb), mail, claude: claudeClient(process.env.ANTHROPIC_API_KEY || undefined), unsubscribeUrl, credits: creditsOf(sb),
-    replyLabels: replyLabelStore(sb), drafts: draftStore(sb), ...(draftSecret ? { draftSecret } : {}), ...(keepAlive ? { keepAlive } : {}),
+    replyLabels: replyLabelStore(sb), drafts: draftStore(sb), reminders: reminderStore(sb), ...(draftSecret ? { draftSecret } : {}), ...(keepAlive ? { keepAlive } : {}),
   };
 }
 

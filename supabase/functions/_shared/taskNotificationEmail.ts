@@ -1,8 +1,16 @@
 // Pure helpers for the `notification-emails` Edge Function (no remote imports
 // so Vitest can load them): which notifications get an email, and what the
 // email says — including the task's details from the task form.
+//
+// Two kinds of notice are emailed:
+//   - a notice about a task (assigned, updated, due, a comment): the task
+//     email, with the task's details and a button to the task;
+//   - a reminder (a CRM follow-up, the morning summary, a lead who answered,
+//     deals going cold…): the general email, with the notice's own words, the
+//     lists it carries, one button to the page it is about and an honest line
+//     about why it came.
 
-import { type EmailTone, renderNotificationEmail, type RenderedEmail } from './emailTemplates.ts';
+import { type EmailGroup, type EmailTone, renderNotificationEmail, type RenderedEmail } from './emailTemplates.ts';
 
 /** One row returned by the claim_notification_emails() database function. */
 export interface ClaimedNotificationEmail {
@@ -24,6 +32,12 @@ export interface ClaimedNotificationEmail {
   project_name: string | null;
   task_meeting_at: string | null;
   task_meeting_minutes: number | null;
+  /** The page of the app the notice is about ("/crm/contacts/…"). Absent before migration 285. */
+  link?: string | null;
+  /** What the email lists under the message: { groups: [{ title, items: [{ text, link, note }], more }] }. */
+  details?: unknown;
+  /** The Settings switch the database names for this type (notification_email_types). Null for a task notice. */
+  pref_key?: string | null;
 }
 
 /**
@@ -41,8 +55,40 @@ const EMAIL_CATEGORY: Record<string, string> = {
   comment_added: 'projectUpdates',
 };
 
-export function shouldEmailNotification(type: string, prefs: Record<string, unknown> | null | undefined): boolean {
-  const category = EMAIL_CATEGORY[type];
+/**
+ * The reminder types and the Settings switch of each. The same list as
+ * api/_reminders/shared/types.ts and the table notification_email_types
+ * (migration 285); this file cannot import the first, so a test keeps the
+ * three the same (tests/unit/reminderEmail.test.ts).
+ */
+export const REMINDER_EMAIL_CATEGORY: Record<string, string> = {
+  crm_follow_up: 'crmReminders',
+  crm_lead_reply: 'crmReminders',
+  crm_lead_waiting: 'crmReminders',
+  crm_deals_cold: 'crmReminders',
+  daily_summary: 'dailySummary',
+  crm_reminder: 'crmReminders',
+  hr_reminder: 'hrReminders',
+  money_alert: 'moneyAlerts',
+};
+
+/** The line under a reminder's email that says why it came, by switch. */
+export const REMINDER_EMAIL_REASON: Record<string, string> = {
+  crmReminders: "You're getting this because CRM reminders are on in your settings.",
+  hrReminders: "You're getting this because HR reminders are on in your settings.",
+  moneyAlerts: "You're getting this because money alerts are on in your settings.",
+  dailySummary: "You're getting this because the morning summary is on in your settings.",
+};
+const DEFAULT_REASON = "You're getting this because of your notification settings.";
+
+/**
+ * True when this notice is emailed to this person. `prefKey` is the switch
+ * the database names for the type (claim_notification_emails.pref_key): a
+ * type added to notification_email_types later is emailed with no change
+ * here.
+ */
+export function shouldEmailNotification(type: string, prefs: Record<string, unknown> | null | undefined, prefKey?: string | null): boolean {
+  const category = EMAIL_CATEGORY[type] ?? REMINDER_EMAIL_CATEGORY[type] ?? (prefKey || undefined);
   if (!category) return false;
   const p = prefs ?? {};
   return p.email !== false && p[category] !== false;
@@ -124,4 +170,86 @@ export function renderTaskNotificationEmail(row: ClaimedNotificationEmail, appUr
     footer: "You're getting this because you're on this task.",
     settingsUrl: `${base}/settings`,
   });
+}
+
+// ── reminders ──────────────────────────────────────────────────────────
+
+/** The small coloured label of a reminder's email. */
+const REMINDER_LABEL: Record<string, { eyebrow: string; tone: EmailTone }> = {
+  crm_follow_up: { eyebrow: 'Follow-up', tone: 'warning' },
+  crm_lead_reply: { eyebrow: 'A lead answered', tone: 'success' },
+  crm_lead_waiting: { eyebrow: 'A lead is waiting', tone: 'warning' },
+  crm_deals_cold: { eyebrow: 'Deals', tone: 'warning' },
+  daily_summary: { eyebrow: 'Your day', tone: 'brand' },
+  crm_reminder: { eyebrow: 'CRM', tone: 'info' },
+  hr_reminder: { eyebrow: 'HR', tone: 'info' },
+  money_alert: { eyebrow: 'Money', tone: 'warning' },
+};
+
+/** A path inside the app ("/crm/tasks?follow-up=…"), or null. The same rule as the bell's own (src/lib/notificationLink.ts). */
+export function appPathOf(link: unknown): string | null {
+  if (typeof link !== 'string' || link.length < 2 || link.length > 300) return null;
+  if (!link.startsWith('/') || link.startsWith('//') || link.includes('\\')) return null;
+  return /^[!-~]+$/.test(link) ? link : null;
+}
+
+const MAX_GROUPS = 12;
+const MAX_ITEMS = 25;
+const clip = (value: string, max: number): string => (value.length > max ? `${value.slice(0, max - 1)}…` : value);
+
+/** The lists a notice carries, as far as they are what they should be. Everything in them is shown as text. */
+export function emailGroupsOf(details: unknown, base: string): EmailGroup[] {
+  const raw = details && typeof details === 'object' ? (details as { groups?: unknown }).groups : null;
+  if (!Array.isArray(raw)) return [];
+  const groups: EmailGroup[] = [];
+  for (const g of raw.slice(0, MAX_GROUPS)) {
+    if (!g || typeof g !== 'object') continue;
+    const { title, items, more } = g as { title?: unknown; items?: unknown; more?: unknown };
+    if (typeof title !== 'string' || !Array.isArray(items)) continue;
+    const good = items.filter((i): i is { text: string; link?: unknown; note?: unknown } => !!i && typeof i === 'object' && typeof (i as { text?: unknown }).text === 'string' && (i as { text: string }).text.trim() !== '');
+    if (good.length === 0) continue;
+    const shown = good.slice(0, MAX_ITEMS).map((i) => {
+      const path = appPathOf(i.link);
+      return { text: clip(i.text, 200), url: path ? `${base}${path}` : undefined, note: typeof i.note === 'string' && i.note ? clip(i.note, 200) : undefined };
+    });
+    const left = good.length - shown.length + (typeof more === 'number' && more > 0 ? Math.floor(more) : 0);
+    groups.push({ title: clip(title, 120), items: shown, more: left > 0 ? left : undefined });
+  }
+  return groups;
+}
+
+/**
+ * The email of a notice that is not about a task: its title and message, the
+ * lists it carries, one button that opens the page it is about, the reason it
+ * came and the link to the email settings.
+ */
+export function renderGeneralNotificationEmail(row: ClaimedNotificationEmail, appUrl: string): RenderedEmail {
+  const base = appUrl.replace(/\/+$/, '');
+  const path = appPathOf(row.link);
+  const prefKey = REMINDER_EMAIL_CATEGORY[row.type] ?? row.pref_key ?? '';
+  const label = REMINDER_LABEL[row.type] ?? { eyebrow: 'Reminder', tone: 'neutral' as EmailTone };
+  const title = row.title || 'TaskCalendar reminder';
+  return renderNotificationEmail({
+    title,
+    subject: title,
+    body: row.message || '',
+    groups: emailGroupsOf(row.details, base),
+    eyebrow: label.eyebrow,
+    tone: label.tone,
+    preheader: row.message || title,
+    actionUrl: path ? `${base}${path}` : base,
+    actionLabel: 'Open in TaskCalendar',
+    footer: REMINDER_EMAIL_REASON[prefKey] ?? DEFAULT_REASON,
+    settingsUrl: `${base}/settings?tab=notifications`,
+  });
+}
+
+/**
+ * The email for any queued notice. One about a task (it names a task or a
+ * project) gets the task email; every other one gets the general email, so
+ * its button opens its own page and its footer says the truth.
+ */
+export function renderNotificationEmailFor(row: ClaimedNotificationEmail, appUrl: string): RenderedEmail {
+  const aboutTask = !!EMAIL_CATEGORY[row.type] && (!!row.task_id || !!row.project_id || !appPathOf(row.link));
+  return aboutTask ? renderTaskNotificationEmail(row, appUrl) : renderGeneralNotificationEmail(row, appUrl);
 }

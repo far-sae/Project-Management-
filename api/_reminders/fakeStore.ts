@@ -1,0 +1,293 @@
+import { randomUUID } from "node:crypto";
+import type { NoticeRow } from "./core.js";
+import type { LeadInfo } from "./crm.js";
+import type { OpenDeal } from "./deals.js";
+import type { FollowUp } from "./followUps.js";
+import type { LeadReply, LeadTouch } from "./leads.js";
+import type { DayBooking, DayCrmMeeting, DayProject, DaySequenceTask, DayTask } from "./morning.js";
+import { reachFrom } from "./reach.js";
+import type { ReminderStore } from "./store.js";
+
+/**
+ * The reminder store in memory, for tests. It keeps the rules of the
+ * database: one log row for a kind, a thing, a person and a slot; a person
+ * opens the workspaces the real rule gives them (reach.ts); a read gives back
+ * only what the real query would.
+ */
+
+type OrgRole = "owner" | "admin" | "member" | "viewer";
+type LogRow = { kind: string; subjectId: string; userId: string; slot: string };
+type SeededFollowUp = FollowUp & { open: boolean; projectId: string | null };
+type SeededTask = DayTask & { assignees: string[]; createdBy: string | null; done: boolean };
+type SeededProject = DayProject & { ownerId: string | null; members: string[] };
+type SeededMeeting = DayCrmMeeting & { createdBy: string; cancelled: boolean };
+type SeededBooking = DayBooking & { userId: string; status: "booked" | "cancelled" };
+type SeededSequenceTask = DaySequenceTask & { assignedTo: string; status: string };
+type SeededReply = LeadReply & { recorded: string };
+type SeededLead = LeadInfo & { leadStatus: string; lastContactedAt: string | null };
+type SeededDeal = OpenDeal & { ownerId: string; status: string };
+
+export type FakeReminderStore = ReminderStore & {
+  /** False: as a database where migration 285 has not been run. */
+  setReady(value: boolean): void;
+  /** Makes the named read or write throw. */
+  fail(method: string, on?: boolean): void;
+  seedOrg(o: { id: string; ownerId: string; members?: Array<{ userId: string; role: OrgRole; status?: string }> }): void;
+  seedWorkspace(w: { id: string; organizationId: string; name: string }): void;
+  /** The workspaces an Org admin opens in an organisation (their fence). */
+  setFence(organizationId: string, userId: string, workspaceIds: string[]): void;
+  seedPerson(p: { userId: string; timeZone?: string | null; prefs?: Record<string, unknown> }): void;
+  seedProject(p: Partial<SeededProject> & { id: string; organizationId: string; workspaceId: string | null }): SeededProject;
+  seedFollowUp(f: Partial<SeededFollowUp> & { title: string; dueDate: string; assignedTo: string; organizationId: string }): SeededFollowUp;
+  seedLead(l: Partial<SeededLead> & { organizationId: string }): SeededLead;
+  seedTask(t: Partial<SeededTask> & { title: string; projectId: string }): SeededTask;
+  seedCrmMeeting(m: Partial<SeededMeeting> & { title: string; startsAt: string; createdBy: string; organizationId: string }): SeededMeeting;
+  seedBooking(b: Partial<SeededBooking> & { title: string; startsAt: string; userId: string; organizationId: string }): SeededBooking;
+  seedSequenceTask(t: Partial<SeededSequenceTask> & { assignedTo: string; dueAt: string; organizationId: string }): SeededSequenceTask;
+  setApprovals(workspaceId: string, count: number): void;
+  seedReply(r: Partial<SeededReply> & { organizationId: string; at: string }): SeededReply;
+  seedTouch(t: LeadTouch): void;
+  seedDeal(d: Partial<SeededDeal> & { name: string; ownerId: string; organizationId: string; updatedAt: string }): SeededDeal;
+  setDealActivity(dealId: string, at: string): void;
+  /** Every bell row written, oldest first. */
+  notices(): NoticeRow[];
+  /** As a person deleting a notice in the app does. */
+  deleteNotices(match?: (n: NoticeRow) => boolean): void;
+  log(): LogRow[];
+};
+
+const clone = <T>(v: T): T => structuredClone(v);
+
+export function fakeReminderStore(): FakeReminderStore {
+  let ready = true;
+  const failing = new Set<string>();
+  const log: LogRow[] = [];
+  const notices: NoticeRow[] = [];
+  const people = new Map<string, { timeZone: string | null; prefs: Record<string, unknown> }>();
+  const orgs: Array<{ organization_id: string; owner_id: string; members: Array<{ userId: string; role: OrgRole; status?: string }> }> = [];
+  const workspaces: Array<{ workspace_id: string; organization_id: string; name: string }> = [];
+  const fences = new Map<string, string[]>();
+  const projects: SeededProject[] = [];
+  const followUps: SeededFollowUp[] = [];
+  const leads: SeededLead[] = [];
+  const tasks: SeededTask[] = [];
+  const meetings: SeededMeeting[] = [];
+  const bookings: SeededBooking[] = [];
+  const sequenceTasks: SeededSequenceTask[] = [];
+  const approvals = new Map<string, number>();
+  const replies: SeededReply[] = [];
+  const touches: LeadTouch[] = [];
+  const deals: SeededDeal[] = [];
+  const dealActivity = new Map<string, string>();
+
+  const check = (method: string): void => {
+    if (failing.has(method)) throw new Error(`${method} failed`);
+  };
+  const between = (at: string, from: string, until: string): boolean => Date.parse(at) >= Date.parse(from) && Date.parse(at) <= Date.parse(until);
+  const byTime = <T>(pick: (row: T) => string) => (a: T, b: T): number => Date.parse(pick(a)) - Date.parse(pick(b));
+  const openFollowUp = (f: SeededFollowUp): boolean => f.open && f.projectId === null && !!f.assignedTo && !!f.dueDate;
+  const followUpOut = ({ open: _open, projectId: _projectId, ...f }: SeededFollowUp): FollowUp => clone(f);
+  const leadOut = ({ leadStatus: _leadStatus, lastContactedAt: _lastContactedAt, ...l }: SeededLead): LeadInfo => clone(l);
+
+  return {
+    setReady(value) { ready = value; },
+    fail(method, on = true) { if (on) failing.add(method); else failing.delete(method); },
+    seedOrg(o) { orgs.push({ organization_id: o.id, owner_id: o.ownerId, members: o.members ?? [] }); },
+    seedWorkspace(w) { workspaces.push({ workspace_id: w.id, organization_id: w.organizationId, name: w.name }); },
+    setFence(organizationId, userId, workspaceIds) { fences.set(`${organizationId}:${userId}`, workspaceIds); },
+    seedPerson(p) { people.set(p.userId, { timeZone: p.timeZone ?? null, prefs: p.prefs ?? {} }); },
+    seedProject(p) {
+      const row: SeededProject = { name: "Project", ownerId: null, members: [], ...p };
+      projects.push(row);
+      return row;
+    },
+    seedFollowUp(f) {
+      const row: SeededFollowUp = { id: randomUUID(), workspaceId: null, contactId: null, open: true, projectId: null, ...f };
+      followUps.push(row);
+      return row;
+    },
+    seedLead(l) {
+      const row: SeededLead = { id: randomUUID(), name: "Elena Rossi", email: "elena@harbour.example", ownerId: null, workspaceId: null, isProspect: false, created: "2026-12-01T09:00:00.000Z", leadStatus: "new", lastContactedAt: null, ...l };
+      leads.push(row);
+      return row;
+    },
+    seedTask(t) {
+      const row: SeededTask = { id: randomUUID(), dueDate: null, meetingAt: null, assignees: [], createdBy: null, done: false, ...t };
+      tasks.push(row);
+      return row;
+    },
+    seedCrmMeeting(m) {
+      const row: SeededMeeting = { id: randomUUID(), workspaceId: null, contactId: null, cancelled: false, ...m };
+      meetings.push(row);
+      return row;
+    },
+    seedBooking(b) {
+      const row: SeededBooking = { id: randomUUID(), name: "Tom Okafor", workspaceId: null, contactId: null, taskId: null, status: "booked", ...b };
+      bookings.push(row);
+      return row;
+    },
+    seedSequenceTask(t) {
+      const row: SeededSequenceTask = { id: randomUUID(), kind: "call", sequenceName: "Dentists", workspaceId: null, status: "open", ...t };
+      sequenceTasks.push(row);
+      return row;
+    },
+    setApprovals(workspaceId, count) { approvals.set(workspaceId, count); },
+    seedReply(r) {
+      const row: SeededReply = { source: "crm", id: randomUUID(), workspaceId: null, contactId: null, address: "elena@harbour.example", body: "Thanks.", recorded: r.at, ...r };
+      replies.push(row);
+      return row;
+    },
+    seedTouch(t) { touches.push(clone(t)); },
+    seedDeal(d) {
+      const row: SeededDeal = { id: randomUUID(), workspaceId: null, expectedCloseDate: null, status: "open", ...d };
+      deals.push(row);
+      return row;
+    },
+    setDealActivity(dealId, at) { dealActivity.set(dealId, at); },
+    notices: () => notices.map(clone),
+    deleteNotices(match = () => true) {
+      for (let i = notices.length - 1; i >= 0; i--) if (match(notices[i])) notices.splice(i, 1);
+    },
+    log: () => log.map(clone),
+
+    // ── the groundwork ──
+    async ready() {
+      check("ready");
+      return ready;
+    },
+    async claim(kind, subjectId, userId, slot) {
+      check("claim");
+      if (log.some((l) => l.kind === kind && l.subjectId === subjectId && l.userId === userId && l.slot === slot)) return false;
+      log.push({ kind, subjectId, userId, slot });
+      return true;
+    },
+    async claimed(kind, subjectIds, slot) {
+      check("claimed");
+      return [...new Set(log.filter((l) => l.kind === kind && subjectIds.includes(l.subjectId) && (!slot || l.slot === slot)).map((l) => l.subjectId))];
+    },
+    async people(userIds) {
+      check("people");
+      return userIds.filter((id) => people.has(id)).map((userId) => ({ userId, ...clone(people.get(userId) as { timeZone: string | null; prefs: Record<string, unknown> }) }));
+    },
+    async reach(userId) {
+      check("reach");
+      const mine = orgs.filter((o) => o.owner_id === userId || o.members.some((m) => m.userId === userId));
+      const fence: Record<string, string[] | null> = {};
+      for (const o of mine) fence[o.organization_id] = fences.get(`${o.organization_id}:${userId}`) ?? null;
+      return reachFrom(userId, {
+        orgs: mine,
+        workspaces: workspaces.filter((w) => mine.some((o) => o.organization_id === w.organization_id)),
+        fences: fence,
+        projectWorkspaces: projects.filter((p) => p.workspaceId && (p.ownerId === userId || p.members.includes(userId))).map((p) => p.workspaceId as string),
+      });
+    },
+    async timeZones() {
+      check("timeZones");
+      return [...new Set([...people.values()].map((p) => (p.timeZone ?? "").trim()))];
+    },
+    async peopleToServe(kind, zones, limit) {
+      check("peopleToServe");
+      const out: Array<{ userId: string; timeZone: string }> = [];
+      for (const [userId, p] of [...people.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+        const stored = (p.timeZone ?? "").trim();
+        const zone = zones.find((z) => z.zone === stored);
+        if (!zone) continue;
+        if (log.some((l) => l.kind === kind && l.subjectId === userId && l.userId === userId && l.slot === zone.slot)) continue;
+        out.push({ userId, timeZone: stored });
+        if (out.length >= limit) break;
+      }
+      return out;
+    },
+    async insertNotice(row) {
+      check("insertNotice");
+      notices.push(clone(row));
+    },
+
+    // ── the CRM ──
+    async leads(ids) {
+      check("leads");
+      return leads.filter((l) => ids.includes(l.id)).map(leadOut);
+    },
+    async orgOwner(organizationId) {
+      return orgs.find((o) => o.organization_id === organizationId)?.owner_id ?? null;
+    },
+
+    // ── follow-ups ──
+    async followUpsDue(from, until, limit) {
+      check("followUpsDue");
+      return followUps.filter((f) => openFollowUp(f) && between(f.dueDate, from, until)).sort(byTime((f) => f.dueDate)).slice(0, limit).map(followUpOut);
+    },
+    async followUpsOf(userId, before, limit) {
+      check("followUpsOf");
+      return followUps.filter((f) => openFollowUp(f) && f.assignedTo === userId && Date.parse(f.dueDate) <= Date.parse(before)).sort(byTime((f) => f.dueDate)).slice(0, limit).map(followUpOut);
+    },
+
+    // ── the day ──
+    async tasksDue(userId, until, limit) {
+      check("tasksDue");
+      return tasks
+        .filter((t) => !t.done && t.assignees.includes(userId) && t.dueDate && Date.parse(t.dueDate) <= Date.parse(until))
+        .sort(byTime((t) => t.dueDate as string)).reverse().slice(0, limit)
+        .map(({ assignees: _a, createdBy: _c, done: _d, ...t }) => clone(t));
+    },
+    async taskMeetings(userId, from, until) {
+      check("taskMeetings");
+      return tasks
+        .filter((t) => t.meetingAt && between(t.meetingAt, from, until) && (t.assignees.includes(userId) || t.createdBy === userId))
+        .map(({ assignees: _a, createdBy: _c, done: _d, ...t }) => clone(t));
+    },
+    async projects(ids) {
+      check("projects");
+      return projects.filter((p) => ids.includes(p.id)).map(({ ownerId: _o, members: _m, ...p }) => clone(p));
+    },
+    async crmMeetings(userId, from, until) {
+      check("crmMeetings");
+      return meetings.filter((m) => m.createdBy === userId && !m.cancelled && between(m.startsAt, from, until)).map(({ createdBy: _c, cancelled: _x, ...m }) => clone(m));
+    },
+    async bookings(userId, from, until) {
+      check("bookings");
+      return bookings.filter((b) => b.userId === userId && b.status === "booked" && between(b.startsAt, from, until)).map(({ userId: _u, status: _s, ...b }) => clone(b));
+    },
+    async sequenceTasks(userId, until, limit) {
+      check("sequenceTasks");
+      return sequenceTasks
+        .filter((t) => t.assignedTo === userId && t.status === "open" && Date.parse(t.dueAt) <= Date.parse(until))
+        .sort(byTime((t) => t.dueAt)).slice(0, limit)
+        .map(({ assignedTo: _a, status: _s, ...t }) => clone(t));
+    },
+    async approvalsWaiting(workspaceIds) {
+      check("approvalsWaiting");
+      const out: Record<string, number> = {};
+      for (const id of workspaceIds) if ((approvals.get(id) ?? 0) > 0) out[id] = approvals.get(id) as number;
+      return out;
+    },
+
+    // ── leads ──
+    async repliesBetween(from, until, limit) {
+      check("repliesBetween");
+      return replies.filter((r) => between(r.recorded, from, until)).sort(byTime((r) => r.recorded)).slice(0, limit).map(({ recorded: _r, ...r }) => clone(r));
+    },
+    async touchesSince(contactIds, since) {
+      check("touchesSince");
+      return touches.filter((t) => contactIds.includes(t.contactId) && Date.parse(t.at) >= Date.parse(since)).map(clone);
+    },
+    async newLeads(from, until, limit) {
+      check("newLeads");
+      return leads
+        .filter((l) => !l.isProspect && l.leadStatus === "new" && !l.lastContactedAt && between(l.created, from, until))
+        .sort(byTime((l) => l.created)).slice(0, limit).map(leadOut);
+    },
+
+    // ── deals ──
+    async openDealsOf(userId, limit) {
+      check("openDealsOf");
+      return deals.filter((d) => d.ownerId === userId && d.status === "open").slice(0, limit).map(({ ownerId: _o, status: _s, ...d }) => clone(d));
+    },
+    async lastDealActivity(dealIds) {
+      check("lastDealActivity");
+      const out: Record<string, string> = {};
+      for (const id of dealIds) if (dealActivity.has(id)) out[id] = dealActivity.get(id) as string;
+      return out;
+    },
+  };
+}

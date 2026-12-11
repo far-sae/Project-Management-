@@ -63,9 +63,61 @@ interface LayoutOptions {
   /** Already-escaped HTML paragraphs. */
   bodyHtml: string;
   details?: Array<[string, string]>;
+  /** Named lists under the message (a reminder's things, each with its link). */
+  groups?: EmailGroup[];
   button?: { label: string; url: string };
   footer?: string;
   settingsUrl?: string;
+}
+
+/** One line of a list in an email: words, the address it opens (already checked by the caller) and a few grey words after it. */
+export interface EmailGroupItem {
+  text: string;
+  url?: string;
+  note?: string;
+}
+
+/** A named list in an email ("Tasks due today"). `more`: how many are not listed. */
+export interface EmailGroup {
+  title: string;
+  items: EmailGroupItem[];
+  more?: number;
+}
+
+const moreLine = (more: number | undefined): string | null => (more && more > 0 ? `and ${more} more` : null);
+
+function groupsHtml(groups: EmailGroup[]): string {
+  return groups
+    .filter((g) => g.items.length > 0)
+    .map((g) => {
+      const rows = g.items
+        .map((item, i) => {
+          const words = item.url
+            ? `<a href="${escapeHtml(item.url)}" style="color:#0a52cc;font-weight:600;text-decoration:none">${escapeHtml(item.text)}</a>`
+            : `<span style="color:#111827;font-weight:600">${escapeHtml(item.text)}</span>`;
+          const note = item.note ? `<br><span style="color:#6b7280;font-size:13px">${escapeHtml(item.note)}</span>` : '';
+          return `<tr><td style="padding:9px 16px;${i ? 'border-top:1px solid #eceef1;' : ''}font-size:14px;line-height:1.45;vertical-align:top">${words}${note}</td></tr>`;
+        })
+        .join('');
+      const more = moreLine(g.more);
+      const moreRow = more ? `<tr><td style="padding:9px 16px;border-top:1px solid #eceef1;font-size:13px;color:#6b7280">${escapeHtml(more)}</td></tr>` : '';
+      return `<p style="margin:20px 0 6px;font-size:13px;font-weight:700;color:#111827">${escapeHtml(g.title)}</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:separate;background:#f9fafb;border:1px solid #eceef1;border-radius:10px">${rows}${moreRow}</table>`;
+    })
+    .join('\n');
+}
+
+function groupsText(groups: EmailGroup[]): string[] {
+  const lines: string[] = [];
+  for (const g of groups) {
+    if (g.items.length === 0) continue;
+    lines.push(g.title);
+    for (const item of g.items) lines.push(`- ${item.text}${item.note ? ` (${item.note})` : ''}${item.url ? `: ${item.url}` : ''}`);
+    const more = moreLine(g.more);
+    if (more) lines.push(more);
+    lines.push('');
+  }
+  return lines;
 }
 
 function detailsTable(details: Array<[string, string]>): string {
@@ -97,7 +149,7 @@ function layout(o: LayoutOptions): string {
     preheader: o.preheader,
     accent: tone.bar,
     contentHtml: `${eyebrow}<h1 style="margin:0 0 12px;font-size:21px;line-height:1.35;font-weight:700;color:#111827">${escapeHtml(o.heading)}</h1>
-${o.bodyHtml}${detailsTable(o.details ?? [])}${o.button ? buttonHtml(o.button) : ''}`,
+${o.bodyHtml}${detailsTable(o.details ?? [])}${groupsHtml(o.groups ?? [])}${o.button ? buttonHtml(o.button) : ''}`,
     reason: o.footer,
     links: o.settingsUrl ? [{ label: 'Email settings', url: o.settingsUrl }] : [],
   });
@@ -199,8 +251,11 @@ export function renderNotificationEmail(p: {
   /** Inbox preview line; defaults to the body. */
   preheader?: string;
   settingsUrl?: string;
+  /** Named lists under the message, each line with the address it opens. */
+  groups?: EmailGroup[];
 }): RenderedEmail {
   const details = (p.details ?? []).filter(([, v]) => v);
+  const groups = p.groups ?? [];
   const html = layout({
     heading: p.title,
     preheader: p.preheader ?? p.body,
@@ -208,6 +263,7 @@ export function renderNotificationEmail(p: {
     tone: p.tone,
     bodyHtml: p.body ? para(escapeHtml(p.body).replace(/\r?\n/g, '<br>')) : '',
     details,
+    groups,
     button: p.actionUrl ? { label: p.actionLabel || 'Open in TaskCalendar', url: p.actionUrl } : undefined,
     footer: p.footer,
     settingsUrl: p.settingsUrl,
@@ -217,6 +273,7 @@ export function renderNotificationEmail(p: {
     '',
     ...details.map(([k, v]) => `${k}: ${v}`),
     details.length ? '' : null,
+    ...groupsText(groups),
     p.actionUrl ? `Open: ${p.actionUrl}` : null,
     p.footer ?? null,
     p.settingsUrl ? `Email settings: ${p.settingsUrl}` : null,

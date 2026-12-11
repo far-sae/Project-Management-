@@ -1,4 +1,12 @@
+import type { ReminderType } from '../../api/_reminders/shared/types';
+
+/**
+ * The reminders the server sends (a CRM follow-up, the morning summary, a
+ * lead who answered, deals going cold…) are in ReminderType: one list for the
+ * server, the app and the email (api/_reminders/shared/types.ts).
+ */
 export type NotificationType =
+  | ReminderType
   | 'task_created'
   | 'task_assigned'
   | 'task_updated'

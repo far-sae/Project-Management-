@@ -1,6 +1,6 @@
 import { publicMessage } from '@/lib/publicError';
-import React, { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { format } from 'date-fns';
 import {
   Plus, Trash2, Loader2, Check, Circle, CircleDashed, Pencil, ListChecks, Repeat,
@@ -136,6 +136,13 @@ export const CrmTasksPage: React.FC = () => {
   const { user } = useAuth();
   const { organization } = useOrganization();
   const { items: tasks, loading, refresh } = useCrmTasks();
+  // A reminder's link names its follow-up ("/crm/tasks?follow-up=<id>"): that row is marked and brought into view.
+  const [params] = useSearchParams();
+  const openedId = params.get('follow-up');
+  const openedRow = useRef<HTMLTableRowElement | null>(null);
+  useEffect(() => {
+    if (openedId && !loading) openedRow.current?.scrollIntoView?.({ block: 'center' });
+  }, [openedId, loading]);
   const { items: contacts } = useCrmContacts();
   const { items: companies } = useCrmCompanies();
   const { items: deals } = useCrmDeals();
@@ -548,9 +555,12 @@ export const CrmTasksPage: React.FC = () => {
                         return (
                           <tr
                             key={t.id}
+                            ref={t.id === openedId ? openedRow : undefined}
+                            aria-current={t.id === openedId ? 'true' : undefined}
                             className={cn(
                               'h-12 border-b border-border/60 transition-colors last:border-0',
                               overdue ? 'bg-destructive-soft' : 'hover:bg-muted/40',
+                              t.id === openedId && 'ring-2 ring-inset ring-primary',
                             )}
                           >
                             <td className="pl-4">

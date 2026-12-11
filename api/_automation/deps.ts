@@ -5,6 +5,7 @@ import type { AiChatStore } from "./aiChatStore.js";
 import type { DraftStore } from "./drafts.js";
 import type { ReplyLabelStore } from "./replyLabels.js";
 import type { AutoStore } from "./store.js";
+import type { ReminderStore } from "../_reminders/store.js";
 
 /**
  * Everything the automation server needs from outside, in one object, so a
@@ -31,6 +32,12 @@ export type AutoDeps = {
   replyLabels?: ReplyLabelStore;
   /** The switch of the draft check, the business's facts and the kept translations (migration 280). The check does not run when left out. */
   drafts?: DraftStore;
+  /**
+   * What the reminders read and write (api/_reminders, migration 285): follow-ups, the morning summary, leads that
+   * answered or wait, deals going cold. When left out, or before migration 285 is run, the follow-up reminders of
+   * before go on as they were (followUps.ts).
+   */
+  reminders?: ReminderStore;
   /** What the ticket of a draft is signed with (draftTicket.ts). No draft is checked when left out. */
   draftSecret?: string;
   /** Keeps the function alive for work that goes on after the reply (Vercel's waitUntil when omitted). */

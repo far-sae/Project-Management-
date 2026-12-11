@@ -19,6 +19,7 @@ import { checkDraft, getDraftCheckSettings, saveDraftCheckSettings, translateRep
 import { getReplyLabelSettings, labelDueReplies, labelReply, saveReplyLabelSettings, setReplyLabel } from "./replyLabels.js";
 import { getRules, listPeople, listWorkspaces, saveRules } from "./rules.js";
 import { runDue } from "./runner.js";
+import { remindersReady, runReminders } from "../_reminders/run.js";
 import { getRun, listRuns, nudge, replied, stop } from "./runs.js";
 
 /**
@@ -164,12 +165,17 @@ export async function route(deps: AutoDeps, r: RouteRequest): Promise<RouteResul
     // The scheduled run: only the entry's checked cron call reaches it.
     if (r.path[0] === "ops") {
       if (r.cron === true && r.method === "POST" && r.path.length === 2 && r.path[1] === "run") {
-        // Reminders for due follow-ups go out whether or not any workspace uses automation, and never stop the run.
-        await remindDueFollowUps(deps.store, nowOf(deps)).catch((e) => console.error("[automation] follow-up reminders not sent", e instanceof Error ? e.name : "unknown"));
+        // Reminders go out whether or not any workspace uses automation, and never stop the run.
+        // Once migration 285 is run they are the reminders of api/_reminders (follow-ups, the morning summary, leads, deals).
+        // Before it, the follow-up reminders of before go on as they were. When that cannot be told, none are sent this time.
+        const reminders: "new" | "old" | "none" = await remindersReady(deps.reminders).then((ready) => (ready ? "new" : "old"), () => "none");
+        if (reminders === "old") await remindDueFollowUps(deps.store, nowOf(deps)).catch((e) => console.error("[automation] follow-up reminders not sent", e instanceof Error ? e.name : "unknown"));
         // Emails to leads that waited for the sending hours or for today's limit, when their time has come (never throws).
         await sendDueCrmEmails(deps);
         // After the reminders above, so a follow-up first seen today gets its own reminder and not two lines at once.
-        await remindOverdueDaily(deps.store, nowOf(deps)).catch((e) => console.error("[automation] overdue summary not sent", e instanceof Error ? e.name : "unknown"));
+        if (reminders === "old") await remindOverdueDaily(deps.store, nowOf(deps)).catch((e) => console.error("[automation] overdue summary not sent", e instanceof Error ? e.name : "unknown"));
+        // Never throws, and keeps to its own time (run.ts).
+        if (reminders === "new" && deps.reminders) await runReminders(deps.reminders, nowOf(deps));
         // New replies get their label, in the workspaces that switched it on (never throws, and keeps to a short time).
         await labelDueReplies(deps);
         return ok(await runDue(deps));
