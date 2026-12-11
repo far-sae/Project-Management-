@@ -1,8 +1,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { StoreError } from "../_signroom/errors.js";
 import { supabaseStore as leadFormStore, type NewLead } from "../_leadForm/store.js";
-import { cleanHours, isTimeZone, type Busy } from "./shared/slots.js";
-import { isMeetingLink, MEETING_LENGTHS, QUESTION_MAX, QUESTIONS_AT_MOST, type LocationKind, type WeekHours } from "./shared/types.js";
+import { cleanForm } from "./shared/form.js";
+import { cleanDailyMax, cleanDaysOff, cleanExtraDays, cleanHours, isTimeZone, type Busy } from "./shared/slots.js";
+import {
+  isJoinLink, isMeetingLink, locationKindOf, MEETING_LENGTHS, SLOT_STEPS,
+  type Answer, type BookingForm, type DaysOff, type ExtraDay, type LocationKind, type WeekHours,
+} from "./shared/types.js";
+
+export type { Answer } from "./shared/types.js";
 
 /**
  * What the booking server reads and writes: the page, the bookings, what is
@@ -26,14 +32,19 @@ export type StoredPage = {
   bufferMinutes: number;
   noticeMinutes: number;
   maxDays: number;
-  questions: string[];
+  /** Start times every 15, 30 or 60 minutes; null: the meeting's own step. */
+  stepMinutes: number | null;
+  /** The most bookings in a day; null: no limit. */
+  dailyMax: number | null;
+  daysOff: DaysOff[];
+  extraDays: ExtraDay[];
+  /** The fields a booker fills in, besides the name and the email. */
+  form: BookingForm;
   locationKind: LocationKind;
   locationDetail: string;
   confirmEmail: boolean;
   notifyEmail: boolean;
 };
-
-export type Answer = { question: string; answer: string };
 
 export type StoredBooking = {
   id: string;
@@ -53,11 +64,15 @@ export type StoredBooking = {
   timeZone: string;
   locationKind: LocationKind;
   locationDetail: string;
+  /** A video call in TaskCalendar: the meeting written down for it (crm_meetings), its room, and the link the booker joins with. */
+  meetingId: string | null;
+  roomName: string | null;
+  joinUrl: string | null;
   status: "booked" | "cancelled";
   sequence: number;
 };
 
-export type NewBooking = Omit<StoredBooking, "id" | "contactId" | "taskId" | "status" | "sequence"> & { tokenHash: string };
+export type NewBooking = Omit<StoredBooking, "id" | "contactId" | "taskId" | "status" | "sequence" | "meetingId" | "roomName" | "joinUrl"> & { tokenHash: string };
 
 export type BookingPatch = Partial<{
   startsAt: string;
@@ -69,9 +84,27 @@ export type BookingPatch = Partial<{
   cancelledBy: "booker" | "host" | null;
   contactId: string | null;
   taskId: string | null;
+  meetingId: string | null;
+  roomName: string | null;
+  joinUrl: string | null;
 }>;
 
-/** Something busy; `bookingId` when it is a booking, so a booking being moved does not block itself. */
+/** The meeting a video booking is written down as, so the person finds it on the lead and joins the same room. */
+export type NewVideoMeeting = {
+  organizationId: string;
+  workspaceId: string;
+  /** The person the meeting is with: it is theirs. */
+  userId: string;
+  contactId: string | null;
+  title: string;
+  startsAt: string;
+  durationMinutes: number;
+  roomName: string;
+  /** The long, signed link of the guest. */
+  joinUrl: string;
+};
+
+/** Something busy; `bookingId` when it is a booking, so a booking being moved does not block itself (it is then also `booking: true`, and counts towards the most a day). */
 export type BusyTime = Busy & { bookingId?: string };
 
 export interface BookingStore {
@@ -90,6 +123,17 @@ export interface BookingStore {
   changeBooking(id: string, patch: BookingPatch): Promise<"ok" | "taken">;
   leadByEmail(workspaceId: string, email: string): Promise<{ id: string; ownerId: string | null } | null>;
   insertLead(lead: NewLead): Promise<string>;
+  /** The workspace's company of this name, made when it does not exist: a new lead who named their company is put under it. */
+  companyByName?(organizationId: string, workspaceId: string, name: string, ownerId: string | null): Promise<string>;
+  /**
+   * Writes a video booking down as a meeting (crm_meetings), the way a meeting planned from a lead's page is.
+   * Its id, and its short code when the database made one (migration 240). Null where meetings are not there.
+   */
+  addMeeting(m: NewVideoMeeting): Promise<{ id: string; shortCode: string | null } | null>;
+  /** Another time, and the link signed for it. The short code, which stays the same. */
+  moveMeeting(id: string, startsAt: string, joinUrl: string): Promise<{ shortCode: string | null } | null>;
+  /** Takes the meeting off the lists; its short link stops working. */
+  cancelMeeting(id: string): Promise<void>;
   /** True for somebody who asked to be deleted from this organisation (the do-not-contact list, migration 279). */
   doNotContact?(organizationId: string, email: string, phone: string | null): Promise<boolean>;
   /** One line on the lead's timeline, under Meetings. */
@@ -115,7 +159,7 @@ const whole = (v: unknown, fallback: number, min: number, max: number): number =
 
 /** A row of crm_booking_pages as the server uses it. Every field is checked again: the browser wrote it. */
 export function pageFrom(r: Row): StoredPage {
-  const kind: LocationKind = r.location_kind === "link" ? "link" : "phone";
+  const kind: LocationKind = locationKindOf(r.location_kind);
   const detail = text(r.location_detail, 500).trim();
   return {
     id: String(r.id),
@@ -132,13 +176,15 @@ export function pageFrom(r: Row): StoredPage {
     bufferMinutes: whole(r.buffer_minutes, 0, 0, 120),
     noticeMinutes: whole(r.notice_minutes, 240, 0, 20160),
     maxDays: whole(r.max_days, 30, 1, 90),
-    questions: (Array.isArray(r.questions) ? r.questions : [])
-      .filter((q: unknown): q is string => typeof q === "string" && q.trim().length > 0)
-      .map((q: string) => q.replace(/\s+/g, " ").trim().slice(0, QUESTION_MAX))
-      .slice(0, QUESTIONS_AT_MOST),
+    stepMinutes: (SLOT_STEPS as readonly number[]).includes(Number(r.slot_step)) ? Number(r.slot_step) : null,
+    dailyMax: cleanDailyMax(r.daily_max),
+    daysOff: cleanDaysOff(r.days_off),
+    extraDays: cleanExtraDays(r.extra_days),
+    // A page saved before the form builder (migration 281) has no form, only its plain questions.
+    form: cleanForm(r.form, r.questions),
     locationKind: kind,
-    // A link that is not a plain https address is never handed on.
-    locationDetail: kind === "link" ? (isMeetingLink(detail) ? detail : "") : detail,
+    // A link that is not a plain https address is never handed on. A video call has a link of its own for each booking, never one of the page.
+    locationDetail: kind === "link" ? (isMeetingLink(detail) ? detail : "") : kind === "video" ? "" : detail,
     confirmEmail: r.confirm_email === true,
     notifyEmail: r.notify_email !== false,
   };
@@ -161,8 +207,11 @@ const bookingFrom = (r: Row): StoredBooking => ({
   answers: (Array.isArray(r.answers) ? r.answers : [])
     .filter((a: unknown): a is Answer => !!a && typeof a === "object" && typeof (a as Answer).question === "string" && typeof (a as Answer).answer === "string"),
   timeZone: isTimeZone(r.time_zone) ? r.time_zone : "UTC",
-  locationKind: r.location_kind === "link" ? "link" : "phone",
+  locationKind: locationKindOf(r.location_kind),
   locationDetail: String(r.location_detail ?? ""),
+  meetingId: typeof r.meeting_id === "string" && r.meeting_id ? r.meeting_id : null,
+  roomName: typeof r.room_name === "string" && r.room_name ? r.room_name : null,
+  joinUrl: isJoinLink(r.join_url) ? r.join_url : null,
   status: r.status === "cancelled" ? "cancelled" : "booked",
   sequence: whole(r.sequence, 0, 0, 1_000_000),
 });
@@ -242,15 +291,20 @@ export function supabaseStore(sb: SupabaseClient): BookingStore {
     async busy(userId, from, to) {
       // A meeting can have started up to eight hours before the window and still run into it.
       const early = new Date(Date.parse(from) - 8 * HOUR).toISOString();
-      const bookings = must(
-        await sb.from("crm_bookings").select("id, starts_at, ends_at, task_id").eq("user_id", userId).eq("status", "booked").lt("starts_at", to).gt("ends_at", from),
-      ) as Row[] | null;
-      const out: BusyTime[] = (bookings ?? []).map((b) => ({ start: Date.parse(b.starts_at), end: Date.parse(b.ends_at), bookingId: String(b.id) }));
+      const read = (columns: string) =>
+        sb.from("crm_bookings").select(columns).eq("user_id", userId).eq("status", "booked").lt("starts_at", to).gt("ends_at", from);
+      let got = await read("id, starts_at, ends_at, task_id, meeting_id");
+      // Before video bookings (migration 281) a booking has no meeting of its own.
+      if (notThere(got.error)) got = await read("id, starts_at, ends_at, task_id");
+      const bookings = must(got) as Row[] | null;
+      const out: BusyTime[] = (bookings ?? []).map((b) => ({ start: Date.parse(b.starts_at), end: Date.parse(b.ends_at), bookingId: String(b.id), booking: true }));
       const own = new Set((bookings ?? []).map((b) => b.task_id).filter(Boolean));
+      // The meeting a video booking was written down as is the booking itself: it is counted once.
+      const ownMeetings = new Set((bookings ?? []).map((b) => b.meeting_id).filter(Boolean));
 
       const [meetings, followUps, madeTasks, givenTasks] = await Promise.all([
         // Video meetings planned with a lead (crm_meetings).
-        soft("meetings", () => sb.from("crm_meetings").select("starts_at, duration_minutes").eq("created_by", userId).is("cancelled_at", null).gte("starts_at", early).lt("starts_at", to)),
+        soft("meetings", () => sb.from("crm_meetings").select("id, starts_at, duration_minutes").eq("created_by", userId).is("cancelled_at", null).gte("starts_at", early).lt("starts_at", to)),
         // Follow-ups of the kind "Meeting" that are theirs to do.
         soft("follow-ups", () =>
           sb.from("crm_tasks").select("id, due_date, assigned_to, owner_id").eq("kind", "meeting").neq("status", "completed").or(`assigned_to.eq.${userId},owner_id.eq.${userId}`).gte("due_date", early).lt("due_date", to),
@@ -264,7 +318,7 @@ export function supabaseStore(sb: SupabaseClient): BookingStore {
         const length = Number(minutes);
         if (Number.isFinite(start)) out.push({ start, end: start + (length >= 5 && length <= 480 ? length : FOLLOW_UP_MINUTES) * 60_000 });
       };
-      for (const m of meetings) add(m.starts_at, m.duration_minutes);
+      for (const m of meetings) if (!ownMeetings.has(m.id)) add(m.starts_at, m.duration_minutes);
       for (const f of followUps) {
         // A follow-up given to somebody else is theirs, and the one a booking made is counted as the booking.
         if (own.has(f.id) || (f.assigned_to && f.assigned_to !== userId)) continue;
@@ -330,6 +384,10 @@ export function supabaseStore(sb: SupabaseClient): BookingStore {
       if (patch.cancelledBy !== undefined) o.cancelled_by = patch.cancelledBy;
       if (patch.contactId !== undefined) o.contact_id = patch.contactId;
       if (patch.taskId !== undefined) o.task_id = patch.taskId;
+      // Only a video booking has these (migration 281): nothing else ever names the columns.
+      if (patch.meetingId !== undefined) o.meeting_id = patch.meetingId;
+      if (patch.roomName !== undefined) o.room_name = patch.roomName;
+      if (patch.joinUrl !== undefined) o.join_url = patch.joinUrl;
       const got = await sb.from("crm_bookings").update(o).eq("id", id);
       if (slotTaken(got.error)) return "taken";
       must(got);
@@ -339,6 +397,43 @@ export function supabaseStore(sb: SupabaseClient): BookingStore {
     leadByEmail: (workspaceId, email) => forms.leadByEmail(workspaceId, email),
     insertLead: (lead) => forms.insertLead(lead),
     doNotContact: async (organizationId, email, phone) => (forms.doNotContact ? forms.doNotContact(organizationId, email, phone) : false),
+    companyByName: (organizationId, workspaceId, name, ownerId) => forms.companyByName(organizationId, workspaceId, name, ownerId),
+
+    async addMeeting(m) {
+      const got = await sb
+        .from("crm_meetings")
+        .insert({
+          organization_id: m.organizationId,
+          workspace_id: m.workspaceId,
+          contact_id: m.contactId,
+          title: m.title,
+          starts_at: m.startsAt,
+          duration_minutes: m.durationMinutes,
+          room_name: m.roomName,
+          join_url: m.joinUrl,
+          // The server writes it, so nobody is signed in: the meeting is put down as the person's own.
+          created_by: m.userId,
+        })
+        .select("*")
+        .single();
+      // Meetings are not in this database (migration 221): the call can still be held, on the long link.
+      if (notThere(got.error)) return null;
+      const row = must(got) as Row;
+      return { id: String(row.id), shortCode: typeof row.short_code === "string" ? row.short_code : null };
+    },
+
+    async moveMeeting(id, startsAt, joinUrl) {
+      const got = await sb.from("crm_meetings").update({ starts_at: startsAt, join_url: joinUrl, updated_at: new Date().toISOString() }).eq("id", id).select("*").maybeSingle();
+      if (notThere(got.error)) return null;
+      const row = must(got) as Row | null;
+      return row ? { shortCode: typeof row.short_code === "string" ? row.short_code : null } : null;
+    },
+
+    async cancelMeeting(id) {
+      const now = new Date().toISOString();
+      const got = await sb.from("crm_meetings").update({ cancelled_at: now, updated_at: now }).eq("id", id);
+      if (!notThere(got.error)) must(got);
+    },
 
     async activity(lead, description, bookingId) {
       must(

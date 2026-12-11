@@ -1,12 +1,17 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
-import { BOOKS_PER_PAGE_DAY, BOOKS_PER_SENDER, route, tokenHash, type BookingDeps, type BookingMail } from "../../../api/_booking/router";
+import { videoSigner } from "../../../api/_booking/invite";
+import { BOOKS_PER_PAGE_DAY, BOOKS_PER_SENDER, needsSignIn, route, tokenHash, type BookingDeps, type BookingMail } from "../../../api/_booking/router";
 import {
-  BOOKING_GONE_MESSAGE, EMAIL_MESSAGE, NAME_MESSAGE, NOT_YOURS_MESSAGE, PAGE_GONE_MESSAGE, PHONE_MESSAGE, SLOT_NOT_FREE_MESSAGE, SLOT_TAKEN_MESSAGE,
-  TOO_LATE_MESSAGE, TOO_LONG_MESSAGE, TOO_MANY_MESSAGE, type BookReply, type BookingView, type ChangeReply, type PublicPage,
+  ABOUT_MESSAGE, BOOKING_GONE_MESSAGE, CHOICE_MESSAGE, COMPANY_MESSAGE, DEFAULT_FORM, EMAIL_MESSAGE, NAME_MESSAGE, NOT_YOURS_MESSAGE, PAGE_GONE_MESSAGE, PHONE_MESSAGE,
+  SLOT_NOT_FREE_MESSAGE, SLOT_TAKEN_MESSAGE, TOO_LATE_MESSAGE, TOO_LONG_MESSAGE, TOO_MANY_MESSAGE, answerNeededMessage,
+  type BookReply, type BookingForm, type BookingView, type ChangeReply, type PublicPage,
 } from "../../../api/_booking/shared/types";
-import { pageFrom, slotTaken, type BookingStore, type BusyTime, type NewBooking, type StoredBooking, type StoredPage } from "../../../api/_booking/store";
-import { leadFormHandler, type LeadFormHandlerDeps } from "../../../api/lead-form";
+import {
+  pageFrom, slotTaken, supabaseStore, type BookingStore, type BusyTime, type NewBooking, type NewVideoMeeting, type StoredBooking, type StoredPage,
+} from "../../../api/_booking/store";
+import { verifyInvite } from "@/supabase-functions/_shared/callInvite.ts";
+import { leadFormHandler, MAX_BODY_BYTES, MAX_BOOKING_BODY_BYTES, type LeadFormHandlerDeps } from "../../../api/lead-form";
 
 /**
  * The booking page's server: what a visitor may read, what a booking makes in
@@ -25,11 +30,14 @@ const NINE = "2026-12-14T09:00:00.000Z";
 const TEN = "2026-12-14T10:00:00.000Z";
 
 const weekdays = Array.from({ length: 7 }, (_, d) => (d >= 1 && d <= 5 ? [{ from: "09:00", to: "17:00" }] : []));
+/** What the page asks besides the name and the email: the phone if they like, and one question of its own. */
+const FORM: BookingForm = { ...DEFAULT_FORM, questions: [{ id: "talk", label: "What would you like to talk about?", kind: "long", required: false, options: [] }] };
+const SECRET = "test-secret-that-is-at-least-32-bytes-long!!";
 
 const page = (over: Partial<StoredPage> = {}): StoredPage => ({
   id: PAGE, organizationId: ORG, workspaceId: WS, userId: SAM, slug: "sam-harbour", enabled: true, title: "Intro call", intro: "A short first talk.",
   durationMinutes: 30, timeZone: "Europe/London", hours: weekdays, bufferMinutes: 0, noticeMinutes: 60, maxDays: 14,
-  questions: ["What would you like to talk about?"], locationKind: "phone", locationDetail: "", confirmEmail: false, notifyEmail: false, ...over,
+  stepMinutes: null, dailyMax: null, daysOff: [], extraDays: [], form: FORM, locationKind: "phone", locationDetail: "", confirmEmail: false, notifyEmail: false, ...over,
 });
 
 function world(over: Partial<StoredPage> = {}) {
@@ -52,6 +60,15 @@ function world(over: Partial<StoredPage> = {}) {
     /** Addresses of people who asked to be deleted (the do-not-contact list). */
     gone: new Set<string>(),
     tokens: 0,
+    companies: [] as string[],
+    leadCompanies: [] as Array<string | null>,
+    /** The meetings video bookings were written down as (crm_meetings). */
+    meetings: [] as Array<NewVideoMeeting & { id: string; shortCode: string | null; cancelled: boolean }>,
+    /** False: the database makes no short codes (migration 240 not run). */
+    shortCodes: true,
+    meetingFails: false,
+    /** False: this server has no CALL_INVITE_SECRET. */
+    video: true,
   };
   const overlaps = (a: { startsAt: string; endsAt: string }, b: { startsAt: string; endsAt: string }) => a.startsAt < b.endsAt && a.endsAt > b.startsAt;
   const store: BookingStore = {
@@ -61,13 +78,13 @@ function world(over: Partial<StoredPage> = {}) {
     workspaceName: async () => "Harbour Dental",
     busy: async (userId) => [
       ...state.busy,
-      ...state.bookings.filter((b) => b.userId === userId && b.status === "booked").map((b) => ({ start: Date.parse(b.startsAt), end: Date.parse(b.endsAt), bookingId: b.id })),
+      ...state.bookings.filter((b) => b.userId === userId && b.status === "booked").map((b) => ({ start: Date.parse(b.startsAt), end: Date.parse(b.endsAt), bookingId: b.id, booking: true })),
     ],
     insertBooking: async (b: NewBooking) => {
       if (state.bookings.some((x) => x.userId === b.userId && x.status === "booked" && overlaps(x, b))) return "taken";
       const id = `booking-${state.bookings.length + 1}`;
       const { tokenHash: hash, ...rest } = b;
-      state.bookings.push({ ...rest, id, contactId: null, taskId: null, status: "booked", sequence: 0 });
+      state.bookings.push({ ...rest, id, contactId: null, taskId: null, meetingId: null, roomName: null, joinUrl: null, status: "booked", sequence: 0 });
       state.hashes.set(hash, id);
       return { id };
     },
@@ -87,8 +104,27 @@ function world(over: Partial<StoredPage> = {}) {
       if (state.leadFails) throw new Error("database down");
       const id = `lead-${state.leads.length + 1}`;
       state.leads.push({ id, email: lead.email, ownerId: lead.ownerId, firstName: lead.firstName, lastName: lead.lastName, phone: lead.phone, source: lead.source, workspaceId: lead.workspaceId });
+      state.leadCompanies.push(lead.companyId);
       return id;
     },
+    companyByName: async (_org, _ws, name) => {
+      if (!state.companies.includes(name)) state.companies.push(name);
+      return `company-${state.companies.indexOf(name) + 1}`;
+    },
+    addMeeting: async (m) => {
+      if (state.meetingFails) throw new Error("database down");
+      const id = `meeting-${state.meetings.length + 1}`;
+      const shortCode = state.shortCodes ? `abc-defg-hi${"jklmnop"[state.meetings.length]}` : null;
+      state.meetings.push({ ...m, id, shortCode, cancelled: false });
+      return { id, shortCode };
+    },
+    moveMeeting: async (id, startsAt, joinUrl) => {
+      const m = state.meetings.find((x) => x.id === id);
+      if (!m) return null;
+      Object.assign(m, { startsAt, joinUrl });
+      return { shortCode: m.shortCode };
+    },
+    cancelMeeting: async (id) => void Object.assign(state.meetings.find((x) => x.id === id) ?? {}, { cancelled: true }),
     activity: async (lead, description) => void state.activities.push({ leadId: lead.id, description }),
     addFollowUp: async (f) => {
       const id = `task-${state.followUps.length + 1}`;
@@ -114,12 +150,16 @@ function world(over: Partial<StoredPage> = {}) {
       if (state.mailFails) throw new Error("smtp down");
       state.mails.push(mail);
     },
+    // Asked for on every use, so a test can take the secret away.
+    get video() {
+      return state.video ? videoSigner(SECRET) : null;
+    },
   };
   const call = (action: string, extra: Partial<Parameters<typeof route>[1]> = {}) =>
     route(deps, { method: "POST", action, slug: "sam-harbour", token: "", body: {}, senderHash: "visitor-1", userId: null, ...extra });
   const read = async () => (await call("page", { method: "GET" })).json as PublicPage;
   const book = (body: Record<string, unknown> = {}) =>
-    call("book", { body: { start: NINE, name: "Elena Rossi", email: "Elena@HarbourDental.example", phone: "+44 20 7946 0000", answers: ["Our website"], timeZone: "Europe/Rome", ...body } });
+    call("book", { body: { start: NINE, name: "Elena Rossi", email: "Elena@HarbourDental.example", phone: "+44 20 7946 0000", answers: { talk: "Our website" }, timeZone: "Europe/Rome", ...body } });
   return { state, deps, call, read, book };
 }
 
@@ -129,8 +169,8 @@ describe("the page a visitor reads", () => {
     const out = await w.call("page", { method: "GET" });
     expect(out.status).toBe(200);
     const got = out.json as PublicPage;
-    expect(Object.keys(got).sort()).toEqual(["durationMinutes", "hostName", "intro", "location", "questions", "slots", "slug", "timeZone", "title"]);
-    expect(got).toMatchObject({ slug: "sam-harbour", hostName: "Sam Carter", title: "Intro call", durationMinutes: 30, timeZone: "Europe/London", location: "phone", questions: ["What would you like to talk about?"] });
+    expect(Object.keys(got).sort()).toEqual(["durationMinutes", "form", "hostName", "intro", "location", "slots", "slug", "timeZone", "title"]);
+    expect(got).toMatchObject({ slug: "sam-harbour", hostName: "Sam Carter", title: "Intro call", durationMinutes: 30, timeZone: "Europe/London", location: "phone", form: FORM });
     // Now is 07:00 and the notice is an hour: nine o'clock is the first time.
     expect(got.slots[0]).toBe(NINE);
   });
@@ -272,7 +312,7 @@ describe("booking a time", () => {
       expect(await w.book({ email }), email).toEqual({ status: 400, json: { error: EMAIL_MESSAGE } });
     }
     expect(await w.book({ name: "x".repeat(121) })).toEqual({ status: 400, json: { error: TOO_LONG_MESSAGE } });
-    expect(await w.book({ answers: ["x".repeat(501)] })).toEqual({ status: 400, json: { error: TOO_LONG_MESSAGE } });
+    expect(await w.book({ answers: { talk: "x".repeat(501) } })).toEqual({ status: 400, json: { error: TOO_LONG_MESSAGE } });
     expect(await w.book({ phone: "1".repeat(41) })).toEqual({ status: 400, json: { error: TOO_LONG_MESSAGE } });
     expect(w.state.bookings).toHaveLength(0);
   });
@@ -290,8 +330,12 @@ describe("booking a time", () => {
 
   it("keeps only answers to the questions the page asks, as plain words", async () => {
     const w = world();
-    await w.book({ answers: ["  <b>Our</b>\r\nwebsite  ", "an answer to nothing", { not: "text" }] });
+    await w.book({ answers: { talk: "  <b>Our</b>\r\nwebsite  ", other: "an answer to nothing", more: { not: "text" } }, company: "Not asked for", about: "Not asked for" });
     expect(w.state.bookings[0].answers).toEqual([{ question: "What would you like to talk about?", answer: "<b>Our</b>\nwebsite" }]);
+    // A page that still sends its answers as a list, the way pages did before, is read too.
+    const old = world();
+    await old.book({ answers: ["Our website", "an answer to nothing"] });
+    expect(old.state.bookings[0].answers).toEqual([{ question: "What would you like to talk about?", answer: "Our website" }]);
   });
 
   it("uses the page's own zone when the visitor's is not a zone", async () => {
@@ -534,18 +578,363 @@ describe("cancelling from the CRM", () => {
   });
 });
 
+describe("the fields the person chose", () => {
+  const form: BookingForm = {
+    phone: "hidden", company: "required", about: "optional",
+    questions: [
+      { id: "budget", label: "Your budget?", kind: "choice", required: true, options: ["Under 1,000", "1,000 to 5,000"] },
+      { id: "first", label: "Is this your first visit?", kind: "yesno", required: false, options: [] },
+      { id: "heard", label: "How did you hear about us?", kind: "short", required: false, options: [] },
+    ],
+  };
+  const filled = { phone: "+44 20 7946 0000", company: "Harbour Dental", about: "Our website\nand the shop", answers: { budget: "1,000 to 5,000", first: "yes", heard: "" } };
+
+  it("hands a visitor the fields to fill in, and nothing about anybody who booked before", async () => {
+    const w = world({ locationKind: "link", locationDetail: "https://meet.example/sam", form });
+    await w.book(filled);
+    const got = await w.read();
+    expect(got.form).toEqual(form);
+    const seen = JSON.stringify(got);
+    for (const secret of ["Elena", "elena@", "Harbour Dental", "Our website", "answers", "meet.example"]) expect(seen.includes(secret), secret).toBe(false);
+  });
+
+  it("keeps the answers with the booking, and shows them to the person on the follow-up, the lead and in their email", async () => {
+    const w = world({ locationKind: "link", locationDetail: "https://meet.example/sam", form, notifyEmail: true });
+    expect((await w.book(filled)).status).toBe(200);
+    const answers = [
+      { question: "Company", answer: "Harbour Dental" },
+      { question: "What is this meeting about?", answer: "Our website\nand the shop" },
+      { question: "Your budget?", answer: "1,000 to 5,000" },
+      { question: "Is this your first visit?", answer: "Yes" },
+    ];
+    expect(w.state.bookings[0].answers).toEqual(answers);
+    // The page does not ask for the phone: what was sent is dropped.
+    expect(w.state.bookings[0].phone).toBeNull();
+    const words = "Company\nHarbour Dental\n\nWhat is this meeting about?\nOur website\nand the shop\n\nYour budget?\n1,000 to 5,000\n\nIs this your first visit?\nYes";
+    expect(w.state.followUps[0].description).toContain(words);
+    expect(w.state.activities[0].description).toContain(words);
+    expect(w.state.mails[0].text).toContain("Your budget?\n1,000 to 5,000");
+    // Plain text only: a stranger's words are never made into a page for the person.
+    expect(w.state.mails[0].html).toBeUndefined();
+  });
+
+  it("puts a new lead under the company they named", async () => {
+    const w = world({ locationKind: "link", locationDetail: "https://meet.example/sam", form });
+    await w.book(filled);
+    expect(w.state.companies).toEqual(["Harbour Dental"]);
+    expect(w.state.leadCompanies).toEqual(["company-1"]);
+    // No company asked, none made.
+    const plain = world();
+    await plain.book({ company: "Harbour Dental" });
+    expect(plain.state.companies).toEqual([]);
+    expect(plain.state.leadCompanies).toEqual([null]);
+  });
+
+  it("checks again here that every needed field is there: the browser is never trusted", async () => {
+    const w = world({ locationKind: "link", locationDetail: "https://meet.example/sam", form: { ...form, about: "required" } });
+    expect(await w.book({ ...filled, company: "  " })).toEqual({ status: 400, json: { error: COMPANY_MESSAGE } });
+    expect(await w.book({ ...filled, about: "" })).toEqual({ status: 400, json: { error: ABOUT_MESSAGE } });
+    expect(await w.book({ ...filled, answers: { first: "yes" } })).toEqual({ status: 400, json: { error: answerNeededMessage("Your budget?") } });
+    expect(await w.book({ ...filled, answers: undefined })).toEqual({ status: 400, json: { error: answerNeededMessage("Your budget?") } });
+    expect(w.state.bookings).toHaveLength(0);
+    // A refused form takes no time away and counts against nobody's limit.
+    expect(w.state.spent.filter((key) => key.startsWith("book:"))).toHaveLength(0);
+  });
+
+  it("takes only one of the choices, yes or no, and answers of the right length", async () => {
+    const w = world({ locationKind: "link", locationDetail: "https://meet.example/sam", form });
+    expect(await w.book({ ...filled, answers: { budget: "A million" } })).toEqual({ status: 400, json: { error: CHOICE_MESSAGE } });
+    expect(await w.book({ ...filled, answers: { budget: "Under 1,000", first: "<script>" } })).toEqual({ status: 400, json: { error: CHOICE_MESSAGE } });
+    expect(await w.book({ ...filled, answers: { budget: "Under 1,000", heard: "x".repeat(201) } })).toEqual({ status: 400, json: { error: TOO_LONG_MESSAGE } });
+    expect(await w.book({ ...filled, company: "x".repeat(121) })).toEqual({ status: 400, json: { error: TOO_LONG_MESSAGE } });
+    expect(w.state.bookings).toHaveLength(0);
+  });
+
+  it("a phone call needs the number even when the form hides the phone", async () => {
+    const w = world({ form: { ...FORM, phone: "hidden" } });
+    expect(await w.book({ phone: "" })).toEqual({ status: 400, json: { error: PHONE_MESSAGE } });
+    expect((await w.book()).status).toBe(200);
+    expect(w.state.bookings[0].phone).toBe("+44 20 7946 0000");
+  });
+
+  it("keeps a stranger's answers as words in the calendar file and the emails", async () => {
+    const w = world({ confirmEmail: true, notifyEmail: true, form: { ...FORM, company: "optional" } });
+    await w.book({ company: "<b>Harbour</b>\r\nBEGIN:VEVENT", answers: { talk: "</p><script>alert(1)</script>\r\nATTENDEE:mailto:x@example.com" } });
+    const [confirmation, note] = w.state.mails;
+    // The booker's own email and file carry none of the answers.
+    expect(confirmation.html).not.toContain("<script>");
+    expect(confirmation.calendar?.content.match(/BEGIN:VEVENT/g)).toHaveLength(1);
+    expect(confirmation.calendar?.content).not.toContain("ATTENDEE");
+    expect(note.html).toBeUndefined();
+    expect(note.text).toContain("<b>Harbour</b> BEGIN:VEVENT");
+  });
+});
+
+describe("the dates the person chose", () => {
+  it("offers nothing on a date that is off, and refuses a booking on it", async () => {
+    const w = world({ daysOff: [{ from: "2026-12-14", to: "2026-12-15" }] });
+    const got = await w.read();
+    expect(got.slots[0]).toBe("2026-12-16T09:00:00.000Z");
+    expect(await w.book()).toEqual({ status: 409, json: { error: SLOT_NOT_FREE_MESSAGE } });
+    expect(w.state.bookings).toHaveLength(0);
+  });
+
+  it("offers an extra date with its own hours, and takes a booking on it", async () => {
+    // Saturday 19 December: a day off every week, open this once from ten to eleven.
+    const w = world({ extraDays: [{ date: "2026-12-19", ranges: [{ from: "10:00", to: "11:00" }] }] });
+    const got = await w.read();
+    expect(got.slots.filter((s) => s.startsWith("2026-12-19"))).toEqual(["2026-12-19T10:00:00.000Z", "2026-12-19T10:30:00.000Z"]);
+    expect((await w.book({ start: "2026-12-19T10:30:00.000Z" })).status).toBe(200);
+  });
+
+  it("steps the start times as the person chose, and takes no time between two steps", async () => {
+    const w = world({ stepMinutes: 60 });
+    const got = await w.read();
+    expect(got.slots.slice(0, 3)).toEqual([NINE, TEN, "2026-12-14T11:00:00.000Z"]);
+    expect(await w.book({ start: "2026-12-14T09:30:00.000Z" })).toEqual({ status: 409, json: { error: SLOT_NOT_FREE_MESSAGE } });
+  });
+
+  it("closes a day once it has the most bookings, for everybody after", async () => {
+    const w = world({ dailyMax: 2 });
+    expect((await w.book()).status).toBe(200);
+    expect((await w.book({ start: TEN, email: "dana@harbourdental.example" })).status).toBe(200);
+    const got = await w.read();
+    expect(got.slots.some((s) => s.startsWith("2026-12-14"))).toBe(false);
+    expect(got.slots[0]).toBe("2026-12-15T09:00:00.000Z");
+    expect(await w.book({ start: "2026-12-14T11:00:00.000Z", email: "third@harbourdental.example" })).toEqual({ status: 409, json: { error: SLOT_NOT_FREE_MESSAGE } });
+  });
+
+  it("lets somebody move their own booking on a day that is full: their own does not count against them", async () => {
+    const w = world({ dailyMax: 1 });
+    const { token } = (await w.book()).json as BookReply;
+    const moved = await w.call("move", { token, body: { start: TEN } });
+    expect(moved.status).toBe(200);
+    expect(w.state.bookings[0].startsAt).toBe(TEN);
+  });
+});
+
+describe("a video call in TaskCalendar", () => {
+  const video = (over: Partial<StoredPage> = {}) => world({ locationKind: "video", locationDetail: "", ...over });
+  const inviteOf = (url: string) => url.slice("https://taskcalendar.co.uk/join/".length);
+
+  it("gives the booking a room and a join link of its own, and writes it down as a meeting of the person", async () => {
+    const w = video();
+    const out = await w.book();
+    expect(out.status).toBe(200);
+    const reply = out.json as BookReply;
+    expect(reply.booking.location).toBe("video");
+    // The short link, like a meeting planned from a lead's page.
+    expect(reply.booking.link).toBe("https://taskcalendar.co.uk/m/abc-defg-hij");
+    expect(w.state.meetings).toHaveLength(1);
+    const meeting = w.state.meetings[0];
+    expect(meeting).toMatchObject({ organizationId: ORG, workspaceId: WS, userId: SAM, contactId: "lead-1", title: "Intro call: Elena Rossi", startsAt: NINE, durationMinutes: 30 });
+    expect(meeting.roomName).toMatch(new RegExp(`^crm:${WS}:[0-9a-f-]{36}$`));
+    expect(w.state.bookings[0]).toMatchObject({ meetingId: "meeting-1", roomName: meeting.roomName, joinUrl: "https://taskcalendar.co.uk/m/abc-defg-hij" });
+    // Each booking has its own room.
+    await w.book({ start: TEN, email: "dana@harbourdental.example" });
+    expect(w.state.meetings[1].roomName).not.toBe(meeting.roomName);
+  });
+
+  it("signs a link the call server lets in, for this room only, until a day after the meeting starts", async () => {
+    const w = video();
+    await w.book();
+    const meeting = w.state.meetings[0];
+    expect(meeting.joinUrl.startsWith("https://taskcalendar.co.uk/join/")).toBe(true);
+    const start = Date.parse(NINE) / 1000;
+    const claims = await verifyInvite(inviteOf(meeting.joinUrl), SECRET, start);
+    expect(claims).toEqual({ room: meeting.roomName, exp: start + 24 * 60 * 60, label: "Intro call", inviterName: "Sam Carter" });
+    expect(await verifyInvite(inviteOf(meeting.joinUrl), SECRET, start + 24 * 60 * 60)).toBeNull();
+    // The secret is in none of what is kept or sent.
+    expect(JSON.stringify([w.state.bookings, w.state.meetings, w.state.notices, w.state.followUps])).not.toContain(SECRET);
+  });
+
+  it("never hands the link to somebody who only reads the page", async () => {
+    const w = video();
+    await w.book();
+    const seen = JSON.stringify(await w.read());
+    expect(seen).not.toContain("/join/");
+    expect(seen).not.toContain("/m/");
+    expect(seen).not.toContain("crm:");
+  });
+
+  it("puts the booker's link in the confirmation email and the calendar file", async () => {
+    const w = video({ confirmEmail: true });
+    await w.book();
+    const mail = w.state.mails[0];
+    expect(mail.text).toContain("Where: a video call. Join here: https://taskcalendar.co.uk/m/abc-defg-hij");
+    expect(mail.html).toContain('<a href="https://taskcalendar.co.uk/m/abc-defg-hij"');
+    expect(mail.html).toContain("Join the video call");
+    const file = (mail.calendar?.content ?? "").replace(/\r\n /g, "");
+    expect(file).toContain("LOCATION:https://taskcalendar.co.uk/m/abc-defg-hij");
+    expect(file).toContain("DESCRIPTION:Video call. Join: https://taskcalendar.co.uk/m/abc-defg-hij");
+  });
+
+  it("gives the person their own way in: on the follow-up, in the notice and in their email", async () => {
+    const w = video({ notifyEmail: true });
+    await w.book();
+    const link = "/calendar?booking=booking-1";
+    expect(w.state.followUps[0].description).toContain(`Video call: join from https://taskcalendar.co.uk${link}`);
+    expect(w.state.notices[0]).toMatchObject({ to: [SAM], title: "New booking", link });
+    expect(w.state.mails[0].text).toContain(`Join the video call: https://taskcalendar.co.uk${link}`);
+    // The guest's link is the guest's: the person joins from the app, signed in.
+    expect(w.state.mails[0].text).not.toContain("/m/abc-defg-hij");
+  });
+
+  it("uses the long link when the database makes no short one, or the meeting could not be written down", async () => {
+    const noCodes = video();
+    noCodes.state.shortCodes = false;
+    const a = ((await noCodes.book()).json as BookReply).booking.link ?? "";
+    expect(a).toBe(noCodes.state.meetings[0].joinUrl);
+    const down = video();
+    down.state.meetingFails = true;
+    const out = await down.book();
+    expect(out.status).toBe(200);
+    const b = (out.json as BookReply).booking.link ?? "";
+    expect(await verifyInvite(inviteOf(b), SECRET, Date.parse(NINE) / 1000)).toMatchObject({ room: down.state.bookings[0].roomName });
+    expect(down.state.bookings[0].meetingId).toBeNull();
+  });
+
+  it("still books when this server has no secret: the meeting is kept, with no link", async () => {
+    const w = video({ confirmEmail: true });
+    w.state.video = false;
+    const out = await w.book();
+    expect(out.status).toBe(200);
+    expect((out.json as BookReply).booking).toMatchObject({ location: "video", link: null });
+    expect(w.state.meetings).toHaveLength(0);
+    expect(w.state.mails[0].text).toContain("Where: a video call. The link will be sent to you.");
+    expect(w.state.notices[0].link).toBe("/crm/contacts/lead-1");
+  });
+
+  it("moves with the booking: the same room and short link, signed again for the new time", async () => {
+    const w = video();
+    const { token } = (await w.book()).json as BookReply;
+    const room = w.state.meetings[0].roomName;
+    const before = w.state.meetings[0].joinUrl;
+    const moved = (await w.call("move", { token, body: { start: TEN } })).json as ChangeReply;
+    expect(moved.booking.link).toBe("https://taskcalendar.co.uk/m/abc-defg-hij");
+    expect(w.state.meetings).toHaveLength(1);
+    expect(w.state.meetings[0]).toMatchObject({ startsAt: TEN, roomName: room, cancelled: false });
+    expect(w.state.meetings[0].joinUrl).not.toBe(before);
+    const start = Date.parse(TEN) / 1000;
+    expect(await verifyInvite(inviteOf(w.state.meetings[0].joinUrl), SECRET, start)).toMatchObject({ room, exp: start + 24 * 60 * 60 });
+    expect(w.state.notices.at(-1)).toMatchObject({ title: "Booking moved", link: "/calendar?booking=booking-1" });
+  });
+
+  it("gives the booker the new long link when there is no short one", async () => {
+    const w = video();
+    w.state.shortCodes = false;
+    const { token, booking } = (await w.book()).json as BookReply;
+    const moved = (await w.call("move", { token, body: { start: TEN } })).json as ChangeReply;
+    expect(moved.booking.link).not.toBe(booking.link);
+    expect(moved.booking.link).toBe(w.state.meetings[0].joinUrl);
+    expect(w.state.bookings[0].joinUrl).toBe(w.state.meetings[0].joinUrl);
+  });
+
+  it("is cancelled with the booking: the meeting comes off the lists and the link is not shown any more", async () => {
+    const w = video();
+    const { token } = (await w.book()).json as BookReply;
+    const gone = (await w.call("cancel", { token })).json as ChangeReply;
+    expect(gone.booking).toMatchObject({ status: "cancelled", link: null });
+    expect(w.state.meetings[0].cancelled).toBe(true);
+    expect(((await w.call("manage", { method: "GET", token })).json as BookingView).link).toBeNull();
+  });
+
+  it("does not count the meeting a booking was written down as a second time", async () => {
+    // What the database holds: one video booking, the meeting it was written down as, and one other meeting.
+    const tables: Record<string, Array<Record<string, unknown>>> = {
+      crm_bookings: [{ id: "b1", starts_at: NINE, ends_at: "2026-12-14T09:30:00.000Z", task_id: "t1", meeting_id: "m1" }],
+      crm_meetings: [{ id: "m1", starts_at: NINE, duration_minutes: 30 }, { id: "m2", starts_at: TEN, duration_minutes: 60 }],
+      crm_tasks: [{ id: "t1", due_date: NINE, assigned_to: SAM, owner_id: SAM }],
+      tasks: [],
+    };
+    const errors: Record<string, { code: string; message: string } | null> = {};
+    const asked: string[] = [];
+    const sb = {
+      from: (table: string) => {
+        let columns = "";
+        const chain: Record<string, unknown> = new Proxy({}, {
+          get: (_t, key: string) => {
+            if (key === "then") {
+              const failed = errors[table] && columns.includes("meeting_id") ? errors[table] : null;
+              const reply = failed ? { data: null, error: failed } : { data: tables[table] ?? [], error: null };
+              return (resolve: (v: unknown) => unknown) => Promise.resolve(reply).then(resolve);
+            }
+            return (...args: unknown[]) => {
+              if (key === "select") { columns = String(args[0]); asked.push(`${table}:${columns}`); }
+              return chain;
+            };
+          },
+        });
+        return chain;
+      },
+    };
+    const store = supabaseStore(sb as never);
+    const busy = await store.busy(SAM, "2026-12-14T00:00:00.000Z", "2026-12-15T00:00:00.000Z");
+    expect(busy).toEqual([
+      { start: Date.parse(NINE), end: Date.parse(NINE) + 30 * 60_000, bookingId: "b1", booking: true },
+      { start: Date.parse(TEN), end: Date.parse(TEN) + 60 * 60_000 },
+    ]);
+    // Before the database knows video bookings (migration 281) the bookings are still read.
+    errors.crm_bookings = { code: "42703", message: "column crm_bookings.meeting_id does not exist" };
+    const old = await store.busy(SAM, "2026-12-14T00:00:00.000Z", "2026-12-15T00:00:00.000Z");
+    expect(old[0]).toMatchObject({ bookingId: "b1", booking: true });
+    expect(asked).toContain("crm_bookings:id, starts_at, ends_at, task_id");
+  });
+
+  it("tells the set-up page whether a video call can be offered, and only somebody signed in", async () => {
+    const w = video();
+    expect(needsSignIn("host-options")).toBe(true);
+    expect(await w.call("host-options", { method: "GET", userId: SAM })).toEqual({ status: 200, json: { video: true } });
+    w.state.video = false;
+    expect(await w.call("host-options", { method: "GET", userId: SAM })).toEqual({ status: 200, json: { video: false } });
+    expect((await w.call("host-options", { method: "GET", userId: null })).status).toBe(401);
+    expect((await w.call("host-options", { method: "POST", userId: SAM })).status).toBe(405);
+  });
+
+  it("makes a signer only from a secret as strong as the call server asks for", () => {
+    expect(videoSigner(undefined)).toBeNull();
+    expect(videoSigner("")).toBeNull();
+    expect(videoSigner("too-short")).toBeNull();
+    expect(typeof videoSigner(SECRET)).toBe("function");
+  });
+});
+
 describe("what the server reads from the database", () => {
   it("checks a page again, field by field: the browser wrote it", () => {
     const clean = pageFrom({
       id: PAGE, organization_id: ORG, workspace_id: WS, user_id: SAM, slug: "sam-harbour", enabled: "yes", title: "  ", intro: 7, duration_minutes: 20, time_zone: "Mars/Olympus",
-      hours: "nine to five", buffer_minutes: -5, notice_minutes: "soon", max_days: 5000, questions: ["  One?  ", 4, "", "Two?", "Three?", "Four?"],
+      hours: "nine to five", buffer_minutes: -5, notice_minutes: "soon", max_days: 5000, questions: ["  One?  ", 4, "", "Two?"],
+      slot_step: 20, daily_max: 0, days_off: "christmas", extra_days: [{ date: "tomorrow" }],
       location_kind: "link", location_detail: "javascript:alert(1)", confirm_email: "true", notify_email: null,
     });
     expect(clean).toMatchObject({
       enabled: false, title: "Meeting", intro: "", durationMinutes: 30, timeZone: "UTC", bufferMinutes: 0, noticeMinutes: 240, maxDays: 30,
-      questions: ["One?", "Two?", "Three?"], locationKind: "link", locationDetail: "", confirmEmail: false, notifyEmail: true,
+      stepMinutes: null, dailyMax: null, daysOff: [], extraDays: [], locationKind: "link", locationDetail: "", confirmEmail: false, notifyEmail: true,
     });
     expect(clean.hours).toEqual([[], [], [], [], [], [], []]);
+    // A page saved before the form builder: its plain questions are asked as optional short texts.
+    expect(clean.form).toEqual({
+      phone: "optional", company: "hidden", about: "hidden",
+      questions: [
+        { id: "old1", label: "One?", kind: "short", required: false, options: [] },
+        { id: "old2", label: "Two?", kind: "short", required: false, options: [] },
+      ],
+    });
+  });
+
+  it("reads the form, the dates and the video call of a page saved with them", () => {
+    const clean = pageFrom({
+      id: PAGE, organization_id: ORG, workspace_id: WS, user_id: SAM, slug: "sam-harbour", enabled: true, questions: ["Old?"],
+      form: { phone: "required", company: "optional", about: "hidden", questions: [{ id: "q1", label: "Your budget?", kind: "choice", required: true, options: ["Small", "Large"] }] },
+      slot_step: 60, daily_max: 4, days_off: [{ from: "2026-12-24", to: "2027-01-02" }], extra_days: [{ date: "2026-12-19", ranges: [{ from: "10:00", to: "12:00" }] }],
+      location_kind: "video", location_detail: "https://meet.example/never-used",
+    });
+    expect(clean).toMatchObject({
+      stepMinutes: 60, dailyMax: 4, daysOff: [{ from: "2026-12-24", to: "2027-01-02" }], extraDays: [{ date: "2026-12-19", ranges: [{ from: "10:00", to: "12:00" }] }],
+      // A video call has a link of its own for every booking, never one of the page.
+      locationKind: "video", locationDetail: "",
+    });
+    expect(clean.form).toEqual({ phone: "required", company: "optional", about: "hidden", questions: [{ id: "q1", label: "Your budget?", kind: "choice", required: true, options: ["Small", "Large"] }] });
   });
 
   it("knows the database's two ways of saying the time is taken, and nothing else as that", () => {
@@ -596,7 +985,25 @@ describe("the door itself", () => {
     expect(b.out.body).toEqual({ form: true });
   });
 
-  it("asks who is signed in only for cancelling from the CRM", async () => {
+  it("takes a booking with long answers in any alphabet, and nothing far larger", async () => {
+    const handler = leadFormHandler({
+      route: async () => ({ status: 200, json: { form: true } }),
+      build: () => ({ store: {} as never }),
+      booking: { route: async () => ({ status: 200, json: { booking: true } }), build: () => ({}) as never, signedIn: async () => null },
+    });
+    const sized = async (query: Record<string, string>, bytes: number) => {
+      const a = res();
+      await handler(req({ method: "POST", query, headers: { "content-length": String(bytes) }, body: {} }), a.r);
+      return a.out.status;
+    };
+    // More than a web form may send, and still a booking.
+    expect(await sized({ id: "0f000000-0000-4000-8000-000000000001" }, MAX_BODY_BYTES + 1)).toBe(413);
+    expect(await sized({ booking: "book", slug: "sam-harbour" }, MAX_BODY_BYTES + 1)).toBe(200);
+    expect(await sized({ booking: "book", slug: "sam-harbour" }, MAX_BOOKING_BODY_BYTES)).toBe(200);
+    expect(await sized({ booking: "book", slug: "sam-harbour" }, MAX_BOOKING_BODY_BYTES + 1)).toBe(413);
+  });
+
+  it("asks who is signed in only for cancelling from the CRM and for what the set-up page may offer", async () => {
     const signedIn = vi.fn(async () => ({ userId: SAM }));
     const seen: Array<{ userId?: string | null }> = [];
     const handler = leadFormHandler({
@@ -609,6 +1016,9 @@ describe("the door itself", () => {
     await handler(req({ method: "POST", query: { booking: "host-cancel" }, body: { id: "booking-1" } }), res().r);
     expect(signedIn).toHaveBeenCalledTimes(1);
     expect(seen[1].userId).toBe(SAM);
+    await handler(req({ method: "GET", query: { booking: "host-options" } }), res().r);
+    expect(signedIn).toHaveBeenCalledTimes(2);
+    expect(seen[2]).toMatchObject({ action: "host-options", userId: SAM });
   });
 
   it("never shows a visitor what went wrong inside", async () => {

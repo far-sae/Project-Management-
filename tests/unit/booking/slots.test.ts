@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
-  cleanHours, dayKey, freeSlots, groupByDay, isTimeZone, rangeWords, slotIsFree, slotStep, wallToUtc, WORKDAY_HOURS, type Busy, type SlotRules,
+  cleanDaysOff, cleanExtraDays, cleanHours, dayKey, freeSlots, groupByDay, isDateKey, isTimeZone, rangeWords, slotIsFree, slotStep, stepOf, wallToUtc, WORKDAY_HOURS,
+  type Busy, type SlotRules,
 } from "../../../api/_booking/shared/slots";
 
 /**
@@ -154,6 +155,135 @@ describe("freeSlots", () => {
   it("offers nothing for hours that make no sense or a zone that is not one", () => {
     expect(freeSlots(rules({ hours: [] }), [], now)).toEqual([]);
     expect(freeSlots(rules({ timeZone: "Mars/Olympus" }), [], now)).toEqual([]);
+  });
+});
+
+describe("dates off and extra dates", () => {
+  // Monday 14 December 2026, 07:00 in London.
+  const now = new Date("2026-12-14T07:00:00Z");
+  const everyDay = Array.from({ length: 7 }, () => [{ from: "09:00", to: "10:00" }]);
+  const daysOf = (slots: number[], zone = "Europe/London") => [...new Set(slots.map((ms) => dayKey(ms, zone)))];
+
+  it("offers nothing on a date that is off, and on no day of a run of dates", () => {
+    const slots = freeSlots(rules({ hours: everyDay, maxDays: 6, daysOff: [{ from: "2026-12-15", to: "2026-12-15" }, { from: "2026-12-17", to: "2026-12-18" }] }), [], now);
+    expect(daysOf(slots)).toEqual(["2026-12-14", "2026-12-16", "2026-12-19"]);
+  });
+
+  it("opens a date with hours of its own on a day that is off every week", () => {
+    // Saturday 19 December is a day off in the weekly hours.
+    const slots = freeSlots(rules({ maxDays: 7, extraDays: [{ date: "2026-12-19", ranges: [{ from: "10:00", to: "11:00" }] }] }), [], now).map(iso);
+    expect(slots.filter((s) => s.startsWith("2026-12-19"))).toEqual(["2026-12-19T10:00:00.000Z", "2026-12-19T10:30:00.000Z"]);
+  });
+
+  it("uses the date's own hours in place of the weekly hours, not on top of them", () => {
+    const slots = freeSlots(rules({ maxDays: 2, extraDays: [{ date: "2026-12-14", ranges: [{ from: "13:00", to: "14:00" }] }] }), [], now).map(iso);
+    expect(slots.filter((s) => s.startsWith("2026-12-14"))).toEqual(["2026-12-14T13:00:00.000Z", "2026-12-14T13:30:00.000Z"]);
+    // The next day is an ordinary Tuesday again.
+    expect(slots).toContain("2026-12-15T09:00:00.000Z");
+  });
+
+  it("a date with hours of its own is open even inside a run of dates off", () => {
+    const slots = freeSlots(
+      rules({ hours: everyDay, maxDays: 4, daysOff: [{ from: "2026-12-14", to: "2026-12-17" }], extraDays: [{ date: "2026-12-16", ranges: [{ from: "15:00", to: "15:30" }] }] }),
+      [], now,
+    ).map(iso);
+    expect(slots).toEqual(["2026-12-16T15:00:00.000Z"]);
+  });
+
+  it("counts the dates in the person's zone, not in UTC", () => {
+    // 13:00 on Monday 14 December in Auckland is midnight UTC: off in Auckland is off, whatever the UTC date says.
+    const lateSunday = new Date("2026-12-13T23:30:00Z");
+    const auckland = { timeZone: "Pacific/Auckland", hours: Array.from({ length: 7 }, () => [{ from: "13:00", to: "13:30" }]), maxDays: 2 };
+    expect(freeSlots(rules(auckland), [], lateSunday).map(iso)).toEqual(["2026-12-14T00:00:00.000Z", "2026-12-15T00:00:00.000Z"]);
+    expect(freeSlots(rules({ ...auckland, daysOff: [{ from: "2026-12-14", to: "2026-12-14" }] }), [], lateSunday).map(iso)).toEqual(["2026-12-15T00:00:00.000Z"]);
+    // An extra date is read in that zone too: 08:00 on the 15th in Auckland is 19:00 UTC on the 14th.
+    const extra = freeSlots(rules({ ...auckland, hours: [], extraDays: [{ date: "2026-12-15", ranges: [{ from: "08:00", to: "08:30" }] }] }), [], lateSunday).map(iso);
+    expect(extra).toEqual(["2026-12-14T19:00:00.000Z"]);
+  });
+
+  it("on the day the clocks go forward, an extra date skips the hour that does not exist", () => {
+    const before = new Date("2026-03-28T12:00:00Z");
+    const slots = freeSlots(rules({ hours: [], maxDays: 2, extraDays: [{ date: "2026-03-29", ranges: [{ from: "00:00", to: "03:00" }] }] }), [], before).map(iso);
+    expect(slots).toEqual(["2026-03-29T00:00:00.000Z", "2026-03-29T00:30:00.000Z", "2026-03-29T01:00:00.000Z", "2026-03-29T01:30:00.000Z"]);
+  });
+
+  it("keeps only real dates, in order, and joins nothing it cannot read", () => {
+    expect(isDateKey("2026-12-24")).toBe(true);
+    expect(isDateKey("2026-02-30")).toBe(false);
+    expect(isDateKey("24/12/2026")).toBe(false);
+    expect(cleanDaysOff([{ from: "2027-01-02", to: "2026-12-24" }, { from: "2026-12-01" }, { from: "soon", to: "later" }, null, "x", { from: "2026-02-30", to: "2026-03-01" }])).toEqual([
+      { from: "2026-12-01", to: "2026-12-01" },
+      // The two ends the wrong way round are put right.
+      { from: "2026-12-24", to: "2027-01-02" },
+    ]);
+    expect(cleanDaysOff("nonsense")).toEqual([]);
+    expect(cleanDaysOff(Array.from({ length: 40 }, (_, i) => ({ from: `2027-01-${String((i % 28) + 1).padStart(2, "0")}` })))).toHaveLength(30);
+    expect(cleanExtraDays([
+      { date: "2026-12-19", ranges: [{ from: "13:00", to: "15:00" }, { from: "10:00", to: "11:00" }, { from: "9am", to: "5pm" }] },
+      { date: "2026-12-19", ranges: [{ from: "08:00", to: "09:00" }] },
+      { date: "2026-12-20", ranges: [] },
+      { date: "next week", ranges: [{ from: "10:00", to: "11:00" }] },
+      null,
+    ])).toEqual([{ date: "2026-12-19", ranges: [{ from: "10:00", to: "11:00" }, { from: "13:00", to: "15:00" }] }]);
+    expect(cleanExtraDays(undefined)).toEqual([]);
+  });
+});
+
+describe("how far apart the start times are", () => {
+  const now = new Date("2026-12-14T07:00:00Z");
+
+  it("steps the starts by what the person chose: every hour, or every quarter", () => {
+    const hourly = freeSlots(rules({ hours: only(1, "09:00", "12:00"), maxDays: 1, stepMinutes: 60 }), [], now).map(iso);
+    expect(hourly).toEqual(["2026-12-14T09:00:00.000Z", "2026-12-14T10:00:00.000Z", "2026-12-14T11:00:00.000Z"]);
+    const quarter = freeSlots(rules({ hours: only(1, "09:00", "10:30"), durationMinutes: 60, maxDays: 1, stepMinutes: 15 }), [], now).map(iso);
+    expect(quarter).toEqual(["2026-12-14T09:00:00.000Z", "2026-12-14T09:15:00.000Z", "2026-12-14T09:30:00.000Z"]);
+  });
+
+  it("falls back to the meeting's own step for anything that is not 15, 30 or 60", () => {
+    expect(stepOf({ durationMinutes: 45, stepMinutes: 60 })).toBe(60);
+    expect(stepOf({ durationMinutes: 45, stepMinutes: 7 })).toBe(30);
+    expect(stepOf({ durationMinutes: 15, stepMinutes: null })).toBe(15);
+    expect(stepOf({ durationMinutes: 15 })).toBe(15);
+  });
+
+  it("a time between two steps is not one the page offers", () => {
+    const r = rules({ hours: only(1), maxDays: 1, stepMinutes: 60 });
+    expect(slotIsFree(r, [], now, at("2026-12-14T10:00:00Z"))).toBe(true);
+    expect(slotIsFree(r, [], now, at("2026-12-14T10:30:00Z"))).toBe(false);
+  });
+});
+
+describe("the most bookings in a day", () => {
+  const now = new Date("2026-12-14T07:00:00Z");
+  const booked = (start: string): Busy => ({ start: at(start), end: at(start) + 30 * 60_000, booking: true });
+  const twoDays = Array.from({ length: 7 }, () => [{ from: "09:00", to: "12:00" }]);
+  const daysOf = (slots: number[], zone = "Europe/London") => [...new Set(slots.map((ms) => dayKey(ms, zone)))];
+
+  it("closes a day once it has that many bookings, and leaves the other days open", () => {
+    const busy = [booked("2026-12-14T09:00:00Z"), booked("2026-12-14T10:00:00Z")];
+    expect(daysOf(freeSlots(rules({ hours: twoDays, maxDays: 2, dailyMax: 2 }), busy, now))).toEqual(["2026-12-15"]);
+    // One more is allowed: the day stays open, less the two times that are taken.
+    const open = freeSlots(rules({ hours: twoDays, maxDays: 2, dailyMax: 3 }), busy, now).map(iso);
+    expect(open.filter((s) => s.startsWith("2026-12-14"))).toEqual(["2026-12-14T09:30:00.000Z", "2026-12-14T10:30:00.000Z", "2026-12-14T11:00:00.000Z", "2026-12-14T11:30:00.000Z"]);
+  });
+
+  it("counts bookings only: another meeting takes its own time and no more", () => {
+    const busy: Busy[] = [{ start: at("2026-12-14T09:00:00Z"), end: at("2026-12-14T09:30:00Z") }, { start: at("2026-12-14T10:00:00Z"), end: at("2026-12-14T10:30:00Z") }];
+    expect(daysOf(freeSlots(rules({ hours: twoDays, maxDays: 1, dailyMax: 2 }), busy, now))).toEqual(["2026-12-14"]);
+  });
+
+  it("has no limit when none is set", () => {
+    const busy = [booked("2026-12-14T09:00:00Z"), booked("2026-12-14T10:00:00Z"), booked("2026-12-14T11:00:00Z")];
+    expect(daysOf(freeSlots(rules({ hours: twoDays, maxDays: 1 }), busy, now))).toEqual(["2026-12-14"]);
+    expect(daysOf(freeSlots(rules({ hours: twoDays, maxDays: 1, dailyMax: null }), busy, now))).toEqual(["2026-12-14"]);
+  });
+
+  it("counts a booking on the day it falls on in the person's zone", () => {
+    // 23:30 UTC on Sunday is Monday morning in Auckland: it counts against Monday there.
+    const lateSunday = new Date("2026-12-13T20:00:00Z");
+    const auckland = { timeZone: "Pacific/Auckland", hours: Array.from({ length: 7 }, () => [{ from: "13:00", to: "14:00" }]), maxDays: 2, dailyMax: 1 };
+    const slots = freeSlots(rules(auckland), [booked("2026-12-13T23:30:00Z")], lateSunday);
+    expect(daysOf(slots, "Pacific/Auckland")).toEqual(["2026-12-15"]);
   });
 });
 

@@ -2,14 +2,16 @@ import { createHash, randomBytes } from "node:crypto";
 import { AppError } from "../_signroom/errors.js";
 import { splitName } from "../_leadForm/router.js";
 import { bookerHtml, bookerSubject, bookerText, hostSubject, hostText, oneLine, type BookingWords } from "./email.js";
+import { inviteExpiry, inviteLabel, joinUrl, meetingRoom, shortJoinUrl, type VideoSigner } from "./invite.js";
+import { answersText, readAnswers } from "./shared/form.js";
 import { calendarFile, calendarFileName } from "./shared/ics.js";
 import { freeSlots, isTimeZone, rangeWords, slotIsFree, type SlotRules } from "./shared/slots.js";
 import {
-  ANSWER_MAX, BOOKING_GONE_MESSAGE, EMAIL_MAX, EMAIL_MESSAGE, NAME_MAX, NAME_MESSAGE, NOT_YOURS_MESSAGE, PAGE_GONE_MESSAGE, PHONE_MAX, PHONE_MESSAGE,
-  SLOT_NOT_FREE_MESSAGE, SLOT_TAKEN_MESSAGE, SLUG_RULE, TOO_LATE_MESSAGE, TOO_LONG_MESSAGE, TOO_MANY_MESSAGE, calendarUid, isMeetingLink, managePath,
-  type BookReply, type BookingView, type ChangeReply, type PublicPage,
+  BOOKING_GONE_MESSAGE, EMAIL_MAX, EMAIL_MESSAGE, NAME_MAX, NAME_MESSAGE, NOT_YOURS_MESSAGE, PAGE_GONE_MESSAGE,
+  SLOT_NOT_FREE_MESSAGE, SLOT_TAKEN_MESSAGE, SLUG_RULE, TOO_LATE_MESSAGE, TOO_LONG_MESSAGE, TOO_MANY_MESSAGE, calendarUid, hostBookingPath, isJoinLink, isMeetingLink, managePath,
+  type BookReply, type BookingView, type ChangeReply, type HostOptions, type PublicPage,
 } from "./shared/types.js";
-import type { Answer, BookingStore, BusyTime, StoredBooking, StoredPage } from "./store.js";
+import type { BookingStore, BusyTime, StoredBooking, StoredPage } from "./store.js";
 
 /**
  * A person's booking page. Public: anyone with the link can read the page and
@@ -21,14 +23,22 @@ import type { Answer, BookingStore, BusyTime, StoredBooking, StoredPage } from "
  *   POST ?booking=move&token=<link>                 another time
  *   POST ?booking=cancel&token=<link>               call it off
  *   POST ?booking=host-cancel                       the same from the CRM (signed in)
+ *   GET  ?booking=host-options                      what the set-up page may offer (signed in)
  *
- * A visitor is given the page's words and the start of each free time, never
- * what makes a time busy and never anything of the CRM. What keeps it from
- * being abused: the page must be switched on; a hidden field only robots
- * fill; every answer has a length; the time must be one the page offers at
- * that moment (worked out here, never taken from the browser) and the
- * database refuses a second meeting on it; and one sender, and one page, can
- * only do so much in a while.
+ * A visitor is given the page's words, the fields to fill in and the start of
+ * each free time, never what makes a time busy, never anybody else's booking
+ * or answers, and never anything of the CRM. What keeps it from being abused:
+ * the page must be switched on; a hidden field only robots fill; every answer
+ * is checked here again against the page's own form (needed, its length, one
+ * of the choices); the time must be one the page offers at that moment
+ * (worked out here, never taken from the browser) and the database refuses a
+ * second meeting on it; and one sender, and one page, can only do so much in
+ * a while.
+ *
+ * A video call in TaskCalendar: each booking gets a room and a join link of
+ * its own, signed here (invite.ts) and written down as a meeting of the
+ * workspace, so the person joins the same room from the app. The link is
+ * handed out only after the booking is made, to the person who made it.
  */
 
 /** One sender may read pages this often in ten minutes. */
@@ -66,6 +76,12 @@ export type BookingDeps = {
   mail: BookingMailer | null;
   /** The site's own address, for the links in emails. */
   site: string;
+  /**
+   * Signs the join link of a video call (CALL_INVITE_SECRET, read where the
+   * server starts). Null or left out when the secret is not set: a video call
+   * in TaskCalendar is then not offered, and a booking is made without a link.
+   */
+  video?: VideoSigner | null;
   now?: () => Date;
   newToken?: () => string;
 };
@@ -88,8 +104,6 @@ export const BOOKING_NOTE_PURPOSE = "booking-note";
 
 const nowOf = (d: BookingDeps): Date => (d.now ? d.now() : new Date());
 const text = (v: unknown): string => (typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "");
-/** An answer keeps its line breaks. */
-const lines = (v: unknown): string => (typeof v === "string" ? v.replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").trim() : "");
 
 /** The fingerprint a private link is kept as. */
 export const tokenHash = (token: string): string => createHash("sha256").update(token, "utf8").digest("hex");
@@ -104,6 +118,10 @@ const rulesOf = (page: StoredPage): SlotRules => ({
   bufferMinutes: page.bufferMinutes,
   noticeMinutes: page.noticeMinutes,
   maxDays: page.maxDays,
+  stepMinutes: page.stepMinutes,
+  dailyMax: page.dailyMax,
+  daysOff: page.daysOff,
+  extraDays: page.extraDays,
 });
 
 async function limit(d: BookingDeps, key: string, most: number, windowMinutes: number): Promise<void> {
@@ -137,6 +155,14 @@ async function hostNameOf(d: BookingDeps, page: { userId: string; workspaceId: s
   return { name: host.name || (await d.store.workspaceName(page.workspaceId)), email: host.email };
 }
 
+/** The link the booker opens for the meeting: the person's own meeting link, or the join link of this booking's video call. Null when there is none. */
+function meetingLinkOf(b: Pick<StoredBooking, "locationKind" | "locationDetail" | "joinUrl" | "status">): string | null {
+  if (b.locationKind === "link") return isMeetingLink(b.locationDetail) ? b.locationDetail : null;
+  // A cancelled video call has no room to join any more.
+  if (b.locationKind === "video") return b.status === "booked" && isJoinLink(b.joinUrl) ? b.joinUrl : null;
+  return null;
+}
+
 function viewOf(b: StoredBooking, hostName: string, page: StoredPage | null, now: Date): BookingView {
   const start = Date.parse(b.startsAt);
   return {
@@ -146,7 +172,7 @@ function viewOf(b: StoredBooking, hostName: string, page: StoredPage | null, now
     start: b.startsAt,
     durationMinutes: Math.round((Date.parse(b.endsAt) - start) / MINUTE),
     location: b.locationKind,
-    link: b.locationKind === "link" && isMeetingLink(b.locationDetail) ? b.locationDetail : null,
+    link: meetingLinkOf(b),
     timeZone: b.timeZone,
     slug: page && page.enabled && page.userId === b.userId ? page.slug : null,
     canChange: b.status === "booked" && start > now.getTime(),
@@ -156,8 +182,12 @@ function viewOf(b: StoredBooking, hostName: string, page: StoredPage | null, now
 }
 
 /** Where the meeting happens, as the booker reads it. */
-function whereWords(b: Pick<StoredBooking, "locationKind" | "locationDetail" | "phone">, hostName: string): string {
+function whereWords(b: Pick<StoredBooking, "locationKind" | "locationDetail" | "phone" | "joinUrl" | "status">, hostName: string): string {
   if (b.locationKind === "link") return isMeetingLink(b.locationDetail) ? `Where: ${b.locationDetail}` : "Where: a video call. The link will be sent to you.";
+  if (b.locationKind === "video") {
+    const link = meetingLinkOf(b);
+    return link ? `Where: a video call. Join here: ${link}` : "Where: a video call. The link will be sent to you.";
+  }
   const who = hostName || "We";
   return b.phone ? `Where: a phone call. ${who} will ring you on ${b.phone}.` : `Where: a phone call. ${who} will ring you.`;
 }
@@ -181,7 +211,7 @@ async function page(d: BookingDeps, r: BookingCall): Promise<BookingResult> {
     durationMinutes: found.durationMinutes,
     timeZone: found.timeZone,
     location: found.locationKind,
-    questions: found.questions,
+    form: found.form,
     slots: freeSlots(rulesOf(found), busy, now).map((ms) => new Date(ms).toISOString()),
   };
   return { status: 200, json: view };
@@ -212,11 +242,14 @@ async function sendEmails(
   const title = oneLine(b.title, 80);
   const where = whereWords(b, host.name);
   const base = { kind, hostName: oneLine(host.name, 120), bookerName: oneLine(b.name, NAME_MAX), title, where };
+  const link = meetingLinkOf(b);
+  // The join link of a video call is our own: it may be a button. The person's own meeting link stays words.
+  const videoLink = b.locationKind === "video" ? link : null;
 
   if (found.confirmEmail) {
     try {
       if (!(await d.store.suppressed(b.organizationId, b.email))) {
-        const words: BookingWords = { ...base, when: rangeWords(start, minutes, b.timeZone) };
+        const words: BookingWords = { ...base, when: rangeWords(start, minutes, b.timeZone), ...(videoLink ? { joinUrl: videoLink } : {}) };
         const manageUrl = opts.token && kind !== "cancelled" ? `${d.site}${managePath(opts.token)}` : null;
         await d.mail(from, {
           to: b.email,
@@ -230,8 +263,8 @@ async function sendEmails(
             content: calendarFile({
               uid: calendarUid(b.id), sequence: b.sequence, start, durationMinutes: minutes,
               title: host.name ? `${title} with ${host.name}` : title,
-              description: where.replace(/^Where: /, ""),
-              location: b.locationKind === "link" && isMeetingLink(b.locationDetail) ? b.locationDetail : "Phone call",
+              description: videoLink ? `Video call. Join: ${videoLink}` : where.replace(/^Where: /, ""),
+              location: link ?? (b.locationKind === "phone" ? "Phone call" : "Video call"),
               cancelled: kind === "cancelled", now: opts.now,
             }),
           },
@@ -253,6 +286,8 @@ async function sendEmails(
         bookerPhone: b.phone,
         answers: b.answers,
         leadUrl: opts.leadId ? `${d.site}/crm/contacts/${opts.leadId}` : null,
+        // Where the person joins the call themself: the booking in their own calendar, signed in.
+        hostJoinUrl: b.locationKind === "video" && b.roomName && kind !== "cancelled" ? `${d.site}${hostBookingPath(b.id)}` : null,
         ...(opts.cancelledBy ? { cancelledBy: opts.cancelledBy } : {}),
       };
       await d.mail(from, { to: host.email, subject: hostSubject(note), text: hostText(note), purpose: BOOKING_NOTE_PURPOSE, lead: false });
@@ -271,6 +306,29 @@ async function step<T>(what: string, run: () => Promise<T>): Promise<T | null> {
     console.error(`[booking] ${what} failed`, e instanceof Error ? e.name : "unknown");
     return null;
   }
+}
+
+/**
+ * The video call of one booking: a room of its own, the guest's signed link,
+ * and the meeting it is written down as, the way a meeting planned from a
+ * lead's page is. The link works until a day after the meeting starts. Null
+ * when video calls are not set up on this server: the booking is then kept
+ * without a link.
+ */
+async function videoCall(d: BookingDeps, b: StoredBooking, hostName: string, start: number): Promise<Pick<StoredBooking, "meetingId" | "roomName" | "joinUrl"> | null> {
+  if (!d.video) return null;
+  const roomName = meetingRoom(b.workspaceId);
+  const long = joinUrl(d.video({ room: roomName, exp: inviteExpiry(start), label: inviteLabel(b.title), inviterName: oneLine(hostName, 100) || "A teammate" }));
+  // Without the meeting written down the call can still be held: the room is its name, and the long link opens it.
+  const meeting = await step("meeting", () =>
+    d.store.addMeeting({
+      organizationId: b.organizationId, workspaceId: b.workspaceId, userId: b.userId, contactId: b.contactId, title: oneLine(`${b.title}: ${b.name}`, 150),
+      startsAt: b.startsAt, durationMinutes: Math.round((Date.parse(b.endsAt) - start) / MINUTE), roomName, joinUrl: long,
+    }),
+  );
+  // The short link when the database made one: it stays the same when the meeting moves.
+  const link = shortJoinUrl(meeting?.shortCode) ?? long;
+  return { meetingId: meeting?.id ?? null, roomName, joinUrl: isJoinLink(link) ? link : null };
 }
 
 async function book(d: BookingDeps, r: BookingCall): Promise<BookingResult> {
@@ -293,16 +351,14 @@ async function book(d: BookingDeps, r: BookingCall): Promise<BookingResult> {
 
   const name = text(r.body.name);
   const email = text(r.body.email).toLowerCase();
-  const phone = text(r.body.phone);
-  const given = Array.isArray(r.body.answers) ? r.body.answers : [];
-  const answers: Answer[] = found.questions
-    .map((question, i) => ({ question, answer: lines(given[i]) }))
-    .filter((a) => a.answer.length > 0);
   if (!name) throw new AppError(NAME_MESSAGE, 400);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > EMAIL_MAX) throw new AppError(EMAIL_MESSAGE, 400);
-  if (name.length > NAME_MAX || phone.length > PHONE_MAX || answers.some((a) => a.answer.length > ANSWER_MAX)) throw new AppError(TOO_LONG_MESSAGE, 400);
-  // A phone call needs a number to ring: at least six digits.
-  if (found.locationKind === "phone" && phone.replace(/\D/g, "").length < 6) throw new AppError(PHONE_MESSAGE, 400);
+  if (name.length > NAME_MAX) throw new AppError(TOO_LONG_MESSAGE, 400);
+  // Every other field is read against the page's own form: what the browser showed or checked counts for nothing.
+  const filled = readAnswers(found.form, found.locationKind, r.body);
+  if (!filled.ok) throw new AppError(filled.message, 400);
+  const phone = filled.phone ?? "";
+  const answers = filled.answers;
 
   await limit(d, `book:${r.senderHash}`, BOOKS_PER_SENDER, SENDER_WINDOW_MINUTES);
   await limit(d, `page:${found.id}`, BOOKS_PER_PAGE_DAY, DAY_MINUTES);
@@ -323,7 +379,8 @@ async function book(d: BookingDeps, r: BookingCall): Promise<BookingResult> {
   // The booking exists from here on; nothing after this may make the visitor think it failed.
   const booking: StoredBooking = {
     id: made.id, pageId: found.id, organizationId: found.organizationId, workspaceId: found.workspaceId, userId: found.userId, contactId: null, taskId: null,
-    title: found.title, startsAt, endsAt, name, email, phone: phone || null, answers, timeZone: zone, locationKind: found.locationKind, locationDetail: found.locationDetail, status: "booked", sequence: 0,
+    title: found.title, startsAt, endsAt, name, email, phone: phone || null, answers, timeZone: zone, locationKind: found.locationKind, locationDetail: found.locationDetail,
+    meetingId: null, roomName: null, joinUrl: null, status: "booked", sequence: 0,
   };
   const scope = { organizationId: found.organizationId, workspaceId: found.workspaceId };
   const hostWhen = rangeWords(start, found.durationMinutes, found.timeZone);
@@ -334,10 +391,22 @@ async function book(d: BookingDeps, r: BookingCall): Promise<BookingResult> {
     if (existing) return existing.id;
     // Somebody who asked to be deleted is not made a lead again. The meeting they booked themselves is kept.
     if (d.store.doNotContact && (await d.store.doNotContact(found.organizationId, email, phone || null))) return null;
-    return d.store.insertLead({ ...scope, ownerId: found.userId, ...splitName(name), email, phone: phone || null, companyId: null, source: "Booking page" });
+    // The company they named: the workspace's own company of that name, made when it is new. A lead without it is still a lead.
+    const company = filled.company;
+    const companyId = company && d.store.companyByName ? await d.store.companyByName(found.organizationId, found.workspaceId, company, found.userId).catch(() => null) : null;
+    return d.store.insertLead({ ...scope, ownerId: found.userId, ...splitName(name), email, phone: phone || null, companyId, source: "Booking page" });
   });
   booking.contactId = leadId;
-  const answered = answers.map((a) => `${a.question}\n${a.answer}`).join("\n\n");
+
+  // A video call in TaskCalendar: a room and a join link of this booking's own.
+  if (found.locationKind === "video") {
+    const made = await step("video call", () => videoCall(d, booking, host.name, start));
+    if (made) Object.assign(booking, made);
+  }
+  // Where the person opens this booking in the app, and joins its call.
+  const hostLink = booking.roomName ? hostBookingPath(booking.id) : null;
+
+  const answered = answersText(answers);
   if (leadId) {
     await step("timeline", () =>
       d.store.activity({ id: leadId, ...scope }, `Booked a meeting: “${found.title}”, ${hostWhen}.${phone ? `\nPhone: ${phone}` : ""}${answered ? `\n\n${answered}` : ""}`, booking.id),
@@ -346,12 +415,29 @@ async function book(d: BookingDeps, r: BookingCall): Promise<BookingResult> {
   const taskId = await step("follow-up", () =>
     d.store.addFollowUp({
       ...scope, userId: found.userId, contactId: leadId, title: oneLine(`Meeting: ${name}`, 150), dueAt: startsAt,
-      description: [`${found.title}, ${hostWhen}`, `Email: ${email}`, ...(phone ? [`Phone: ${phone}`] : []), ...(answered ? ["", answered] : [])].join("\n"),
+      description: [
+        `${found.title}, ${hostWhen}`, `Email: ${email}`, ...(phone ? [`Phone: ${phone}`] : []),
+        ...(hostLink ? [`Video call: join from ${d.site}${hostLink}`] : []),
+        ...(answered ? ["", answered] : []),
+      ].join("\n"),
     }),
   );
   booking.taskId = taskId;
-  if (leadId || taskId) await step("links", () => d.store.changeBooking(booking.id, { contactId: leadId, taskId }));
-  await step("notice", () => d.store.notify([found.userId], "New booking", `${name} booked “${found.title}” for ${hostWhen}.`, leadId ? `/crm/contacts/${leadId}` : "/crm/booking"));
+  if (leadId || taskId || booking.roomName) {
+    await step("links", () =>
+      d.store.changeBooking(booking.id, {
+        contactId: leadId, taskId,
+        ...(booking.roomName ? { meetingId: booking.meetingId, roomName: booking.roomName, joinUrl: booking.joinUrl } : {}),
+      }),
+    );
+  }
+  await step("notice", () =>
+    d.store.notify(
+      [found.userId], "New booking",
+      `${name} booked “${found.title}” for ${hostWhen}.${hostLink ? " It is a video call: open it to join." : ""}`,
+      hostLink ?? (leadId ? `/crm/contacts/${leadId}` : "/crm/booking"),
+    ),
+  );
   const mailed = await sendEmails(d, "booked", booking, found, host, { token, leadId, now });
 
   const reply: BookReply = { ok: true, token, emailed: mailed.booker, booking: viewOf(booking, host.name, found, now) };
@@ -383,6 +469,9 @@ async function cancelBooking(d: BookingDeps, booking: StoredBooking, by: "booker
   const when = rangeWords(Date.parse(booking.startsAt), Math.round((Date.parse(booking.endsAt) - Date.parse(booking.startsAt)) / MINUTE), found?.timeZone ?? "UTC");
   const taskId = booking.taskId;
   if (taskId) await step("follow-up", () => d.store.removeFollowUp(taskId));
+  // The video call goes with it: the meeting comes off the lists and its short link stops working.
+  const meetingId = booking.meetingId;
+  if (meetingId) await step("meeting", () => d.store.cancelMeeting(meetingId));
   const leadId = booking.contactId;
   if (leadId) {
     await step("timeline", () =>
@@ -445,16 +534,41 @@ async function move(d: BookingDeps, r: BookingCall): Promise<BookingResult> {
   const when = rangeWords(start, found.durationMinutes, found.timeZone);
   const taskId = booking.taskId;
   if (taskId) await step("follow-up", () => d.store.moveFollowUp(taskId, startsAt));
+  // A video call keeps its room. Its link is signed again, because a link runs out a day after the meeting starts.
+  const roomName = booking.roomName;
+  const sign = d.video;
+  if (booking.locationKind === "video" && roomName && sign) {
+    await step("video call", async () => {
+      const long = joinUrl(sign({ room: roomName, exp: inviteExpiry(start), label: inviteLabel(booking.title), inviterName: oneLine(host.name, 100) || "A teammate" }));
+      const meetingId = booking.meetingId;
+      const moved = meetingId ? await step("meeting", () => d.store.moveMeeting(meetingId, startsAt, long)) : null;
+      const link = shortJoinUrl(moved?.shortCode) ?? long;
+      after.joinUrl = isJoinLink(link) ? link : null;
+      if (after.joinUrl !== booking.joinUrl) await d.store.changeBooking(booking.id, { joinUrl: after.joinUrl });
+    });
+  }
   const leadId = booking.contactId;
   if (leadId) {
     await step("timeline", () =>
       d.store.activity({ id: leadId, organizationId: booking.organizationId, workspaceId: booking.workspaceId }, `${booking.name} moved the meeting “${booking.title}” to ${when}.`, booking.id),
     );
   }
-  await step("notice", () => d.store.notify([booking.userId], "Booking moved", `${booking.name} moved “${booking.title}” to ${when}.`, leadId ? `/crm/contacts/${leadId}` : "/crm/booking"));
+  await step("notice", () =>
+    d.store.notify(
+      [booking.userId], "Booking moved", `${booking.name} moved “${booking.title}” to ${when}.`,
+      booking.roomName ? hostBookingPath(booking.id) : leadId ? `/crm/contacts/${leadId}` : "/crm/booking",
+    ),
+  );
   const mailed = await sendEmails(d, "moved", after, found, host, { token: r.token, leadId, now });
   const reply: ChangeReply = { ok: true, emailed: mailed.booker, booking: viewOf(after, host.name, found, now) };
   return { status: 200, json: reply };
+}
+
+/** What the set-up page may offer on this server. Asked signed in; it says nothing about anybody's page. */
+async function hostOptions(d: BookingDeps, r: BookingCall): Promise<BookingResult> {
+  if (!r.userId) return { status: 401, json: { error: "Please sign in again." } };
+  const options: HostOptions = { video: Boolean(d.video) };
+  return { status: 200, json: options };
 }
 
 const ACTIONS: Record<string, { method: "GET" | "POST"; run: (d: BookingDeps, r: BookingCall) => Promise<BookingResult> }> = {
@@ -464,10 +578,11 @@ const ACTIONS: Record<string, { method: "GET" | "POST"; run: (d: BookingDeps, r:
   move: { method: "POST", run: move },
   cancel: { method: "POST", run: cancel },
   "host-cancel": { method: "POST", run: hostCancel },
+  "host-options": { method: "GET", run: hostOptions },
 };
 
 /** The actions that need the signed-in account. */
-export const needsSignIn = (action: string): boolean => action === "host-cancel";
+export const needsSignIn = (action: string): boolean => action === "host-cancel" || action === "host-options";
 
 export async function route(d: BookingDeps, r: BookingCall): Promise<BookingResult> {
   const action = Object.prototype.hasOwnProperty.call(ACTIONS, r.action) ? ACTIONS[r.action] : null;

@@ -1,7 +1,21 @@
+// The Calendar page: a month of the person's tasks by due date and, when the
+// CRM's booking pages are open for them, the meetings people booked on a
+// booking page (their own; the owner and admins see the workspace's, as the
+// database allows). Both follow the selected workspace; under "All
+// workspaces" both show every workspace the person can open.
+//
+// A booked meeting is marked as a booking (its own colour, a small calendar
+// tick, its time). Clicking one opens it: who booked, when, where, what they
+// answered, with "Join" for a video call and a way to the lead. The address
+// /calendar?booking=<id> opens one booking straight away: that is the link a
+// person is given for their own side of a video call.
+//
+// No motion is added here: the calendar is looked at many times a day, so a
+// booking is simply there, like a task.
 import { publicMessage } from '@/lib/publicError';
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ChevronLeft, ChevronRight, Loader2, AlertCircle } from 'lucide-react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { CalendarCheck, Check, ChevronLeft, ChevronRight, Link2, Loader2, AlertCircle, Settings2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { AppHeader } from '@/components/layout/AppHeader';
@@ -14,6 +28,12 @@ import { useAuth } from '@/context/AuthContext';
 import { useOrganization } from '@/context/OrganizationContext';
 import { useProjects } from '@/hooks/useProjects';
 import { useSelectedWorkspace } from '@/hooks/useSelectedWorkspace';
+import { useBookingOpen } from '@/hooks/useBookingOpen';
+import { useMyBookingLinkState } from '@/hooks/useMyBookingLink';
+import { BookingAnswers, BookingWhere, JoinBookingButton, canJoin } from '@/components/booking/BookingParts';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { getBooking, listCalendarBookings, type Booking } from '@/services/supabase/crmHub/booking';
+import { rangeWords } from '../../api/_booking/shared/slots';
 import {
   getOrganizationTasks,
   TASKS_SAFE_SELECT,
@@ -46,14 +66,41 @@ const STEP_BUTTON =
 
 /** Shared chip shape for tasks in the grid and the legend. */
 const CHIP = 'h-5 rounded border px-1.5 text-xs font-medium leading-[18px]';
+/** A booked meeting: its own colour, so it is never taken for a task. */
+const BOOKING_CHIP = 'border-primary/30 bg-primary/10 text-primary';
+
+/** "10:00" or "10:00 AM": a time of day in the reader's own time and way of writing. */
+const bookingTime = (at: Date): string => at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+const browserTimeZone = (): string => {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; }
+};
+
+const sameDay = (a: Date, b: Date): boolean => a.getDate() === b.getDate() && a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear();
 
 export const Calendar: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { organization } = useOrganization();
   const { projects: allProjects } = useProjects();
-  const { filterProjects, filterTasks } = useSelectedWorkspace();
+  const { filterProjects, filterTasks, selected, isAll, workspaces, workspacesKnown, preferredWorkspaceId } = useSelectedWorkspace();
   const projects = useMemo(() => filterProjects(allProjects), [allProjects, filterProjects]);
+  // The workspaces whose booked meetings are shown: the selected one; under "All workspaces", every one the person can open (as the tasks are).
+  const bookingScope = useMemo(
+    () => (selected ? [selected.workspaceId] : isAll && workspacesKnown ? (workspaces ?? []).map((w) => w.workspaceId) : []),
+    [selected, isAll, workspaces, workspacesKnown],
+  );
+  const scopeKey = bookingScope.join(',');
+  // A booking link belongs to one workspace: the selected one, else the one the person works in.
+  const workspaceId = selected?.workspaceId ?? preferredWorkspaceId ?? null;
+  const [params, setParams] = useSearchParams();
+
+  // Booked meetings: only for somebody the CRM's booking pages are open for.
+  const bookingOpen = useBookingOpen();
+  const myLink = useMyBookingLinkState(workspaceId, bookingOpen);
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
+  const [linkCopied, setLinkCopied] = useState(false);
 
   const [currentDate, setCurrentDate] = useState(new Date());
   const [allTasks, setTasks] = useState<Task[]>([]);
@@ -66,6 +113,50 @@ export const Calendar: React.FC = () => {
     organization?.organizationId ||
     user?.organizationId ||
     (user ? `local-${user.userId}` : '');
+
+  // The booked meetings of the month on screen, in the selected workspace. A week on each side, so a meeting near midnight in another time zone is not lost.
+  const year = currentDate.getFullYear();
+  const month = currentDate.getMonth();
+  useEffect(() => {
+    const ids = scopeKey ? scopeKey.split(',') : [];
+    if (!bookingOpen || ids.length === 0) {
+      setBookings([]);
+      return;
+    }
+    let live = true;
+    void listCalendarBookings(ids, new Date(year, month, -6), new Date(year, month + 1, 7)).then((found) => { if (live) setBookings(found); });
+    return () => { live = false; };
+  }, [bookingOpen, scopeKey, year, month]);
+
+  // /calendar?booking=<id>: that booking is opened, on its own month. The request is then taken out of the address, so a reload does not ask again.
+  const asked = params.get('booking');
+  useEffect(() => {
+    if (!asked || !bookingOpen) return;
+    let live = true;
+    void getBooking(asked).then((found) => {
+      if (!live) return;
+      setParams((before) => { const next = new URLSearchParams(before); next.delete('booking'); return next; }, { replace: true });
+      if (!found) {
+        toast.message('That booking is not there any more. It may have been cancelled.');
+        return;
+      }
+      setCurrentDate(new Date(found.startsAt.getFullYear(), found.startsAt.getMonth(), 1));
+      setSelectedBooking(found);
+    });
+    return () => { live = false; };
+  }, [asked, bookingOpen, setParams]);
+
+  const copyBookingLink = async () => {
+    if (!myLink.link) return;
+    try {
+      await navigator.clipboard.writeText(myLink.link);
+      setLinkCopied(true);
+      window.setTimeout(() => setLinkCopied(false), 2000);
+    } catch {
+      // The clipboard is blocked here: hand the link over so it can be copied by hand.
+      toast.message('Your booking link', { description: myLink.link, duration: 60_000 });
+    }
+  };
 
   useEffect(() => {
     const fetchTasks = async () => {
@@ -183,6 +274,16 @@ export const Calendar: React.FC = () => {
     });
   };
 
+  const getBookingsForDay = (day: number) => {
+    const date = new Date(currentDate.getFullYear(), currentDate.getMonth(), day);
+    return bookings.filter((b) => sameDay(b.startsAt, date));
+  };
+  const monthBookings = bookings.filter((b) => b.startsAt.getMonth() === currentDate.getMonth() && b.startsAt.getFullYear() === currentDate.getFullYear());
+  /** Whose meeting it is, for the owner and admins, who see everybody's. */
+  const hostOf = (id: string): string =>
+    id === user?.userId ? '' : organization?.members?.find((m) => m.userId === id)?.displayName ?? '';
+  const bookingWhen = (b: Booking): string => rangeWords(b.startsAt.getTime(), Math.round((b.endsAt.getTime() - b.startsAt.getTime()) / 60_000), browserTimeZone());
+
   const getProjectName = (projectId: string) => {
     const p = projects.find((x) => x.projectId === projectId);
     return p?.name || 'Unknown';
@@ -223,6 +324,8 @@ export const Calendar: React.FC = () => {
 
     for (let day = 1; day <= daysInMonth; day++) {
       const dayTasks = getTasksForDay(day);
+      const dayBookings = getBookingsForDay(day);
+      const hidden = Math.max(0, dayBookings.length - 2) + Math.max(0, dayTasks.length - 2);
 
       days.push(
         <div key={day} className="flex min-h-[104px] min-w-0 flex-col gap-1 bg-background p-1.5">
@@ -235,6 +338,30 @@ export const Calendar: React.FC = () => {
           >
             {day}
           </span>
+
+          {/* Booked meetings first: they have a time. Marked as bookings, with who booked. */}
+          {dayBookings.slice(0, 2).map((b) => (
+            <button
+              key={b.id}
+              type="button"
+              data-booking
+              className={cn(
+                CHIP,
+                BOOKING_CHIP,
+                'flex w-full items-center gap-1 text-left transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1',
+              )}
+              onClick={(e) => {
+                e.stopPropagation();
+                setSelectedBooking(b);
+              }}
+              aria-label={`Booking: ${b.name}, ${bookingTime(b.startsAt)}`}
+              title={`Booked meeting: ${b.title} with ${b.name}, ${bookingTime(b.startsAt)}`}
+            >
+              <CalendarCheck className="h-3 w-3 shrink-0" aria-hidden />
+              <span className="shrink-0 tabular-nums">{bookingTime(b.startsAt)}</span>
+              <span className="truncate">{b.name}</span>
+            </button>
+          ))}
 
           {dayTasks.slice(0, 2).map((task) => (
             <button
@@ -255,9 +382,9 @@ export const Calendar: React.FC = () => {
             </button>
           ))}
 
-          {dayTasks.length > 2 && (
+          {hidden > 0 && (
             <span className="px-1.5 text-xs text-muted-foreground">
-              +{dayTasks.length - 2} more
+              +{hidden} more
             </span>
           )}
         </div>
@@ -281,9 +408,31 @@ export const Calendar: React.FC = () => {
           <div className="flex w-full flex-col gap-6 px-4 py-6 lg:px-6">
             <PageHeader
               title={`${MONTHS[currentDate.getMonth()]} ${currentDate.getFullYear()}`}
-              description="View tasks by due date"
+              description={bookingOpen ? 'Tasks by due date, and the meetings people booked with you' : 'View tasks by due date'}
               actions={
                 <>
+                  {/* The person's own booking link in this workspace: one press copies it. Without a page that is on, the way to set one up. */}
+                  {bookingOpen && workspaceId && myLink.known && (
+                    myLink.link ? (
+                      <div className="flex h-11 items-stretch overflow-hidden rounded-md border border-input bg-background md:h-8">
+                        <button
+                          type="button"
+                          className="flex items-center gap-1.5 border-r border-input px-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                          onClick={() => void copyBookingLink()}
+                        >
+                          {linkCopied ? <Check className="h-4 w-4" aria-hidden /> : <Link2 className="h-4 w-4" aria-hidden />}
+                          {linkCopied ? 'Copied' : 'Copy booking link'}
+                        </button>
+                        <Link to="/crm/booking" className={STEP_BUTTON} aria-label="Set up booking page" title="Set up booking page">
+                          <Settings2 className="h-4 w-4" aria-hidden />
+                        </Link>
+                      </div>
+                    ) : (
+                      <Button asChild variant="outline">
+                        <Link to="/crm/booking"><Link2 aria-hidden />Set up booking link</Link>
+                      </Button>
+                    )
+                  )}
                   <Button variant="ghost" onClick={() => setCurrentDate(new Date())}>
                     Today
                   </Button>
@@ -314,17 +463,25 @@ export const Calendar: React.FC = () => {
                 { label: 'Due this month', value: monthTasks.length },
                 { label: 'Completed', value: completedMonthTasks },
                 { label: 'Urgent', value: urgentMonthTasks, tone: 'danger' },
+                ...(bookingOpen ? [{ label: 'Booked meetings', value: monthBookings.length }] : []),
               ]}
             />
 
             <div className="flex flex-col gap-3">
-              <ul className="flex flex-wrap items-center gap-2" aria-label="Task colours">
-                {CALENDAR_CHIP_LEGEND.map(({ level, label }) => (
-                  <li key={level} className={cn(CHIP, 'px-2 font-semibold', CALENDAR_CHIP_CLASS[level])}>
-                    {label}
-                  </li>
-                ))}
-              </ul>
+              <div className="flex flex-wrap items-center gap-2">
+                <ul className="flex flex-wrap items-center gap-2" aria-label="Task colours">
+                  {CALENDAR_CHIP_LEGEND.map(({ level, label }) => (
+                    <li key={level} className={cn(CHIP, 'px-2 font-semibold', CALENDAR_CHIP_CLASS[level])}>
+                      {label}
+                    </li>
+                  ))}
+                </ul>
+                {bookingOpen && (
+                  <span className={cn(CHIP, BOOKING_CHIP, 'inline-flex items-center gap-1 px-2 font-semibold')}>
+                    <CalendarCheck className="h-3 w-3" aria-hidden />Booked meeting
+                  </span>
+                )}
+              </div>
 
               {error && (
                 <Alert variant="destructive">
@@ -406,6 +563,40 @@ export const Calendar: React.FC = () => {
         </AlertDialogContent>
       </AlertDialog>
 
+      {/* A booked meeting: who booked, when, where and what they answered. A stranger wrote the answers: they are words only. */}
+      <Dialog open={!!selectedBooking} onOpenChange={(open) => !open && setSelectedBooking(null)}>
+        <DialogContent>
+          {selectedBooking && (
+            <>
+              <DialogHeader>
+                <p className="flex items-center gap-1.5 text-xs font-medium text-primary"><CalendarCheck className="h-3.5 w-3.5" aria-hidden />Booked meeting</p>
+                <DialogTitle>{selectedBooking.title} with {selectedBooking.name}</DialogTitle>
+                <DialogDescription>{bookingWhen(selectedBooking)}</DialogDescription>
+              </DialogHeader>
+              <div className="flex max-h-[50vh] flex-col gap-3 overflow-y-auto text-sm">
+                <dl className="flex flex-col gap-1.5">
+                  {hostOf(selectedBooking.userId) && (
+                    <div><dt className="text-xs font-medium text-muted-foreground">With</dt><dd>{hostOf(selectedBooking.userId)}</dd></div>
+                  )}
+                  <div><dt className="text-xs font-medium text-muted-foreground">Where</dt><dd><BookingWhere booking={selectedBooking} /></dd></div>
+                  <div>
+                    <dt className="text-xs font-medium text-muted-foreground">Booked by</dt>
+                    <dd className="break-words">{selectedBooking.name} · {selectedBooking.email}{selectedBooking.phone ? ` · ${selectedBooking.phone}` : ''}</dd>
+                  </div>
+                </dl>
+                <BookingAnswers answers={selectedBooking.answers} className="border-t border-border pt-3" />
+              </div>
+              <DialogFooter>
+                <Button variant="ghost" onClick={() => { setSelectedBooking(null); navigate('/crm/booking'); }}>Open booking page</Button>
+                {selectedBooking.contactId && (
+                  <Button variant="outline" onClick={() => { const id = selectedBooking.contactId; setSelectedBooking(null); navigate(`/crm/contacts/${id}`); }}>Open lead</Button>
+                )}
+                {canJoin(selectedBooking) && <JoinBookingButton booking={selectedBooking} size="default" />}
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </>
   );
 };

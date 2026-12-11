@@ -1,13 +1,18 @@
-import { RANGES_PER_DAY, type DayRange, type WeekHours } from "./types.js";
+import { DAILY_MAX_MOST, DAYS_OFF_AT_MOST, EXTRA_DAYS_AT_MOST, RANGES_PER_DAY, SLOT_STEPS, type DayRange, type DaysOff, type ExtraDay, type WeekHours } from "./types.js";
 
 /**
  * The free times of a booking page. Pure: no clock, no database.
  *
  * A page has weekly hours in its owner's time zone ("Monday 09:00 to 17:00").
+ * On top of them it can have dates that are off (a holiday, or a run of
+ * days), and single dates with hours of their own. Those hours are used on
+ * that date in place of the weekly hours, and they win over a date that is
+ * off: the single date is the more exact wish.
  * A free time is a start inside those hours, on a step of the clock, that
  *   - leaves the whole meeting inside the hours,
  *   - is at least the notice away from now,
  *   - is on one of the days that may be booked (today is day one),
+ *   - is on a day that has not had its most bookings yet, when a most is set,
  *   - and keeps the "time between meetings" clear of everything busy.
  *
  * Days are counted in the owner's zone. Clock times are turned into moments
@@ -16,7 +21,12 @@ import { RANGES_PER_DAY, type DayRange, type WeekHours } from "./types.js";
  * they show twice is offered once.
  */
 
-export type Busy = { start: number; end: number };
+export type Busy = {
+  start: number;
+  end: number;
+  /** True for a meeting booked on a booking page: it counts towards the most bookings in a day. */
+  booking?: boolean;
+};
 
 export type SlotRules = {
   timeZone: string;
@@ -28,6 +38,14 @@ export type SlotRules = {
   noticeMinutes: number;
   /** How many days may be booked, today included. */
   maxDays: number;
+  /** Start times every 15, 30 or 60 minutes. Left out: the meeting's own length, up to half an hour. */
+  stepMinutes?: number | null;
+  /** The most bookings on one day. Left out: as many as fit. */
+  dailyMax?: number | null;
+  /** Dates when nothing can be booked. */
+  daysOff?: DaysOff[];
+  /** Single dates with hours of their own. */
+  extraDays?: ExtraDay[];
 };
 
 const MINUTE = 60_000;
@@ -110,30 +128,88 @@ export const clockOf = (minutes: number): string => `${two(Math.floor(minutes / 
  */
 export function cleanHours(raw: unknown): WeekHours {
   const week: WeekHours = [];
-  for (let d = 0; d < 7; d++) {
-    const day = Array.isArray(raw) && Array.isArray(raw[d]) ? (raw[d] as unknown[]) : [];
-    const spans: Array<[number, number]> = [];
-    for (const item of day) {
-      if (!item || typeof item !== "object") continue;
-      const from = minutesOf((item as DayRange).from);
-      const to = minutesOf((item as DayRange).to);
-      if (from === null || to === null || from >= to || from >= 24 * 60) continue;
-      spans.push([from, to]);
-    }
-    spans.sort((a, b) => a[0] - b[0]);
-    const joined: Array<[number, number]> = [];
-    for (const span of spans) {
-      const last = joined[joined.length - 1];
-      if (last && span[0] <= last[1]) last[1] = Math.max(last[1], span[1]);
-      else joined.push([span[0], span[1]]);
-    }
-    week.push(joined.slice(0, RANGES_PER_DAY).map(([from, to]) => ({ from: clockOf(from), to: clockOf(to) })));
-  }
+  for (let d = 0; d < 7; d++) week.push(cleanDay(Array.isArray(raw) ? raw[d] : null));
   return week;
 }
 
-/** How far apart the offered starts are: the meeting's own length up to half an hour, half an hour after that. */
+/** The hours of one day as they are kept: at most three stretches, in order, none touching the next. */
+export function cleanDay(raw: unknown): DayRange[] {
+  const spans: Array<[number, number]> = [];
+  for (const item of Array.isArray(raw) ? (raw as unknown[]) : []) {
+    if (!item || typeof item !== "object") continue;
+    const from = minutesOf((item as DayRange).from);
+    const to = minutesOf((item as DayRange).to);
+    if (from === null || to === null || from >= to || from >= 24 * 60) continue;
+    spans.push([from, to]);
+  }
+  spans.sort((a, b) => a[0] - b[0]);
+  const joined: Array<[number, number]> = [];
+  for (const span of spans) {
+    const last = joined[joined.length - 1];
+    if (last && span[0] <= last[1]) last[1] = Math.max(last[1], span[1]);
+    else joined.push([span[0], span[1]]);
+  }
+  return joined.slice(0, RANGES_PER_DAY).map(([from, to]) => ({ from: clockOf(from), to: clockOf(to) }));
+}
+
+const DATE_KEY = /^(\d{4})-(\d{2})-(\d{2})$/;
+/** "2026-12-24": a date that exists, written the way a date box writes it. */
+export function isDateKey(value: unknown): value is string {
+  const m = typeof value === "string" ? DATE_KEY.exec(value) : null;
+  if (!m) return false;
+  // UTC here is only a counter of days: no clock is involved.
+  const date = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return date.getUTCFullYear() === Number(m[1]) && date.getUTCMonth() === Number(m[2]) - 1 && date.getUTCDate() === Number(m[3]);
+}
+
+const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * The dates off as they are kept: real dates, the earlier end first, in
+ * order. One day is a run that starts and ends on it. Whatever is not a date
+ * is dropped.
+ */
+export function cleanDaysOff(raw: unknown): DaysOff[] {
+  const out: DaysOff[] = [];
+  for (const item of Array.isArray(raw) ? (raw as unknown[]) : []) {
+    if (!item || typeof item !== "object") continue;
+    const from = (item as DaysOff).from;
+    const to = (item as Partial<DaysOff>).to ?? from;
+    if (!isDateKey(from) || !isDateKey(to)) continue;
+    out.push(from <= to ? { from, to } : { from: to, to: from });
+  }
+  return out.sort((a, b) => byText(a.from, b.from)).slice(0, DAYS_OFF_AT_MOST);
+}
+
+/** The single dates with hours of their own as they are kept: a real date once, with at least one stretch, in order. */
+export function cleanExtraDays(raw: unknown): ExtraDay[] {
+  const out: ExtraDay[] = [];
+  const seen = new Set<string>();
+  for (const item of Array.isArray(raw) ? (raw as unknown[]) : []) {
+    if (!item || typeof item !== "object") continue;
+    const date = (item as ExtraDay).date;
+    if (!isDateKey(date) || seen.has(date)) continue;
+    const ranges = cleanDay((item as ExtraDay).ranges);
+    if (ranges.length === 0) continue;
+    seen.add(date);
+    out.push({ date, ranges });
+  }
+  return out.sort((a, b) => byText(a.date, b.date)).slice(0, EXTRA_DAYS_AT_MOST);
+}
+
+/** How far apart the offered starts are when the person chose nothing: the meeting's own length up to half an hour, half an hour after that. */
 export const slotStep = (durationMinutes: number): number => (durationMinutes <= 30 ? Math.max(5, durationMinutes) : 30);
+
+/** The step a page uses: the one its owner chose (15, 30 or 60 minutes), else the meeting's own. */
+export const stepOf = (rules: Pick<SlotRules, "durationMinutes" | "stepMinutes">): number =>
+  (SLOT_STEPS as readonly number[]).includes(Number(rules.stepMinutes)) ? Number(rules.stepMinutes) : slotStep(Math.round(rules.durationMinutes));
+
+/** The most bookings in a day as it is kept: a whole number from 1 up, or null for no limit. */
+export function cleanDailyMax(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 && n <= DAILY_MAX_MOST ? n : null;
+}
 
 /** True when a meeting from `start` to `end` leaves `buffer` clear of everything busy. */
 function clear(start: number, end: number, busy: Busy[], buffer: number): boolean {
@@ -147,7 +223,19 @@ export function freeSlots(rules: SlotRules, busy: Busy[], now: Date): number[] {
   const duration = Math.round(rules.durationMinutes);
   if (!(duration >= 5 && duration <= 480)) return [];
   const hours = cleanHours(rules.hours);
-  const step = slotStep(duration);
+  const step = stepOf({ durationMinutes: duration, stepMinutes: rules.stepMinutes });
+  const off = cleanDaysOff(rules.daysOff);
+  const extra = new Map(cleanExtraDays(rules.extraDays).map((day) => [day.date, day.ranges]));
+  const dailyMax = cleanDailyMax(rules.dailyMax);
+  // How many bookings each day already has, counted on the day they start in the owner's zone.
+  const booked = new Map<string, number>();
+  if (dailyMax !== null) {
+    for (const b of busy) {
+      if (!b.booking) continue;
+      const key = dayKey(b.start, rules.timeZone);
+      booked.set(key, (booked.get(key) ?? 0) + 1);
+    }
+  }
   const buffer = Math.max(0, rules.bufferMinutes) * MINUTE;
   const earliest = now.getTime() + Math.max(0, rules.noticeMinutes) * MINUTE;
   const days = Math.min(366, Math.max(0, Math.floor(rules.maxDays)));
@@ -156,7 +244,11 @@ export function freeSlots(rules: SlotRules, busy: Busy[], now: Date): number[] {
   for (let i = 0; i < days; i++) {
     // The calendar day itself, worked out without any clock: UTC here is only a counter of days.
     const date = new Date(Date.UTC(today.year, today.month - 1, today.day + i));
-    for (const range of hours[date.getUTCDay()]) {
+    const key = `${date.getUTCFullYear()}-${two(date.getUTCMonth() + 1)}-${two(date.getUTCDate())}`;
+    if (dailyMax !== null && (booked.get(key) ?? 0) >= dailyMax) continue;
+    // A date with hours of its own uses them; a date that is off has none; any other day has its weekday's.
+    const ranges = extra.get(key) ?? (off.some((run) => run.from <= key && key <= run.to) ? [] : hours[date.getUTCDay()]);
+    for (const range of ranges) {
       const from = minutesOf(range.from) ?? 0;
       const to = minutesOf(range.to) ?? 0;
       for (let m = from; m + duration <= to; m += step) {

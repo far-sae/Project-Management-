@@ -9,25 +9,31 @@
 // as text. The only link made from data is the meeting link, and only when it
 // is a plain https address.
 //
+// What a visitor fills in is the page owner's choice (BookingFields): the
+// name and the email always, then the fields and questions the owner asked
+// for. A field that is needed and empty is said at that field before anything
+// is sent, and the server checks it all again.
+//
 // Motion (a visitor sees this once in a while, so a little is welcome): each
 // step comes in with a short rise and fade, the free times one after another,
 // and the tick lands when the booking is made. Buttons give under the finger.
 // Transform and opacity only; with "reduce motion" everything only fades.
-import React, { useCallback, useEffect, useId, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { CalendarPlus, Check, Clock, Copy, Loader2, Phone, Video } from 'lucide-react';
+import { BookingFields, NO_VALUES, fieldId, type FieldProblem, type FieldValues } from '@/components/booking/BookingFields';
 import { TimePicker, PRESS, timeLabel, visitorTimeZone } from '@/components/booking/TimePicker';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
 import { bookTime, cancelBooking, downloadCalendarFile, moveBooking, readBooking, readBookingPage, whereWords } from '@/lib/bookingSend';
 import { publicMessage } from '@/lib/publicError';
 import { cn } from '@/lib/utils';
+import { cleanForm, phoneState, readAnswers } from '../../api/_booking/shared/form';
 import { dayWords } from '../../api/_booking/shared/slots';
 import {
-  ANSWER_MAX, BOOKING_FAILED_MESSAGE, BOOKING_GONE_MESSAGE, EMAIL_MAX, NAME_MAX, PAGE_GONE_MESSAGE, PHONE_MAX, SLOT_NOT_FREE_MESSAGE, SLOT_TAKEN_MESSAGE,
-  isMeetingLink, managePath, type BookingView, type PublicPage,
+  BOOKING_FAILED_MESSAGE, BOOKING_GONE_MESSAGE, EMAIL_MAX, NAME_MAX, PAGE_GONE_MESSAGE, SLOT_NOT_FREE_MESSAGE, SLOT_TAKEN_MESSAGE,
+  isJoinLink, managePath, type BookingRequest, type BookingView, type LocationKind, type PublicPage,
 } from '../../api/_booking/shared/types';
 
 /** The page behind every booking screen: one narrow column, phone first. */
@@ -58,7 +64,7 @@ const whenWords = (start: string, minutes: number, timeZone: string): string => 
 };
 
 /** Who the meeting is with, and what it is: the top of every screen. */
-const Heading: React.FC<{ hostName: string; title: string; minutes: number; location: 'phone' | 'link'; intro?: string }> = ({ hostName, title, minutes, location, intro }) => (
+const Heading: React.FC<{ hostName: string; title: string; minutes: number; location: LocationKind; intro?: string }> = ({ hostName, title, minutes, location, intro }) => (
   <header className="flex flex-col gap-2">
     {hostName && <p className="text-sm font-medium text-muted-foreground">{hostName}</p>}
     <h1 className="text-balance text-xl font-semibold tracking-tight">{title}</h1>
@@ -85,12 +91,23 @@ const BookingSummary: React.FC<{ booking: BookingView; timeZone: string }> = ({ 
       <dt className="text-xs font-medium text-muted-foreground">Where</dt>
       <dd>{whereWords(booking)}</dd>
       {/* A link only when it is a plain https address; anything else is never made clickable. */}
-      {booking.link && isMeetingLink(booking.link) && (
+      {booking.link && isJoinLink(booking.link) && (
         <dd><a href={booking.link} target="_blank" rel="noopener noreferrer" className="break-all text-primary underline-offset-4 hover:underline">{booking.link}</a></dd>
       )}
     </div>
   </dl>
 );
+
+/** The way into a video call in TaskCalendar: one button, for a booking that has its own join link. */
+const JoinCall: React.FC<{ booking: BookingView }> = ({ booking }) =>
+  booking.location === 'video' && booking.status === 'booked' && booking.link && isJoinLink(booking.link) ? (
+    <div className="flex flex-col gap-1.5">
+      <Button asChild size="lg" className={cn('w-full', PRESS)}>
+        <a href={booking.link} target="_blank" rel="noopener noreferrer"><Video aria-hidden />Join the video call</a>
+      </Button>
+      <p className="text-center text-xs text-muted-foreground">Open it when the meeting starts. {booking.hostName || 'The other person'} lets you in.</p>
+    </div>
+  ) : null;
 
 const copyText = async (text: string): Promise<boolean> => {
   try {
@@ -105,7 +122,7 @@ type Step = 'time' | 'details' | 'done';
 
 export const BookingPage: React.FC = () => {
   const { slug = '' } = useParams();
-  const fieldId = useId();
+  const formId = useId();
   const [page, setPage] = useState<PublicPage | null>(null);
   const [gone, setGone] = useState<string | null>(null);
   const [timeZone, setTimeZone] = useState(visitorTimeZone);
@@ -113,8 +130,10 @@ export const BookingPage: React.FC = () => {
   const [start, setStart] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [answers, setAnswers] = useState<string[]>([]);
+  /** The fields the page's owner chose: the phone, the company, what the meeting is about, their own questions. */
+  const [values, setValues] = useState<FieldValues>(NO_VALUES);
+  /** A field that is needed and empty (or too long): said at the field. */
+  const [fieldProblem, setFieldProblem] = useState<FieldProblem | null>(null);
   /** A field people never see. Whatever fills it in is not a person. */
   const [website, setWebsite] = useState('');
   const [busy, setBusy] = useState(false);
@@ -136,13 +155,34 @@ export const BookingPage: React.FC = () => {
     void load();
   }, [load]);
 
+  // An answer from a server that does not send the form yet is read as a page with its plain questions.
+  const form = useMemo(() => cleanForm(page?.form, (page as { questions?: unknown } | null)?.questions), [page]);
+
   const send = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!start) return;
+    if (!start || !page) return;
+    // The same check the server makes, made here first so the reader is taken to the field.
+    const filled = readAnswers(form, page.location, values);
+    if (!filled.ok) {
+      setFieldProblem({ field: filled.field, message: filled.message });
+      setProblem(null);
+      document.getElementById(fieldId(formId, filled.field))?.focus();
+      return;
+    }
+    setFieldProblem(null);
     setBusy(true);
     setProblem(null);
     try {
-      const reply = await bookTime(slug, { start, name, email, phone, answers, timeZone, website });
+      // Only what the page asks for is sent.
+      const request: BookingRequest = {
+        start, name, email,
+        ...(phoneState(form, page.location) !== 'hidden' ? { phone: values.phone } : {}),
+        ...(form.company !== 'hidden' ? { company: values.company } : {}),
+        ...(form.about !== 'hidden' ? { about: values.about } : {}),
+        answers: Object.fromEntries(form.questions.map((q) => [q.id, values.answers[q.id] ?? ''])),
+        timeZone, website,
+      };
+      const reply = await bookTime(slug, request);
       setDone({ booking: reply.booking, token: reply.token, emailed: reply.emailed });
       setStep('done');
     } catch (err) {
@@ -202,34 +242,24 @@ export const BookingPage: React.FC = () => {
               <Button type="button" variant="ghost" size="sm" className={PRESS} disabled={busy} onClick={() => { setStep('time'); setProblem(null); }}>Change</Button>
             </div>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor={`${fieldId}-name`}>Your name</Label>
-              <Input id={`${fieldId}-name`} className="text-base md:text-sm" autoComplete="name" required maxLength={NAME_MAX} value={name} onChange={(e) => setName(e.target.value)} disabled={busy} />
+              <Label htmlFor={`${formId}-name`}>Your name<span className="text-destructive" title="Needed"> *<span className="sr-only"> (needed)</span></span></Label>
+              <Input id={`${formId}-name`} className="text-base md:text-sm" autoComplete="name" required aria-required maxLength={NAME_MAX} value={name} onChange={(e) => setName(e.target.value)} disabled={busy} />
             </div>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor={`${fieldId}-email`}>Email</Label>
-              <Input id={`${fieldId}-email`} className="text-base md:text-sm" type="email" inputMode="email" autoComplete="email" required maxLength={EMAIL_MAX} value={email} onChange={(e) => setEmail(e.target.value)} disabled={busy} />
+              <Label htmlFor={`${formId}-email`}>Email<span className="text-destructive" title="Needed"> *<span className="sr-only"> (needed)</span></span></Label>
+              <Input id={`${formId}-email`} className="text-base md:text-sm" type="email" inputMode="email" autoComplete="email" required aria-required maxLength={EMAIL_MAX} value={email} onChange={(e) => setEmail(e.target.value)} disabled={busy} />
             </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor={`${fieldId}-phone`}>
-                Phone {page.location !== 'phone' && <span className="font-normal text-muted-foreground">(optional)</span>}
-              </Label>
-              <Input id={`${fieldId}-phone`} className="text-base md:text-sm" type="tel" inputMode="tel" autoComplete="tel" required={page.location === 'phone'} maxLength={PHONE_MAX} value={phone} onChange={(e) => setPhone(e.target.value)} disabled={busy} />
-              {page.location === 'phone' && <p className="text-xs text-muted-foreground">{page.hostName || 'We'} will ring you on this number.</p>}
-            </div>
-            {page.questions.map((question, i) => (
-              <div key={i} className="flex flex-col gap-1.5">
-                <Label htmlFor={`${fieldId}-q${i}`}>{question} <span className="font-normal text-muted-foreground">(optional)</span></Label>
-                <Textarea
-                  id={`${fieldId}-q${i}`}
-                  className="text-base md:text-sm"
-                  rows={3}
-                  maxLength={ANSWER_MAX}
-                  value={answers[i] ?? ''}
-                  onChange={(e) => setAnswers((old) => { const next = [...old]; next[i] = e.target.value; return page.questions.map((_, k) => next[k] ?? ''); })}
-                  disabled={busy}
-                />
-              </div>
-            ))}
+            <BookingFields
+              form={form}
+              location={page.location}
+              hostName={page.hostName}
+              values={values}
+              onChange={(next) => { setValues(next); setFieldProblem(null); }}
+              problem={fieldProblem}
+              disabled={busy}
+              idPrefix={formId}
+            />
+            <p className="text-xs text-muted-foreground"><span className="text-destructive" aria-hidden>*</span> Needed to book.</p>
             {/* Off-screen, out of the tab order and hidden from screen readers: only a robot fills it. */}
             <div aria-hidden className="absolute -left-[9999px] h-0 w-0 overflow-hidden">
               <label>
@@ -238,7 +268,7 @@ export const BookingPage: React.FC = () => {
               </label>
             </div>
             {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
-            <Button type="submit" size="lg" className={cn('w-full', PRESS)} disabled={busy || !name.trim() || !email.trim() || (page.location === 'phone' && !phone.trim())}>
+            <Button type="submit" size="lg" className={cn('w-full', PRESS)} disabled={busy || !name.trim() || !email.trim() || (page.location === 'phone' && !values.phone.trim())}>
               {busy && <Loader2 className="animate-spin" aria-hidden />}Book meeting
             </Button>
           </form>
@@ -258,6 +288,7 @@ export const BookingPage: React.FC = () => {
               </div>
             </div>
             <BookingSummary booking={done.booking} timeZone={timeZone} />
+            <JoinCall booking={done.booking} />
             {done.emailed && <p className="text-center text-sm text-muted-foreground">A confirmation is on its way to {email.trim()}.</p>}
             <Button variant="outline" size="lg" className={cn('w-full', PRESS)} onClick={() => downloadCalendarFile(done.booking)}>
               <CalendarPlus aria-hidden />Add to calendar
@@ -378,6 +409,7 @@ export const BookedPage: React.FC = () => {
             ) : (
               <BookingSummary booking={booking} timeZone={timeZone} />
             )}
+            <JoinCall booking={booking} />
             {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
             {!cancelled && (
               <Button variant="outline" size="lg" className={cn('w-full', PRESS)} onClick={() => downloadCalendarFile(booking)}>

@@ -6,9 +6,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { setInternalsVisible } from '@/lib/publicError';
 import type { Booking, BookingPage as SavedPage } from '@/services/supabase/crmHub/booking';
-import type { BookingView, PublicPage } from '../../../api/_booking/shared/types';
+import { DEFAULT_FORM, type BookingForm, type BookingView, type PublicPage } from '../../../api/_booking/shared/types';
 
 const h = vi.hoisted(() => ({
+  bookingOptions: vi.fn(),
+  call: { state: { status: 'idle' }, actions: { startMeeting: vi.fn() } },
   getMyBookingPage: vi.fn(),
   saveBookingPage: vi.fn(),
   listUpcomingBookings: vi.fn(),
@@ -26,8 +28,11 @@ vi.mock('@/context/OrganizationContext', () => ({ useOrganization: () => h.org }
 vi.mock('@/hooks/useSelectedWorkspace', () => ({ useSelectedWorkspace: () => h.workspace }));
 vi.mock('@/components/crmHub/email/FromMailboxField', () => ({ useCrmMailboxes: () => h.mailboxes }));
 vi.mock('@/services/supabase/config', () => ({ supabase: {} }));
+// The app's calls: only "Join" on a video booking reaches for them.
+vi.mock('@/hooks/useCall', () => ({ useCall: () => h.call }));
 vi.mock('@/services/supabase/crmHub/booking', async (original) => ({
   ...(await original<typeof import('@/services/supabase/crmHub/booking')>()),
+  bookingOptions: h.bookingOptions,
   getMyBookingPage: h.getMyBookingPage,
   saveBookingPage: h.saveBookingPage,
   listUpcomingBookings: h.listUpcomingBookings,
@@ -44,7 +49,8 @@ const MON = ['2027-03-15T11:00:00.000Z', '2027-03-15T11:30:00.000Z', '2027-03-15
 const TUE = ['2027-03-16T11:00:00.000Z'];
 const PAGE: PublicPage = {
   slug: 'sam-harbour', hostName: 'Sam Carter', title: 'Intro call', intro: 'A short first talk.', durationMinutes: 30, timeZone: 'Europe/London',
-  location: 'phone', questions: ['What would you like to talk about?'], slots: [...MON, ...TUE],
+  location: 'phone', form: { ...DEFAULT_FORM, questions: [{ id: 'talk', label: 'What would you like to talk about?', kind: 'long', required: false, options: [] }] },
+  slots: [...MON, ...TUE],
 };
 const VIEW: BookingView = {
   status: 'booked', title: 'Intro call', hostName: 'Sam Carter', start: MON[0], durationMinutes: 30, location: 'phone', link: null,
@@ -56,12 +62,17 @@ const label = (iso: string, zone = ZONE) => timeLabel(Date.parse(iso), zone);
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
+// The set-up page is a long form: a test that fills in several parts of it takes a few seconds when the machine is busy.
+vi.setConfig({ testTimeout: 20_000 });
+
 // jsdom has no ResizeObserver, which the switches use.
 class NoResize { observe() {} unobserve() {} disconnect() {} }
 (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver ??= NoResize;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  h.bookingOptions.mockResolvedValue({ video: false });
+  h.call.state = { status: 'idle' };
   h.mailboxes = null;
   h.workspace = { selected: { workspaceId: 'ws-1', name: 'Harbour Dental' } };
 });
@@ -88,8 +99,8 @@ describe('the public booking page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next: your details' }));
   };
   const fill = (over: { name?: string; email?: string; phone?: string } = {}) => {
-    fireEvent.change(screen.getByLabelText('Your name'), { target: { value: over.name ?? 'Elena Rossi' } });
-    fireEvent.change(screen.getByLabelText('Email'), { target: { value: over.email ?? 'elena@harbourdental.example' } });
+    fireEvent.change(screen.getByLabelText(/^Your name/), { target: { value: over.name ?? 'Elena Rossi' } });
+    fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: over.email ?? 'elena@harbourdental.example' } });
     fireEvent.change(screen.getByLabelText(/^Phone/), { target: { value: over.phone ?? '+44 20 7946 0000' } });
   };
 
@@ -151,7 +162,7 @@ describe('the public booking page', () => {
     const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
     expect(url).toBe('/api/lead-form?booking=book&slug=sam-harbour');
     expect(JSON.parse(String(init.body))).toEqual({
-      start: MON[0], name: 'Elena Rossi', email: 'elena@harbourdental.example', phone: '+44 20 7946 0000', answers: ['Our website'], timeZone: ZONE, website: '',
+      start: MON[0], name: 'Elena Rossi', email: 'elena@harbourdental.example', phone: '+44 20 7946 0000', answers: { talk: 'Our website' }, timeZone: ZONE, website: '',
     });
     // The tick lands, and the page says what happens next.
     expect(document.querySelector('.ai-pop')).toBeTruthy();
@@ -209,15 +220,139 @@ describe('the public booking page', () => {
     // What they typed is still there when they pick again.
     fireEvent.click(screen.getByRole('button', { name: label(MON[1]) }));
     fireEvent.click(screen.getByRole('button', { name: 'Next: your details' }));
-    expect((screen.getByLabelText('Your name') as HTMLInputElement).value).toBe('Elena Rossi');
+    expect((screen.getByLabelText(/^Your name/) as HTMLInputElement).value).toBe('Elena Rossi');
   });
 
   it('shows what the page’s owner wrote as words, never as a page', async () => {
-    open(vi.fn(async () => json(200, { ...PAGE, title: '<img src=x onerror=alert(1)> call', questions: ['<b>Bold</b> question?'] })));
+    const form: BookingForm = { ...DEFAULT_FORM, questions: [
+      { id: 'q1', label: '<b>Bold</b> question?', kind: 'short', required: false, options: [] },
+      { id: 'q2', label: 'Pick <i>one</i>', kind: 'choice', required: false, options: ['<script>alert(1)</script>', 'Plain'] },
+    ] };
+    open(vi.fn(async () => json(200, { ...PAGE, title: '<img src=x onerror=alert(1)> call', form })));
     expect(await screen.findByRole('heading', { name: '<img src=x onerror=alert(1)> call' })).toBeTruthy();
     expect(document.querySelector('img')).toBeNull();
     await pick();
     expect(screen.getByLabelText(/^<b>Bold<\/b> question\?/)).toBeTruthy();
+    expect(screen.getByRole('radio', { name: '<script>alert(1)</script>' })).toBeTruthy();
+    expect(document.querySelector('b, i, script')).toBeNull();
+  });
+
+  // A page whose owner chose the fields: no phone, the company needed, and three questions of their own.
+  const FULL: BookingForm = {
+    phone: 'hidden', company: 'required', about: 'optional',
+    questions: [
+      { id: 'budget', label: 'Your budget?', kind: 'choice', required: true, options: ['Under 1,000', '1,000 to 5,000'] },
+      { id: 'first', label: 'Is this your first visit?', kind: 'yesno', required: false, options: [] },
+      { id: 'heard', label: 'How did you hear about us?', kind: 'short', required: false, options: [] },
+    ],
+  };
+  const VIDEO_PAGE: PublicPage = { ...PAGE, location: 'video', form: FULL };
+  const JOIN = 'https://taskcalendar.co.uk/m/abc-defg-hij';
+  const nameAndEmail = () => {
+    fireEvent.change(screen.getByLabelText(/^Your name/), { target: { value: 'Elena Rossi' } });
+    fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: 'elena@harbourdental.example' } });
+  };
+  const labelOf = (field: HTMLElement) => field.closest('div')?.querySelector('label')?.textContent;
+
+  it('asks for the fields the person chose: needed ones are marked, the others say optional, hidden ones are not there', async () => {
+    open(vi.fn(async () => json(200, VIDEO_PAGE)));
+    await pick();
+    // The name and the email are always needed.
+    expect(screen.getByLabelText(/^Your name/).getAttribute('aria-required')).toBe('true');
+    expect(labelOf(screen.getByLabelText(/^Email/))).toBe('Email * (needed)');
+    expect(screen.queryByLabelText(/^Phone/)).toBeNull();
+    const company = screen.getByLabelText(/^Company/);
+    expect(company.getAttribute('aria-required')).toBe('true');
+    expect(labelOf(company)).toBe('Company * (needed)');
+    expect(labelOf(screen.getByLabelText(/^What is this meeting about\?/))).toBe('What is this meeting about? (optional)');
+    // One choice: a group named by the question, with the choices the person wrote.
+    const budget = screen.getByRole('group', { name: /^Your budget\?/ });
+    expect(budget.querySelector('legend')?.textContent).toBe('Your budget? * (needed)');
+    expect(within(budget).getAllByRole('radio').map((r) => (r as HTMLInputElement).value)).toEqual(['Under 1,000', '1,000 to 5,000']);
+    const first = screen.getByRole('group', { name: /^Is this your first visit\?/ });
+    expect(first.querySelector('legend')?.textContent).toBe('Is this your first visit? (optional)');
+    expect(within(first).getAllByRole('radio').map((r) => (r as HTMLInputElement).value)).toEqual(['Yes', 'No']);
+    expect(screen.getByLabelText(/^How did you hear about us\?/).tagName).toBe('INPUT');
+    expect(screen.getByText(/Needed to book\./)).toBeTruthy();
+  });
+
+  it('says at the field what is missing, sends nothing until it is there, then sends each answer under its question', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === 'POST' ? json(200, { ok: true, token: TOKEN, emailed: false, booking: { ...VIEW, location: 'video', link: JOIN } }) : json(200, VIDEO_PAGE));
+    open(fetchMock);
+    await pick();
+    nameAndEmail();
+    const send = () => fireEvent.click(screen.getByRole('button', { name: 'Book meeting' }));
+    send();
+    expect(screen.getByRole('alert').textContent).toBe('Please enter your company.');
+    const company = screen.getByLabelText(/^Company/);
+    expect(company.getAttribute('aria-invalid')).toBe('true');
+    // The reader is taken to the field.
+    expect(document.activeElement).toBe(company);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fireEvent.change(company, { target: { value: 'Harbour Dental' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    send();
+    expect(screen.getByRole('alert').textContent).toBe('Please answer: Your budget?');
+    expect(screen.getByRole('group', { name: /^Your budget\?/ }).getAttribute('aria-invalid')).toBe('true');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('radio', { name: '1,000 to 5,000' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Yes' }));
+    send();
+    expect(await screen.findByRole('heading', { name: 'You are booked' })).toBeTruthy();
+    const [, init] = fetchMock.mock.calls[1] as [string, RequestInit];
+    // Only what the page asks for is sent: no phone here.
+    expect(JSON.parse(String(init.body))).toEqual({
+      start: MON[0], name: 'Elena Rossi', email: 'elena@harbourdental.example', company: 'Harbour Dental', about: '',
+      answers: { budget: '1,000 to 5,000', first: 'Yes', heard: '' }, timeZone: ZONE, website: '',
+    });
+  });
+
+  it('lets an answer that is not needed be taken back', async () => {
+    open(vi.fn(async () => json(200, VIDEO_PAGE)));
+    await pick();
+    expect(screen.queryByRole('button', { name: 'Clear my answer' })).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'No' }));
+    expect((screen.getByRole('radio', { name: 'No' }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear my answer' }));
+    expect((screen.getByRole('radio', { name: 'No' }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it('shows the server’s own sentence when it refuses an answer', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === 'POST' ? json(400, { error: 'Please pick one of the choices.' }) : json(200, { ...VIDEO_PAGE, form: { ...FULL, company: 'hidden', questions: [] } }));
+    open(fetchMock);
+    await pick();
+    nameAndEmail();
+    fireEvent.click(screen.getByRole('button', { name: 'Book meeting' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Please pick one of the choices.');
+    // They stay on the form, with what they typed.
+    expect((screen.getByLabelText(/^Your name/) as HTMLInputElement).value).toBe('Elena Rossi');
+  });
+
+  it('gives the booker of a video call their own way in', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === 'POST'
+        ? json(200, { ok: true, token: TOKEN, emailed: false, booking: { ...VIEW, location: 'video', link: JOIN } })
+        : json(200, { ...VIDEO_PAGE, form: DEFAULT_FORM }));
+    open(fetchMock);
+    // Before they book there is no link anywhere on the page.
+    await pick();
+    expect(screen.getByText('Video call')).toBeTruthy();
+    expect(screen.queryByRole('link')).toBeNull();
+    nameAndEmail();
+    fireEvent.click(screen.getByRole('button', { name: 'Book meeting' }));
+    const join = await screen.findByRole('link', { name: 'Join the video call' });
+    expect(join.getAttribute('href')).toBe(JOIN);
+    expect(join.getAttribute('rel')).toContain('noopener');
+    expect(screen.getByText('Video call. Open the link below to join.')).toBeTruthy();
+  });
+
+  it('still shows the plain questions of a page when the server answers the old way', async () => {
+    const old = { ...PAGE, form: undefined, questions: ['Old question?'] };
+    open(vi.fn(async () => json(200, old)));
+    await pick();
+    expect(labelOf(screen.getByLabelText(/^Old question\?/))).toBe('Old question? (optional)');
   });
 
   it('says so when there are no free times, and when the page is not there', async () => {
@@ -320,6 +455,21 @@ describe('the private page of a booking', () => {
     open(vi.fn(async () => json(404, { error: 'This booking was not found.' })));
     expect((await screen.findByRole('alert')).textContent).toBe('This booking was not found.');
   });
+
+  it('keeps the way into a video call, until the meeting is cancelled', async () => {
+    const link = 'https://taskcalendar.co.uk/m/abc-defg-hij';
+    open(vi.fn(async () => json(200, { ...VIEW, location: 'video', link })));
+    expect((await screen.findByRole('link', { name: 'Join the video call' })).getAttribute('href')).toBe(link);
+    expect(screen.getByText('Video call')).toBeTruthy();
+    cleanup();
+    open(vi.fn(async () => json(200, { ...VIEW, location: 'video', link: null, status: 'cancelled', canChange: false })));
+    await screen.findByText('This meeting was cancelled.');
+    expect(screen.queryByRole('link', { name: 'Join the video call' })).toBeNull();
+    // A video call whose link could not be made says the link comes later.
+    cleanup();
+    open(vi.fn(async () => json(200, { ...VIEW, location: 'video', link: null })));
+    expect(await screen.findByText('Video call. The link will be sent to you.')).toBeTruthy();
+  });
 });
 
 describe('the days of a month', () => {
@@ -336,7 +486,8 @@ describe('the set-up page in the CRM', () => {
   const saved = (over: Partial<SavedPage> = {}): SavedPage => ({
     id: 'page-1', slug: 'sam-carter', enabled: true, title: 'Intro call', intro: '', durationMinutes: 30, timeZone: 'Europe/London',
     hours: [[], [{ from: '09:00', to: '17:00' }], [{ from: '09:00', to: '17:00' }], [{ from: '09:00', to: '17:00' }], [{ from: '09:00', to: '17:00' }], [{ from: '09:00', to: '17:00' }], []],
-    bufferMinutes: 0, noticeMinutes: 240, maxDays: 30, questions: [], locationKind: 'phone', locationDetail: '', confirmEmail: false, notifyEmail: true, ...over,
+    bufferMinutes: 0, noticeMinutes: 240, maxDays: 30, stepMinutes: null, dailyMax: null, daysOff: [], extraDays: [], form: DEFAULT_FORM,
+    locationKind: 'phone', locationDetail: '', confirmEmail: false, notifyEmail: true, ...over,
   });
   const booking = (over: Partial<Booking> = {}): Booking => ({
     id: 'booking-1', contactId: 'lead-1', userId: 'u1', title: 'Intro call', startsAt: new Date('2027-03-15T11:00:00Z'), endsAt: new Date('2027-03-15T11:30:00Z'),
@@ -377,7 +528,8 @@ describe('the set-up page in the CRM', () => {
     const [scope, pageId, input] = h.saveBookingPage.mock.calls[0];
     expect(scope).toEqual({ organizationId: 'org-1', workspaceId: 'ws-1', userId: 'u1' });
     expect(pageId).toBeNull();
-    expect(input).toMatchObject({ slug: 'sam-carter', enabled: true, title: 'Intro call', durationMinutes: 45, questions: ['What would you like to talk about?'], confirmEmail: false, locationKind: 'phone' });
+    expect(input).toMatchObject({ slug: 'sam-carter', enabled: true, title: 'Intro call', durationMinutes: 45, confirmEmail: false, locationKind: 'phone' });
+    expect(input.form).toEqual({ phone: 'optional', company: 'hidden', about: 'hidden', questions: [{ id: 'q1', label: 'What would you like to talk about?', kind: 'short', required: false, options: [] }] });
     expect(await screen.findByText('All changes are saved.')).toBeTruthy();
   });
 
@@ -491,6 +643,281 @@ describe('the set-up page in the CRM', () => {
     await waitFor(() => expect(h.getMyBookingPage).toHaveBeenLastCalledWith('ws-2', 'u1'));
     expect(h.listUpcomingBookings).toHaveBeenLastCalledWith('ws-2');
     expect(screen.getByText('Second Studio')).toBeTruthy();
+  });
+
+  const save = async (name = 'Save booking page') => {
+    fireEvent.click(screen.getByRole('button', { name }));
+    await waitFor(() => expect(h.saveBookingPage).toHaveBeenCalledTimes(1));
+    return h.saveBookingPage.mock.calls[0][2] as SavedPage;
+  };
+  const addQuestion = (n: number, words: string) => {
+    fireEvent.click(screen.getByRole('button', { name: 'Add a question' }));
+    fireEvent.change(screen.getByLabelText(`Question ${n}`), { target: { value: words } });
+  };
+
+  it('lets the person choose which fields are required, optional or hidden; the name and the email are always required', async () => {
+    await show();
+    const fields = screen.getByRole('list', { name: 'Fields' });
+    expect(within(fields).getAllByText('Always required')).toHaveLength(2);
+    // A phone call always needs the number: there is nothing to choose.
+    expect(screen.queryByRole('combobox', { name: 'Phone' })).toBeNull();
+    expect(within(fields).getByText('Always required for a phone call')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Where it happens'), { target: { value: 'link' } });
+    fireEvent.change(screen.getByLabelText('Meeting link'), { target: { value: 'https://meet.example/sam' } });
+    const phone = screen.getByRole('combobox', { name: 'Phone' }) as HTMLSelectElement;
+    expect(within(phone).getAllByRole('option').map((o) => o.textContent)).toEqual(['Required', 'Optional', 'Hidden']);
+    fireEvent.change(phone, { target: { value: 'hidden' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Company' }), { target: { value: 'required' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'What is this meeting about?' }), { target: { value: 'optional' } });
+    const input = await save();
+    expect(input.form).toEqual({ phone: 'hidden', company: 'required', about: 'optional', questions: [] });
+  });
+
+  it('builds the person’s own questions: the kind, required or optional, the choices, the order, and taking one away', async () => {
+    await show();
+    addQuestion(1, '  Your budget?  ');
+    fireEvent.change(screen.getByLabelText('Kind of answer for question 1'), { target: { value: 'choice' } });
+    fireEvent.change(screen.getByLabelText('Choices for question 1'), { target: { value: 'Under 1,000\n 1,000 to 5,000 \n\n' } });
+    fireEvent.change(screen.getByLabelText('Question 1 is required or optional'), { target: { value: 'required' } });
+    addQuestion(2, 'Is this your first visit?');
+    fireEvent.change(screen.getByLabelText('Kind of answer for question 2'), { target: { value: 'yesno' } });
+    addQuestion(3, 'Anything else?');
+    fireEvent.change(screen.getByLabelText('Kind of answer for question 3'), { target: { value: 'long' } });
+    expect(screen.getByText('(3 of 8)')).toBeTruthy();
+    // Only a choice has choices to write.
+    expect(screen.queryByLabelText('Choices for question 2')).toBeNull();
+    // The third goes up one place; what is then the third is taken away.
+    fireEvent.click(screen.getByRole('button', { name: 'Move question 3 up' }));
+    expect((screen.getByLabelText('Question 2') as HTMLInputElement).value).toBe('Anything else?');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove question 3' }));
+    // The first cannot go up, the last cannot go down.
+    expect(screen.getByRole('button', { name: 'Move question 1 up' }).hasAttribute('disabled')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Move question 2 down' }).hasAttribute('disabled')).toBe(true);
+    const input = await save();
+    expect(input.form.questions).toEqual([
+      { id: 'q1', label: 'Your budget?', kind: 'choice', required: true, options: ['Under 1,000', '1,000 to 5,000'] },
+      { id: 'q3', label: 'Anything else?', kind: 'long', required: false, options: [] },
+    ]);
+  });
+
+  it('does not save a question without words, or a choice with fewer than two choices, and says which question', async () => {
+    await show();
+    fireEvent.click(screen.getByRole('button', { name: 'Add a question' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save booking page' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Question 1 needs its words.');
+    fireEvent.change(screen.getByLabelText('Question 1'), { target: { value: 'Your budget?' } });
+    fireEvent.change(screen.getByLabelText('Kind of answer for question 1'), { target: { value: 'choice' } });
+    fireEvent.change(screen.getByLabelText('Choices for question 1'), { target: { value: 'Only one' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save booking page' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Question 1 needs at least two choices.');
+    expect(h.saveBookingPage).not.toHaveBeenCalled();
+  });
+
+  it('takes up to eight questions', async () => {
+    await show();
+    for (let n = 1; n <= 8; n++) addQuestion(n, `Question number ${n}?`);
+    expect(screen.queryByRole('button', { name: 'Add a question' })).toBeNull();
+    expect(screen.getByText('That is the most questions a page can ask.')).toBeTruthy();
+    expect((await save()).form.questions).toHaveLength(8);
+  });
+
+  it('moves only where it helps: a new question rises in, a moved one is seen going to its place, and nothing moves for somebody who asked for less motion', async () => {
+    const animate = vi.fn();
+    const proto = HTMLElement.prototype as unknown as { animate?: unknown };
+    proto.animate = animate;
+    // The browser of the test lays nothing out: each row is given a place by its position in the list.
+    const places = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const row = this.closest('ol > li');
+      const top = row ? Array.from(row.parentElement?.children ?? []).indexOf(row) * 60 : 0;
+      return { top, bottom: top + 50, left: 0, right: 300, width: 300, height: 50, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+    });
+    try {
+      await show();
+      const rows = () => within(screen.getByRole('list', { name: 'Your own questions' })).getAllByRole('listitem');
+      addQuestion(1, 'One?');
+      expect(rows()[0].className).toContain('ai-rise-sm');
+      // The typing starts in the new row.
+      expect(document.activeElement).toBe(screen.getByLabelText('Question 1'));
+      addQuestion(2, 'Two?');
+      expect(rows().map((row) => row.className.includes('ai-rise-sm'))).toEqual([false, true]);
+      // Adding and typing move nothing.
+      expect(animate).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Move question 2 up' }));
+      expect((screen.getByLabelText('Question 1') as HTMLInputElement).value).toBe('Two?');
+      // Both rows changed place: each starts where it was and goes to where it is. Transform only, 200ms, the curve for things that move on screen.
+      expect(animate).toHaveBeenCalledTimes(2);
+      const moves = animate.mock.calls.map(([frames]) => (frames as Array<{ transform: string }>).map((f) => f.transform));
+      expect(moves.sort()).toEqual([['translateY(-60px)', 'translateY(0)'], ['translateY(60px)', 'translateY(0)']]);
+      for (const [, timing] of animate.mock.calls) expect(timing).toEqual({ duration: 200, easing: 'cubic-bezier(0.77, 0, 0.175, 1)' });
+      // No row plays its rise again, and the row that was moved keeps the focus, on the button that still works.
+      expect(rows().some((row) => row.className.includes('ai-rise-sm'))).toBe(false);
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Move question 1 down' }));
+
+      // Less motion: the rows are simply in their new place.
+      animate.mockClear();
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('prefers-reduced-motion'), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+      fireEvent.click(screen.getByRole('button', { name: 'Move question 1 down' }));
+      expect((screen.getByLabelText('Question 2') as HTMLInputElement).value).toBe('Two?');
+      expect(animate).not.toHaveBeenCalled();
+    } finally {
+      places.mockRestore();
+      delete proto.animate;
+    }
+  });
+
+  it('takes dates off and extra dates with their own hours', async () => {
+    h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
+    await show();
+    fireEvent.click(screen.getByRole('button', { name: 'Add dates off' }));
+    fireEvent.change(screen.getByLabelText('Time off 1 from'), { target: { value: '2027-12-24' } });
+    // One day off stays one day until the end is set.
+    expect((screen.getByLabelText('Time off 1 until') as HTMLInputElement).value).toBe('2027-12-24');
+    fireEvent.change(screen.getByLabelText('Time off 1 until'), { target: { value: '2028-01-02' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add dates off' }));
+    fireEvent.change(screen.getByLabelText('Time off 2 from'), { target: { value: '2027-11-05' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add an extra date' }));
+    fireEvent.change(screen.getByLabelText('Extra date 1'), { target: { value: '2027-12-18' } });
+    fireEvent.change(screen.getByLabelText('Extra date 1 from'), { target: { value: '10:00' } });
+    fireEvent.change(screen.getByLabelText('Extra date 1 until'), { target: { value: '12:00' } });
+    const input = await save('Save changes');
+    // Kept in order of date.
+    expect(input.daysOff).toEqual([{ from: '2027-11-05', to: '2027-11-05' }, { from: '2027-12-24', to: '2028-01-02' }]);
+    expect(input.extraDays).toEqual([{ date: '2027-12-18', ranges: [{ from: '10:00', to: '12:00' }] }]);
+  });
+
+  it('does not save two extra dates on the same day, or a row with no date', async () => {
+    h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
+    await show();
+    fireEvent.click(screen.getByRole('button', { name: 'Add an extra date' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add an extra date' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Two extra dates are the same day. Keep one of them.');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove extra date 2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add dates off' }));
+    fireEvent.change(screen.getByLabelText('Time off 1 until'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Choose both dates for each time off, or remove the row.');
+    expect(h.saveBookingPage).not.toHaveBeenCalled();
+  });
+
+  it('sets how far apart the start times are, and the most bookings in a day', async () => {
+    h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
+    await show();
+    const step = screen.getByLabelText('Start times every') as HTMLSelectElement;
+    expect(within(step).getAllByRole('option').map((o) => o.textContent)).toEqual(['Automatic (30 minutes)', '15 minutes', '30 minutes', '60 minutes']);
+    fireEvent.change(step, { target: { value: '60' } });
+    const most = screen.getByLabelText('Most bookings in a day') as HTMLSelectElement;
+    expect(most.value).toBe('');
+    fireEvent.change(most, { target: { value: '3' } });
+    const input = await save('Save changes');
+    expect(input).toMatchObject({ stepMinutes: 60, dailyMax: 3 });
+  });
+
+  it('offers a video call in TaskCalendar only when the server can make its join links', async () => {
+    const option = () => within(screen.getByLabelText('Where it happens')).queryByRole('option', { name: 'A video call in TaskCalendar' });
+    await show();
+    expect(option()).toBeNull();
+    // A customer reads nothing about how the site is set up.
+    expect(document.body.textContent).not.toContain('CALL_INVITE_SECRET');
+    cleanup();
+    // The people who run the site are told what to add.
+    setInternalsVisible(true);
+    await show();
+    expect(option()).toBeNull();
+    expect(document.body.textContent).toContain('Add CALL_INVITE_SECRET to Vercel (same value as the Supabase function secret), then redeploy.');
+    expect(document.body.textContent).toContain('Only you see this');
+    cleanup();
+    setInternalsVisible(false);
+    h.bookingOptions.mockResolvedValue({ video: true });
+    await show();
+    await waitFor(() => expect(option()).toBeTruthy());
+    fireEvent.change(screen.getByLabelText('Where it happens'), { target: { value: 'video' } });
+    expect(screen.getByText(/Every booking gets its own video room and its own join link\./)).toBeTruthy();
+    expect(screen.getByText(/The link works until a\s+day after the meeting starts\./)).toBeTruthy();
+    // No link of the person's own is asked for.
+    expect(screen.queryByLabelText('Meeting link')).toBeNull();
+    const input = await save();
+    expect(input).toMatchObject({ locationKind: 'video' });
+  });
+
+  it('keeps the choice on a page that is already a video call, and says so when no link can be made right now', async () => {
+    h.getMyBookingPage.mockResolvedValue({ page: saved({ locationKind: 'video' }), ready: true });
+    await show();
+    expect((screen.getByLabelText('Where it happens') as HTMLSelectElement).value).toBe('video');
+    expect(screen.getByText(/Video calls are not switched on right now: people who book get no join link\./)).toBeTruthy();
+    expect(document.body.textContent).not.toContain('CALL_INVITE_SECRET');
+    cleanup();
+    setInternalsVisible(true);
+    await show();
+    expect(document.body.textContent).toContain('Add CALL_INVITE_SECRET to Vercel');
+  });
+
+  it('shares the link: copy it, email it from the person’s own mail program, or use the fill-in word', async () => {
+    await show();
+    // Nothing to share before the page is saved.
+    expect(screen.queryByRole('heading', { name: 'Share' })).toBeNull();
+    cleanup();
+    h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
+    await show();
+    const share = screen.getByRole('heading', { name: 'Share' }).closest('section') as HTMLElement;
+    const link = `${window.location.origin}/book/sam-carter`;
+    expect(within(share).getByText(link)).toBeTruthy();
+    const href = within(share).getByRole('link', { name: 'Email this link' }).getAttribute('href') ?? '';
+    // A new email with nobody addressed: the person chooses who gets it, and sends it.
+    expect(href.startsWith('mailto:?subject=')).toBe(true);
+    expect(decodeURIComponent(href)).toContain(`Book a time: Intro call`);
+    expect(decodeURIComponent(href)).toContain(link);
+    expect(share.textContent).toContain('nothing is sent by itself');
+    expect(share.textContent).toContain('{{booking_link}}');
+    // A page that is off says so here.
+    cleanup();
+    h.getMyBookingPage.mockResolvedValue({ page: saved({ enabled: false }), ready: true });
+    await show();
+    expect(screen.getByText('The page is off. Switch it on and save before you send the link.')).toBeTruthy();
+  });
+
+  it('shows what they answered as words, and joins a video call from the list', async () => {
+    h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
+    h.listUpcomingBookings.mockResolvedValue([
+      booking({ locationKind: 'video', roomName: 'crm:ws-1:room-1', meetingId: 'meeting-1', answers: [{ question: 'Company', answer: '<b>Harbour</b> Dental' }, { question: 'Your budget?', answer: 'Under 1,000' }] }),
+      booking({ id: 'booking-2', name: 'Dana' }),
+    ]);
+    await show();
+    const row = screen.getByText('Elena Rossi').closest('li') as HTMLElement;
+    expect(within(row).getByText('Their answers (2)')).toBeTruthy();
+    expect(within(row).getByText('<b>Harbour</b> Dental')).toBeTruthy();
+    expect(row.querySelector('b')).toBeNull();
+    expect(row.textContent).toContain('Video call in TaskCalendar');
+    fireEvent.click(within(row).getByRole('button', { name: 'Join' }));
+    expect(h.call.actions.startMeeting).toHaveBeenCalledWith({ type: 'meeting', targetId: 'meeting-1', label: 'Intro call: Elena Rossi', roomName: 'crm:ws-1:room-1' }, 'video');
+    // A phone call has nothing to join, and no answers has no list.
+    const other = screen.getByText('Dana').closest('li') as HTMLElement;
+    expect(within(other).queryByRole('button', { name: 'Join' })).toBeNull();
+    expect(within(other).queryByText(/Their answers/)).toBeNull();
+  });
+
+  it('before the database has the form builder, works as it did: three plain questions, no dates and no video call', async () => {
+    h.getMyBookingPage.mockResolvedValue({ page: null, ready: true, extras: false });
+    h.bookingOptions.mockResolvedValue({ video: true });
+    await show();
+    expect(screen.queryByRole('list', { name: 'Fields' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add dates off' })).toBeNull();
+    expect(screen.queryByLabelText('Start times every')).toBeNull();
+    expect(within(screen.getByLabelText('Where it happens')).queryByRole('option', { name: 'A video call in TaskCalendar' })).toBeNull();
+    for (let n = 1; n <= 3; n++) addQuestion(n, `Plain question ${n}?`);
+    expect(screen.queryByRole('button', { name: 'Add a question' })).toBeNull();
+    expect(screen.queryByLabelText('Kind of answer for question 1')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Move question 2 up' })).toBeNull();
+    // A customer is told nothing about the database.
+    expect(document.body.textContent).not.toContain('crm_setup.sql');
+    await save();
+    // The page is saved the old way: nothing the database does not know is sent.
+    expect(h.saveBookingPage.mock.calls[0][3]).toBe(false);
+    cleanup();
+    setInternalsVisible(true);
+    await show();
+    expect(screen.getByRole('note').textContent).toContain('Run supabase/crm_setup.sql');
   });
 
   it('before the database has the tables, shows a customer one neutral sentence and the people who run the site what to do', async () => {
