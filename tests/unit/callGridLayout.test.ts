@@ -10,12 +10,24 @@ const fits = (count: number, w: number, h: number, gap = 12) => {
 };
 
 describe('bestGridLayout', () => {
-  it('fits 3 people on screen without cutting anyone off (2 on top, 1 below)', () => {
-    const l = fits(3, 1280, 520);
-    expect(l.cols).toBe(2);
-    expect(l.rows).toBe(2);
-    expect(l.tileWidth).toBeGreaterThan(400);
-    expect(Math.round(l.tileWidth / l.tileHeight * 100) / 100).toBeCloseTo(16 / 9, 1);
+  it('shows 3 people as 3 tiles side by side, not as a grid of 4 with a gap', () => {
+    for (const [w, h] of [[1280, 520], [1200, 700], [1920, 900]]) {
+      const l = fits(3, w, h);
+      expect([l.cols, l.rows], `${w}x${h}`).toEqual([3, 1]);
+      expect(Math.round(l.tileWidth / l.tileHeight * 100) / 100).toBeCloseTo(16 / 9, 1);
+    }
+    // On a tall phone screen: one under the other.
+    expect(fits(3, 390, 700).cols).toBe(1);
+  });
+
+  it('fills whole rows when the tiles stay large: 4 as 2 by 2, 6 as 3 by 2', () => {
+    expect(fits(4, 1280, 520)).toMatchObject({ cols: 2, rows: 2 });
+    expect(fits(6, 1280, 700)).toMatchObject({ cols: 3, rows: 2 });
+    expect(fits(6, 1920, 900)).toMatchObject({ cols: 3, rows: 2 });
+  });
+
+  it('keeps one shorter row when whole rows would make everybody tiny (5 people)', () => {
+    expect(fits(5, 1280, 520)).toMatchObject({ cols: 3, rows: 2 });
   });
 
   it('puts 2 people side by side on a wide screen', () => {

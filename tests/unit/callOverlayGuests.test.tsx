@@ -273,17 +273,19 @@ describe('CallOverlay grid with 3 or more people', () => {
   });
   afterEach(() => restore());
 
-  it('fits all 3 people on screen: two on top, one centred below', () => {
+  it('shows 3 people as 3 tiles side by side, with no empty fourth place', () => {
     setCall({ participants: [me, alice, bob] });
     render(<CallOverlay />);
     const grid = screen.getByTestId('call-grid');
-    expect(grid.getAttribute('data-cols')).toBe('2');
+    expect(grid.getAttribute('data-cols')).toBe('3');
     const rows = Array.from(grid.children);
-    expect(rows.map((r) => r.children.length)).toEqual([2, 1]);
+    expect(rows.map((r) => r.children.length)).toEqual([3]);
     const tile = rows[0].children[0] as HTMLElement;
+    const w = parseInt(tile.style.width, 10);
     const h = parseInt(tile.style.height, 10);
-    // Two rows plus the gap fit inside the 520px stage.
-    expect(h * 2 + 12).toBeLessThanOrEqual(520);
+    // Three tiles and the gaps fit across the stage, and one row fits its height.
+    expect(w * 3 + 24).toBeLessThanOrEqual(1280);
+    expect(h).toBeLessThanOrEqual(520);
     expect(screen.getByText('Bob')).toBeTruthy();
   });
 });
