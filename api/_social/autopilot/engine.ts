@@ -585,6 +585,51 @@ async function planWeek(store: PilotStore, d: EngineDeps, row: PilotRow, did: st
   did.push(`planned ${posts.length} ${posts.length === 1 ? "post" : "posts"}`);
 }
 
+/**
+ * "Make one post now": one post of the chosen kind, written now the way the
+ * week's plan writes its posts (the same brief, playbook, trends and website,
+ * the same charge), without waiting for the week. Its picture or video is
+ * asked for like any planned post, and when it is there the post follows the
+ * switch: it waits for a yes, or is planned to go out. The week's own plan is
+ * left at its turn.
+ *   "no account"  no connected account takes this kind (nothing asked, nothing charged)
+ *   "nothing"     the writing gave nothing that can be used
+ * Throws AiError when the writing failed, AppError 402 when the team cannot pay.
+ */
+export type MadeOne = { status: "ok"; title: string; format: MediaFormat } | { status: "no account" } | { status: "nothing" };
+
+export async function makeOne(store: PilotStore, d: EngineDeps, row: PilotRow, format: MediaFormat, userId?: string | null): Promise<MadeOne> {
+  // Exactly one post, of the kind the owner chose (also one the week's plan does not use).
+  const s: AutopilotSettings = { ...row.settings, postsPerWeek: 1, formats: [format] };
+  const accounts = chosenAccounts(s, await store.accounts(row.workspaceId))
+    .filter((a) => (a.provider !== "tiktok" || s.tiktokPrivacy !== "") && takes(a.provider, format));
+  const platforms = [...new Set(accounts.map((a) => a.provider))];
+  if (platforms.length === 0) return { status: "no account" };
+
+  const meter = metered(d.claude);
+  const trendsNote = await store.latestNote(row.workspaceId, "trends");
+  const recent = await store.recentTitles(row.workspaceId, new Date(d.now() - 30 * DAY_MS).toISOString());
+  const answer = await paidThinking(d, { ...row, userId }, "social_research", () => askPlan(meter.ai, { workspaceId: row.workspaceId, feature: "step" }, {
+    settings: s, playbook: row.playbook, trends: trendsNote?.body ?? "", site: row.siteNotes, platforms, recent: recent.slice(0, 40), today: todayWords(d.now(), s.timezone),
+  }));
+  const post = answer.posts.map((p) => usable(p, s, platforms)).find((p): p is NonNullable<typeof p> => p !== null);
+  if (!post) return { status: "nothing" };
+
+  const groupId = d.uuid();
+  const slot = fitSchedule(post.day, post.time, s, d.now());
+  const when = localTime(d.now(), slot.day, slot.time, s.timezone).toISOString();
+  const shared = { title: post.title, text: post.caption, tags: post.tags };
+  await store.createPosts(row, accounts.filter((a) => post.platforms.includes(a.provider)).map((a) => ({
+    accountId: a.id, groupId, campaignId: null, title: post.title, body: post.caption, options: optionsFor(a.provider, shared, s), scheduledAt: when, idea: post.idea,
+  })));
+  await store.createJob(row, { groupId, kind: format, prompt: format === "video" ? videoPrompt(post.visual, post.spoken) : post.visual, withVoice: format === "video" && post.spoken !== "" });
+  await store.addNote(row, {
+    kind: "plan", title: `Made one post now: “${post.title}”`.slice(0, 200), body: post.why || answer.summary.trim(), costMicroUsd: meter.cost(),
+    data: { one: true, groupId, posts: [{ title: post.title, day: post.day, time: post.time, format, platforms: post.platforms, experiment: post.idea.experiment }] },
+  });
+  return { status: "ok", title: post.title, format };
+}
+
 /** Which piece of thinking is due, in the order a new workspace needs them. */
 export function nextThinking(row: PilotRow, now: number): Stamp | null {
   // The website first: everything after it is written from what it says.

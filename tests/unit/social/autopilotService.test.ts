@@ -29,7 +29,7 @@ vi.mock('@/services/supabase/config', () => ({
   },
 }));
 
-import { approveAutopilotPosts, postAutopilotNow, saveAutopilot, saveAutopilotText, setAutopilotMedia, settingsOfRow } from '@/services/social/autopilot';
+import { approveAutopilotPosts, mediaJobsOf, postAutopilotNow, saveAutopilot, saveAutopilotText, setAutopilotMedia, settingsOfRow } from '@/services/social/autopilot';
 import { DEFAULT_CUSTOM, DEFAULT_SETTINGS } from '../../../api/_social/shared/autopilot';
 
 const WS = '11111111-1111-4111-8111-111111111111';
@@ -113,6 +113,19 @@ describe('Post now', () => {
   it('says so in plain words when the database says no', async () => {
     h.error = { message: 'permission denied for table social_content' };
     await expect(postAutopilotNow([{ id: 'p1', status: 'in_review' }], 'u1')).rejects.toThrow('The post could not be sent just now. Please try again.');
+  });
+});
+
+describe('the pictures and videos being made, as the screen reads them', () => {
+  it('keeps what each job is, its step and its times; anything odd falls back to safe values', () => {
+    expect(mediaJobsOf([
+      { id: 'j1', post_group_id: 'g1', kind: 'video', status: 'running', attempts: 1, error: null, created_at: '2026-11-24T09:50:00Z', updated_at: '2026-11-24T09:57:00Z' },
+      { id: 'j2', post_group_id: 'g2', kind: 'gif', status: 'lost', attempts: -3 },
+      { id: 'j3', kind: 'image', status: 'waiting' },
+    ])).toEqual([
+      { id: 'j1', groupId: 'g1', kind: 'video', status: 'running', attempts: 1, error: '', createdAt: '2026-11-24T09:50:00Z', updatedAt: '2026-11-24T09:57:00Z' },
+      { id: 'j2', groupId: 'g2', kind: 'image', status: 'waiting', attempts: 0, error: '', createdAt: '', updatedAt: '' },
+    ]);
   });
 });
 
