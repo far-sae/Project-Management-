@@ -19,6 +19,7 @@ import { listAccounts, listMailboxStatus } from '@/services/supabase/email';
 import { SetupChecklist } from '@/components/email/SetupChecklist';
 import { PageHeader } from '@/components/common/PageHeader';
 import { WarmupServiceCard } from '@/components/email/WarmupServiceCard';
+import { ReplyLabelsSetting } from '@/components/email/ReplyLabelsSetting';
 
 /**
  * The parts of the page are tabs along the top. Prospects and Groups lead, in
@@ -229,6 +230,8 @@ export const Email: React.FC = () => {
 
         <TabsContent value="settings">
           <SettingsTab orgId={orgId} isAdmin={isAdmin} orgTimezone={organization?.settings?.timezone ?? 'UTC'} />
+          {/* This workspace's own switch: the AI gives each new reply a label (off until an owner or admin turns it on). */}
+          <ReplyLabelsSetting workspaceId={workspaceId} isAdmin={isAdmin} />
           <WarmupServiceCard orgId={orgId} isAdmin={isAdmin} />
           <p className="mt-6 text-sm text-muted-foreground">
             To let Claude or ChatGPT send email for you, go to <Link className="font-medium text-foreground underline underline-offset-2" to="/settings?tab=connectors">Settings, Connectors</Link>.

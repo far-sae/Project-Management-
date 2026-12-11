@@ -15,6 +15,7 @@ import { sendEmailToCompany } from "./companyEmail.js";
 import { FAILED_MESSAGE, NOT_FOUND_MESSAGE, setupSentence, TABLES_MISSING_MESSAGE } from "./messages.js";
 import { getOverview, setUp } from "./overview.js";
 import { aiTurn } from "./aiChat.js";
+import { getReplyLabelSettings, labelDueReplies, labelReply, saveReplyLabelSettings, setReplyLabel } from "./replyLabels.js";
 import { getRules, listPeople, listWorkspaces, saveRules } from "./rules.js";
 import { runDue } from "./runner.js";
 import { getRun, listRuns, nudge, replied, stop } from "./runs.js";
@@ -122,6 +123,15 @@ async function userRoute(deps: AutoDeps, r: RouteRequest, user: SignedInUser): P
     return notFound();
   }
 
+  // The label of a reply (Email, Inbox tab, and the CRM inbox): the workspace's switch, the Label button, a label by hand.
+  if (head === "reply-labels" && n === 2) {
+    if (second === "settings" && get) return ok(await getReplyLabelSettings(deps, user));
+    if (second === "settings" && post) return ok(await saveReplyLabelSettings(deps, user, body));
+    if (second === "label" && post) return ok(await labelReply(deps, user, body));
+    if (second === "set" && post) return ok(await setReplyLabel(deps, user, body));
+    return notFound();
+  }
+
   if (head === "approvals") {
     if (n === 1 && get) return ok(await listApprovals(deps, user));
     if (n === 3 && post && third === "approve") return ok(await approve(deps, user, second, body));
@@ -147,6 +157,8 @@ export async function route(deps: AutoDeps, r: RouteRequest): Promise<RouteResul
         await sendDueCrmEmails(deps);
         // After the reminders above, so a follow-up first seen today gets its own reminder and not two lines at once.
         await remindOverdueDaily(deps.store, nowOf(deps)).catch((e) => console.error("[automation] overdue summary not sent", e instanceof Error ? e.name : "unknown"));
+        // New replies get their label, in the workspaces that switched it on (never throws, and keeps to a short time).
+        await labelDueReplies(deps);
         return ok(await runDue(deps));
       }
       return notFound();

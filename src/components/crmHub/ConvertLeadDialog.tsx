@@ -20,6 +20,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { hotDay, hotDealNote, type HotLeadReason } from '@/lib/crmHotLead';
 
 interface Props {
   lead: CrmContact | null;
@@ -34,13 +35,18 @@ interface Props {
    * lead that is not a customer yet; the window then offers it.
    */
   onMarkClient?: () => void | Promise<void>;
+  /**
+   * Why the lead is hot, when the deal is opened from an interested reply: the
+   * window shows it, and it is written in the new deal's notes.
+   */
+  hotReason?: HotLeadReason | null;
 }
 
 const NONE = '__none__';
 const NEW = '__new__';
 
 /** Qualified lead → deal in the pipeline, linked to the person and their company. */
-export const ConvertLeadDialog: React.FC<Props> = ({ lead, stages, companies, open, onOpenChange, onConverted, onMarkClient }) => {
+export const ConvertLeadDialog: React.FC<Props> = ({ lead, stages, companies, open, onOpenChange, onConverted, onMarkClient, hotReason = null }) => {
   const { user } = useAuth();
   const { organization } = useOrganization();
   const navigate = useNavigate();
@@ -103,6 +109,7 @@ export const ConvertLeadDialog: React.FC<Props> = ({ lead, stages, companies, op
         expectedCloseDate: closeDate || null,
         companyId: companyChoice === NONE || companyChoice === NEW ? null : companyChoice,
         newCompanyName: companyChoice === NEW ? newCompany : null,
+        notes: hotReason ? hotDealNote(hotReason) : null,
       });
       if (currencyNotSaved(currency, deal, companyCurrency)) {
         toast.warning(`Saved, but in ${companyCurrency}. Deals in another currency are not switched on yet.`);
@@ -140,6 +147,15 @@ export const ConvertLeadDialog: React.FC<Props> = ({ lead, stages, companies, op
             >
               {marking && <Loader2 className="animate-spin" aria-hidden />}Mark as existing client
             </Button>
+          </div>
+        )}
+
+        {/* Their own words, shown as plain text. They go with the deal only when the person converts. */}
+        {hotReason && (
+          <div className="rounded-md border border-success/30 bg-success-soft px-3 py-2 text-sm">
+            <p className="font-medium text-foreground">Why this lead is hot</p>
+            <p className="mt-0.5 text-pretty break-words text-foreground">“{hotReason.quote}”</p>
+            <p className="mt-1 text-xs text-muted-foreground">From their reply of {hotDay(hotReason.at)}. This goes on the deal as a note.</p>
           </div>
         )}
 

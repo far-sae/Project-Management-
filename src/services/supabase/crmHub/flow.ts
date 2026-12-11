@@ -28,6 +28,8 @@ export interface ConvertLeadInput {
   companyId?: string | null;
   /** … the name of a new company to create for this lead. */
   newCompanyName?: string | null;
+  /** What to write in the deal's notes, e.g. why the lead is hot. */
+  notes?: string | null;
 }
 
 /**
@@ -59,6 +61,7 @@ export async function convertLeadToDeal(input: ConvertLeadInput): Promise<{ deal
       contactId: input.lead.id,
       expectedCloseDate: input.expectedCloseDate ?? null,
       source: input.lead.source,
+      ...(input.notes?.trim() ? { notes: input.notes.trim() } : {}),
     },
     input.actorId,
   );

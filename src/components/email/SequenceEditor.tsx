@@ -17,6 +17,9 @@ import { toast } from 'sonner';
 import { format } from 'date-fns';
 import { listAccounts, listMailboxStatus, listSuppressions } from '@/services/supabase/email';
 import { readiness, sendingConnected, type Readiness } from '@/lib/email/readiness';
+import { whySequenceNotSending } from '@/lib/email/whyNotSending';
+import { useSendingState } from '@/hooks/useSendingState';
+import { NotSendingLine } from './NotSendingLine';
 import { buildMessage } from '@/lib/email/message';
 import { applySignature } from '@/lib/email/signature';
 import { placeholdersUsed } from '@/lib/email/richText';
@@ -466,6 +469,8 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
    * reads as if nothing happened.
    */
   const [audienceKey, setAudienceKey] = useState(0);
+  // The mailboxes and the sending hours, for the line that says why the sequence is not sending.
+  const { state: sendingState } = useSendingState(orgId, workspaceId);
 
   const loadSequence = useCallback(async () => {
     const { sequence: loaded, steps } = await getSequence(sequenceId);
@@ -962,6 +967,14 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
     : forms.find((f) => f.stepIndex === previewStepIndex) ?? null;
   const firstSubject = forms.find((f) => f.stepIndex === 0)?.subject ?? '';
   const days = dayNumbers(forms.map((f) => (f.stepIndex === 0 ? 0 : Number(f.delayHours) || 0)));
+  // Why it is not sending, once its people are known: a reason worked out from half the facts could be wrong.
+  const notSending = enrollmentsLoading
+    ? null
+    : whySequenceNotSending(
+        sequence,
+        { total: enrollments.length, active: enrollments.filter((e) => e.status === 'active').length, paused: enrollments.filter((e) => e.status === 'paused').length },
+        sendingState,
+      );
 
   return (
     <div className="space-y-6">
@@ -1008,6 +1021,11 @@ export const SequenceEditor: React.FC<SequenceEditorProps> = ({
             )}
           </div>
         </CardHeader>
+        {notSending && (
+          <CardContent className="pt-0">
+            <NotSendingLine why={notSending} />
+          </CardContent>
+        )}
       </Card>
 
       <Tabs value={tab} onValueChange={(v) => setTab(v as EditorTab)}>

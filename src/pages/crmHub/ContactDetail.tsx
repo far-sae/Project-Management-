@@ -1,6 +1,6 @@
 import { publicMessage } from '@/lib/publicError';
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   CalendarPlus, Check, ChevronLeft, Copy, Handshake, History, Loader2, Mail,
   MoreHorizontal, Pencil, Phone, Plus, StickyNote, Trash2, Video,
@@ -64,6 +64,8 @@ import { LeadReachDialog, type ReachKind } from '@/components/crmHub/LeadReachDi
 import { SmartFieldValue } from '@/components/crmHub/SmartFieldValue';
 import { LeadMeetings } from '@/components/crmHub/LeadMeetings';
 import { ConvertLeadDialog } from '@/components/crmHub/ConvertLeadDialog';
+import { HotLeadCard } from '@/components/crmHub/HotLeadCard';
+import { hotReasonOfLead, type HotReason } from '@/services/replyLabels';
 import { CustomFieldsEditor } from '@/components/crmHub/CustomFieldsEditor';
 import { rowsProblem } from '@/lib/crmFieldTypes';
 import { useFieldDefs } from '@/services/supabase/crmHub/fieldDefs';
@@ -319,6 +321,28 @@ export const CrmContactDetailPage: React.FC = () => {
   const [showEdit, setShowEdit] = useState(false);
   const [showDelete, setShowDelete] = useState(false);
   const [showConvert, setShowConvert] = useState(false);
+  // "Why this lead is hot": the words of their newest interested reply (a reply's label, migration 276), or none.
+  const [hot, setHot] = useState<HotReason | null>(null);
+  /** The deal window was opened from that reply or its card: the words go onto the deal. */
+  const [dealFromHot, setDealFromHot] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    let live = true;
+    setHot(null);
+    if (!id) return;
+    void hotReasonOfLead(id).then((reason) => { if (live) setHot(reason); });
+    return () => { live = false; };
+  }, [id]);
+  // "Open a deal" on a reply in the inbox leads here with ?deal=hot: the deal window opens, ready. A person still decides.
+  const wantsHotDeal = searchParams.get('deal') === 'hot';
+  useEffect(() => {
+    if (!wantsHotDeal || !contact) return;
+    setDealFromHot(true);
+    setShowConvert(true);
+    const next = new URLSearchParams(searchParams);
+    next.delete('deal');
+    setSearchParams(next, { replace: true });
+  }, [wantsHotDeal, contact, searchParams, setSearchParams]);
   const [showLog, setShowLog] = useState(false);
   // Ringing the lead from the browser: owners and admins, once a phone provider is set up.
   const calling = useCalling();
@@ -1004,6 +1028,7 @@ export const CrmContactDetailPage: React.FC = () => {
 
           {/* SIDE: details and tags. First on phones, so the lead can be called or emailed at once. */}
           <aside className="order-first flex min-w-0 flex-col gap-6 lg:order-none">
+            <HotLeadCard reason={hot} onOpenDeal={() => { setDealFromHot(true); setShowConvert(true); }} />
             <Section
               title="Details"
               action={
@@ -1116,7 +1141,8 @@ export const CrmContactDetailPage: React.FC = () => {
         stages={stages}
         companies={companyOptions}
         open={showConvert}
-        onOpenChange={setShowConvert}
+        onOpenChange={(open) => { setShowConvert(open); if (!open) setDealFromHot(false); }}
+        hotReason={dealFromHot ? hot : null}
         onConverted={refresh}
         onMarkClient={() => saveStep('customer')}
       />

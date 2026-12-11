@@ -2,6 +2,7 @@ import type { Credits } from "../_credits/credits.js";
 import type { MailDeps } from "../_signroom/mail.js";
 import type { AutoClaude } from "./ai.js";
 import type { AiChatStore } from "./aiChatStore.js";
+import type { ReplyLabelStore } from "./replyLabels.js";
 import type { AutoStore } from "./store.js";
 
 /**
@@ -25,6 +26,8 @@ export type AutoDeps = {
   credits?: Credits;
   /** What the AI page's server reads to decide who may use which agent. The AI page is not available when left out. */
   aiChat?: AiChatStore;
+  /** Where the labels of replies are kept (migration 276). Replies are not labelled when left out. */
+  replyLabels?: ReplyLabelStore;
   /** Keeps the function alive for work that goes on after the reply (Vercel's waitUntil when omitted). */
   keepAlive?: (work: Promise<unknown>) => void;
 };

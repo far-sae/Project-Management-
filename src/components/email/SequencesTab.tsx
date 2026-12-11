@@ -22,7 +22,10 @@ import {
 } from '@/services/supabase/emailSequences';
 import type { EmailSequence, SequenceStatus } from '@/lib/email/types';
 import { percent } from '@/lib/email/sequenceView';
+import { whySequenceNotSending } from '@/lib/email/whyNotSending';
+import { useSendingState } from '@/hooks/useSendingState';
 import { SequenceEditor } from './SequenceEditor';
+import { NotSendingLine } from './NotSendingLine';
 import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
 import { usePagedList } from '@/hooks/usePagedList';
 
@@ -90,6 +93,8 @@ export const SequencesTab: React.FC<SequencesTabProps> = ({ orgId, workspaceId }
    */
   const [waiting, setWaiting] = useState(0);
   const [stats, setStats] = useState<Record<string, SequenceStats>>({});
+  // The mailboxes and the sending hours, for the line that says why a sequence is not sending.
+  const { state: sendingState } = useSendingState(orgId, workspaceId);
   /** The sequence whose switch is being thrown. */
   const [switching, setSwitching] = useState<string | null>(null);
   /** Open the editor with its check before going live already showing. */
@@ -260,6 +265,9 @@ export const SequencesTab: React.FC<SequencesTabProps> = ({ orgId, workspaceId }
                     {pages.shown.map((sequence) => {
                       const n = stats[sequence.id] ?? EMPTY_STATS;
                       const delivered = n.delivered || n.sent;
+                      // Only once its numbers are read: without them "nobody is in it" would be a guess.
+                      const known = stats[sequence.id];
+                      const why = known ? whySequenceNotSending(sequence, { total: known.people, active: known.active, paused: known.paused }, sendingState) : null;
                       return (
                         <tr
                           key={sequence.id}
@@ -275,6 +283,7 @@ export const SequencesTab: React.FC<SequencesTabProps> = ({ orgId, workspaceId }
                               {sequence.name}
                             </button>
                             <p className="text-xs text-muted-foreground">Made {format(sequence.createdAt, 'MMM d, yyyy')}</p>
+                            <NotSendingLine why={why} className="mt-1 max-w-md" />
                           </td>
                           <td className="px-3 py-2.5">{sequenceStatusBadge(sequence.status)}</td>
                           <td className="px-3 py-2.5 text-right tabular-nums">{n.steps}</td>

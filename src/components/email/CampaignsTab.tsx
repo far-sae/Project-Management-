@@ -25,7 +25,10 @@ import { useCredits } from '@/hooks/useCredits';
 import { warmupStatus } from '@/services/email/warmup';
 import type { WarmupStatus } from '../../../api/_warmup/shared/types';
 import { cn } from '@/lib/utils';
+import { useSendingState } from '@/hooks/useSendingState';
+import { whyCampaignNotSending } from '@/lib/email/whyNotSending';
 import { FullEmailDialog } from './FullEmailDialog';
+import { NotSendingLine } from './NotSendingLine';
 import { CampaignResults } from './CampaignResults';
 import { ActivityPaged } from '@/components/crmHub/ActivityPaged';
 import { usePagedList } from '@/hooks/usePagedList';
@@ -190,6 +193,8 @@ export const CampaignsTab: React.FC<CampaignsTabProps> = ({
   // Emails wait in the queue while the team cannot pay for one (once refusing for credits is on).
   const { credits } = useCredits();
   const outOfCredits = Boolean(credits && credits.enforced && !credits.unlimited && credits.balance < (credits.costs.email_sent ?? 0.1));
+  // The mailboxes and the sending hours, for the line that says why a campaign is not sending.
+  const { state: sendingState, refresh: refreshSendingState } = useSendingState(orgId, workspaceId);
 
   const chartData = useMemo<StackedDatum[]>(
     () => campaigns.slice(0, CHART_CAMPAIGNS).reverse().map((c) => ({
@@ -207,9 +212,9 @@ export const CampaignsTab: React.FC<CampaignsTabProps> = ({
   useEffect(() => {
     const hasSending = campaigns.some((c) => c.status === 'sending');
     if (!hasSending) return;
-    const interval = setInterval(() => { void load(true); }, POLL_MS);
+    const interval = setInterval(() => { void load(true); refreshSendingState(); }, POLL_MS);
     return () => clearInterval(interval);
-  }, [campaigns, load]);
+  }, [campaigns, load, refreshSendingState]);
 
   const change = async (campaign: EmailCampaign, work: () => Promise<void>) => {
     setChangingId(campaign.id);
@@ -407,6 +412,7 @@ export const CampaignsTab: React.FC<CampaignsTabProps> = ({
                     const expanded = expandedId === campaign.id;
                     const messages = messagesByCampaign[campaign.id] ?? [];
                     const figures = campaignFigures(campaign);
+                    const why = whyCampaignNotSending({ status: campaign.status, accountId: campaign.accountId, scheduledAt: campaign.scheduledAt, queuedCount: figures.stillToSend }, sendingState);
                     return (
                       <div key={campaign.id} data-campaign={campaign.id} className="border border-border rounded-lg overflow-hidden">
                         <div
@@ -473,7 +479,8 @@ export const CampaignsTab: React.FC<CampaignsTabProps> = ({
                         )}
                         {/* Outside the row above, which opens the campaign when pressed. */}
                         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2">
-                          <p className="text-xs text-muted-foreground">{CONTROL_HINT[campaign.status]}</p>
+                          {/* Why it is not sending, with the fix; when it is going out (or the reason is not known), what its buttons do. */}
+                          {why ? <NotSendingLine why={why} className="min-w-0 flex-1" /> : <p className="text-xs text-muted-foreground">{CONTROL_HINT[campaign.status]}</p>}
                           <div className="flex items-center gap-2">
                             {(campaign.status === 'sending' || campaign.status === 'scheduled') && (
                               <Button size="sm" variant="outline" disabled={changingId === campaign.id} onClick={() => void handlePause(campaign)}>
