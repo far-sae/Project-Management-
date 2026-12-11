@@ -15,6 +15,7 @@ import { sendEmailToCompany } from "./companyEmail.js";
 import { FAILED_MESSAGE, NOT_FOUND_MESSAGE, setupSentence, TABLES_MISSING_MESSAGE } from "./messages.js";
 import { getOverview, setUp } from "./overview.js";
 import { aiTurn } from "./aiChat.js";
+import { checkDraft, getDraftCheckSettings, saveDraftCheckSettings, translateReply, writeVersionB } from "./drafts.js";
 import { getReplyLabelSettings, labelDueReplies, labelReply, saveReplyLabelSettings, setReplyLabel } from "./replyLabels.js";
 import { getRules, listPeople, listWorkspaces, saveRules } from "./rules.js";
 import { runDue } from "./runner.js";
@@ -131,6 +132,18 @@ async function userRoute(deps: AutoDeps, r: RouteRequest, user: SignedInUser): P
     if (second === "set" && post) return ok(await setReplyLabel(deps, user, body));
     return notFound();
   }
+
+  // AI drafts: the workspace's switch for the check, version B of an A/B test, and the check of one draft.
+  if (head === "draft-check" && n === 2) {
+    if (second === "settings" && get) return ok(await getDraftCheckSettings(deps, user));
+    if (second === "settings" && post) return ok(await saveDraftCheckSettings(deps, user, body));
+    if (second === "version-b" && post) return ok(await writeVersionB(deps, user, body));
+    if (second === "check" && post) return ok(await checkDraft(deps, user, body));
+    return notFound();
+  }
+
+  // A reply in the reader's language (Email, Inbox tab, the CRM inbox and the lead's page).
+  if (head === "reply-translations" && second === "translate" && n === 2 && post) return ok(await translateReply(deps, user, body));
 
   if (head === "approvals") {
     if (n === 1 && get) return ok(await listApprovals(deps, user));

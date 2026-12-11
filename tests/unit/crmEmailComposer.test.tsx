@@ -9,7 +9,10 @@ const h = vi.hoisted(() => ({
   templates: [] as unknown[],
   created: [] as unknown[],
   ai: vi.fn(),
+  check: vi.fn(),
 }));
+
+vi.mock('@/services/drafts', () => ({ checkDraft: h.check }));
 
 vi.mock('@/services/supabase/crmHub/emailTemplates', () => ({
   listEmailTemplates: vi.fn(async () => h.templates),
@@ -45,6 +48,7 @@ beforeEach(() => {
   ];
   h.created = [];
   h.ai.mockReset();
+  h.check.mockReset();
 });
 afterEach(cleanup);
 
@@ -94,6 +98,78 @@ describe('writing an email', () => {
     await waitFor(() => expect(now().body).toBe('Dear Elena, here is your invoice.'));
     expect(h.ai).toHaveBeenCalledWith('ai/email', expect.objectContaining({ kind: 'invoice', instructions: 'thank them for the project', facts: VALUES }));
     expect(screen.getByText(/Written by AI\. Read it before you send it\./)).toBeTruthy();
+  });
+
+  it('has the AI draft checked against what the business offers, and shows what to look at again', async () => {
+    h.ai.mockResolvedValue({ subject: 'A website for you', message: 'Dear Elena, we guarantee twice as many bookings.', ticket: 'ticket-1' });
+    let checked: (v: unknown) => void = () => undefined;
+    h.check.mockReturnValue(new Promise((resolve) => { checked = resolve; }));
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Write with AI' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Write it' }));
+    // The draft is there at once; the check follows it.
+    await waitFor(() => expect(now().body).toBe('Dear Elena, we guarantee twice as many bookings.'));
+    expect(await screen.findByText('Checking the claims')).toBeTruthy();
+    expect(h.check).toHaveBeenCalledWith('w', { subject: 'A website for you', body: 'Dear Elena, we guarantee twice as many bookings.', ticket: 'ticket-1' });
+    checked({ status: 'checked', claims: [{ quote: 'we guarantee twice as many bookings.', reason: 'Your facts show no guarantee.' }] });
+    expect(await screen.findByText('Check this claim')).toBeTruthy();
+    expect(screen.getByText('Your facts show no guarantee.')).toBeTruthy();
+    // It never changes the draft, and the person can still write.
+    expect(now().body).toBe('Dear Elena, we guarantee twice as many bookings.');
+    expect((screen.getByLabelText('Message') as HTMLTextAreaElement).disabled).toBe(false);
+  });
+
+  it('asks for no check when the server gave no ticket', async () => {
+    h.ai.mockResolvedValue({ subject: 'Invoice INV-0007', message: 'Dear Elena, here is your invoice.' });
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Write with AI' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Write it' }));
+    await waitFor(() => expect(now().body).toBe('Dear Elena, here is your invoice.'));
+    expect(h.check).not.toHaveBeenCalled();
+  });
+
+  it('writes in the lead’s language, and shows the same email in English to read only', async () => {
+    h.ai.mockResolvedValue({
+      subject: 'Un nuovo sito', message: 'Buongiorno Elena,\n\nrealizziamo siti web.', language: 'it',
+      reading: { subject: 'A new website', message: 'Good morning Elena,\n\nWe build websites.' },
+    });
+    const InItalian: React.FC = () => {
+      const [email, setEmail] = useState({ subject: '', body: '' });
+      return (
+        <MemoryRouter>
+          <EmailComposer kind="lead" language="it" workspaceId="w" values={{ name: 'Elena Rossi', company: 'Sam Studio' }} value={email} onChange={setEmail} />
+          <output data-testid="now">{JSON.stringify(email)}</output>
+        </MemoryRouter>
+      );
+    };
+    render(<InItalian />);
+    fireEvent.click(screen.getByRole('button', { name: 'Write with AI' }));
+    expect(screen.getByText(/It is written in Italian, the language set on this lead/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Write it' }));
+    await waitFor(() => expect(now().body).toBe('Buongiorno Elena,\n\nrealizziamo siti web.'));
+    expect(h.ai).toHaveBeenCalledWith('ai/email', expect.objectContaining({ kind: 'lead', language: 'it' }));
+    expect(screen.getByText(/Written in Italian/)).toBeTruthy();
+    expect(screen.queryByText(/We build websites/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show in English' }));
+    const reading = screen.getByRole('region', { name: 'The email in English, to read only' });
+    expect(reading.textContent).toContain('A new website');
+    expect(reading.textContent).toContain('We build websites.');
+    expect(within(reading).getByText(/The email is sent in Italian/)).toBeTruthy();
+    // Reading it in English changes nothing of what is sent.
+    expect(now()).toEqual({ subject: 'Un nuovo sito', body: 'Buongiorno Elena,\n\nrealizziamo siti web.' });
+    fireEvent.click(screen.getByRole('button', { name: 'Hide the English' }));
+    expect(screen.queryByRole('region', { name: 'The email in English, to read only' })).toBeNull();
+  });
+
+  it('sends no language along for a lead that has none', async () => {
+    h.ai.mockResolvedValue({ subject: 'Invoice INV-0007', message: 'Dear Elena, here is your invoice.' });
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Write with AI' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Write it' }));
+    await waitFor(() => expect(h.ai).toHaveBeenCalledWith('ai/email', expect.anything()));
+    expect(h.ai.mock.calls.find((c) => c[0] === 'ai/email')?.[1]).not.toHaveProperty('language');
+    expect(screen.queryByText(/Written in/)).toBeNull();
   });
 
   it('for a document only to read: its own starting words, and AI is told what it is', async () => {

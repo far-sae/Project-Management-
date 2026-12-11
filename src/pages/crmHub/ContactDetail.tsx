@@ -66,6 +66,8 @@ import { LeadMeetings } from '@/components/crmHub/LeadMeetings';
 import { ConvertLeadDialog } from '@/components/crmHub/ConvertLeadDialog';
 import { HotLeadCard } from '@/components/crmHub/HotLeadCard';
 import { hotReasonOfLead, type HotReason } from '@/services/replyLabels';
+import { LeadLanguage } from '@/components/crmHub/LeadLanguage';
+import type { LanguageCode } from '@/services/drafts';
 import { CustomFieldsEditor } from '@/components/crmHub/CustomFieldsEditor';
 import { rowsProblem } from '@/lib/crmFieldTypes';
 import { useFieldDefs } from '@/services/supabase/crmHub/fieldDefs';
@@ -325,6 +327,9 @@ export const CrmContactDetailPage: React.FC = () => {
   const [hot, setHot] = useState<HotReason | null>(null);
   /** The deal window was opened from that reply or its card: the words go onto the deal. */
   const [dealFromHot, setDealFromHot] = useState(false);
+  // The language this lead reads (migration 280; null: the same as ours). The Language field reads it; AI then writes in it.
+  const [leadLanguage, setLeadLanguage] = useState<LanguageCode | null>(null);
+  useEffect(() => { setLeadLanguage(null); }, [id]);
   const [searchParams, setSearchParams] = useSearchParams();
   useEffect(() => {
     let live = true;
@@ -1028,7 +1033,12 @@ export const CrmContactDetailPage: React.FC = () => {
 
           {/* SIDE: details and tags. First on phones, so the lead can be called or emailed at once. */}
           <aside className="order-first flex min-w-0 flex-col gap-6 lg:order-none">
-            <HotLeadCard reason={hot} onOpenDeal={() => { setDealFromHot(true); setShowConvert(true); }} />
+            <HotLeadCard
+              reason={hot} onOpenDeal={() => { setDealFromHot(true); setShowConvert(true); }}
+              // The reply the words are from can be translated on the card; its offer may set the lead's language.
+              reply={hot ? { workspaceId: contact.workspaceId ?? null, source: hot.source, replyId: hot.replyId } : undefined}
+              onLanguageSet={setLeadLanguage}
+            />
             <Section
               title="Details"
               action={
@@ -1103,6 +1113,8 @@ export const CrmContactDetailPage: React.FC = () => {
                   <StatusPill tone={stepInfo.tone} title={stepInfo.hint}>{stepInfo.label}</StatusPill>
                 </Detail>
                 <Detail label="Added">{formatDate(contact.createdAt)}</Detail>
+                {/* The language this lead reads: AI writes its emails to them in it. Nothing shows before the database keeps it. */}
+                <LeadLanguage contactId={contact.id} value={leadLanguage} onChange={setLeadLanguage} />
               </dl>
               {customFields.length > 0 && (
                 <div className="flex flex-col gap-2 border-t border-border px-4 py-3">
@@ -1184,7 +1196,7 @@ export const CrmContactDetailPage: React.FC = () => {
           open={writingEmail}
           onOpenChange={(open) => { setWritingEmail(open); if (!open) setEmailTo(null); }}
           workspaceId={contact.workspaceId}
-          lead={{ id: contact.id, name: fullName, email: emailTo ?? contact.email ?? '' }} onSent={() => void refresh()}
+          lead={{ id: contact.id, name: fullName, email: emailTo ?? contact.email ?? '', language: leadLanguage }} onSent={() => void refresh()}
         />
       )}
 

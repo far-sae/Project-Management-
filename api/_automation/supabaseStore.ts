@@ -252,6 +252,8 @@ function leadFrom(r: Row): Lead {
     notes: str(r.notes),
     created: r.created_at,
     isProspect: r.is_prospect === true,
+    // Not there before migration 280: the lead then reads our own language.
+    language: str(r.language),
   };
 }
 

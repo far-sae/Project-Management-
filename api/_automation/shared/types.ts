@@ -233,6 +233,12 @@ export type Approval = {
   stepN: number;
   /** For a `send_email` action: the lead's own address the message will go to. Null for every other action. */
   to: string | null;
+  /**
+   * For a pending `send_email` action: lets the person who reviews it have the
+   * agent's email checked for unsupported claims (draft-check/check). Made
+   * for this person and these words; left out when no ticket can be made.
+   */
+  checkTicket?: string;
 };
 
 // ── The overview screen ─────────────────────────────────────────────────

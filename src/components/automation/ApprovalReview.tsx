@@ -1,5 +1,6 @@
 // Approvals: the list with Review / Approve / Reject, the dialog that shows the whole action, and the reject question.
-import React, { useId, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
+import { DraftCheckResult, useDraftCheck } from '@/components/email/DraftCheck';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Approval } from '../../../api/_automation/shared/types';
@@ -34,6 +35,16 @@ const ReviewForm: React.FC<{
   const [body, setBody] = useState(email?.body ?? '');
   const changed = email !== null && (subject !== email.subject || body !== email.body);
   const incomplete = email !== null && (!subject.trim() || !body.trim());
+  // The agent's email is an AI draft: it is read against what the business offers when the person opens it.
+  // It only points sentences out: approving, changing and rejecting stay as they are.
+  const { workspaceId } = useAutomation();
+  const check = useDraftCheck(workspaceId);
+  const runCheck = check.run;
+  useEffect(() => {
+    if (email && approval.checkTicket) void runCheck({ subject: email.subject, body: email.body, ticket: approval.checkTicket });
+    // Once for an approval: the words that were checked are the agent's own, not what is typed afterwards.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [approval.id]);
 
   return (
     // Enter in the subject line must not send the email: only the Approve button approves.
@@ -66,6 +77,7 @@ const ReviewForm: React.FC<{
                 ? 'The email goes out as you changed it.'
                 : 'You can change the subject and the text before you approve.'}
           </p>
+          <DraftCheckResult state={check.state} />
         </div>
       ) : (
         <p className="whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-foreground">

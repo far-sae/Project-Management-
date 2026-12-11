@@ -94,6 +94,8 @@ export type DraftDeps = {
   saveUsage?: (usage: AiUsage) => void | Promise<void>;
   /** The team's credits: every AI call here is charged to them. Nothing is charged when left out. */
   credits?: Credits;
+  /** What the ticket of an AI email is signed with, so that email can be checked for unsupported claims (api/_automation/draftTicket.ts). No ticket when left out. */
+  draftSecret?: string;
 };
 
 /** The whole reply, thinking included, must finish inside this. */
