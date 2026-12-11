@@ -30,6 +30,14 @@ export const COMPLETION_REQUEUES = 7;
 export const CRON_LIMIT = 50;
 export const RUN_BUDGET_MS = 200_000;
 
+/**
+ * The purpose of an automatic deadline reminder (reminders.ts), on its job and
+ * on its delivery row. Its record is kept in sr_reminders, beside the
+ * agreement: the job runner writes nothing about it into the agreement's own
+ * history, which is the signing record.
+ */
+export const AUTO_REMINDER = "auto-reminder";
+
 /** Seconds before a refused job is tried again: 60, 120, 240 … capped at an hour (Ruling B2). */
 export function backoffSeconds(attempts: number): number {
   return Math.min(3600, 60 * 2 ** (attempts - 1));
@@ -103,7 +111,7 @@ export async function queueMail(
     text: string;
     /** The same email as a page. */
     html?: string;
-    purpose: "invite" | "reminder" | "completion" | "notice";
+    purpose: "invite" | "reminder" | "completion" | "notice" | typeof AUTO_REMINDER;
     dedupe: string;
     attachments?: JobAttachment[];
     fromMailbox?: string;

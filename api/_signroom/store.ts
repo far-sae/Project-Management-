@@ -29,6 +29,9 @@ import { outsideFence } from "./adminFence.js";
 import { deleteMailbox, loadMailbox, markMailbox, upsertMailbox, type MailboxRow } from "./mailbox/store.js";
 import * as crm from "./crmEmailStore.js";
 import type { CrmEmailSettings, CrmMailboxRow, MailboxReadingRow, MailboxRef, MailboxReply, OpenLeadEmail } from "./crmEmailStore.js";
+import * as rem from "./reminderStore.js";
+import type { NewReminderPlan, Reminder, ReminderDoc, ReminderPatch, ReminderPlan } from "./reminderStore.js";
+import type { ReminderKind } from "./shared/reminderTimes.js";
 
 /** An agreement plus the server-only compare-and-set counter (never sent to the browser). */
 export type StoredAgreement = Agreement & { rowVersion: number };
@@ -378,6 +381,30 @@ export interface Store {
   openLeadEmails(workspaceId: string, mailbox: MailboxRef, since: string, limit: number): Promise<OpenLeadEmail[]>;
   /** record_crm_mailbox_reply(): the answer's id, or null when it answers nothing (or was recorded already). */
   recordCrmMailboxReply(r: MailboxReply): Promise<string | null>;
+
+  // Automatic reminders (migration 282; reminderStore.ts). Before that file is run every one of these but
+  // remindersReady and noEmailReason throws a StoreError that setupSentence() knows.
+  /** A document's "Send reminders automatically" row, or null when it never had one. */
+  getReminderPlan(doc: ReminderDoc): Promise<ReminderPlan | null>;
+  /** Switches a document's reminders on or off (its one row is made or changed). */
+  saveReminderPlan(plan: NewReminderPlan): Promise<ReminderPlan>;
+  /** "Stop reminders". False when the document has no row. */
+  stopReminderPlan(doc: ReminderDoc, by: string): Promise<boolean>;
+  /** Switched-on plans whose deadline is between two days (YYYY-MM-DD), the nearest first. */
+  listReminderPlansDue(from: string, to: string, limit: number): Promise<ReminderPlan[]>;
+  listReminders(planIds: string[]): Promise<Reminder[]>;
+  /** Reminders handed to the job runner whose outcome is not written down yet. */
+  listQueuedReminders(limit: number): Promise<Reminder[]>;
+  /** Takes a reminder for this run ("sending"); null when its row is already there. */
+  claimReminder(r: { planId: string; workspaceId: string; kind: ReminderKind; recipientKey: string; recipient: string }): Promise<Reminder | null>;
+  /** Takes a failed reminder for one more try; false when another run already did. */
+  retryReminder(id: string, attempts: number): Promise<boolean>;
+  /** Writes how a reminder ended; only a row still in `from` moves. */
+  settleReminder(id: string, from: Reminder["status"], patch: ReminderPatch): Promise<boolean>;
+  /** True once the reminders' tables are there. */
+  remindersReady(): Promise<boolean>;
+  /** Why an address must get no email (the do-not-email list, or a person who asked to be deleted), or null. */
+  noEmailReason(workspaceId: string, address: string): Promise<"list" | "erased" | null>;
 }
 
 /** An upload ticket is good for this long. */
@@ -414,6 +441,8 @@ function workspaceFrom(r: Row): Workspace {
     ...(r.logo ? { logo: r.logo } : {}),
     ...(branding ? { branding } : {}),
     retentionDays: num(r.retention_days),
+    // A column migration 282 adds: before it is run, and unless it was switched off, new documents start with reminders ticked.
+    ...(r.auto_reminders === false ? { autoReminders: false } : {}),
     suspended: false,
     created: r.created_at,
   };
@@ -987,6 +1016,8 @@ export function supabaseStore(sb: SupabaseClient): Store {
       if (patch.logo !== undefined) o.logo = patch.logo;
       if (patch.branding !== undefined) o.branding = patch.branding;
       if (patch.retentionDays !== undefined) o.retention_days = patch.retentionDays;
+      // Only when the caller names it, so the other settings save while migration 282 (which adds the column) is not run.
+      if (patch.autoReminders !== undefined) o.auto_reminders = patch.autoReminders;
       const r = await sb.from("sr_workspaces").update(o).eq("id", id).select("*").single();
       return workspaceFrom(must(r) as Row);
     },
@@ -1788,6 +1819,18 @@ export function supabaseStore(sb: SupabaseClient): Store {
     crmReadTargets: (since) => crm.crmReadTargets(sb, since),
     openLeadEmails: (workspaceId, mailbox, since, limit) => crm.openLeadEmails(sb, workspaceId, mailbox, since, limit),
     recordCrmMailboxReply: (r) => crm.recordCrmMailboxReply(sb, r),
+
+    getReminderPlan: (doc) => rem.getReminderPlan(sb, doc),
+    saveReminderPlan: (plan) => rem.saveReminderPlan(sb, plan),
+    stopReminderPlan: (doc, by) => rem.stopReminderPlan(sb, doc, by),
+    listReminderPlansDue: (from, to, limit) => rem.listReminderPlansDue(sb, from, to, limit),
+    listReminders: (planIds) => rem.listReminders(sb, planIds),
+    listQueuedReminders: (limit) => rem.listQueuedReminders(sb, limit),
+    claimReminder: (r) => rem.claimReminder(sb, r),
+    retryReminder: (id, attempts) => rem.retryReminder(sb, id, attempts),
+    settleReminder: (id, from, patch) => rem.settleReminder(sb, id, from, patch),
+    remindersReady: () => rem.remindersReady(sb),
+    noEmailReason: (workspaceId, address) => rem.noEmailReason(sb, workspaceId, address),
 
     async getEmailOAuth(workspaceId) {
       const r = await sb.from("sr_email_oauth").select("*").eq("workspace_id", workspaceId).maybeSingle();

@@ -14,6 +14,7 @@ import { EditorDocumentStep } from '@/components/signroom/agreements/EditorDocum
 import { EditorRecipientsStep, newId } from '@/components/signroom/agreements/EditorRecipientsStep';
 import { EditorFieldsStep } from '@/components/signroom/agreements/EditorFieldsStep';
 import { EditorReviewStep } from '@/components/signroom/agreements/EditorReviewStep';
+import { useReminderSetup } from '@/components/signroom/Reminders';
 import { TextPromptDialog } from '@/components/signroom/agreements/TextPromptDialog';
 import { SAVE_STATE_LABEL, useAgreementDraft } from '@/components/signroom/agreements/useAgreementDraft';
 import { useConfirm } from '@/components/signroom/agreements/useConfirm';
@@ -114,6 +115,10 @@ const DraftEditor: React.FC<{
   const [attachPdf, setAttachPdf] = useState(true);
   /** The CRM mailbox chosen in From ('' : the default one). */
   const [fromMailbox, setFromMailbox] = useState('');
+  // "Send reminders automatically": ticked as the workspace has it (Document settings) until the person changes it.
+  const reminderSetup = useReminderSetup();
+  const [reminderChoice, setReminderChoice] = useState<boolean | null>(null);
+  const autoReminders = reminderChoice ?? reminderSetup.startOn;
   const [special, setSpecial] = useState(false);
   const [writeInstead, setWriteInstead] = useState(false);
   const [sendError, setSendError] = useState('');
@@ -351,6 +356,8 @@ const DraftEditor: React.FC<{
         eligible,
         attachPdf,
         ...(fromMailbox ? { fromMailbox } : {}),
+        // The yes to the deadline reminders; said only where they are set up, and only for a document with a deadline to sign by.
+        ...(reminderSetup.ready ? { autoReminders: autoReminders && asksForSignature(saved) && Boolean(saved.deadline) } : {}),
         specialRequirements: special,
         idempotencyKey: sendKey.current,
       });
@@ -490,6 +497,7 @@ const DraftEditor: React.FC<{
             workspaceId={workspaceId}
             fromMailbox={fromMailbox}
             onFromMailbox={setFromMailbox}
+            reminders={{ ready: reminderSetup.ready, on: autoReminders, onChange: setReminderChoice }}
             special={special}
             onSpecial={setSpecial}
             blockers={blockers}
@@ -539,6 +547,9 @@ const DraftEditor: React.FC<{
           title="Send this agreement?"
           to={draft.participants.filter((p) => p.role === 'signer').map((p) => p.name || p.email).join(', ') || 'the client'}
           what={draft.subject || `Please sign: ${draft.title}`}
+          note={reminderSetup.ready && autoReminders && draft.deadline
+            ? 'Reminders then go by themselves 2 days before the deadline and on the day, to anyone who has not signed.'
+            : undefined}
           onYes={() => { setAskSend(false); void send(); }}
         />
       ) : (

@@ -525,3 +525,39 @@ describe('a document sent to read (no signature needed)', () => {
   });
 });
 
+
+describe('automatic reminders on the agreement page', () => {
+  const PATH = 'agreements/a1/reminders';
+  const view = (over: Record<string, unknown> = {}) => ({
+    ready: true, on: true, note: 'One reminder goes 2 days before the deadline and one on the day, in the morning (time zone: UTC), unless it is signed first.',
+    lines: [{ kind: 'before', state: 'planned', text: 'Reminder planned for 12 Dec' }, { kind: 'due', state: 'planned', text: 'Reminder planned for 14 Dec' }],
+    repeatDays: 0, canStop: true, canStart: false, ...over,
+  });
+
+  it('shows what is planned for an agreement out for signature, and stops them from there', async () => {
+    stored = awaiting({ deadline: '2026-12-14' });
+    serve({ [PATH]: (body) => (body.on === false ? view({ on: false, lines: [], canStop: false, canStart: true, note: 'Reminders are stopped for this agreement.' }) : view()) });
+    renderPage();
+    await opened();
+    const box = within((await screen.findByRole('heading', { name: 'Reminders' })).closest('section') as HTMLElement);
+    expect(await box.findByText('Reminder planned for 12 Dec')).toBeTruthy();
+    expect(box.getByText('Reminder planned for 14 Dec')).toBeTruthy();
+    fireEvent.click(box.getByRole('button', { name: 'Stop reminders' }));
+    expect(await box.findByText('Reminders are stopped for this agreement.')).toBeTruthy();
+    expect(posted(PATH)).toEqual([{ on: false }]);
+    expect(screen.queryByText(/Reminder planned/)).toBeNull();
+  });
+
+  it('asks nothing about reminders for a draft or a document sent to read', async () => {
+    for (const doc of [agreement(), completed({ needsSignature: false })]) {
+      stored = doc;
+      serve({ [PATH]: () => view() });
+      renderPage();
+      await opened();
+      expect(sr.call.mock.calls.some((c) => c[0] === PATH)).toBe(false);
+      expect(screen.queryByRole('heading', { name: 'Reminders' })).toBeNull();
+      cleanup();
+      sr.call.mockReset();
+    }
+  });
+});

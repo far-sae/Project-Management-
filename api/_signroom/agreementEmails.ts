@@ -61,6 +61,29 @@ export function inviteEmail(p: { name: string; company: string; title: string; m
   });
 }
 
+/**
+ * The automatic reminder to a signer who has not signed yet: 2 days before the
+ * deadline, and on the deadline day (`lastDay`). `deadline` is the day in
+ * words ("14 December 2026"). Fixed words: the sender's own message is not
+ * repeated, it went with the invitation.
+ */
+export function signReminderEmail(p: { name: string; company: string; title: string; deadline: string; lastDay: boolean; link: string }) {
+  return {
+    subject: `Reminder: please sign ${p.title} by ${p.deadline}`,
+    ...both({
+      greeting: greet(p.name),
+      lines: [
+        `This is a short reminder from ${p.company}.`,
+        p.lastDay
+          ? `Today (${p.deadline}) is the last day to sign “${p.title}”.`
+          : `“${p.title}” is waiting for your signature. Please sign it by ${p.deadline}.`,
+      ],
+      button: { label: "Review and sign", url: p.link },
+      small: "You confirm your email with a short code first. Signing takes about a minute. If you have already signed, please ignore this email.",
+    }),
+  };
+}
+
 /** To each person who signed (and each copy): it is done, and where the signed copy is. */
 export function completedEmail(p: { name: string; company: string; title: string; link: string }) {
   return both({

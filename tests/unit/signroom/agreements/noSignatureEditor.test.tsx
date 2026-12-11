@@ -174,7 +174,8 @@ describe('sending to read', () => {
     // Nothing to sign, so no deadline, no reminders and no signing confirmation.
     expect(screen.queryByText(/ordinary agreement without special execution requirements/)).toBeNull();
     expect(screen.queryByLabelText(/Signing deadline/)).toBeNull();
-    expect(screen.queryByLabelText('Automatic reminders')).toBeNull();
+    expect(screen.queryByLabelText('Repeat reminders')).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: /Send reminders automatically/ })).toBeNull();
     expect(screen.getAllByText('Gets the PDF')).toHaveLength(2);
     expect(send.disabled).toBe(false);
     fireEvent.click(send);

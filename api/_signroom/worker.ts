@@ -6,8 +6,10 @@ import { finalise } from "./finishing.js";
 import { sendMail, type MailDeps, type Route } from "./mail.js";
 import { retentionDelete } from "./retention.js";
 import { readCrmReplies, READ_BUDGET_MS } from "./crmReplies.js";
+import { repeatHeldBack, sendDueReminders, settleQueuedReminders } from "./reminders.js";
 import {
   appendEvent,
+  AUTO_REMINDER,
   backoffSeconds,
   COMPLETION_REQUEUES,
   CRON_LIMIT,
@@ -36,7 +38,14 @@ const errorTag = (e: unknown) => (e instanceof AppError ? e.status : e instanceo
 
 /** Agreement states in which invitations, reminders and completion links are no longer sent (SR worker.ts). */
 const STOPPED = ["Cancelled", "Expired", "Declined"];
-const STOPPABLE = ["invite", "reminder", "completion"];
+const STOPPABLE = ["invite", "reminder", "completion", AUTO_REMINDER];
+
+/**
+ * An automatic deadline reminder writes nothing into the agreement's own
+ * history (its events are the signing record): its record is its sr_reminders
+ * row and its delivery row.
+ */
+const quiet = (job: Job) => job.purpose === AUTO_REMINDER;
 
 /**
  * A held agreement email leaves its delivery row failed with
@@ -70,7 +79,7 @@ async function hold(d: MailDeps, job: Job, why: string | number, mail: MailPaylo
   console.error("[signroom] job failed", job.kind, why);
   await d.store.updateJob(job.id, { status: "failed", manualReview: true, error: HELD_MESSAGE });
   await holdDelivery(d, job, mail, route);
-  if (job.agreementId)
+  if (job.agreementId && !quiet(job))
     await appendEvent(d.store, job.workspaceId, job.agreementId, "Background processing delayed", "system", {
       jobId: job.id,
       kind: job.kind,
@@ -99,6 +108,9 @@ const mailHandler: Handler = async (d, job) => {
   const a = job.agreementId ? await d.store.getAgreement(job.workspaceId, job.agreementId) : null;
   const t = p.tokenId ? await d.store.getSignToken(p.tokenId) : null;
   if ((a && STOPPED.includes(a.status) && STOPPABLE.includes(job.purpose)) || (t && (t.revoked || t.expires < nowMs(d)))) return suppress(d, job);
+  // An automatic reminder is only for somebody still asked to sign: not once they signed, or once everybody has.
+  if (quiet(job) && a && (a.status !== "Awaiting signatures" || a.participants.find((p) => p.id === job.participantId)?.progress === "signed"))
+    return suppress(d, job);
 
   // Claimed with a recorded live attempt: the last run died mid-send.
   if (job.liveAttemptedAt) return hold(d, job, "held", p);
@@ -143,7 +155,7 @@ const mailHandler: Handler = async (d, job) => {
   }
 
   await d.store.updateJob(job.id, { status: "done", payload: "", error: "", manualReview: false });
-  if (job.agreementId)
+  if (job.agreementId && !quiet(job))
     await appendEvent(d.store, job.workspaceId, job.agreementId, "Email accepted by provider", "system", {
       purpose: job.purpose,
       recipientId: job.participantId,
@@ -174,7 +186,7 @@ async function retryLater(d: MailDeps, job: Job, e: unknown): Promise<void> {
   }
   // A job maintenance queued again after it failed (attempt 6 on) is logged only:
   // the agreement's events are signed evidence, and an hourly retry must not fill them.
-  if (job.agreementId && job.attempts <= MAX_ATTEMPTS)
+  if (job.agreementId && job.attempts <= MAX_ATTEMPTS && !quiet(job))
     await appendEvent(d.store, job.workspaceId, job.agreementId, "Background processing delayed", "system", {
       jobId: job.id,
       kind: job.kind,
@@ -264,6 +276,8 @@ async function remindOrExpire(d: MailDeps, row: StoredAgreement): Promise<void> 
   }
   if (a.status !== "Awaiting signatures" || a.senderReleasePending || !(a.reminderDays > 0)) return;
   if (!(Date.now() - new Date(a.lastReminderAt || a.sentAt || "").getTime() > a.reminderDays * DAY_MS)) return;
+  // "Stop reminders" on the agreement's page stops these too, and one never goes within a day of a deadline reminder.
+  if (await repeatHeldBack(d, a)) return;
   const out = await d.store.updateAgreement(a.workspaceId, a.id, a.rowVersion, {
     lastReminderAt: new Date().toISOString(),
     events: withEvent(a, "Automatic reminders queued", "system").events,
@@ -339,6 +353,8 @@ async function each<T>(started: number, list: () => Promise<T[]>, work: (row: T)
 export async function maintain(d: MailDeps): Promise<void> {
   const started = Date.now();
   await each(started, () => d.store.listDueAgreements(MAINTENANCE_LIMIT), (a) => remindOrExpire(d, a));
+  // The deadline reminders of agreements and invoices (2 days before, and on the day). Never throws.
+  await sendDueReminders(d, started);
   await each(started, () => d.store.listDeletionsDue(MAINTENANCE_LIMIT), (a) => enqueueDeletion(d, a));
   await each(started, () => d.store.listStrandedFinalising(MAINTENANCE_LIMIT), (a) => requeueFinalise(d, a));
   await each(started, () => d.store.listRefusedCompletionMail(MAINTENANCE_LIMIT), (j) => requeueCompletion(d, j));
@@ -377,6 +393,8 @@ export async function runOps(d: MailDeps): Promise<{ processed: number }> {
   } catch (e) {
     console.error("[signroom] jobs run failed", e instanceof Error ? e.name : "error");
   }
+  // The reminders this run queued have gone (or not): their rows say so now. Never throws.
+  await settleQueuedReminders(d);
   // After the emails: the answers to CRM email, read in the CRM's own mailboxes (never throws).
   await readCrmReplies(d, { budgetMs: Math.min(READ_BUDGET_MS, Math.max(0, RUN_BUDGET_MS - (Date.now() - started))) });
   return out;

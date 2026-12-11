@@ -4,6 +4,7 @@ import { orgRoleOf, type OrgRole } from "./context.js";
 import { TEMPLATE_FILE_LIMIT, UPLOAD_TICKET_MS, type AiUsage, type CrmCompany, type EmailOAuth, type OAuthState, type StoredAgreement, type Store } from "./store.js";
 import type { MailboxRow } from "./mailbox/store.js";
 import type { CrmEmailSettings, CrmMailboxRow, MailboxReadingRow, MailboxReply } from "./crmEmailStore.js";
+import type { Reminder, ReminderDoc, ReminderPlan } from "./reminderStore.js";
 import type {
   Agreement,
   AgreementTemplate,
@@ -56,6 +57,14 @@ export function fakeStore(): Store & {
   seedLeadEmail(e: { workspaceId: string; mailbox: string; address: string; sentAt: string; subject?: string }): void;
   /** Test helper: fixes the time the store stamps on new rows (null: the real clock again). */
   setClock(iso: string | null): void;
+  /** Test helpers: the automatic reminders' rows (sr_reminder_plans, sr_reminders), oldest first. */
+  reminderPlans(): ReminderPlan[];
+  reminderRows(): Reminder[];
+  /** Test helper: migration 282 is not run (true): the reminders' tables are not there. */
+  setRemindersMissing(missing: boolean): void;
+  /** Test helpers: an address on the organisation's do-not-email list, and a person who asked to be deleted. */
+  suppressEmail(workspaceId: string, address: string): void;
+  eraseEmail(workspaceId: string, address: string): void;
   /** Test helper: the answers record_crm_mailbox_reply() recorded. */
   crmReplies(): Array<MailboxReply & { id: string }>;
   /** Test helper: a TaskCalendar workspace inside an organisation (made if new). `ownerId` is the organisation's owner_id. */
@@ -117,6 +126,16 @@ export function fakeStore(): Store & {
   const reading = new Map<string, MailboxReadingRow>();
   const leadEmails: Array<{ id: string; workspaceId: string; mailbox: string; address: string; sentAt: string; subject: string; repliedAt: string | null }> = [];
   const crmReplies: Array<MailboxReply & { id: string }> = [];
+  const reminderPlans: ReminderPlan[] = [];
+  const reminders: Reminder[] = [];
+  let remindersMissing = false;
+  /** As the database answers before migration 282 is run. */
+  const needReminders = () => {
+    if (remindersMissing) throw new StoreError("Could not find the table 'public.sr_reminder_plans' in the schema cache");
+  };
+  const planOf = (doc: ReminderDoc) =>
+    reminderPlans.find((p) => ("agreementId" in doc ? p.agreementId === doc.agreementId : p.invoiceId === doc.invoiceId));
+  const noEmail = new Map<string, "list" | "erased">();
   const HEX64 = /^[0-9a-f]{64}$/;
   /** The checks sr_mailboxes, sr_email_oauth and sr_email_oauth_states make, so a value the database would refuse fails here too. */
   const checkMailbox = (r: MailboxRow) => {
@@ -859,6 +878,93 @@ export function fakeStore(): Store & {
       leadEmails.push({ id: randomUUID(), workspaceId: e.workspaceId, mailbox: e.mailbox, address: e.address.toLowerCase(), sentAt: e.sentAt, subject: e.subject ?? "", repliedAt: null });
     },
     crmReplies: () => crmReplies.map(clone),
+
+    async getReminderPlan(doc) {
+      needReminders();
+      const p = planOf(doc);
+      return p ? clone(p) : null;
+    },
+    async saveReminderPlan(plan) {
+      needReminders();
+      const doc: ReminderDoc = plan.agreementId ? { agreementId: plan.agreementId } : { invoiceId: plan.invoiceId ?? "" };
+      const found = planOf(doc);
+      if (found) {
+        Object.assign(found, clone(plan), { id: found.id, updated: now() });
+        return clone(found);
+      }
+      const made: ReminderPlan = { ...clone(plan), id: randomUUID(), updated: now() };
+      reminderPlans.push(made);
+      return clone(made);
+    },
+    async stopReminderPlan(doc, by) {
+      needReminders();
+      const p = planOf(doc);
+      if (!p) return false;
+      Object.assign(p, { active: false, changedBy: by, updated: now() });
+      return true;
+    },
+    async listReminderPlansDue(from, to, limit) {
+      needReminders();
+      return reminderPlans
+        .filter((p) => p.active && !!p.dueDate && p.dueDate >= from && p.dueDate <= to)
+        .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+        .slice(0, limit)
+        .map(clone);
+    },
+    async listReminders(planIds) {
+      needReminders();
+      return reminders.filter((r) => planIds.includes(r.planId)).map(clone);
+    },
+    async listQueuedReminders(limit) {
+      needReminders();
+      return reminders.filter((r) => r.status === "queued").slice(0, limit).map(clone);
+    },
+    async claimReminder(r) {
+      needReminders();
+      // As the database: (plan, kind, person) is unique.
+      if (reminders.some((x) => x.planId === r.planId && x.kind === r.kind && x.recipientKey === r.recipientKey)) return null;
+      const made: Reminder = { ...clone(r), id: randomUUID(), status: "sending", retry: false, attempts: 1, claimedAt: now() };
+      reminders.push(made);
+      return clone(made);
+    },
+    async retryReminder(id, attempts) {
+      needReminders();
+      const r = reminders.find((x) => x.id === id);
+      if (!r || r.status !== "failed" || !r.retry || r.attempts !== attempts) return false;
+      Object.assign(r, { status: "sending", retry: false, attempts: attempts + 1, claimedAt: now() });
+      delete r.reason;
+      return true;
+    },
+    async settleReminder(id, from, patch) {
+      needReminders();
+      const r = reminders.find((x) => x.id === id);
+      if (!r || r.status !== from) return false;
+      const { reason, ...rest } = patch;
+      Object.assign(r, clone(rest));
+      if (reason === null) delete r.reason;
+      else if (reason !== undefined) r.reason = reason;
+      return true;
+    },
+    async remindersReady() {
+      return !remindersMissing;
+    },
+    async noEmailReason(workspaceId, address) {
+      const w = tcWorkspaces.get(workspaceId.toLowerCase());
+      return (w && noEmail.get(`${w.organizationId}|${address.trim().toLowerCase()}`)) || null;
+    },
+    reminderPlans: () => reminderPlans.map(clone),
+    reminderRows: () => reminders.map(clone),
+    setRemindersMissing(missing) {
+      remindersMissing = missing;
+    },
+    suppressEmail(workspaceId, address) {
+      const w = tcWorkspaces.get(workspaceId.toLowerCase());
+      if (w) noEmail.set(`${w.organizationId}|${address.trim().toLowerCase()}`, "list");
+    },
+    eraseEmail(workspaceId, address) {
+      const w = tcWorkspaces.get(workspaceId.toLowerCase());
+      if (w) noEmail.set(`${w.organizationId}|${address.trim().toLowerCase()}`, "erased");
+    },
     setClock(iso) {
       clock = iso;
     },

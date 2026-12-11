@@ -800,3 +800,41 @@ describe('Issued invoice, laid out like Xero', () => {
     expect(totals().queryByText('Less amount paid')).toBeNull();
   });
 });
+
+describe('automatic reminders on the invoice page', () => {
+  const PATH = 'billing/i1/reminders';
+  const view = (over: Record<string, unknown> = {}) => ({
+    ready: true, on: true, note: 'One reminder goes 2 days before the due date and one on the day, in the morning (time zone: UTC), unless it is marked paid first.',
+    lines: [{ kind: 'before', state: 'sent', text: 'Reminder sent 29 Nov, 09:02 to elena@northwind.example' }, { kind: 'due', state: 'planned', text: 'Reminder planned for 1 Dec' }],
+    repeatDays: 0, canStop: true, canStart: false, ...over,
+  });
+  /** The page's server, with the reminders of this invoice added. */
+  const withReminders = (answer: (body?: Body) => unknown) => {
+    const rest = sr.call.getMockImplementation()!;
+    sr.call.mockImplementation(async (path: string, body?: Body) => (path === PATH ? answer(body) : rest(path, body)));
+  };
+
+  it('shows what went and what is planned for an issued invoice, and stops them from there', async () => {
+    serve(issued({ sentAt: '2026-11-03T09:00:00Z' }));
+    withReminders((body) => (body ? view({ on: false, lines: [view().lines[0]], canStop: false, canStart: true, note: 'Reminders are stopped for this invoice.' }) : view()));
+    await open();
+    const box = within((await screen.findByRole('heading', { name: 'Reminders' })).closest('section') as HTMLElement);
+    expect(await box.findByText('Reminder sent 29 Nov, 09:02 to elena@northwind.example')).toBeTruthy();
+    expect(box.getByText('Reminder planned for 1 Dec')).toBeTruthy();
+    fireEvent.click(box.getByRole('button', { name: 'Stop reminders' }));
+    expect(await box.findByText('Reminders are stopped for this invoice.')).toBeTruthy();
+    expect(sr.call.mock.calls.filter((c) => c[0] === PATH && c[1]).map((c) => c[1])).toEqual([{ on: false }]);
+  });
+
+  it('asks nothing about reminders for a draft or a voided invoice', async () => {
+    for (const doc of [savedDraft(), issued({ status: 'Voided' })]) {
+      serve(doc);
+      withReminders(() => view());
+      await open();
+      expect(sr.call.mock.calls.some((c) => c[0] === PATH)).toBe(false);
+      expect(screen.queryByRole('heading', { name: 'Reminders' })).toBeNull();
+      cleanup();
+      sr.call.mockReset();
+    }
+  });
+});

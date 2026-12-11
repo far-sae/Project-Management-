@@ -12,6 +12,7 @@ import { billingAction, billingArtifact, billingDelivery, billingPreview, billin
 import { clientAction, clientFromCompany, clientFromPerson } from "./clients.js";
 import { clientAccount } from "./clientAccounts.js";
 import { agreementDeliveries, invoiceDeliveries } from "./deliveries.js";
+import { agreementReminders, invoiceReminders, setAgreementReminders, setInvoiceReminders } from "./reminders.js";
 import { emailConnectionAction } from "./emailConnection.js";
 import { finishAuthorization } from "./oauthConnection.js";
 import { accountsOverview, projectAction } from "./projects.js";
@@ -128,12 +129,15 @@ export function actionOf(method: string, path: string[], query: Record<string, s
   if (path.length !== 3) return null;
   if (head === "billing") {
     if (method === "POST" && (third === "send" || third === "send-receipt")) return "action_send_invoice";
+    // Switching reminders on is a yes to emails going out; switching them off is open to anyone who can open the invoice.
+    if (method === "POST" && third === "reminders" && body.on === true) return "action_send_invoice";
     if (method === "POST" && third === "payment") return "action_record_payment";
     if (method === "POST" && third === "issue" && body.createReceipt === true) return "action_record_payment";
     if (method === "GET" && third === "artifact") return "action_export";
   }
   if (head === "agreements") {
     if (method === "POST" && (third === "send" || third === "resend" || third === "release-first")) return "action_send_agreement";
+    if (method === "POST" && third === "reminders" && body.on === true) return "action_send_agreement";
     if (method === "POST" && third === "export") return "action_export";
     if (method === "GET" && third === "artifact-url" && query.download === "1") return "action_export";
   }
@@ -257,6 +261,9 @@ async function userRoute(deps: RouteDeps, r: RouteRequest, user: NonNullable<Rou
       return ok(await agreementArtifactUrl(store, user, second, r.query.kind || "source", r.query.download === "1"));
     }
     if (n === 3 && method === "GET" && third === "deliveries") return ok(await agreementDeliveries(store, user, second));
+    // The automatic reminders of one agreement: what is planned and what went, and the switch.
+    if (n === 3 && method === "GET" && third === "reminders") return ok(await agreementReminders(deps.mail, user, second));
+    if (n === 3 && method === "POST" && third === "reminders") return ok(await setAgreementReminders(deps.mail, user, second, body));
     if (n === 3 && method === "POST" && third === "prepare") return ok(await prepareAgreement(store, user, second, body));
     // The text on screen as the PDF it would become. Nothing is stored.
     if (n === 3 && method === "POST" && third === "preview") {
@@ -287,6 +294,8 @@ async function userRoute(deps: RouteDeps, r: RouteRequest, user: NonNullable<Rou
     if (n === 2 && second === "delivery" && method === "GET") return ok(await billingDelivery(deps.mail, user));
     if (n === 2 && method === "GET") return ok(await billingAction(store, user, "GET", second, undefined, body));
     if (n === 3 && method === "GET" && third === "deliveries") return ok(await invoiceDeliveries(store, user, second));
+    if (n === 3 && method === "GET" && third === "reminders") return ok(await invoiceReminders(deps.mail, user, second));
+    if (n === 3 && method === "POST" && third === "reminders") return ok(await setInvoiceReminders(deps.mail, user, second, body, r.origin));
     if (n === 3 && method === "GET" && third === "preview") {
       return { status: 200, pdf: { bytes: await billingPreview(store, user, second), filename: "invoice-preview.pdf", inline: true } };
     }

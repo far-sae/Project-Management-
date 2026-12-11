@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import PdfViewer from '@/components/signroom/PdfViewer';
 import { DeliveryLog } from '@/components/signroom/DeliveryLog';
+import { ReminderBox } from '@/components/signroom/Reminders';
 import { AgreementStatusPill, NoSignatureNote, RecipientPill } from '@/components/signroom/agreements/AgreementStatus';
 import { Card, Notice } from '@/components/signroom/agreements/Card';
 import { SenderFirstSigning } from '@/components/signroom/agreements/SenderFirstSigning';
@@ -395,6 +396,18 @@ export const AgreementDetailPage: React.FC = () => {
                   {a.deletionAt && <p className="text-sm tabular-nums">Deletion eligible on {shortDate(a.deletionAt)}.</p>}
                 </div>
               </Card>
+            )}
+
+            {/* The automatic reminders: what is planned, what went, and "Stop reminders". Kept beside the signing record below, never in it. */}
+            {a.status !== 'Draft' && !toRead && (
+              <ReminderBox
+                key={`${a.status}:${a.participants.map((p) => p.progress).join()}`}
+                what="agreement"
+                path={`agreements/${a.id}/reminders`}
+                to={a.participants.filter((p) => p.role === 'signer' && p.progress !== 'signed').map((p) => p.name || p.email).join(', ') || 'the signers'}
+                name={a.title}
+                maySend={may.send}
+              />
             )}
 
             {/* Everything that happened, after the boxes above: the newest first, a few at a time. */}
