@@ -15,7 +15,7 @@ const h = vi.hoisted(() => ({
   cancelBookingFromCrm: vi.fn(),
   toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), message: vi.fn() }),
   auth: { user: { userId: 'u1', displayName: 'Sam Carter', email: 'sam@harbourdental.example' } },
-  org: { organization: { organizationId: 'org-1' } },
+  org: { organization: { organizationId: 'org-1', members: [{ userId: 'u1', displayName: 'Sam Carter' }, { userId: 'u2', displayName: 'Dana' }] } },
   workspace: { selected: { workspaceId: 'ws-1', name: 'Harbour Dental' } as { workspaceId: string; name: string } },
   mailboxes: null as unknown,
 }));
@@ -474,6 +474,14 @@ describe('the set-up page in the CRM', () => {
     // No email went: the person is told to say so themself.
     await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Cancelled. No email went to Elena Rossi: please tell them yourself.'));
     await waitFor(() => expect(screen.queryByText('Elena Rossi')).toBeNull());
+  });
+
+  it('tells the owner whose meeting it is when it is a colleague’s', async () => {
+    h.getMyBookingPage.mockResolvedValue({ page: saved(), ready: true });
+    h.listUpcomingBookings.mockResolvedValue([booking(), booking({ id: 'booking-2', name: 'Harbour Dental', userId: 'u2' })]);
+    await show();
+    expect((screen.getByText('Elena Rossi').closest('li') as HTMLElement).textContent).not.toContain('with');
+    expect((screen.getByText('Harbour Dental', { selector: 'p' }).closest('li') as HTMLElement).textContent).toContain('· with Dana');
   });
 
   it('follows the selected workspace: another workspace, its own page', async () => {

@@ -205,6 +205,8 @@ export const CrmBookingPage: React.FC = () => {
   const [previewPick, setPreviewPick] = useState<string | null>(null);
 
   const sender = fromChoices(mailboxes)[0]?.email ?? null;
+  /** Whose meeting it is, for the owner and admins, who see everybody's. */
+  const hostOf = (id: string): string => organization?.members?.find((m) => m.userId === id)?.displayName ?? '';
 
   return (
     <main className="min-w-0 flex-1 overflow-y-auto bg-background">
@@ -468,7 +470,9 @@ export const CrmBookingPage: React.FC = () => {
                   {bookings.map((b) => (
                     <li key={b.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-medium">{b.name} <span className="font-normal text-muted-foreground">· {b.title}</span></p>
+                        <p className="truncate text-sm font-medium">
+                          {b.name} <span className="font-normal text-muted-foreground">· {b.title}{b.userId !== userId && hostOf(b.userId) ? ` · with ${hostOf(b.userId)}` : ''}</span>
+                        </p>
                         <p className="text-xs text-muted-foreground">{rangeWords(b.startsAt.getTime(), Math.round((b.endsAt.getTime() - b.startsAt.getTime()) / 60_000), form.timeZone)}</p>
                         <p className="truncate text-xs text-muted-foreground">{b.email}{b.phone ? ` · ${b.phone}` : ''}</p>
                       </div>
