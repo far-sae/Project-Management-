@@ -16,7 +16,7 @@
  * a failure becomes one plain sentence.
  */
 import { PublishError, optionsOf, type SocialAccountRow, type SocialPost } from "./publishers.js";
-import { PLATFORM_NAME, type Platform } from "./shared/platforms.js";
+import { FACEBOOK_PLACEMENTS, PLATFORM_NAME, type FacebookPlacement, type Platform } from "./shared/platforms.js";
 import type { ServiceKind } from "./shared/connect.js";
 
 type Env = Record<string, string | undefined>;
@@ -196,7 +196,16 @@ function captionOf(provider: Platform, post: SocialPost): string {
   }
 }
 
-/** The platform's own fields, in the service's words. */
+/** TikTok's choice of who can see a video, in the service's words. Nothing known: "private", never more open than asked. */
+const TIKTOK_PRIVACY: Record<string, string> = {
+  PUBLIC_TO_EVERYONE: "public", FOLLOWER_OF_CREATOR: "followers", MUTUAL_FOLLOW_FRIENDS: "friends", SELF_ONLY: "private",
+};
+const X_REPLIES = ["following", "mentionedUsers", "subscribers", "verified"];
+
+/** Only a real yes counts: a saved post is data, and a missing or odd value is the platform's own default. */
+const yes = (value: unknown): boolean => value === true;
+
+/** The platform's own fields, in the service's words. A "More options" field is sent only when it was chosen. */
 export function serviceConfiguration(provider: Platform, post: SocialPost): Record<string, unknown> {
   const caption = captionOf(provider, post);
   switch (provider) {
@@ -205,21 +214,42 @@ export function serviceConfiguration(provider: Platform, post: SocialPost): Reco
       return {
         caption, title: o.title, description: o.description, tags: o.tags, category_id: o.categoryId,
         privacy_status: o.privacy, made_for_kids: o.madeForKids === true,
+        ...(yes(o.aiMade) ? { contains_synthetic_media: true } : {}),
+        ...(yes(o.paidPromotion) ? { has_paid_product_placement: true } : {}),
+        ...(o.embeddable === false ? { embeddable: false } : {}),
       };
     }
     case "tiktok": {
       const o = optionsOf("tiktok", post);
       return {
         caption,
-        // The service knows "public" and "private". Anything narrower than everyone is sent as private: never more open than asked.
-        privacy_status: o.privacy === "PUBLIC_TO_EVERYONE" ? "public" : "private",
+        privacy_status: TIKTOK_PRIVACY[o.privacy] ?? "private",
         allow_comment: o.allowComment, allow_duet: o.allowDuet, allow_stitch: o.allowStitch,
         disclose_your_brand: o.brandOrganic, disclose_branded_content: o.brandContent,
+        ...(yes(o.aiMade) ? { is_ai_generated: true } : {}),
+        ...(yes(o.draft) ? { is_draft: true } : {}),
       };
     }
     case "instagram": {
       const o = optionsOf("instagram", post);
-      return { caption, placement: post.media?.kind === "video" ? "reels" : "timeline", share_to_feed: o.shareToFeed };
+      const placement = yes(o.story) ? "stories" : post.media?.kind === "video" ? "reels" : "timeline";
+      return { caption, placement, share_to_feed: o.shareToFeed, ...(yes(o.aiMade) ? { is_ai_generated: true } : {}) };
+    }
+    case "facebook": {
+      const o = optionsOf("facebook", post);
+      const placement = FACEBOOK_PLACEMENTS.includes(o.placement as FacebookPlacement) ? o.placement : undefined;
+      // The AI label is Facebook's for a Reel or a video story only.
+      const labelled = yes(o.aiMade) && (placement === "reels" || placement === "stories") && post.media?.kind === "video";
+      return { caption, ...(placement ? { placement } : {}), ...(labelled ? { is_ai_generated: true } : {}) };
+    }
+    case "x": {
+      const o = optionsOf("x", post);
+      return {
+        caption,
+        ...(X_REPLIES.includes(String(o.replySettings ?? "")) ? { reply_settings: o.replySettings } : {}),
+        ...(yes(o.aiMade) ? { made_with_ai: true } : {}),
+        ...(yes(o.paidPartnership) ? { paid_partnership: true } : {}),
+      };
     }
     default:
       return { caption };

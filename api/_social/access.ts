@@ -36,6 +36,30 @@ export const managesSocial = (role: OrgRole | null, given: string | null): boole
  * who runs one workspace is refused for every other one.
  */
 export async function mayManageSocial(db: SupabaseClient, organizationId: string, userId: string, workspaceId?: string | null): Promise<boolean> {
+  return askSocial(db, organizationId, userId, workspaceId, managesSocial);
+}
+
+/**
+ * Whether a role, with the level of social media the person was given (if
+ * any), may open Social media and write posts there: the owner, an admin
+ * unless closed, and a member given "posts only" ('use') or everything.
+ */
+export const usesSocial = (role: OrgRole | null, given: string | null): boolean =>
+  role === "owner" || (role === "admin" && given !== "off") || (role === "member" && (given === "use" || given === "manage"));
+
+/** The same question asked of the database, on the service key. Any failure is a no. */
+export async function mayUseSocial(db: SupabaseClient, organizationId: string, userId: string, workspaceId?: string | null): Promise<boolean> {
+  try {
+    return await askSocial(db, organizationId, userId, workspaceId, usesSocial);
+  } catch {
+    return false;
+  }
+}
+
+async function askSocial(
+  db: SupabaseClient, organizationId: string, userId: string, workspaceId: string | null | undefined,
+  rule: (role: OrgRole | null, given: string | null) => boolean,
+): Promise<boolean> {
   if (!organizationId || !userId) return false;
   const { data: org } = await db.from("organizations").select("owner_id, members").eq("organization_id", organizationId).maybeSingle();
   const role = roleIn(org, userId);
@@ -46,9 +70,9 @@ export async function mayManageSocial(db: SupabaseClient, organizationId: string
       return false;
     }
   }
-  if (role !== "member" && role !== "admin") return managesSocial(role, null);
+  if (role !== "member" && role !== "admin") return rule(role, null);
   // Before 213_member_access.sql is run the table is not there: nothing was chosen (no for a member, yes for an admin), as before.
   const { data: row, error } = await db.from("org_member_access").select("level")
     .eq("organization_id", organizationId).eq("user_id", userId).eq("area", "social").maybeSingle();
-  return managesSocial(role, error || !row ? null : String(row.level));
+  return rule(role, error || !row ? null : String(row.level));
 }

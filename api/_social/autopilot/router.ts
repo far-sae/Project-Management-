@@ -7,6 +7,8 @@
  *   POST remake  owner or admin: make the picture or video of one idea again
  *   POST improve owner or admin: a second try for a post that is out
  *   POST learn   owner or admin: read the business's website and propose the brief
+ *   POST compose whoever may use Social media: "Write it for me" in the New
+ *                post window (fills the boxes, never posts)
  *   POST trends  owner or admin: look the latest trends up now
  *   POST numbers owner or admin: read the numbers of every connected page now
  *                (at most once every fifteen minutes; see numbers.ts)
@@ -25,6 +27,7 @@ import { serviceOn } from "../service.js";
 import { makerOn } from "./runway.js";
 import { NUMBERS_BUDGET_MS, readDueNumbers, refreshNumbers, type NumbersStore } from "./numbers.js";
 import { TICK_BUDGET_MS, improvePost, refreshTrends, remake, runMedia, runNow, tick, type EngineDeps, type PilotStore, paidThinking } from "./engine.js";
+import { readComposeRequest, writePost } from "../compose/write.js";
 
 export type PilotRouterDeps = {
   engine: EngineDeps;
@@ -38,6 +41,8 @@ export type PilotRouterDeps = {
   organizationOf: (workspaceId: string) => Promise<string | null>;
   /** `workspaceId`: the workspace the request is about, so an Org admin who runs one workspace is refused for another. */
   isAdmin: (organizationId: string, userId: string, workspaceId?: string) => Promise<boolean>;
+  /** Who may write posts in the New post window: whoever may use Social media. Left out: `isAdmin`. */
+  mayPost?: (organizationId: string, userId: string, workspaceId?: string) => Promise<boolean>;
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -59,6 +64,8 @@ export const NUMBERS_FAILED = "The numbers cannot be brought up to date just now
 export const numbersWait = (minutes: number): string =>
   `The numbers were brought up to date a few minutes ago. You can refresh them again in ${minutes === 1 ? "1 minute" : `${minutes} minutes`}.`;
 const ID = /^[A-Za-z0-9-]{1,64}$/;
+export const COMPOSE_FAILED = "The post could not be written just now. Please try again.";
+export const COMPOSE_NOTHING = "Nothing could be written from that. Add a few more words and try again.";
 
 export function pilotHandler(d: PilotRouterDeps) {
   const answer = routes(d);
@@ -139,6 +146,28 @@ function routes(d: PilotRouterDeps) {
       } catch (e) {
         if (!(e instanceof AiError)) throw e;
         res.status(503).json({ error: "The website could not be read just now. Please try again." });
+      }
+      return;
+    }
+
+    // "Write it for me" in the New post window: fills the boxes, never posts (see ../compose/write.ts).
+    if (route === "compose" && req.method === "POST") {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const workspaceId = String(body.workspaceId ?? "");
+      const organizationId = UUID.test(workspaceId) ? await d.organizationOf(workspaceId) : null;
+      const mayPost = d.mayPost ?? d.isAdmin;
+      if (!organizationId || !(await mayPost(organizationId, userId, workspaceId))) { res.status(403).json({ error: "You cannot write posts for this workspace." }); return; }
+      const ask = readComposeRequest(body);
+      if (typeof ask === "string") { res.status(400).json({ error: ask }); return; }
+      if (!d.engine.claude) { res.status(503).json({ error: "Writing is not switched on yet." }); return; }
+      const ai = { claude: d.engine.claude, store: { insertUsage: async () => undefined } };
+      try {
+        const written = await paidThinking(d.engine, { organizationId, workspaceId, userId }, "social_ai", () => writePost(ai, { workspaceId, feature: "step", userId }, ask));
+        if (!written.title && !written.text) { res.status(422).json({ error: COMPOSE_NOTHING }); return; }
+        res.status(200).json(written);
+      } catch (e) {
+        if (!(e instanceof AiError)) throw e;
+        res.status(503).json({ error: COMPOSE_FAILED });
       }
       return;
     }

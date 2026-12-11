@@ -7,7 +7,7 @@ import type { SocialAccountRow } from '../_social/publishers';
 import { runWorker, type ContentRow, type RunResult, type WorkerDeps, type WorkerStore } from '../_social/worker';
 import { randomUUID } from 'node:crypto';
 import { claudeClient } from '../_automation/ai';
-import { mayManageSocial } from '../_social/access';
+import { mayManageSocial, mayUseSocial } from '../_social/access';
 import { pilotHandler } from '../_social/autopilot/router';
 import { supabaseNumbersStore, supabasePilotStore } from '../_social/autopilot/supabaseStore';
 
@@ -157,6 +157,8 @@ const autopilot = (req: VercelRequest, res: VercelResponse, route: string) => {
     },
     // The owner, the admins, and a member who was given social media to manage.
     isAdmin: (organizationId, userId, workspaceId) => mayManageSocial(db, organizationId, userId, workspaceId),
+    // "Write it for me": everybody who may open Social media and post there.
+    mayPost: (organizationId, userId, workspaceId) => mayUseSocial(db, organizationId, userId, workspaceId),
   })(req, res, route);
 };
 

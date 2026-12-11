@@ -45,6 +45,13 @@ export type YouTubeOptions = {
   /** YouTube asks this of every upload. Null until the person has answered. */
   madeForKids: boolean | null;
   notifySubscribers: boolean;
+  // "More options". Left out: the platform's own default.
+  /** Made or changed with AI so that it looks real (YouTube's "altered or synthetic content"). */
+  aiMade?: boolean;
+  /** The video has a paid promotion, a sponsor or an endorsement. */
+  paidPromotion?: boolean;
+  /** False: other websites may not show the video. */
+  embeddable?: boolean;
 };
 
 export type TikTokOptions = {
@@ -58,11 +65,56 @@ export type TikTokOptions = {
   brandOrganic: boolean;
   /** The video is a paid partnership for somebody else's business. */
   brandContent: boolean;
+  // "More options". Left out: no.
+  /** TikTok's "AI-generated content" label. */
+  aiMade?: boolean;
+  /** Sent to the TikTok app as a draft: the person finishes it there. */
+  draft?: boolean;
 };
 
-export type InstagramOptions = { caption: string; /** A reel is also shown in the feed. */ shareToFeed: boolean };
-export type FacebookOptions = { message: string; /** The title of a video. */ title: string };
-export type XOptions = { text: string };
+export type InstagramOptions = {
+  caption: string;
+  /** A reel is also shown in the feed. */
+  shareToFeed: boolean;
+  // "More options". Left out: no.
+  /** Posted as a story instead of a post or a Reel. */
+  story?: boolean;
+  /** Instagram's "AI info" label. */
+  aiMade?: boolean;
+};
+
+/** Where a Facebook post goes. The posting service's own words. */
+export type FacebookPlacement = "timeline" | "reels" | "stories";
+export const FACEBOOK_PLACEMENTS: FacebookPlacement[] = ["timeline", "reels", "stories"];
+
+export type FacebookOptions = {
+  message: string;
+  /** The title of a video. */
+  title: string;
+  // "More options". Left out: a post on the Page.
+  placement?: FacebookPlacement;
+  /** Facebook's AI label: only on a Reel or a video story. */
+  aiMade?: boolean;
+};
+
+/** Who may reply to a post on X. "" (or left out): everyone. The posting service's own words. */
+export type XReplySettings = "" | "following" | "mentionedUsers" | "subscribers" | "verified";
+export const X_REPLY_LABEL: Record<Exclude<XReplySettings, "">, string> = {
+  following: "People you follow",
+  mentionedUsers: "Only people you mention",
+  verified: "Verified accounts",
+  subscribers: "Your subscribers",
+};
+
+export type XOptions = {
+  text: string;
+  // "More options". Left out: everyone may reply, and nothing is disclosed.
+  replySettings?: XReplySettings;
+  /** The post has media made with AI. */
+  aiMade?: boolean;
+  /** The post is a paid partnership. */
+  paidPartnership?: boolean;
+};
 export type LinkedInOptions = { text: string };
 
 export type PlatformOptions = {
@@ -113,8 +165,12 @@ export const TIKTOK_PRIVACY_LABEL: Record<TikTokPrivacy, string> = {
   SELF_ONLY: "Only me",
 };
 
-/** What the person typed once, at the top: every platform starts from it. */
-export type SharedText = { title: string; text: string; tags: string[] };
+/**
+ * What the person typed once, at the top: every platform starts from it.
+ * `hashtags` (without the #) go at the end of the captions. Left out (the
+ * autopilot, a post made before the Hashtags box): the tags are used.
+ */
+export type SharedText = { title: string; text: string; tags: string[]; hashtags?: string[] };
 
 const cut = (value: string, max: number): string => (value.length > max ? value.slice(0, max) : value);
 
@@ -124,6 +180,20 @@ export function readTags(raw: string): string[] {
   const seen = new Set<string>();
   for (const part of raw.split(/[,\n]/)) {
     const tag = part.trim().replace(/^#+/, "").replace(/\s+/g, " ").trim();
+    const key = tag.toLowerCase();
+    if (!tag || seen.has(key)) continue;
+    seen.add(key);
+    out.push(tag);
+  }
+  return out;
+}
+
+/** "#DentalCare, smile #teeth-care" → ["DentalCare", "smile", "teethcare"]: hashtags without the #, each once. */
+export function readHashtags(raw: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const part of raw.split(/[\s,]+/)) {
+    const tag = part.replace(/[^\p{L}\p{N}_]/gu, "");
     const key = tag.toLowerCase();
     if (!tag || seen.has(key)) continue;
     seen.add(key);
@@ -148,11 +218,14 @@ const withTags = (text: string, tags: string[]): string => {
 export function startingOptions<P extends Platform>(platform: P, shared: SharedText): PlatformOptions[P] {
   const title = shared.title.trim();
   const text = shared.text.trim();
-  const caption = withTags(title && text ? `${title}\n\n${text}` : title || text, shared.tags);
+  // The hashtags of the captions: the Hashtags box, or the tags where there is none.
+  const tagged = shared.hashtags ?? shared.tags;
+  const caption = withTags(title && text ? `${title}\n\n${text}` : title || text, tagged);
   const all: PlatformOptions = {
     youtube: {
       title: cut(title || text.split("\n")[0] || "", LIMITS.youtubeTitle),
-      description: cut(text, LIMITS.youtubeDescription),
+      // YouTube shows the hashtags of a description above the title. Its tags stay apart.
+      description: cut(shared.hashtags ? withTags(text, shared.hashtags) : text, LIMITS.youtubeDescription),
       tags: shared.tags,
       categoryId: "22",
       privacy: "public",
@@ -162,7 +235,7 @@ export function startingOptions<P extends Platform>(platform: P, shared: SharedT
     tiktok: { caption: cut(caption, LIMITS.tiktokCaption), privacy: "", allowComment: true, allowDuet: false, allowStitch: false, brandOrganic: false, brandContent: false },
     instagram: { caption: cut(caption, LIMITS.instagramCaption), shareToFeed: true },
     facebook: { message: cut(caption, LIMITS.facebookMessage), title: cut(title, LIMITS.facebookTitle) },
-    x: { text: cut(withTags(title || text, shared.tags), LIMITS.xText) },
+    x: { text: cut(withTags(title || text, tagged), LIMITS.xText) },
     linkedin: { text: cut(caption, LIMITS.linkedinText) },
   };
   return all[platform];
@@ -210,6 +283,8 @@ export function postProblems<P extends Platform>(platform: P, options: PlatformO
   } else if (platform === "facebook") {
     const o = options as FacebookOptions;
     if (!media && !o.message.trim()) problems.push("Facebook needs some text, a picture or a video.");
+    if (o.placement === "reels" && media?.kind !== "video") problems.push("A Facebook Reel needs a video.");
+    if (o.placement === "stories" && !media) problems.push("A Facebook story needs a picture or a video.");
     problems.push(over("The Facebook text", o.message.length, LIMITS.facebookMessage));
     problems.push(over("The Facebook video title", o.title.length, LIMITS.facebookTitle));
   } else if (platform === "x") {
@@ -225,8 +300,10 @@ export function postProblems<P extends Platform>(platform: P, options: PlatformO
 }
 
 /** What a platform does with the file, for the line under its name: "Posted as a Reel", "Text only". */
-export function mediaNote(platform: Platform, media: PostMedia | null): string {
+export function mediaNote(platform: Platform, media: PostMedia | null, options?: { story?: unknown; placement?: unknown }): string {
   if (platform === "linkedin") return media ? "The text only. The file is not sent to LinkedIn." : "Text post";
+  if (media && ((platform === "instagram" && options?.story === true) || (platform === "facebook" && options?.placement === "stories"))) return "Posted as a story";
+  if (media?.kind === "video" && platform === "facebook" && options?.placement === "reels") return "Posted as a Reel";
   if (!media) return platform === "facebook" || platform === "x" ? "Text post" : "";
   if (platform === "youtube") return "Uploaded as a video";
   if (platform === "tiktok") return "Posted as a video";

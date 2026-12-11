@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   removeSocialMedia: vi.fn(async () => {}),
   createSocialPosts: vi.fn(async () => 'group-1'),
   runSocialPublish: vi.fn(async () => {}),
+  composeSocialPost: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn() },
 }));
 
@@ -21,6 +22,7 @@ vi.mock('@/services/supabase/social', () => ({
   createSocialPosts: h.createSocialPosts,
   runSocialPublish: h.runSocialPublish,
 }));
+vi.mock('@/services/social/compose', () => ({ composeSocialPost: h.composeSocialPost }));
 
 import { SocialComposer } from '@/components/social/SocialComposer';
 import { fileProblem, groupPosts, groupSummary, isOnItsWay, postTitle } from '@/lib/socialCompose';
@@ -60,12 +62,13 @@ const makeReady = async () => {
   type('Title', 'Five tips for a brighter smile');
   type('Text', 'Our dentist explains what works.');
   type('Tags', 'dental care, tips');
+  type('Hashtags', '#dentalcare tips');
   fireEvent.click(within(part('YouTube')).getByRole('radio', { name: 'No, it is not made for kids' }));
   await choose('Who can see this video', 'Everyone');
 };
 
 beforeEach(() => {
-  for (const fn of [h.uploadSocialMedia, h.removeSocialMedia, h.createSocialPosts, h.runSocialPublish, h.toast.success, h.toast.error, onPosted, onOpenChange, onAddAccount]) fn.mockClear();
+  for (const fn of [h.uploadSocialMedia, h.removeSocialMedia, h.createSocialPosts, h.runSocialPublish, h.composeSocialPost, h.toast.success, h.toast.error, onPosted, onOpenChange, onAddAccount]) fn.mockClear();
   h.createSocialPosts.mockResolvedValue('group-1');
   h.runSocialPublish.mockResolvedValue(undefined);
 });
@@ -103,7 +106,7 @@ describe('one press, every account', () => {
     expect(sent.scheduledAt).toBeUndefined();
     const of = (id: string) => sent.posts.find((p) => p.accountId === id)!.options;
     expect(sent.posts.map((p) => p.accountId)).toEqual(['yt', 'tt', 'ig', 'fb', 'x']);
-    expect(of('yt')).toMatchObject({ title: 'Five tips for a brighter smile', description: 'Our dentist explains what works.', tags: ['dental care', 'tips'], madeForKids: false, privacy: 'public' });
+    expect(of('yt')).toMatchObject({ title: 'Five tips for a brighter smile', description: 'Our dentist explains what works.\n\n#dentalcare #tips', tags: ['dental care', 'tips'], madeForKids: false, privacy: 'public' });
     expect(of('tt')).toMatchObject({ privacy: 'PUBLIC_TO_EVERYONE', caption: 'Five tips for a brighter smile\n\nOur dentist explains what works.\n\n#dentalcare #tips' });
     expect(of('ig')).toMatchObject({ shareToFeed: true });
     expect(of('x')).toEqual({ text: 'Five tips for a brighter smile\n\n#dentalcare #tips' });
@@ -282,5 +285,101 @@ describe('no campaigns', () => {
     fireEvent.click(postButton());
     await waitFor(() => expect(h.createSocialPosts).toHaveBeenCalledTimes(1));
     expect(Object.keys((h.createSocialPosts.mock.calls[0] as unknown as [Record<string, unknown>])[0])).not.toContain('campaignId');
+  });
+});
+
+describe('hashtags, apart from tags', () => {
+  it('shows them as #tags, puts them in the captions, and leaves the YouTube tags alone', async () => {
+    show();
+    await upload(VIDEO);
+    type('Text', 'Our new front desk.');
+    type('Tags', 'front desk');
+    type('Hashtags', 'smile, #HarbourDental');
+    expect(screen.getByText('#smile #HarbourDental')).toBeTruthy();
+    expect((within(part('TikTok')).getByLabelText('TikTok caption') as HTMLTextAreaElement).value).toBe('Our new front desk.\n\n#smile #HarbourDental');
+    expect((within(part('YouTube')).getByLabelText('YouTube tags') as HTMLInputElement).value).toBe('front desk');
+  });
+});
+
+describe('write it for me', () => {
+  const WRITTEN = {
+    title: 'Whiter teeth for December', text: '20% off whitening all month at Harbour Dental.', tags: ['teeth whitening', 'dentist Leeds'],
+    hashtags: ['whitening', 'HarbourDental'], youtube: { madeForKids: false, categoryId: '26' }, x: { text: '20% off whitening in December. #whitening' },
+  };
+
+  it('fills the boxes from a few words, and posts nothing by itself', async () => {
+    h.composeSocialPost.mockResolvedValue(WRITTEN);
+    show();
+    await upload(VIDEO);
+    const button = screen.getByRole('button', { name: 'Write it for me' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    type('What is the post about?', 'new teeth whitening offer, 20% off in December');
+    fireEvent.click(button);
+    await waitFor(() => expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Whiter teeth for December'));
+    expect(h.composeSocialPost).toHaveBeenCalledWith({
+      workspaceId: 'ws-1', about: 'new teeth whitening offer, 20% off in December', platforms: ['youtube', 'tiktok', 'instagram', 'facebook', 'x'], mediaKind: 'video',
+    });
+    expect((screen.getByLabelText('Text') as HTMLTextAreaElement).value).toBe('20% off whitening all month at Harbour Dental.');
+    expect((screen.getByLabelText('Tags') as HTMLInputElement).value).toBe('teeth whitening, dentist Leeds');
+    expect((screen.getByLabelText('Hashtags') as HTMLInputElement).value).toBe('#whitening #HarbourDental');
+    expect((within(part('YouTube')).getByRole('radio', { name: 'No, it is not made for kids' }) as HTMLInputElement).checked).toBe(true);
+    expect((within(part('X')).getByLabelText('X text') as HTMLTextAreaElement).value).toBe('20% off whitening in December. #whitening');
+    // TikTok's own rule: who can see it is never chosen for the person.
+    expect(within(part('TikTok')).getByText('Choose who can see the video on TikTok.')).toBeTruthy();
+    expect(h.createSocialPosts).not.toHaveBeenCalled();
+  });
+
+  it('writes again over what a platform had of its own, and keeps the answers that are not text', async () => {
+    h.composeSocialPost.mockResolvedValue(WRITTEN);
+    show([account('ig', 'instagram', '@northwind.studio'), account('tt', 'tiktok', '@northwind')]);
+    await upload(VIDEO);
+    fireEvent.change(within(part('Instagram')).getByLabelText('Instagram caption'), { target: { value: 'My own words' } });
+    await choose('Who can see this video', 'Followers');
+    type('What is the post about?', 'whitening offer');
+    fireEvent.click(screen.getByRole('button', { name: 'Write it for me' }));
+    await waitFor(() => expect((within(part('Instagram')).getByLabelText('Instagram caption') as HTMLTextAreaElement).value).toContain('Whiter teeth for December'));
+    expect(within(part('TikTok')).queryByText('Choose who can see the video on TikTok.')).toBeNull();
+  });
+
+  it('shows that it is writing, and says plainly when it cannot', async () => {
+    let fail: (v: unknown) => void = () => {};
+    h.composeSocialPost.mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }));
+    show([account('fb', 'facebook', 'Northwind Studio')]);
+    type('What is the post about?', 'Opening day on Saturday');
+    fireEvent.click(screen.getByRole('button', { name: 'Write it for me' }));
+    expect(await screen.findByRole('button', { name: 'Writing…' })).toBeTruthy();
+    fail({ message: 'relation "auto_usage" does not exist' });
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith('The post could not be written just now. Please try again.'));
+    h.composeSocialPost.mockRejectedValueOnce(new Error('Writing is not switched on yet.'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Write it for me' }));
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith('Writing is not switched on yet.'));
+    expect((screen.getByLabelText('Text') as HTMLTextAreaElement).value).toBe('');
+  });
+});
+
+describe('more options for each platform', () => {
+  it('are folded away until asked for, and what is chosen is sent', async () => {
+    show();
+    await makeReady();
+    expect(within(part('TikTok')).queryByText(/Made with AI/)).toBeNull();
+    fireEvent.click(within(part('TikTok')).getByRole('button', { name: 'More options' }));
+    fireEvent.click(within(part('TikTok')).getByRole('checkbox', { name: /Made with AI/ }));
+    fireEvent.click(within(part('Instagram')).getByRole('button', { name: 'More options' }));
+    fireEvent.click(within(part('Instagram')).getByRole('checkbox', { name: /Post as a story/ }));
+    fireEvent.click(within(part('YouTube')).getByRole('button', { name: 'More options' }));
+    fireEvent.click(within(part('YouTube')).getByRole('checkbox', { name: /paid promotion/ }));
+    fireEvent.click(within(part('X')).getByRole('button', { name: 'More options' }));
+    await choose('Who can reply', 'People you follow');
+    fireEvent.click(within(part('Facebook')).getByRole('button', { name: 'More options' }));
+    await choose('Post on Facebook as', 'A Reel');
+    fireEvent.click(postButton());
+    await waitFor(() => expect(h.createSocialPosts).toHaveBeenCalled());
+    const sent = h.createSocialPosts.mock.calls[0]![0] as unknown as { posts: Array<{ accountId: string; options: Record<string, unknown> }> };
+    const of = (id: string) => sent.posts.find((p) => p.accountId === id)!.options;
+    expect(of('tt')).toMatchObject({ aiMade: true });
+    expect(of('ig')).toMatchObject({ story: true });
+    expect(of('yt')).toMatchObject({ paidPromotion: true });
+    expect(of('x')).toMatchObject({ replySettings: 'following' });
+    expect(of('fb')).toMatchObject({ placement: 'reels' });
   });
 });

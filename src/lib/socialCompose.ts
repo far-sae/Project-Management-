@@ -4,6 +4,7 @@ import {
   PLATFORM_NAME, isPlatform, postProblems, startingOptions,
   type Platform, type PlatformOptions, type PostMedia, type SharedText,
 } from '../../api/_social/shared/platforms';
+import type { Composed } from '../../api/_social/shared/compose';
 import type { SocialAccount, SocialContent } from '@/types/social';
 
 /** The largest file the composer takes (the storage bucket's own limit). */
@@ -37,11 +38,26 @@ export function optionsFor<P extends Platform>(platform: P, shared: SharedText, 
 
 /** The answers a platform asked for that are not text: they stay when the text of a post is changed. */
 const KEPT: Record<Platform, string[]> = {
-  youtube: ['categoryId', 'privacy', 'madeForKids', 'notifySubscribers'],
-  tiktok: ['privacy', 'allowComment', 'allowDuet', 'allowStitch', 'brandOrganic', 'brandContent'],
-  instagram: ['shareToFeed'],
-  facebook: [], x: [], linkedin: [],
+  youtube: ['categoryId', 'privacy', 'madeForKids', 'notifySubscribers', 'aiMade', 'paidPromotion', 'embeddable'],
+  tiktok: ['privacy', 'allowComment', 'allowDuet', 'allowStitch', 'brandOrganic', 'brandContent', 'aiMade', 'draft'],
+  instagram: ['shareToFeed', 'story', 'aiMade'],
+  facebook: ['placement', 'aiMade'],
+  x: ['replySettings', 'aiMade', 'paidPartnership'],
+  linkedin: [],
 };
+
+/**
+ * One account's own changes after "Write it for me": the words it had of its
+ * own go (they follow the new words at the top again), the answers that are
+ * not text stay, and what was written for this platform alone is put in.
+ */
+export function writtenOverrides(platform: Platform, old: Record<string, unknown> | undefined, written: Composed): Record<string, unknown> {
+  const next: Record<string, unknown> = {};
+  for (const key of KEPT[platform]) if (old && key in old) next[key] = old[key];
+  if (platform === 'youtube' && written.youtube) Object.assign(next, { madeForKids: written.youtube.madeForKids, categoryId: written.youtube.categoryId });
+  if (platform === 'x' && written.x) next.text = written.x.text;
+  return next;
+}
 
 /** One account's part of a post, written again from changed text. Who can see it, the category and the like stay as they were. */
 export function retextOptions(platform: Platform, old: Record<string, unknown>, shared: SharedText): Record<string, unknown> {

@@ -3,19 +3,21 @@
 // (a YouTube title, who can see a TikTok, ...), filled from what was written
 // at the top and changeable for that platform alone.
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, CircleAlert, Film, ImageIcon, Loader2, Send, Upload, X as XIcon } from 'lucide-react';
+import { CheckCircle2, ChevronDown, CircleAlert, Film, ImageIcon, Loader2, Send, Sparkles, Upload, X as XIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import {
-  LIMITS, PLATFORM_NAME, TIKTOK_PRIVACY_LABEL, YOUTUBE_CATEGORIES, mediaNote, readTags,
-  type FacebookOptions, type InstagramOptions, type LinkedInOptions, type PostMedia, type SharedText,
-  type TikTokOptions, type TikTokPrivacy, type XOptions, type YouTubeOptions, type YouTubePrivacy,
+  LIMITS, PLATFORM_NAME, TIKTOK_PRIVACY_LABEL, X_REPLY_LABEL, YOUTUBE_CATEGORIES, hashtags as hashtagLine, mediaNote, readHashtags, readTags,
+  type FacebookOptions, type FacebookPlacement, type InstagramOptions, type LinkedInOptions, type PostMedia, type SharedText,
+  type TikTokOptions, type TikTokPrivacy, type XOptions, type XReplySettings, type YouTubeOptions, type YouTubePrivacy,
 } from '../../../api/_social/shared/platforms';
+import { ABOUT_MAX } from '../../../api/_social/shared/compose';
 import {
-  UPLOAD_ACCEPT, accountProblems, fileProblem, optionsFor, postTitle, postableAccounts,
+  UPLOAD_ACCEPT, accountProblems, fileProblem, optionsFor, postTitle, postableAccounts, writtenOverrides,
   type Overrides, type PostableAccount,
 } from '@/lib/socialCompose';
 import { publicMessage } from '@/lib/publicError';
 import { cn } from '@/lib/utils';
+import { composeSocialPost } from '@/services/social/compose';
 import { createSocialPosts, removeSocialMedia, runSocialPublish, uploadSocialMedia } from '@/services/supabase/social';
 import type { SocialAccount } from '@/types/social';
 import { Button } from '@/components/ui/button';
@@ -46,6 +48,22 @@ const FIELD = 'flex flex-col gap-1.5';
 const STEP = 'text-sm font-semibold text-foreground';
 const HINT = 'text-xs text-muted-foreground';
 const NOT_CHOSEN = '__choose__';
+const EVERYONE = '__everyone__';
+const WRITE_FAILED = 'The post could not be written just now. Please try again.';
+
+/** A platform's extra options, folded away until asked for. */
+const More: React.FC<{ open: boolean; onToggle: () => void; children: React.ReactNode }> = ({ open, onToggle, children }) => (
+  <div className="flex flex-col gap-2">
+    <button
+      type="button" aria-expanded={open} onClick={onToggle}
+      className="inline-flex w-fit items-center gap-1 rounded-sm text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <ChevronDown className={cn('h-4 w-4 transition-transform', open && 'rotate-180')} aria-hidden />
+      More options
+    </button>
+    {open && <div className="flex flex-col gap-2.5 rounded-md border border-border bg-muted/40 p-3">{children}</div>}
+  </div>
+);
 
 /** "12 / 100", in red once over. */
 const Count: React.FC<{ value: number; max: number }> = ({ value, max }) => (
@@ -71,8 +89,13 @@ export const SocialComposer: React.FC<Props> = ({ open, onOpenChange, organizati
   const [title, setTitle] = useState('');
   const [text, setText] = useState('');
   const [tags, setTags] = useState('');
+  const [tagged, setTagged] = useState('');
+  const [about, setAbout] = useState('');
+  const [writing, setWriting] = useState(false);
   const [chosen, setChosen] = useState<string[]>([]);
   const [changed, setChanged] = useState<Overrides>({});
+  /** The accounts whose "More options" are open. */
+  const [moreOpen, setMoreOpen] = useState<string[]>([]);
   const [when, setWhen] = useState<'now' | 'later'>('now');
   const [at, setAt] = useState('');
   const [busy, setBusy] = useState(false);
@@ -81,13 +104,14 @@ export const SocialComposer: React.FC<Props> = ({ open, onOpenChange, organizati
   const wasOpen = useRef(false);
   useEffect(() => {
     if (open && !wasOpen.current) {
-      setMedia(null); setTitle(''); setText(''); setTags(''); setChanged({}); setWhen('now'); setAt('');
+      setMedia(null); setTitle(''); setText(''); setTags(''); setTagged(''); setAbout(''); setChanged({}); setMoreOpen([]); setWhen('now'); setAt('');
       setChosen(usable.filter((a) => a.status === 'connected').map((a) => a.id));
     }
     wasOpen.current = open;
   }, [open, usable]);
 
-  const shared: SharedText = useMemo(() => ({ title, text, tags: readTags(tags) }), [title, text, tags]);
+  const hashtagList = useMemo(() => readHashtags(tagged), [tagged]);
+  const shared: SharedText = useMemo(() => ({ title, text, tags: readTags(tags), hashtags: hashtagList }), [title, text, tags, hashtagList]);
   const going = usable.filter((a) => chosen.includes(a.id));
   const problems = useMemo(
     () => new Map(going.map((a) => [a.id, accountProblems(a, shared, changed[a.id], media)])),
@@ -114,6 +138,28 @@ export const SocialComposer: React.FC<Props> = ({ open, onOpenChange, organizati
     } finally {
       setUploading(false);
       if (fileInput.current) fileInput.current.value = '';
+    }
+  };
+
+  /** "Write it for me": fills the boxes from a few words. It never posts: the person checks and presses Post. */
+  const write = async () => {
+    const words = about.trim();
+    if (!words || writing) return;
+    setWriting(true);
+    try {
+      const written = await composeSocialPost({
+        workspaceId, about: words, platforms: [...new Set(going.map((a) => a.provider))], mediaKind: media?.kind ?? null,
+      });
+      setTitle(written.title);
+      setText(written.text);
+      setTags(written.tags.join(', '));
+      setTagged(hashtagLine(written.hashtags));
+      setChanged((old) => Object.fromEntries(usable.map((a) => [a.id, writtenOverrides(a.provider, old[a.id], written)])));
+      toast.success('Written. Check each box, then post.');
+    } catch (err) {
+      toast.error(publicMessage(err, WRITE_FAILED));
+    } finally {
+      setWriting(false);
     }
   };
 
@@ -148,6 +194,8 @@ export const SocialComposer: React.FC<Props> = ({ open, onOpenChange, organizati
     const o = optionsFor(account.provider, shared, changed[account.id]);
     const set = (patch: Record<string, unknown>) => change(account.id, patch);
     const fid = `${id}-${account.id}`;
+    const moreShown = moreOpen.includes(account.id);
+    const toggleMore = () => setMoreOpen((old) => (old.includes(account.id) ? old.filter((v) => v !== account.id) : [...old, account.id]));
     if (account.provider === 'youtube') {
       const y = o as YouTubeOptions;
       return (
@@ -196,6 +244,11 @@ export const SocialComposer: React.FC<Props> = ({ open, onOpenChange, organizati
             </label>
           </fieldset>
           <Tick checked={y.notifySubscribers} onChange={(v) => set({ notifySubscribers: v })}>Tell subscribers about this video</Tick>
+          <More open={moreShown} onToggle={toggleMore}>
+            <Tick checked={y.aiMade === true} onChange={(v) => set({ aiMade: v })}>Made or changed with AI so it looks real (YouTube adds a label)</Tick>
+            <Tick checked={y.paidPromotion === true} onChange={(v) => set({ paidPromotion: v })}>The video has a paid promotion, a sponsor or an advert</Tick>
+            <Tick checked={y.embeddable !== false} onChange={(v) => set({ embeddable: v })}>Let other websites show the video</Tick>
+          </More>
         </>
       );
     }
@@ -229,6 +282,10 @@ export const SocialComposer: React.FC<Props> = ({ open, onOpenChange, organizati
             <Tick checked={t.brandOrganic} onChange={(v) => set({ brandOrganic: v })}>Your own business or brand</Tick>
             <Tick checked={t.brandContent} onChange={(v) => set({ brandContent: v })}>Another business: a paid partnership</Tick>
           </fieldset>
+          <More open={moreShown} onToggle={toggleMore}>
+            <Tick checked={t.aiMade === true} onChange={(v) => set({ aiMade: v })}>Made with AI (TikTok adds a label)</Tick>
+            <Tick checked={t.draft === true} onChange={(v) => set({ draft: v })}>Send it as a draft: you finish and post it in the TikTok app</Tick>
+          </More>
         </>
       );
     }
@@ -240,12 +297,17 @@ export const SocialComposer: React.FC<Props> = ({ open, onOpenChange, organizati
             <div className="flex items-center justify-between gap-2"><Label htmlFor={`${fid}-caption`}>Instagram caption</Label><Count value={i.caption.length} max={LIMITS.instagramCaption} /></div>
             <Textarea id={`${fid}-caption`} rows={3} value={i.caption} onChange={(e) => set({ caption: e.target.value })} />
           </div>
-          {media?.kind === 'video' && <Tick checked={i.shareToFeed} onChange={(v) => set({ shareToFeed: v })}>Also show the Reel in the feed</Tick>}
+          {media?.kind === 'video' && i.story !== true && <Tick checked={i.shareToFeed} onChange={(v) => set({ shareToFeed: v })}>Also show the Reel in the feed</Tick>}
+          <More open={moreShown} onToggle={toggleMore}>
+            <Tick checked={i.story === true} onChange={(v) => set({ story: v })}>Post as a story (a story does not show the caption)</Tick>
+            <Tick checked={i.aiMade === true} onChange={(v) => set({ aiMade: v })}>Made with AI (Instagram adds a label)</Tick>
+          </More>
         </>
       );
     }
     if (account.provider === 'facebook') {
       const f = o as FacebookOptions;
+      const placement: FacebookPlacement = f.placement ?? 'timeline';
       return (
         <>
           {media?.kind === 'video' && (
@@ -258,16 +320,51 @@ export const SocialComposer: React.FC<Props> = ({ open, onOpenChange, organizati
             <Label htmlFor={`${fid}-message`}>Facebook text</Label>
             <Textarea id={`${fid}-message`} rows={3} value={f.message} onChange={(e) => set({ message: e.target.value })} />
           </div>
+          <More open={moreShown} onToggle={toggleMore}>
+            <div className={FIELD}>
+              <Label htmlFor={`${fid}-placement`}>Post on Facebook as</Label>
+              <Select value={placement} onValueChange={(v) => set({ placement: v as FacebookPlacement })}>
+                <SelectTrigger id={`${fid}-placement`} className="sm:w-60"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="timeline">A post on the Page</SelectItem>
+                  <SelectItem value="reels">A Reel</SelectItem>
+                  <SelectItem value="stories">A story</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            {media?.kind === 'video' && placement !== 'timeline' && (
+              <Tick checked={f.aiMade === true} onChange={(v) => set({ aiMade: v })}>Made with AI (Facebook adds a label)</Tick>
+            )}
+          </More>
         </>
       );
     }
     const single = o as XOptions | LinkedInOptions;
     const max = account.provider === 'x' ? LIMITS.xText : LIMITS.linkedinText;
+    const x = account.provider === 'x' ? (o as XOptions) : null;
     return (
-      <div className={FIELD}>
-        <div className="flex items-center justify-between gap-2"><Label htmlFor={`${fid}-text`}>{PLATFORM_NAME[account.provider]} text</Label><Count value={single.text.length} max={max} /></div>
-        <Textarea id={`${fid}-text`} rows={3} value={single.text} onChange={(e) => set({ text: e.target.value })} />
-      </div>
+      <>
+        <div className={FIELD}>
+          <div className="flex items-center justify-between gap-2"><Label htmlFor={`${fid}-text`}>{PLATFORM_NAME[account.provider]} text</Label><Count value={single.text.length} max={max} /></div>
+          <Textarea id={`${fid}-text`} rows={3} value={single.text} onChange={(e) => set({ text: e.target.value })} />
+        </div>
+        {x && (
+          <More open={moreShown} onToggle={toggleMore}>
+            <div className={FIELD}>
+              <Label htmlFor={`${fid}-replies`}>Who can reply</Label>
+              <Select value={x.replySettings || EVERYONE} onValueChange={(v) => set({ replySettings: v === EVERYONE ? '' : (v as XReplySettings) })}>
+                <SelectTrigger id={`${fid}-replies`} className="sm:w-60"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={EVERYONE}>Everyone</SelectItem>
+                  {(Object.keys(X_REPLY_LABEL) as Array<keyof typeof X_REPLY_LABEL>).map((r) => <SelectItem key={r} value={r}>{X_REPLY_LABEL[r]}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <Tick checked={x.aiMade === true} onChange={(v) => set({ aiMade: v })}>The picture or video was made with AI</Tick>
+            <Tick checked={x.paidPartnership === true} onChange={(v) => set({ paidPartnership: v })}>This is a paid partnership</Tick>
+          </More>
+        )}
+      </>
     );
   };
 
@@ -333,6 +430,22 @@ export const SocialComposer: React.FC<Props> = ({ open, onOpenChange, organizati
 
             <section className="flex flex-col gap-3" aria-label="What it says">
               <h3 className={STEP}>2. What it says</h3>
+              <div className="flex flex-col gap-2 rounded-lg border border-primary/25 bg-primary/5 p-3">
+                <Label htmlFor={`${id}-about`}>What is the post about?</Label>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Input
+                    id={`${id}-about`} value={about} maxLength={ABOUT_MAX} disabled={writing}
+                    onChange={(e) => setAbout(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void write(); } }}
+                    placeholder="New teeth whitening offer, 20% off in December"
+                  />
+                  <Button type="button" variant="secondary" className="shrink-0" disabled={!about.trim() || writing || busy} onClick={() => void write()}>
+                    {writing ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />}
+                    {writing ? 'Writing…' : 'Write it for me'}
+                  </Button>
+                </div>
+                <p className={HINT}>A few words are enough. It fills in the title, text, tags, hashtags and each platform’s boxes. Nothing is posted until you press Post.</p>
+              </div>
               <div className={FIELD}>
                 <Label htmlFor={`${id}-title`}>Title</Label>
                 <Input id={`${id}-title`} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Used as the YouTube title and the first line elsewhere" />
@@ -344,7 +457,17 @@ export const SocialComposer: React.FC<Props> = ({ open, onOpenChange, organizati
               <div className={FIELD}>
                 <Label htmlFor={`${id}-tags`}>Tags</Label>
                 <Input id={`${id}-tags`} value={tags} onChange={(e) => setTags(e.target.value)} placeholder="dental care, tips, smile" />
-                <p className={HINT}>A comma between tags. They become YouTube tags, and hashtags on the other platforms.</p>
+                <p className={HINT}>A comma between tags. They are YouTube’s search tags.</p>
+              </div>
+              <div className={FIELD}>
+                <Label htmlFor={`${id}-hashtags`}>Hashtags</Label>
+                <Input
+                  id={`${id}-hashtags`} value={tagged} placeholder="#dentalcare #smile"
+                  onChange={(e) => setTagged(e.target.value)}
+                  onBlur={() => setTagged(hashtagLine(hashtagList))}
+                />
+                {hashtagList.length > 0 && <p className="text-xs font-medium text-primary">{hashtagLine(hashtagList)}</p>}
+                <p className={HINT}>Added at the end of the captions, and of the YouTube description.</p>
               </div>
             </section>
 
@@ -355,7 +478,7 @@ export const SocialComposer: React.FC<Props> = ({ open, onOpenChange, organizati
                   const on = chosen.includes(account.id);
                   const connected = account.status === 'connected';
                   const missing = on ? problems.get(account.id) ?? [] : [];
-                  const note = mediaNote(account.provider, media);
+                  const note = mediaNote(account.provider, media, changed[account.id]);
                   return (
                     <li key={account.id} className="list-none rounded-lg border border-border" aria-label={`${PLATFORM_NAME[account.provider]}: ${account.displayName}`}>
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5">

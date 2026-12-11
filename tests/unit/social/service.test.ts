@@ -158,7 +158,10 @@ describe("the posting service: a post's own fields", () => {
   it("gives TikTok who can watch and what is allowed, and never makes a video more public than asked", () => {
     const open = serviceConfiguration("tiktok", post("tiktok", { privacy: "PUBLIC_TO_EVERYONE", allowComment: true, allowDuet: false, allowStitch: true, brandOrganic: true }));
     expect(open).toMatchObject({ privacy_status: "public", allow_comment: true, allow_duet: false, allow_stitch: true, disclose_your_brand: true, disclose_branded_content: false });
-    for (const privacy of ["SELF_ONLY", "FOLLOWER_OF_CREATOR", "MUTUAL_FOLLOW_FRIENDS", ""]) {
+    // The service takes followers and friends as they are (its API: public, private, followers, friends).
+    expect(serviceConfiguration("tiktok", post("tiktok", { privacy: "FOLLOWER_OF_CREATOR" })).privacy_status).toBe("followers");
+    expect(serviceConfiguration("tiktok", post("tiktok", { privacy: "MUTUAL_FOLLOW_FRIENDS" })).privacy_status).toBe("friends");
+    for (const privacy of ["SELF_ONLY", "", "SOMETHING_ELSE"]) {
       expect(serviceConfiguration("tiktok", post("tiktok", { privacy })).privacy_status).toBe("private");
     }
   });
