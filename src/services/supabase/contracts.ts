@@ -1,6 +1,10 @@
 import { supabase } from "./config";
 import { logger } from "@/lib/logger";
 import { liveChannel } from './liveChannel';
+import { allRows } from "./crmHub/allRows";
+
+/** Where reading all contracts stops whatever happens (a guard against a mistake, far above real use). */
+const MAX_CONTRACT_ROWS = 100_000;
 
 export type ContractStatus =
   | "draft"
@@ -263,19 +267,31 @@ export const getOrganizationContracts = async (
     return all.filter((c) => c.organizationId === organizationId);
   }
 
-  // Production: Query from Supabase
-  const { data, error } = await supabase
-    .from("contracts")
-    .select("*")
-    .order("created_at", { ascending: false });
-
-  if (error) {
+  // Production: this organisation's contracts only, every page of them (the
+  // database hands out at most 1,000 rows a reply). A failed read throws, so a
+  // screen can say so instead of showing nothing.
+  try {
+    const rows = await allRows<Record<string, unknown>>(
+      (from, to) =>
+        supabase
+          .from("contracts")
+          .select("*")
+          .eq("organization_id", organizationId)
+          .order("created_at", { ascending: false })
+          .order("contract_id", { ascending: false })
+          .range(from, to),
+      MAX_CONTRACT_ROWS,
+    );
+    return rows.map(mapContract);
+  } catch (error) {
     logger.error("Failed to get contracts:", error);
-    return [];
+    throw error;
   }
-
-  return (data || []).map(mapContract);
 };
+
+/** The Contracts page has always shown an empty list when the read failed: it keeps that. */
+const contractsOrEmpty = (organizationId: string): Promise<Contract[]> =>
+  getOrganizationContracts(organizationId).catch(() => []);
 
 // Update a contract
 export const updateContract = async (
@@ -365,7 +381,7 @@ export const subscribeToContracts = (
   callback: (contracts: Contract[]) => void,
 ) => {
   // Initial fetch
-  getOrganizationContracts(organizationId).then(callback);
+  contractsOrEmpty(organizationId).then(callback);
 
   // Skip realtime for local development
   if (organizationId.startsWith("local-")) {
@@ -384,7 +400,7 @@ export const subscribeToContracts = (
         filter: `organization_id=eq.${organizationId}`,
       },
       () => {
-        getOrganizationContracts(organizationId).then(callback);
+        contractsOrEmpty(organizationId).then(callback);
       },
     )
     .subscribe();

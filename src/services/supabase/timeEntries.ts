@@ -277,6 +277,8 @@ export const clockOut = async (
 
 export const getOrganizationTimeEntries = async (
   organizationId: string,
+  /** throwOnError: a failed read throws (Reports shows it) instead of giving an empty list. */
+  opts: { throwOnError?: boolean } = {},
 ): Promise<TimeEntry[]> => {
   if (isLocalOrg(organizationId)) {
     return readLocal(organizationId).sort(
@@ -304,6 +306,7 @@ export const getOrganizationTimeEntries = async (
     return rows.map(mapEntry);
   } catch (error) {
     logger.error("Failed to load time entries:", error);
+    if (opts.throwOnError) throw error;
     return [];
   }
 };
