@@ -5,6 +5,7 @@ import { outsideFence } from "../_signroom/adminFence.js";
 import { AppError, StoreError } from "../_signroom/errors.js";
 import { AUTOMATION_NAME_TAKEN } from "./messages.js";
 import { withProspectColumn } from "../_lib/prospectColumn.js";
+import { doNotContactEmails } from "../_prospect/doNotContact.js";
 import type { Automation, LeadStatus } from "./shared/types.js";
 import type {
   ApprovalPatch,
@@ -19,6 +20,7 @@ import type {
   StoredApproval,
   QueuedCrmEmail,
   StoredEvent,
+  StoredMeeting,
   StoredRules,
   StoredRun,
   StoredStep,
@@ -43,6 +45,20 @@ const OPEN_RUN = ["running", "waiting", "needs_approval"];
 /** How long a mark for one of the server's own CRM writes lives. */
 const MARK_MS = 60_000;
 const PAGE = 1000;
+
+/** A row of crm_meetings as the server uses it. */
+function meetingOf(row: Record<string, unknown>): StoredMeeting {
+  return {
+    id: String(row.id), workspaceId: String(row.workspace_id), organizationId: String(row.organization_id),
+    contactId: row.contact_id ? String(row.contact_id) : null, title: String(row.title ?? ""), startsAt: new Date(String(row.starts_at)).toISOString(),
+    durationMinutes: Number(row.duration_minutes) || 30, joinUrl: String(row.join_url ?? ""),
+    shortCode: row.short_code ? String(row.short_code) : null,
+    invitedEmail: row.invited_email ? String(row.invited_email) : null, invitedAt: row.invited_at ? String(row.invited_at) : null,
+    cancelledAt: row.cancelled_at ? String(row.cancelled_at) : null,
+    createdBy: row.created_by ? String(row.created_by) : null, createdAt: row.created_at ? String(row.created_at) : null,
+    remindLead: row.remind_lead === true,
+  };
+}
 
 function must<T>(r: { data: T | null; error: { message: string } | null }): T {
   if (r.error) throw new StoreError(r.error.message);
@@ -870,15 +886,22 @@ export function supabaseStore(sb: SupabaseClient): AutoStore {
 
     async getMeeting(workspaceId, id) {
       const row = must(await sb.from("crm_meetings").select("*").eq("workspace_id", workspaceId).eq("id", id).maybeSingle()) as Row | null;
-      if (!row) return null;
-      return {
-        id: String(row.id), workspaceId: String(row.workspace_id), organizationId: String(row.organization_id),
-        contactId: row.contact_id ? String(row.contact_id) : null, title: String(row.title ?? ""), startsAt: new Date(String(row.starts_at)).toISOString(),
-        durationMinutes: Number(row.duration_minutes) || 30, joinUrl: String(row.join_url ?? ""),
-        shortCode: row.short_code ? String(row.short_code) : null,
-        invitedEmail: row.invited_email ? String(row.invited_email) : null, invitedAt: row.invited_at ? String(row.invited_at) : null,
-        cancelledAt: row.cancelled_at ? String(row.cancelled_at) : null,
-      };
+      return row ? meetingOf(row) : null;
+    },
+
+    async meetingsToRemind(from, until, limit) {
+      const got = await sb.from("crm_meetings").select("*").eq("remind_lead", true).is("cancelled_at", null).gte("starts_at", from).lte("starts_at", until).order("starts_at", { ascending: true }).limit(limit);
+      // Before migration 287 there is no switch, so nobody switched it on.
+      if (got.error || !Array.isArray(got.data) || got.data.length === 0) return [];
+      const rows = got.data as Row[];
+      // A meeting a booking made is reminded by the booking page. Before bookings keep a meeting (281) there are none.
+      const booked = await sb.from("crm_bookings").select("meeting_id").in("meeting_id", rows.map((r) => String(r.id)));
+      const taken = new Set((booked.error || !Array.isArray(booked.data) ? [] : (booked.data as Row[])).map((b) => String(b.meeting_id)));
+      return rows.filter((r) => !taken.has(String(r.id))).map(meetingOf);
+    },
+
+    async doNotContact(organizationId, address) {
+      return (await doNotContactEmails(sb, organizationId, [address])).has(address.trim().toLowerCase());
     },
 
     async markMeetingInvited(workspaceId, id, email, at) {

@@ -28,6 +28,7 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: UserNotificationPreferences = {
   crmReminders: true,
   hrReminders: true,
   moneyAlerts: true,
+  socialAlerts: true,
   dailySummary: true,
 };
 
@@ -65,6 +66,7 @@ function mergePrefs(raw: unknown): UserNotificationPreferences {
     crmReminders: b("crmReminders"),
     hrReminders: b("hrReminders"),
     moneyAlerts: b("moneyAlerts"),
+    socialAlerts: b("socialAlerts"),
     dailySummary: b("dailySummary"),
   };
 }

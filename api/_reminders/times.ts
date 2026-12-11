@@ -135,6 +135,18 @@ export function dayLabel(date: string): string {
   return `${day} ${MONTHS[(month || 1) - 1] ?? ""}`.trim();
 }
 
+/** The date a number of days after (or, with a minus, before) a date: "2026-12-31", 1 → "2027-01-01". */
+export function addDays(date: string, days: number): string {
+  const d = new Date(`${date.slice(0, 10)}T00:00:00.000Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/** How many days lie from one date to another: "2026-12-11" to "2026-12-18" is 7; a date before gives a minus. */
+export function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to.slice(0, 10)}T00:00:00.000Z`) - Date.parse(`${from.slice(0, 10)}T00:00:00.000Z`)) / 86_400_000);
+}
+
 /** A moment to the minute, in UTC: "2026-11-21T15:00". The same moment always gives the same words, however it was written. */
 export const minuteSlot = (iso: string): string => new Date(iso).toISOString().slice(0, 16);
 

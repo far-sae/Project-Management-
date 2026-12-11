@@ -26,6 +26,8 @@ export type ReachRows = {
   fences: Record<string, string[] | null | undefined>;
   /** The workspaces where the person owns a project or is on one. */
   projectWorkspaces: string[];
+  /** The person's rows of org_member_access, by organisation and then by page: what the owner opened or closed for them. */
+  access?: Record<string, Record<string, string> | undefined>;
 };
 
 export function reachFrom(userId: string, rows: ReachRows): Reach {
@@ -35,7 +37,7 @@ export function reachFrom(userId: string, rows: ReachRows): Reach {
     const role = orgRoleOf(org, userId);
     if (!role) continue;
     const fence = role === "admin" ? rows.fences[org.organization_id] ?? null : null;
-    reach.orgs.push({ organizationId: org.organization_id, role, fenced: fence !== null, ownerId: typeof org.owner_id === "string" ? org.owner_id : null });
+    reach.orgs.push({ organizationId: org.organization_id, role, fenced: fence !== null, ownerId: typeof org.owner_id === "string" ? org.owner_id : null, access: rows.access?.[org.organization_id] ?? {} });
     for (const w of rows.workspaces) {
       if (w.organization_id !== org.organization_id) continue;
       const open = role === "owner" ? true : role === "admin" ? fence === null || fence.includes(w.workspace_id) : onProject.has(w.workspace_id);

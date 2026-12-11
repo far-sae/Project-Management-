@@ -30,12 +30,16 @@ export interface CrmMeeting {
   cancelledAt: Date | null;
   /** The notes of the recorded call (migration 259), or null. */
   callNotes: SavedMeetingNotes | null;
+  /** "Remind the lead by email" is on for this meeting: one email the day before (migration 287). Off unless ticked. */
+  remindLead: boolean;
+  /** False while the database has no place for that switch yet: it is then not offered. */
+  remindLeadReady: boolean;
 }
 
 type Row = {
   id: string; organization_id: string; workspace_id: string; contact_id: string | null; title: string; starts_at: string;
   duration_minutes: number; room_name: string; join_url: string; notes: string | null; invited_email: string | null;
-  invited_at: string | null; cancelled_at: string | null; short_code?: string | null; call_notes?: unknown;
+  invited_at: string | null; cancelled_at: string | null; short_code?: string | null; call_notes?: unknown; remind_lead?: boolean | null;
 };
 
 const map = (row: Row): CrmMeeting => ({
@@ -45,7 +49,13 @@ const map = (row: Row): CrmMeeting => ({
   notes: row.notes, invitedEmail: row.invited_email, invitedAt: row.invited_at ? new Date(row.invited_at) : null,
   cancelledAt: row.cancelled_at ? new Date(row.cancelled_at) : null,
   callNotes: parseSavedMeetingNotes(row.call_notes ?? null),
+  remindLead: row.remind_lead === true,
+  remindLeadReady: row.remind_lead !== undefined,
 });
+
+/** The column is not in the database yet: the SQL has not been run. */
+const noColumn = (error: { code?: string; message?: string }): boolean =>
+  error.code === '42703' || error.code === 'PGRST204' || /remind_lead/.test(error.message ?? '');
 
 /** The table is not in the database yet: the SQL has not been run. */
 const notSetUp = (error: { code?: string; message?: string }): boolean =>
@@ -78,14 +88,21 @@ export interface NewMeeting {
   roomName: string;
   joinUrl: string;
   notes?: string | null;
+  /** Email the lead a reminder the day before. Off unless the person ticked it. */
+  remindLead?: boolean;
 }
 
 export async function createMeeting(input: NewMeeting): Promise<CrmMeeting> {
-  const { data, error } = await supabase.from('crm_meetings').insert({
+  const row: Record<string, unknown> = {
     organization_id: input.organizationId, workspace_id: input.workspaceId, contact_id: input.contactId, title: input.title,
     starts_at: input.startsAt.toISOString(), duration_minutes: input.durationMinutes, room_name: input.roomName, join_url: input.joinUrl,
     notes: input.notes ?? null,
-  }).select('*').single();
+  };
+  // The switch is written only when it is on, so a database from before it still plans the meeting.
+  let { data, error } = await supabase.from('crm_meetings').insert(input.remindLead ? { ...row, remind_lead: true } : row).select('*').single();
+  if (error && input.remindLead && noColumn(error)) {
+    ({ data, error } = await supabase.from('crm_meetings').insert(row).select('*').single());
+  }
   if (error) {
     if (notSetUp(error)) throw new Error(MEETINGS_NOT_SET_UP_MESSAGE);
     throw error;
@@ -107,6 +124,17 @@ export async function saveMeetingCallNotes(meetingId: string, notes: SavedMeetin
     }
     throw error;
   }
+}
+
+export const LEAD_REMINDER_NOT_CHANGED_MESSAGE = 'The reminder could not be changed. Please try again.';
+
+/**
+ * Switches "Remind the lead by email" on or off for one meeting. On: the lead
+ * gets one email the day before. Nothing is sent by this call.
+ */
+export async function setMeetingLeadReminder(id: string, on: boolean): Promise<void> {
+  const { error } = await supabase.from('crm_meetings').update({ remind_lead: on, updated_at: new Date().toISOString() }).eq('id', id);
+  if (error) throw new Error(LEAD_REMINDER_NOT_CHANGED_MESSAGE);
 }
 
 /** Takes a meeting off the list. Its link stops being offered; the row is kept. */

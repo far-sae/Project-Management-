@@ -1,7 +1,10 @@
-import { claimReminder, MORNING, notifyPerson, opens, opensCrm, plain, type Notice, type Reach, type ReminderBase, type ReminderContext, type ReminderPerson } from "./core.js";
+import { claimReminder, MORNING, notifyPerson, opens, opensCrm, plain, usesPage, type Notice, type Reach, type ReminderBase, type ReminderContext, type ReminderPerson } from "./core.js";
 import { FOLLOW_UPS_PAGE, followUpLink, leadLink, type CrmReads } from "./crm.js";
 import { FOLLOW_UP_DUE, followUpTitle, type FollowUp, type FollowUpReads } from "./followUps.js";
+import { documentPart, payDayPart, type HrDayReads } from "./hr.js";
+import { moneyPart, type MoneyReads } from "./money.js";
 import { groupOf, type NoticeItem } from "./shared/types.js";
+import { approvalsWaitingPart, hrWaitingPart, postsWaitingPart, type WaitingReads } from "./waiting.js";
 import { clockOf, dayLabel, dueDay, hasTimeOfDay, localDate, MORNING_HOUR, MORNING_UNTIL_HOUR, zonesInWindow } from "./times.js";
 
 /**
@@ -21,9 +24,13 @@ import { clockOf, dayLabel, dueDay, hasTimeOfDay, localDate, MORNING_HOUR, MORNI
  *
  * Only things of workspaces the person opens are counted or named.
  *
- * To add something to the summary (HR requests that wait, posts to approve):
- * write a DayPart and add it to DAY_PARTS. It gets the person and what they
- * open, and gives back sections; an empty one is left out.
+ * To add something to the summary: write a DayPart and add it to DAY_PARTS.
+ * It gets the person and what they open, and gives back sections; an empty
+ * one is left out. A section with `alone` is sent on its own, under its own
+ * switch, to a person who switched the summary off. The parts that are not
+ * about the person's own day are in files of their own: waiting.ts (things
+ * that wait for their yes), hr.ts (documents that expire, a pay day that is
+ * near) and money.ts (fees not received).
  */
 
 export { MORNING, MORNING_UNTIL_HOUR };
@@ -35,7 +42,7 @@ const LIST_LIMIT = 200;
 export const MY_TASKS_PAGE = "/tasks";
 export const CALENDAR_PAGE = "/calendar";
 export const EMAIL_TASKS_PAGE = "/email?tab=tasks";
-export const APPROVALS_PAGE = "/crm/automation";
+export { APPROVALS_PAGE, approvalsWaitingPart as approvalPart } from "./waiting.js";
 
 export type DaySection = {
   key: string;
@@ -83,11 +90,9 @@ export interface DayReads {
   bookings(userId: string, from: string, until: string): Promise<DayBooking[]>;
   /** Open tasks of email sequences (a call, an email to write) given to the person and due before `until`. */
   sequenceTasks(userId: string, until: string, limit: number): Promise<DaySequenceTask[]>;
-  /** How many approvals wait for a person's yes in each of these workspaces (workspaces with none are absent). */
-  approvalsWaiting(workspaceIds: string[]): Promise<Record<string, number>>;
 }
 
-type Store = ReminderBase & DayReads & FollowUpReads & CrmReads;
+type Store = ReminderBase & DayReads & FollowUpReads & CrmReads & WaitingReads & MoneyReads & HrDayReads;
 
 // ── words ───────────────────────────────────────────────────────────────
 
@@ -242,32 +247,20 @@ export const sequencePart: DayPart<Store> = async ({ ctx, person, reach, today }
   const tasks = await ctx.store.sequenceTasks(person.userId, new Date(ctx.now.getTime() + 24 * HOUR).toISOString(), LIST_LIMIT);
   const items: NoticeItem[] = [];
   for (const t of tasks) {
-    if (!opensCrm(reach, t.organizationId, t.workspaceId) || localDate(new Date(t.dueAt), person.timeZone) > today) continue;
+    // Sequences are on the Email page: somebody whose Email is switched off has no email tasks to be told about.
+    if (!usesPage(reach, t.organizationId, t.workspaceId, "email") || localDate(new Date(t.dueAt), person.timeZone) > today) continue;
     items.push({ text: `${SEQUENCE_TASK_WORDS[t.kind] ?? "Task"}${t.sequenceName ? `: ${plain(t.sequenceName, 80)}` : ""}`, link: EMAIL_TASKS_PAGE, note: reach.workspaces.find((w) => w.workspaceId === t.workspaceId)?.name });
   }
   if (items.length === 0) return [];
   return [{ key: "sequence-tasks", word: ["email task", "email tasks"], title: "Email tasks due", summary: many(items.length, "email task due", "email tasks due"), items, link: EMAIL_TASKS_PAGE }];
 };
 
-/** What waits for this person's yes: the approvals of the CRM agents, for the people who may give them (owner and admins). */
-export const approvalPart: DayPart<Store> = async ({ ctx, reach }) => {
-  const mine = reach.workspaces.filter((w) => w.role === "owner" || w.role === "admin");
-  if (mine.length === 0) return [];
-  const waiting = await ctx.store.approvalsWaiting(mine.map((w) => w.workspaceId));
-  const items: NoticeItem[] = [];
-  let count = 0;
-  for (const w of mine) {
-    const n = waiting[w.workspaceId] ?? 0;
-    if (n <= 0) continue;
-    count += n;
-    items.push({ text: many(n, "approval", "approvals"), link: APPROVALS_PAGE, note: w.name });
-  }
-  if (count === 0) return [];
-  return [{ key: "approvals", word: ["approval waiting", "approvals waiting"], title: "Waiting for your yes", summary: many(count, "approval waiting for your yes", "approvals waiting for your yes"), items, count, link: APPROVALS_PAGE }];
-};
-
-/** Everything the summary is made of, in the order it is shown. Add a part here to put something else in it. */
-export const DAY_PARTS: Array<DayPart<Store>> = [taskPart, followUpPart, meetingPart, sequencePart, approvalPart];
+/**
+ * Everything the summary is made of, in the order it is shown. Add a part
+ * here to put something else in it. After the person's own day come the
+ * things that wait for their yes (waiting.ts).
+ */
+export const DAY_PARTS: Array<DayPart<Store>> = [taskPart, followUpPart, meetingPart, sequencePart, hrWaitingPart, approvalsWaitingPart, postsWaitingPart, moneyPart, documentPart, payDayPart];
 
 // ── the pass ────────────────────────────────────────────────────────────
 
@@ -309,7 +302,12 @@ export async function runMorning(ctx: ReminderContext<Store>, parts: Array<DayPa
         continue;
       }
       // The summary is switched off: what a section sends on its own still goes (each under its own switch).
-      for (const s of sections) if (s.alone && (await notifyPerson(store, s.alone))) sent += 1;
+      for (const s of sections) {
+        if (!s.alone) continue;
+        if (await notifyPerson(store, s.alone)) sent += 1;
+        // What that line stands for had its one chance, also when its own switch is off.
+        for (const c of s.covers ?? []) await claimReminder(store, c.kind, c.subjectId, p.userId, c.slot);
+      }
     } catch (e) {
       // One person's trouble never costs the others their morning. The name only: the text can carry what somebody wrote.
       console.error("[reminders] a morning summary was not made", e instanceof Error ? e.name : "unknown");

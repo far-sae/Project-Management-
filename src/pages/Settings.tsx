@@ -349,6 +349,7 @@ export const Settings: React.FC = () => {
       crmReminders: checked,
       hrReminders: checked,
       moneyAlerts: checked,
+      socialAlerts: checked,
       dailySummary: checked,
     };
     setNotifications(next);

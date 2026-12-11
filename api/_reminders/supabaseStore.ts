@@ -2,12 +2,19 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { withProspectColumn } from "../_lib/prospectColumn.js";
 import { adminReach } from "../_signroom/adminFence.js";
 import { orgRoleOf } from "../_signroom/context.js";
+import type { NumberDue } from "./billing.js";
 import type { LeadInfo } from "./crm.js";
 import type { FollowUp } from "./followUps.js";
 import type { LeadReply, LeadTouch } from "./leads.js";
+import type { ClientAccount } from "./money.js";
+import type { CollectionPayment } from "./shared/collections.js";
+import { projectYear } from "../_signroom/shared/accounts.js";
+import type { ClientProject } from "../_signroom/shared/types.js";
 import type { DayTask } from "./morning.js";
 import { reachFrom } from "./reach.js";
+import type { SocialPost } from "./social.js";
 import type { ReminderStore } from "./store.js";
+import type { HrWaiting } from "./waiting.js";
 
 /**
  * The reminder store on Supabase, with the service role (reminder_log and
@@ -48,6 +55,20 @@ function rowsIfThere(what: string, answer: Answer): Row[] {
   return rows(what, answer);
 }
 
+/** A list in pieces small enough for one "in (…)" of a query. */
+function chunks<T>(list: T[], size = 150): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
+/** How many rows there are for each value of a column. */
+function countBy(found: Row[], column: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const r of found) out[text(r[column])] = (out[text(r[column])] ?? 0) + 1;
+  return out;
+}
+
 const leadName = (r: Row): string => `${text(r.first_name)} ${text(r.last_name)}`.trim();
 
 const followUpOf = (r: Row): FollowUp => ({
@@ -65,11 +86,23 @@ const leadOf = (r: Row): LeadInfo => ({
   workspaceId: orNull(r.workspace_id), isProspect: r.is_prospect === true, created: text(r.created_at),
 });
 
+/** A row of social_content as the reminders use it. `origin` is there since the autopilot (207). */
+const postOf = (r: Row): SocialPost => ({
+  id: text(r.id), title: text(r.title), organizationId: text(r.organization_id), workspaceId: text(r.workspace_id), createdBy: orNull(r.created_by), accountId: orNull(r.account_id),
+  scheduledAt: orNull(r.scheduled_at), updatedAt: text(r.updated_at), lastError: text(r.last_error), fromAutopilot: r.origin === "autopilot",
+});
+
 /** The key a person has in a jsonb list of people, as the app writes it. */
 const asMember = (userId: string): Array<{ userId: string }> => [{ userId }];
 
 export function reminderStore(sb: SupabaseClient): ReminderStore {
   let known = false;
+
+  /** Of these meetings, the ones a booking made (crm_bookings.meeting_id, migration 281). None before that migration. */
+  const bookedMeetings = async (ids: string[]): Promise<Set<string>> => {
+    if (ids.length === 0) return new Set();
+    return new Set(rowsIfThere("booked meetings", await sb.from("crm_bookings").select("meeting_id").in("meeting_id", ids)).map((b) => text(b.meeting_id)));
+  };
 
   return {
     // ── the groundwork ──
@@ -90,10 +123,11 @@ export function reminderStore(sb: SupabaseClient): ReminderStore {
       return r.data === true;
     },
 
-    async claimed(kind, subjectIds, slot) {
+    async claimed(kind, subjectIds, slot, userId) {
       if (subjectIds.length === 0) return [];
       let q = sb.from("reminder_log").select("subject_id").eq("kind", kind).in("subject_id", subjectIds);
       if (slot) q = q.eq("slot", slot);
+      if (userId) q = q.eq("user_id", userId);
       const found = rows("claimed", await q);
       return [...new Set(found.map((r) => text(r.subject_id)))];
     },
@@ -137,7 +171,13 @@ export function reminderStore(sb: SupabaseClient): ReminderStore {
         ]);
         projectWorkspaces = [...rows("projects", own), ...rows("projects", on)].map((p) => text(p.workspace_id)).filter(Boolean);
       }
+      // The pages the owner opened or closed for the person (Team page). Before migration 213 there are none.
+      const access: Record<string, Record<string, string>> = {};
+      for (const a of rowsIfThere("page access", await sb.from("org_member_access").select("organization_id, area, level").eq("user_id", userId).in("organization_id", orgIds))) {
+        (access[text(a.organization_id)] ??= {})[text(a.area)] = text(a.level);
+      }
       return reachFrom(userId, {
+        access,
         orgs: mine.map((o) => ({ organization_id: text(o.organization_id), owner_id: o.owner_id, members: o.members })),
         workspaces: workspaces.map((w) => ({ workspace_id: text(w.workspace_id), organization_id: text(w.organization_id), name: text(w.name) })),
         fences,
@@ -226,7 +266,10 @@ export function reminderStore(sb: SupabaseClient): ReminderStore {
 
     async crmMeetings(userId, from, until) {
       const q = sb.from("crm_meetings").select("id, title, starts_at, organization_id, workspace_id, contact_id").eq("created_by", userId).is("cancelled_at", null).gte("starts_at", from).lte("starts_at", until);
-      return rowsIfThere("meetings", await q.order("starts_at", { ascending: true }).limit(100)).map((m) => ({
+      const found = rowsIfThere("meetings", await q.order("starts_at", { ascending: true }).limit(100));
+      // A video booking keeps a meeting of its own: it is listed as the booking, not a second time here.
+      const booked = await bookedMeetings(found.map((m) => text(m.id)));
+      return found.filter((m) => !booked.has(text(m.id))).map((m) => ({
         id: text(m.id), title: text(m.title), startsAt: text(m.starts_at), organizationId: text(m.organization_id), workspaceId: orNull(m.workspace_id), contactId: orNull(m.contact_id),
       }));
     },
@@ -249,12 +292,29 @@ export function reminderStore(sb: SupabaseClient): ReminderStore {
       });
     },
 
-    async approvalsWaiting(workspaceIds) {
+    // ── waiting for a yes ──
+    async approvalsWaiting(workspaceIds, before) {
       if (workspaceIds.length === 0) return {};
-      const found = rowsIfThere("approvals", await sb.from("auto_approvals").select("workspace_id").eq("state", "pending").eq("asked", true).in("workspace_id", workspaceIds).limit(1000));
-      const out: Record<string, number> = {};
-      for (const a of found) out[text(a.workspace_id)] = (out[text(a.workspace_id)] ?? 0) + 1;
-      return out;
+      let q = sb.from("auto_approvals").select("workspace_id").eq("state", "pending").eq("asked", true).in("workspace_id", workspaceIds);
+      if (before) q = q.lte("created_at", before);
+      return countBy(rowsIfThere("approvals", await q.limit(1000)), "workspace_id");
+    },
+
+    async hrWaiting(organizationId, before) {
+      // Each kind is a part of HR of its own: one that is not set up yet has nothing that waits.
+      const [leave, clockOuts, timeFixes, expenses] = await Promise.all([
+        sb.from("leave_requests").select("user_id").eq("organization_id", organizationId).eq("status", "pending").lte("created_at", before).limit(500),
+        sb.from("hr_clock_out_requests").select("user_id").eq("organization_id", organizationId).eq("status", "pending").lte("created_at", before).limit(500),
+        sb.from("hr_time_fix_requests").select("user_id").eq("organization_id", organizationId).eq("status", "open").lte("created_at", before).limit(500),
+        sb.from("expenses").select("user_id").eq("organization_id", organizationId).eq("status", "pending").lte("created_at", before).limit(500),
+      ]);
+      const of = (kind: HrWaiting["kind"], what: string, answer: Answer): HrWaiting[] => rowsIfThere(what, answer).map((r) => ({ kind, userId: text(r.user_id) }));
+      return [...of("leave", "leave requests", leave), ...of("clock_out", "clock-out requests", clockOuts), ...of("time_fix", "time fixes", timeFixes), ...of("expense", "expenses", expenses)];
+    },
+
+    async postsInReview(workspaceIds, before) {
+      if (workspaceIds.length === 0) return {};
+      return countBy(rowsIfThere("posts in review", await sb.from("social_content").select("workspace_id").eq("status", "in_review").in("workspace_id", workspaceIds).lte("updated_at", before).limit(1000)), "workspace_id");
     },
 
     // ── leads ──
@@ -317,6 +377,201 @@ export function reminderStore(sb: SupabaseClient): ReminderStore {
         return q.order("created_at", { ascending: true }).limit(limit);
       });
       return rows("new leads", answer as Answer).map(leadOf);
+    },
+
+    // ── money not received ──
+    async clientAccounts(workspaceIds, leadOwnerId) {
+      if (workspaceIds.length === 0) return [];
+      // A database from before the Accounts page (166) or its due days (210) has nothing to remind about.
+      const found = rowsIfThere("client accounts", await sb.from("crm_client_accounts")
+        .select("id, organization_id, workspace_id, contact_id, service_name, billing_type, agreed_amount, opening_paid, service_start, service_end, due_day, due_date, currency")
+        .in("workspace_id", workspaceIds).order("created_at", { ascending: true }).limit(1000));
+      if (found.length === 0) return [];
+      const leads = new Map<string, Row>();
+      for (const ids of chunks([...new Set(found.map((a) => text(a.contact_id)).filter(Boolean))])) {
+        for (const l of rows("account leads", await sb.from("crm_contacts").select("id, first_name, last_name, owner_id").in("id", ids))) leads.set(text(l.id), l);
+      }
+      const out: ClientAccount[] = [];
+      for (const a of found) {
+        const lead = leads.get(text(a.contact_id));
+        if (leadOwnerId && orNull(lead?.owner_id) !== leadOwnerId) continue;
+        out.push({
+          id: text(a.id), organizationId: text(a.organization_id), workspaceId: text(a.workspace_id), contactId: text(a.contact_id), serviceName: text(a.service_name),
+          billingType: a.billing_type === "monthly" ? "monthly" : "one_time", agreedAmount: Number(a.agreed_amount) || 0, openingPaid: Number(a.opening_paid) || 0,
+          serviceStart: orNull(a.service_start), serviceEnd: orNull(a.service_end), dueDay: typeof a.due_day === "number" ? a.due_day : null, dueDate: orNull(a.due_date),
+          currency: text(a.currency), leadName: lead ? leadName(lead) : "", leadOwnerId: orNull(lead?.owner_id),
+        });
+      }
+      return out;
+    },
+
+    async accountPayments(accountIds) {
+      const out: CollectionPayment[] = [];
+      for (const ids of chunks(accountIds)) {
+        for (const p of rowsIfThere("account payments", await sb.from("crm_account_payments").select("account_id, amount, paid_on, billing_month").in("account_id", ids).limit(5000))) {
+          out.push({ accountId: text(p.account_id), amount: Number(p.amount) || 0, paidOn: text(p.paid_on), billingMonth: orNull(p.billing_month) });
+        }
+      }
+      return out;
+    },
+
+    async billingPlans(workspaceIds, month) {
+      if (workspaceIds.length === 0 || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return [];
+      const plans = rowsIfThere("billing plans", await sb.from("sr_projects")
+        .select("id, workspace_id, client_id, name, billing_type, currency, monthly_fee_minor, start_month, end_month, monthly_entries")
+        .in("workspace_id", workspaceIds).eq("status", "Active").eq("archived", false).limit(500));
+      if (plans.length === 0) return [];
+      const clients = new Map<string, string>();
+      for (const ids of chunks([...new Set(plans.map((p) => text(p.client_id)).filter(Boolean))])) {
+        for (const c of rowsIfThere("plan clients", await sb.from("sr_clients").select("id, name").in("id", ids))) clients.set(text(c.id), text(c.name));
+      }
+      // Invoices of these plans issued in that month: a draft and a voided one do not count.
+      const year = Number(month.slice(0, 4));
+      const m = Number(month.slice(5, 7));
+      const next = m === 12 ? `${year + 1}-01-01` : `${year}-${String(m + 1).padStart(2, "0")}-01`;
+      const invoiced = new Set<string>();
+      for (const ids of chunks(plans.map((p) => text(p.id)))) {
+        const issued = rowsIfThere("plan invoices", await sb.from("sr_invoices").select("project_id, status, currency").in("project_id", ids).gte("issue_date", `${month}-01`).lt("issue_date", next).limit(2000));
+        for (const i of issued) {
+          const plan = plans.find((p) => text(p.id) === text(i.project_id));
+          if (plan && i.status !== "Draft" && i.status !== "Voided" && text(i.currency) === text(plan.currency)) invoiced.add(text(i.project_id));
+        }
+      }
+      return plans.map((p) => {
+        // What the month should bring and what was written down for it by hand: the year overview's own sums.
+        const sums = projectYear({
+          id: text(p.id), currency: text(p.currency), billingType: p.billing_type, monthlyFeeMinor: Number(p.monthly_fee_minor) || 0,
+          startMonth: text(p.start_month), endMonth: text(p.end_month), monthlyEntries: p.monthly_entries && typeof p.monthly_entries === "object" ? p.monthly_entries : {},
+          annualTargetMinor: 0, contractValueMinor: 0,
+        } as ClientProject, [], year);
+        return {
+          id: text(p.id), name: text(p.name), clientName: clients.get(text(p.client_id)) ?? "", workspaceId: text(p.workspace_id), currency: text(p.currency),
+          expectedMinor: sums.expectedMonths[m - 1] ?? 0, recordedMinor: sums.months[m - 1] ?? 0, invoiced: invoiced.has(text(p.id)),
+        };
+      });
+    },
+
+    // ── social media ──
+    async failedPosts(since, limit) {
+      return rowsIfThere("failed posts", await sb.from("social_content").select("*").eq("status", "failed").gte("updated_at", since).order("updated_at", { ascending: true }).limit(limit)).map(postOf);
+    },
+
+    async postsToApproveSoon(from, until, limit) {
+      return rowsIfThere("posts in review", await sb.from("social_content").select("*").eq("status", "in_review").gte("scheduled_at", from).lte("scheduled_at", until).order("scheduled_at", { ascending: true }).limit(limit)).map(postOf);
+    },
+
+    async socialAccounts(ids) {
+      if (ids.length === 0) return [];
+      return rowsIfThere("social accounts", await sb.from("social_accounts").select("id, display_name, provider, status, last_error").in("id", ids))
+        .map((a) => ({ id: text(a.id), name: text(a.display_name) || text(a.provider), status: text(a.status), lastError: text(a.last_error) }));
+    },
+
+    async socialGiven(organizationId) {
+      return rowsIfThere("social access", await sb.from("org_member_access").select("user_id").eq("organization_id", organizationId).eq("area", "social").eq("level", "manage").limit(500)).map((a) => text(a.user_id)).filter(Boolean);
+    },
+
+    async autopilotProblems(title, since, limit) {
+      const found = rowsIfThere("autopilot notes", await sb.from("social_autopilot_notes").select("organization_id, workspace_id").eq("kind", "problem").eq("title", title).gte("created_at", since).order("created_at", { ascending: true }).limit(limit));
+      const seen = new Map<string, { organizationId: string; workspaceId: string }>();
+      for (const n of found) seen.set(text(n.workspace_id), { organizationId: text(n.organization_id), workspaceId: text(n.workspace_id) });
+      return [...seen.values()];
+    },
+
+    // ── HR: the clock, documents, pay day ──
+    async openShifts(before, limit) {
+      const found = rowsIfThere("open shifts", await sb.from("time_entries").select("entry_id, user_id, organization_id, clocked_in_at").is("clocked_out_at", null).lte("clocked_in_at", before).order("clocked_in_at", { ascending: false }).limit(limit));
+      return found.filter((s) => orNull(s.user_id)).map((s) => ({ id: text(s.entry_id), userId: text(s.user_id), organizationId: text(s.organization_id), clockedInAt: text(s.clocked_in_at) }));
+    },
+
+    async documentsExpiring(organizationId, from, until, userId) {
+      let q = sb.from("employee_documents").select("id, title, user_id, organization_id, expires_on").eq("organization_id", organizationId).gte("expires_on", from).lte("expires_on", until);
+      if (userId) q = q.eq("user_id", userId);
+      const found = rowsIfThere("documents", await q.order("expires_on", { ascending: true }).limit(500));
+      if (found.length === 0) return [];
+      // Whose document it is, by the name the team knows them under. Only read for somebody who sees other people's documents.
+      const names = new Map<string, string>();
+      if (!userId) {
+        const [org] = rows("organisation", await sb.from("organizations").select("members").eq("organization_id", organizationId).limit(1));
+        for (const m of Array.isArray(org?.members) ? (org.members as Row[]) : []) names.set(text(m?.userId), text(m?.displayName).trim() || text(m?.name).trim());
+      }
+      return found.map((d) => ({ id: text(d.id), title: text(d.title), userId: text(d.user_id), personName: names.get(text(d.user_id)) ?? "", organizationId: text(d.organization_id), expiresOn: text(d.expires_on).slice(0, 10) }));
+    },
+
+    async draftPayRuns(organizationId, from, until) {
+      const found = rowsIfThere("pay runs", await sb.from("payroll_runs").select("run_id, organization_id, period_start, period_end, pay_date").eq("organization_id", organizationId).eq("status", "draft").gte("pay_date", from).lte("pay_date", until).limit(50));
+      return found.map((r) => ({ id: text(r.run_id), organizationId: text(r.organization_id), periodStart: text(r.period_start).slice(0, 10), periodEnd: text(r.period_end).slice(0, 10), payDate: text(r.pay_date).slice(0, 10) }));
+    },
+
+    // ── phone numbers and the plan ──
+    async numbersToWatch(until, limit) {
+      const found = rowsIfThere("phone numbers", await sb.from("org_phone_numbers").select("id, organization_id, number, country, status, paid_until, unpaid_since").in("status", ["active", "unpaid"]).lte("paid_until", until).order("paid_until", { ascending: true }).limit(limit));
+      if (found.length === 0) return [];
+      // What a month costs, as the database charges it. A price that cannot be read is no price: nothing is said.
+      const costs: Record<string, number> = {};
+      for (const c of rowsIfThere("number prices", await sb.from("credit_costs").select("action, credits").in("action", ["phone_number_month_us", "phone_number_month_uk"]))) {
+        if (Number.isFinite(Number(c.credits))) costs[text(c.action) === "phone_number_month_uk" ? "GB" : "US"] = Number(c.credits);
+      }
+      const owners = new Map<string, string>();
+      for (const o of rows("number organisations", await sb.from("organizations").select("organization_id, owner_id").in("organization_id", [...new Set(found.map((n) => text(n.organization_id)))]))) {
+        if (orNull(o.owner_id)) owners.set(text(o.organization_id), text(o.owner_id));
+      }
+      const wallets = new Map<string, Row>();
+      if (owners.size > 0) {
+        for (const w of rowsIfThere("wallets", await sb.from("credit_wallets").select("owner_id, plan_credits, topup_credits, plan_grant, period_end, unlimited").in("owner_id", [...new Set(owners.values())]))) wallets.set(text(w.owner_id), w);
+      }
+      const out: NumberDue[] = [];
+      for (const n of found) {
+        const status = n.status === "unpaid" ? "unpaid" : "active";
+        // Free with the plan? Asked of the database, as the monthly run does. Not knowing counts as free: no false alarm.
+        let included = true;
+        if (status === "active") {
+          const asked = await sb.rpc("phone_number_included", { p_id: text(n.id) });
+          included = asked.error ? true : asked.data === true;
+        }
+        const owner = owners.get(text(n.organization_id));
+        const w = owner ? wallets.get(owner) : undefined;
+        out.push({
+          id: text(n.id), number: text(n.number), organizationId: text(n.organization_id), status, paidUntil: text(n.paid_until), unpaidSince: orNull(n.unpaid_since),
+          included, cost: costs[text(n.country) === "GB" ? "GB" : "US"] ?? 0,
+          wallet: owner && w ? { ownerId: owner, unlimited: w.unlimited === true, planCredits: Number(w.plan_credits) || 0, topupCredits: Number(w.topup_credits) || 0, planGrant: Number(w.plan_grant) || 0, periodEnd: orNull(w.period_end) } : null,
+        });
+      }
+      return out;
+    },
+
+    async orgAdmins(organizationId) {
+      const [org] = rows("organisation", await sb.from("organizations").select("owner_id, members").eq("organization_id", organizationId).limit(1));
+      if (!org) return [];
+      const ids = new Set<string>();
+      if (orNull(org.owner_id)) ids.add(text(org.owner_id));
+      for (const m of Array.isArray(org.members) ? (org.members as Row[]) : []) {
+        const id = text(m?.userId);
+        const role = id ? orgRoleOf(org, id) : null;
+        if (role === "owner" || role === "admin") ids.add(id);
+      }
+      return [...ids];
+    },
+
+    async subscriptionsToWatch(since, until, limit) {
+      const columns = "user_id, status, plan, cancel_at_period_end, current_period_end, updated_at";
+      const [ending, stopped] = await Promise.all([
+        sb.from("subscriptions").select(columns).eq("status", "active").eq("cancel_at_period_end", true).gt("current_period_end", since).lte("current_period_end", until).limit(limit),
+        sb.from("subscriptions").select(columns).in("status", ["expired", "cancelled"]).gte("updated_at", since).limit(limit),
+      ]);
+      return [...rowsIfThere("plans that end", ending), ...rowsIfThere("plans that stopped", stopped)].filter((s) => orNull(s.user_id)).map((s) => ({
+        userId: text(s.user_id), status: text(s.status), plan: text(s.plan), cancelAtPeriodEnd: s.cancel_at_period_end === true, periodEnd: orNull(s.current_period_end), updatedAt: orNull(s.updated_at),
+      }));
+    },
+
+    // ── meetings planned by hand ──
+    async plannedMeetings(from, until, limit) {
+      const q = sb.from("crm_meetings").select("id, title, starts_at, organization_id, workspace_id, contact_id, created_by").is("cancelled_at", null).not("created_by", "is", null).gte("starts_at", from).lte("starts_at", until);
+      const found = rowsIfThere("planned meetings", await q.order("starts_at", { ascending: true }).limit(limit));
+      // The booking page reminds its own meetings: never a second reminder from here.
+      const booked = await bookedMeetings(found.map((m) => text(m.id)));
+      return found.filter((m) => !booked.has(text(m.id))).map((m) => ({
+        id: text(m.id), title: text(m.title), startsAt: text(m.starts_at), hostId: text(m.created_by), organizationId: text(m.organization_id), workspaceId: orNull(m.workspace_id), contactId: orNull(m.contact_id),
+      }));
     },
 
     // ── deals ──

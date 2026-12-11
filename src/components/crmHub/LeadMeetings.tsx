@@ -24,7 +24,9 @@ import { MeetingNotesPdfButton } from '@/components/calling/MeetingNotesCard';
 import { toPdfInput } from '@/lib/meetingNotes/savedNotes';
 import { errorSentence } from '@/services/automation/client';
 import { createMeetingInvite } from '@/services/livekit/guestApi';
-import { cancelMeeting, createMeeting, emailMeetingInvite, listLeadMeetings, type CrmMeeting } from '@/services/supabase/crmHub/meetings';
+import {
+  cancelMeeting, createMeeting, emailMeetingInvite, LEAD_REMINDER_NOT_CHANGED_MESSAGE, listLeadMeetings, setMeetingLeadReminder, type CrmMeeting,
+} from '@/services/supabase/crmHub/meetings';
 
 interface Props {
   organizationId: string;
@@ -104,6 +106,20 @@ export const LeadMeetings: React.FC<Props> = ({ organizationId, workspaceId, lea
     }
   };
 
+  /** Switches the reminder for the lead on or off for one meeting. Nothing is sent now. */
+  const remind = async (meeting: CrmMeeting, on: boolean) => {
+    setBusyId(meeting.id);
+    try {
+      await setMeetingLeadReminder(meeting.id, on);
+      setMeetings((all) => all.map((m) => (m.id === meeting.id ? { ...m, remindLead: on } : m)));
+      toast.success(on ? `${lead.name} gets one reminder by email the day before.` : `${lead.name} will not be reminded by email.`);
+    } catch (error) {
+      toast.error(publicMessage(error, LEAD_REMINDER_NOT_CHANGED_MESSAGE));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const cancel = async () => {
     if (!cancelling) return;
     try {
@@ -162,6 +178,16 @@ export const LeadMeetings: React.FC<Props> = ({ organizationId, workspaceId, lea
                       ? `Invite emailed to ${meeting.invitedEmail} on ${whenLabel(meeting.invitedAt)}`
                       : 'The invite was not emailed yet.'}
                   </p>
+                  {/* Writing to the lead again is the person's own choice, for this meeting only: off unless ticked. */}
+                  {!over && lead.email && meeting.remindLeadReady && (meeting.invitedAt || meeting.remindLead) && (
+                    <label className="mt-1.5 flex items-start gap-2 text-xs text-foreground">
+                      <input
+                        type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-primary" checked={meeting.remindLead}
+                        disabled={busyId !== null} onChange={(e) => void remind(meeting, e.target.checked)}
+                      />
+                      <span className="min-w-0">Remind {lead.name} by email the day before</span>
+                    </label>
+                  )}
                 </div>
                 {!over && (
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -258,6 +284,8 @@ const PlanMeetingDialog: React.FC<{
   const [when, setWhen] = useState('');
   const [minutes, setMinutes] = useState(30);
   const [sendEmail, setSendEmail] = useState(true);
+  /** "Remind the lead by email": one more email to the lead the day before. Off unless ticked. */
+  const [remindLead, setRemindLead] = useState(false);
   /** The second step: writing the email that carries the link. */
   const [writing, setWriting] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -269,6 +297,7 @@ const PlanMeetingDialog: React.FC<{
     setWhen(defaultStart(now()));
     setMinutes(30);
     setSendEmail(Boolean(lead.email));
+    setRemindLead(false);
     setWriting(false);
   }, [open]);
 
@@ -295,6 +324,8 @@ const PlanMeetingDialog: React.FC<{
         meeting = await createMeeting({
           organizationId, workspaceId, contactId: lead.id, title: title.trim(), startsAt: start, durationMinutes: minutes,
           roomName: invite.roomName, joinUrl: invite.url,
+          // Only with the invite: a reminder for a meeting the lead was never told about would make no sense.
+          remindLead: Boolean(remindLead && words && lead.email),
         });
       } catch (error) {
         toast.error(publicMessage(error, 'The meeting could not be saved. Please try again.'));
@@ -305,7 +336,8 @@ const PlanMeetingDialog: React.FC<{
       if (words && lead.email) {
         try {
           const sent = await emailMeetingInvite(workspaceId, meeting.id, { timeZone: timeZone(), ...words });
-          toast.success(sent.queued ? `Meeting planned. The invite to ${sent.sentTo} waits. ${sent.when ?? ''}`.trim() : `Meeting planned. The link was emailed to ${sent.sentTo}.`);
+          const reminder = !remindLead ? '' : meeting.remindLead ? ` ${lead.name} also gets a reminder the day before.` : ' The reminder for the day before could not be switched on.';
+          toast.success(sent.queued ? `Meeting planned. The invite to ${sent.sentTo} waits. ${sent.when ?? ''}`.trim() + reminder : `Meeting planned. The link was emailed to ${sent.sentTo}.${reminder}`);
         } catch (error) {
           toast.error(`The meeting is planned, but the invite was not emailed. ${errorSentence(error)}`);
         }
@@ -376,6 +408,18 @@ const PlanMeetingDialog: React.FC<{
               {!lead.email && <span className="block text-xs text-muted-foreground">This lead has no email address. You can copy the link after the meeting is planned.</span>}
             </span>
           </label>
+          {sendEmail && lead.email && (
+            <label className="flex items-start gap-2 text-sm text-foreground">
+              <input
+                type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-primary" checked={remindLead}
+                onChange={(e) => setRemindLead(e.target.checked)}
+              />
+              <span className="min-w-0">
+                Remind {lead.name} by email the day before
+                <span className="block text-xs text-muted-foreground">One short email with the time and the link. Nothing is sent unless you tick this.</span>
+              </span>
+            </label>
+          )}
           {sendEmail && lead.email && (
             <p className="text-xs text-muted-foreground">Next you write the email: its subject and its message.</p>
           )}

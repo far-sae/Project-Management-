@@ -11,6 +11,7 @@ import {
   Trash2,
   AlarmClock,
   Search,
+  Megaphone,
   MessageSquare,
   Reply,
   Snowflake,
@@ -129,6 +130,8 @@ const typeIcon = (type: AppNotification['type']) => {
       return <Sunrise className="w-4 h-4" />;
     case 'money_alert':
       return <Wallet className="w-4 h-4" />;
+    case 'social_alert':
+      return <Megaphone className="w-4 h-4" />;
     default:
       return <Bell className="w-4 h-4" />;
   }

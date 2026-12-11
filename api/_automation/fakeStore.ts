@@ -60,8 +60,12 @@ export type FakeAutoStore = AutoStore & {
   /** A lead put in with no event, as if it had been there before automation was switched on. */
   seedLead(l: Partial<Lead> & { workspaceId: string }): Lead;
   /** A meeting with a lead, as the browser saves one. */
-  seedMeeting(m: { workspaceId: string; contactId: string | null; title: string; startsAt: string; durationMinutes: number; joinUrl: string; shortCode?: string | null }): StoredMeeting;
+  seedMeeting(m: { workspaceId: string; contactId: string | null; title: string; startsAt: string; durationMinutes: number; joinUrl: string; shortCode?: string | null; createdBy?: string | null; createdAt?: string | null; remindLead?: boolean; invitedAt?: string | null; /** A video booking made it. */ booked?: boolean }): StoredMeeting;
   cancelMeeting(id: string): void;
+  /** Moves a meeting, or switches its reminder for the lead on or off. */
+  changeMeeting(id: string, patch: { startsAt?: string; remindLead?: boolean }): void;
+  /** The address asked to be deleted: it is on the organisation's do-not-contact list. */
+  leadErased(organizationId: string, address: string): void;
   meetings(): StoredMeeting[];
   /** A person (the app, an import) adds a lead: the contact trigger fires. */
   /** The address unsubscribes from the organisation's email. */
@@ -116,6 +120,8 @@ export function fakeStore(): FakeAutoStore {
   const approvals = new Map<string, StoredApproval>();
   /** "organisation|address" of everyone who unsubscribed. */
   const suppressed = new Map<string, SuppressionReason>();
+  const erased = new Set<string>();
+  const bookedMeetings = new Set<string>();
   const meetings = new Map<string, StoredMeeting>();
   const events: EventRow[] = [];
   const usage: Array<NewUsage & { created: string }> = [];
@@ -239,14 +245,23 @@ export function fakeStore(): FakeAutoStore {
       const workspace = tcWorkspaces.get(m.workspaceId);
       const meeting: StoredMeeting = {
         id: randomUUID(), workspaceId: m.workspaceId, organizationId: workspace?.organizationId ?? "", contactId: m.contactId, title: m.title,
-        startsAt: m.startsAt, durationMinutes: m.durationMinutes, joinUrl: m.joinUrl, shortCode: m.shortCode ?? null, invitedEmail: null, invitedAt: null, cancelledAt: null,
+        startsAt: m.startsAt, durationMinutes: m.durationMinutes, joinUrl: m.joinUrl, shortCode: m.shortCode ?? null, invitedEmail: null, invitedAt: m.invitedAt ?? null, cancelledAt: null,
+        createdBy: m.createdBy ?? null, createdAt: m.createdAt ?? now(), remindLead: m.remindLead === true,
       };
       meetings.set(meeting.id, meeting);
+      if (m.booked) bookedMeetings.add(meeting.id);
       return clone(meeting);
     },
     cancelMeeting(id) {
       const meeting = meetings.get(id);
       if (meeting) meeting.cancelledAt = now();
+    },
+    changeMeeting(id, patch) {
+      const meeting = meetings.get(id);
+      if (meeting) Object.assign(meeting, patch);
+    },
+    leadErased(organizationId, address) {
+      erased.add(`${organizationId}|${address.trim().toLowerCase()}`);
     },
     meetings: () => [...meetings.values()].map(clone),
     leadUnsubscribes(organizationId, address, reason = "unsubscribed") {
@@ -734,6 +749,15 @@ export function fakeStore(): FakeAutoStore {
     async getMeeting(workspaceId, id) {
       const meeting = meetings.get(id);
       return meeting && meeting.workspaceId === workspaceId ? clone(meeting) : null;
+    },
+    async meetingsToRemind(from, until, limit) {
+      fail("meetingsToRemind");
+      return [...meetings.values()]
+        .filter((m) => m.remindLead === true && !m.cancelledAt && !bookedMeetings.has(m.id) && Date.parse(m.startsAt) >= Date.parse(from) && Date.parse(m.startsAt) <= Date.parse(until))
+        .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt)).slice(0, limit).map(clone);
+    },
+    async doNotContact(organizationId, address) {
+      return erased.has(`${organizationId}|${address.trim().toLowerCase()}`);
     },
     async markMeetingInvited(workspaceId, id, email, at) {
       const meeting = meetings.get(id);

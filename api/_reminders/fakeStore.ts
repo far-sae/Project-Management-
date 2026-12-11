@@ -1,12 +1,18 @@
 import { randomUUID } from "node:crypto";
+import type { NumberDue, SubscriptionInfo } from "./billing.js";
 import type { NoticeRow } from "./core.js";
 import type { LeadInfo } from "./crm.js";
 import type { OpenDeal } from "./deals.js";
 import type { FollowUp } from "./followUps.js";
+import type { DraftPayRun, ExpiringDocument, OpenShift } from "./hr.js";
 import type { LeadReply, LeadTouch } from "./leads.js";
+import type { BillingPlan, ClientAccount } from "./money.js";
+import type { CollectionPayment } from "./shared/collections.js";
 import type { DayBooking, DayCrmMeeting, DayProject, DaySequenceTask, DayTask } from "./morning.js";
 import { reachFrom } from "./reach.js";
+import type { SocialAccount, SocialPost } from "./social.js";
 import type { ReminderStore } from "./store.js";
+import type { HrWaiting } from "./waiting.js";
 
 /**
  * The reminder store in memory, for tests. It keeps the rules of the
@@ -20,12 +26,15 @@ type LogRow = { kind: string; subjectId: string; userId: string; slot: string };
 type SeededFollowUp = FollowUp & { open: boolean; projectId: string | null };
 type SeededTask = DayTask & { assignees: string[]; createdBy: string | null; done: boolean };
 type SeededProject = DayProject & { ownerId: string | null; members: string[] };
-type SeededMeeting = DayCrmMeeting & { createdBy: string; cancelled: boolean };
+type SeededMeeting = DayCrmMeeting & { createdBy: string; cancelled: boolean; /** A video booking made it (crm_bookings.meeting_id). */ booked: boolean };
 type SeededBooking = DayBooking & { userId: string; status: "booked" | "cancelled" };
 type SeededSequenceTask = DaySequenceTask & { assignedTo: string; status: string };
 type SeededReply = LeadReply & { recorded: string };
 type SeededLead = LeadInfo & { leadStatus: string; lastContactedAt: string | null };
 type SeededDeal = OpenDeal & { ownerId: string; status: string };
+type SeededAccount = Omit<ClientAccount, "leadName" | "leadOwnerId">;
+type SeededHrRequest = HrWaiting & { organizationId: string; createdAt: string; open: boolean };
+export type SeededPost = SocialPost & { status: string };
 
 export type FakeReminderStore = ReminderStore & {
   /** False: as a database where migration 285 has not been run. */
@@ -36,6 +45,8 @@ export type FakeReminderStore = ReminderStore & {
   seedWorkspace(w: { id: string; organizationId: string; name: string }): void;
   /** The workspaces an Org admin opens in an organisation (their fence). */
   setFence(organizationId: string, userId: string, workspaceIds: string[]): void;
+  /** A row of the Team page's "Pages" for one person: a page (or part) 'off', 'use' or 'manage'. */
+  setAccess(organizationId: string, userId: string, area: string, level: "off" | "use" | "manage"): void;
   seedPerson(p: { userId: string; timeZone?: string | null; prefs?: Record<string, unknown> }): void;
   seedProject(p: Partial<SeededProject> & { id: string; organizationId: string; workspaceId: string | null }): SeededProject;
   seedFollowUp(f: Partial<SeededFollowUp> & { title: string; dueDate: string; assignedTo: string; organizationId: string }): SeededFollowUp;
@@ -44,7 +55,31 @@ export type FakeReminderStore = ReminderStore & {
   seedCrmMeeting(m: Partial<SeededMeeting> & { title: string; startsAt: string; createdBy: string; organizationId: string }): SeededMeeting;
   seedBooking(b: Partial<SeededBooking> & { title: string; startsAt: string; userId: string; organizationId: string }): SeededBooking;
   seedSequenceTask(t: Partial<SeededSequenceTask> & { assignedTo: string; dueAt: string; organizationId: string }): SeededSequenceTask;
-  setApprovals(workspaceId: string, count: number): void;
+  /** Approvals that wait in a workspace, and since when (long ago when left out). */
+  setApprovals(workspaceId: string, count: number, since?: string): void;
+  /** An HR request: leave, a clock-out, a time to fix or an expense. `open: false` once it is decided. */
+  seedHrRequest(r: { kind: HrWaiting["kind"]; userId: string; organizationId: string; createdAt: string; open?: boolean }): { open: boolean };
+  /** A service of a client on the Accounts page. Its lead (name and owner) is read from the seeded lead `contactId`. */
+  seedAccount(a: Partial<SeededAccount> & { serviceName: string; organizationId: string; workspaceId: string; contactId: string; agreedAmount: number }): SeededAccount;
+  seedPayment(p: CollectionPayment): void;
+  /** A billing plan as it stands for the month the test asks about. */
+  seedPlan(p: Partial<BillingPlan> & { name: string; workspaceId: string; expectedMinor: number }): BillingPlan;
+  /** An account posts go out through. status "error": it needs connecting again. */
+  seedSocialAccount(a: Partial<SocialAccount> & { name: string }): SocialAccount;
+  /** The autopilot of a workspace wrote down that it stopped for a problem. */
+  seedAutopilotProblem(p: { organizationId: string; workspaceId: string; title: string; at: string }): void;
+  /** A shift on the clock. `clockedOutAt` null: still open. */
+  seedShift(s: { id?: string; userId: string; organizationId: string; clockedInAt: string; clockedOutAt?: string | null }): { id: string; clockedOutAt: string | null };
+  /** An HR document with an expiry date. */
+  seedDocument(d: Partial<ExpiringDocument> & { title: string; userId: string; organizationId: string; expiresOn: string }): ExpiringDocument;
+  /** A pay run. Only a draft is ever mentioned. */
+  seedPayRun(r: Partial<DraftPayRun> & { organizationId: string; payDate: string; status?: string }): DraftPayRun & { status: string };
+  /** One of a team's own phone numbers, with the wallet it is paid from. */
+  seedNumber(n: Partial<NumberDue> & { number: string; organizationId: string; paidUntil: string }): NumberDue;
+  /** The plan an organisation's owner holds, as the app stores it. */
+  seedSubscription(s: Partial<SubscriptionInfo> & { userId: string; status: string }): SubscriptionInfo;
+  /** A social post. `updatedAt` is when its status last changed. */
+  seedPost(p: Partial<SeededPost> & { organizationId: string; workspaceId: string; status: string }): SeededPost;
   seedReply(r: Partial<SeededReply> & { organizationId: string; at: string }): SeededReply;
   seedTouch(t: LeadTouch): void;
   seedDeal(d: Partial<SeededDeal> & { name: string; ownerId: string; organizationId: string; updatedAt: string }): SeededDeal;
@@ -67,6 +102,7 @@ export function fakeReminderStore(): FakeReminderStore {
   const orgs: Array<{ organization_id: string; owner_id: string; members: Array<{ userId: string; role: OrgRole; status?: string }> }> = [];
   const workspaces: Array<{ workspace_id: string; organization_id: string; name: string }> = [];
   const fences = new Map<string, string[]>();
+  const access = new Map<string, Record<string, string>>();
   const projects: SeededProject[] = [];
   const followUps: SeededFollowUp[] = [];
   const leads: SeededLead[] = [];
@@ -74,7 +110,19 @@ export function fakeReminderStore(): FakeReminderStore {
   const meetings: SeededMeeting[] = [];
   const bookings: SeededBooking[] = [];
   const sequenceTasks: SeededSequenceTask[] = [];
-  const approvals = new Map<string, number>();
+  const approvals = new Map<string, { count: number; since: string }>();
+  const accounts: SeededAccount[] = [];
+  const payments: CollectionPayment[] = [];
+  const plans: BillingPlan[] = [];
+  const socialAccounts: SocialAccount[] = [];
+  const autopilotProblems: Array<{ organizationId: string; workspaceId: string; title: string; at: string }> = [];
+  const shifts: Array<OpenShift & { clockedOutAt: string | null }> = [];
+  const documents: ExpiringDocument[] = [];
+  const payRuns: Array<DraftPayRun & { status: string }> = [];
+  const numbers: NumberDue[] = [];
+  const subscriptions: SubscriptionInfo[] = [];
+  const hrRequests: SeededHrRequest[] = [];
+  const posts: SeededPost[] = [];
   const replies: SeededReply[] = [];
   const touches: LeadTouch[] = [];
   const deals: SeededDeal[] = [];
@@ -95,6 +143,7 @@ export function fakeReminderStore(): FakeReminderStore {
     seedOrg(o) { orgs.push({ organization_id: o.id, owner_id: o.ownerId, members: o.members ?? [] }); },
     seedWorkspace(w) { workspaces.push({ workspace_id: w.id, organization_id: w.organizationId, name: w.name }); },
     setFence(organizationId, userId, workspaceIds) { fences.set(`${organizationId}:${userId}`, workspaceIds); },
+    setAccess(organizationId, userId, area, level) { access.set(`${organizationId}:${userId}`, { ...(access.get(`${organizationId}:${userId}`) ?? {}), [area]: level }); },
     seedPerson(p) { people.set(p.userId, { timeZone: p.timeZone ?? null, prefs: p.prefs ?? {} }); },
     seedProject(p) {
       const row: SeededProject = { name: "Project", ownerId: null, members: [], ...p };
@@ -117,7 +166,7 @@ export function fakeReminderStore(): FakeReminderStore {
       return row;
     },
     seedCrmMeeting(m) {
-      const row: SeededMeeting = { id: randomUUID(), workspaceId: null, contactId: null, cancelled: false, ...m };
+      const row: SeededMeeting = { id: randomUUID(), workspaceId: null, contactId: null, cancelled: false, booked: false, ...m };
       meetings.push(row);
       return row;
     },
@@ -131,7 +180,59 @@ export function fakeReminderStore(): FakeReminderStore {
       sequenceTasks.push(row);
       return row;
     },
-    setApprovals(workspaceId, count) { approvals.set(workspaceId, count); },
+    setApprovals(workspaceId, count, since = "2000-01-01T00:00:00.000Z") { approvals.set(workspaceId, { count, since }); },
+    seedAccount(a) {
+      const row: SeededAccount = { id: randomUUID(), billingType: "monthly", openingPaid: 0, serviceStart: null, serviceEnd: null, dueDay: null, dueDate: null, currency: "", ...a };
+      accounts.push(row);
+      return row;
+    },
+    seedPayment(p) { payments.push(clone(p)); },
+    seedPlan(p) {
+      const row: BillingPlan = { id: randomUUID(), clientName: "", currency: "GBP", recordedMinor: 0, invoiced: false, ...p };
+      plans.push(row);
+      return row;
+    },
+    seedSocialAccount(a) {
+      const row: SocialAccount = { id: randomUUID(), status: "connected", lastError: "", ...a };
+      socialAccounts.push(row);
+      return row;
+    },
+    seedAutopilotProblem(p) { autopilotProblems.push(clone(p)); },
+    seedShift(s) {
+      const row = { id: randomUUID(), clockedOutAt: null, ...s };
+      shifts.push(row);
+      return row;
+    },
+    seedDocument(d) {
+      const row: ExpiringDocument = { id: randomUUID(), personName: "", ...d };
+      documents.push(row);
+      return row;
+    },
+    seedPayRun(r) {
+      const row = { id: randomUUID(), periodStart: "2026-12-01", periodEnd: "2026-12-31", status: "draft", ...r };
+      payRuns.push(row);
+      return row;
+    },
+    seedNumber(n) {
+      const row: NumberDue = { id: randomUUID(), status: "active", unpaidSince: null, included: false, cost: 500, wallet: null, ...n };
+      numbers.push(row);
+      return row;
+    },
+    seedSubscription(s) {
+      const row: SubscriptionInfo = { plan: "advanced", cancelAtPeriodEnd: false, periodEnd: null, updatedAt: null, ...s };
+      subscriptions.push(row);
+      return row;
+    },
+    seedHrRequest(r) {
+      const row: SeededHrRequest = { open: true, ...r };
+      hrRequests.push(row);
+      return row;
+    },
+    seedPost(p) {
+      const row: SeededPost = { id: randomUUID(), title: "Post", createdBy: null, accountId: null, scheduledAt: null, updatedAt: "2000-01-01T00:00:00.000Z", lastError: "", fromAutopilot: false, ...p };
+      posts.push(row);
+      return row;
+    },
     seedReply(r) {
       const row: SeededReply = { source: "crm", id: randomUUID(), workspaceId: null, contactId: null, address: "elena@harbour.example", body: "Thanks.", recorded: r.at, ...r };
       replies.push(row);
@@ -161,9 +262,9 @@ export function fakeReminderStore(): FakeReminderStore {
       log.push({ kind, subjectId, userId, slot });
       return true;
     },
-    async claimed(kind, subjectIds, slot) {
+    async claimed(kind, subjectIds, slot, userId) {
       check("claimed");
-      return [...new Set(log.filter((l) => l.kind === kind && subjectIds.includes(l.subjectId) && (!slot || l.slot === slot)).map((l) => l.subjectId))];
+      return [...new Set(log.filter((l) => l.kind === kind && subjectIds.includes(l.subjectId) && (!slot || l.slot === slot) && (!userId || l.userId === userId)).map((l) => l.subjectId))];
     },
     async people(userIds) {
       check("people");
@@ -175,6 +276,7 @@ export function fakeReminderStore(): FakeReminderStore {
       const fence: Record<string, string[] | null> = {};
       for (const o of mine) fence[o.organization_id] = fences.get(`${o.organization_id}:${userId}`) ?? null;
       return reachFrom(userId, {
+        access: Object.fromEntries(mine.map((o) => [o.organization_id, access.get(`${o.organization_id}:${userId}`)])),
         orgs: mine,
         workspaces: workspaces.filter((w) => mine.some((o) => o.organization_id === w.organization_id)),
         fences: fence,
@@ -242,7 +344,99 @@ export function fakeReminderStore(): FakeReminderStore {
     },
     async crmMeetings(userId, from, until) {
       check("crmMeetings");
-      return meetings.filter((m) => m.createdBy === userId && !m.cancelled && between(m.startsAt, from, until)).map(({ createdBy: _c, cancelled: _x, ...m }) => clone(m));
+      return meetings.filter((m) => m.createdBy === userId && !m.cancelled && !m.booked && between(m.startsAt, from, until)).map(({ createdBy: _c, cancelled: _x, booked: _b, ...m }) => clone(m));
+    },
+
+    // ── money not received ──
+    async clientAccounts(workspaceIds, leadOwnerId) {
+      check("clientAccounts");
+      return accounts
+        .filter((a) => workspaceIds.includes(a.workspaceId))
+        .map((a) => {
+          const lead = leads.find((l) => l.id === a.contactId);
+          return { ...clone(a), leadName: lead?.name ?? "", leadOwnerId: lead?.ownerId ?? null };
+        })
+        .filter((a) => !leadOwnerId || a.leadOwnerId === leadOwnerId);
+    },
+    async accountPayments(accountIds) {
+      check("accountPayments");
+      return payments.filter((p) => accountIds.includes(p.accountId)).map(clone);
+    },
+    async billingPlans(workspaceIds) {
+      check("billingPlans");
+      return plans.filter((p) => workspaceIds.includes(p.workspaceId)).map(clone);
+    },
+
+    // ── social media ──
+    async failedPosts(since, limit) {
+      check("failedPosts");
+      return posts.filter((p) => p.status === "failed" && Date.parse(p.updatedAt) >= Date.parse(since)).sort(byTime((p) => p.updatedAt)).slice(0, limit).map(({ status: _s, ...p }) => clone(p));
+    },
+    async postsToApproveSoon(from, until, limit) {
+      check("postsToApproveSoon");
+      return posts
+        .filter((p) => p.status === "in_review" && !!p.scheduledAt && between(p.scheduledAt, from, until))
+        .sort(byTime((p) => p.scheduledAt as string)).slice(0, limit).map(({ status: _s, ...p }) => clone(p));
+    },
+    async socialAccounts(ids) {
+      check("socialAccounts");
+      return socialAccounts.filter((a) => ids.includes(a.id)).map(clone);
+    },
+    async socialGiven(organizationId) {
+      check("socialGiven");
+      return [...access.entries()].filter(([key, rows]) => key.startsWith(`${organizationId}:`) && rows.social === "manage").map(([key]) => key.slice(organizationId.length + 1));
+    },
+    async autopilotProblems(title, since, limit) {
+      check("autopilotProblems");
+      const seen = new Map<string, { organizationId: string; workspaceId: string }>();
+      for (const p of autopilotProblems) if (p.title === title && Date.parse(p.at) >= Date.parse(since)) seen.set(p.workspaceId, { organizationId: p.organizationId, workspaceId: p.workspaceId });
+      return [...seen.values()].slice(0, limit);
+    },
+
+    // ── HR: the clock, documents, pay day ──
+    async openShifts(before, limit) {
+      check("openShifts");
+      return shifts
+        .filter((s) => s.clockedOutAt === null && Date.parse(s.clockedInAt) <= Date.parse(before))
+        .sort(byTime((s) => s.clockedInAt)).reverse().slice(0, limit)
+        .map(({ clockedOutAt: _c, ...s }) => clone(s));
+    },
+    async documentsExpiring(organizationId, from, until, userId) {
+      check("documentsExpiring");
+      return documents.filter((d) => d.organizationId === organizationId && d.expiresOn >= from && d.expiresOn <= until && (!userId || d.userId === userId)).map(clone);
+    },
+    async draftPayRuns(organizationId, from, until) {
+      check("draftPayRuns");
+      return payRuns.filter((r) => r.organizationId === organizationId && r.status === "draft" && r.payDate >= from && r.payDate <= until).map(({ status: _s, ...r }) => clone(r));
+    },
+
+    // ── phone numbers and the plan ──
+    async numbersToWatch(until, limit) {
+      check("numbersToWatch");
+      return numbers.filter((n) => Date.parse(n.paidUntil) <= Date.parse(until)).sort(byTime((n) => n.paidUntil)).slice(0, limit).map(clone);
+    },
+    async orgAdmins(organizationId) {
+      check("orgAdmins");
+      const org = orgs.find((o) => o.organization_id === organizationId);
+      if (!org) return [];
+      return [...new Set([org.owner_id, ...org.members.filter((m) => (m.role === "owner" || m.role === "admin") && (m.status ?? "active") === "active").map((m) => m.userId)])];
+    },
+    async subscriptionsToWatch(since, until, limit) {
+      check("subscriptionsToWatch");
+      return subscriptions
+        .filter((s) =>
+          (s.status === "active" && s.cancelAtPeriodEnd && !!s.periodEnd && Date.parse(s.periodEnd) > Date.parse(since) && Date.parse(s.periodEnd) <= Date.parse(until))
+          || ((s.status === "expired" || s.status === "cancelled") && !!s.updatedAt && Date.parse(s.updatedAt) >= Date.parse(since)))
+        .slice(0, limit).map(clone);
+    },
+
+    // ── meetings planned by hand ──
+    async plannedMeetings(from, until, limit) {
+      check("plannedMeetings");
+      return meetings
+        .filter((m) => !m.cancelled && !m.booked && m.createdBy && between(m.startsAt, from, until))
+        .sort(byTime((m) => m.startsAt)).slice(0, limit)
+        .map((m) => ({ id: m.id, title: m.title, startsAt: m.startsAt, hostId: m.createdBy, organizationId: m.organizationId, workspaceId: m.workspaceId, contactId: m.contactId }));
     },
     async bookings(userId, from, until) {
       check("bookings");
@@ -255,10 +449,26 @@ export function fakeReminderStore(): FakeReminderStore {
         .sort(byTime((t) => t.dueAt)).slice(0, limit)
         .map(({ assignedTo: _a, status: _s, ...t }) => clone(t));
     },
-    async approvalsWaiting(workspaceIds) {
+    // ── waiting for a yes ──
+    async approvalsWaiting(workspaceIds, before) {
       check("approvalsWaiting");
       const out: Record<string, number> = {};
-      for (const id of workspaceIds) if ((approvals.get(id) ?? 0) > 0) out[id] = approvals.get(id) as number;
+      for (const id of workspaceIds) {
+        const a = approvals.get(id);
+        if (a && a.count > 0 && (!before || Date.parse(a.since) <= Date.parse(before))) out[id] = a.count;
+      }
+      return out;
+    },
+    async hrWaiting(organizationId, before) {
+      check("hrWaiting");
+      return hrRequests.filter((r) => r.open && r.organizationId === organizationId && Date.parse(r.createdAt) <= Date.parse(before)).map((r) => ({ kind: r.kind, userId: r.userId }));
+    },
+    async postsInReview(workspaceIds, before) {
+      check("postsInReview");
+      const out: Record<string, number> = {};
+      for (const p of posts) {
+        if (p.status === "in_review" && workspaceIds.includes(p.workspaceId) && Date.parse(p.updatedAt) <= Date.parse(before)) out[p.workspaceId] = (out[p.workspaceId] ?? 0) + 1;
+      }
       return out;
     },
 

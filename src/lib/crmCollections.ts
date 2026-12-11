@@ -10,13 +10,17 @@
 //   to collect     everything owed up to and including the review month
 //   credit         what was paid beyond that
 //
-// Nothing here talks to the database.
+// Nothing here talks to the database. The sums themselves are one rule, read
+// by the server that reminds about fees not received too:
+// api/_reminders/shared/collections.ts.
 import type { CrmAccountPayment, CrmClientAccount } from '@/types/crmHub';
+import {
+  collectionRowOf, MONTH_KEY, monthsBetween, nextMonth, paysFor, previousMonth, roundMoney,
+  type CollectionRowOf, type CollectionStatus, type MonthKey,
+} from '../../api/_reminders/shared/collections';
 
-/** "2026-09". */
-export type MonthKey = string;
-
-export const MONTH_KEY = /^\d{4}-(0[1-9]|1[0-2])$/;
+export { MONTH_KEY, monthsBetween, nextMonth, paysFor, previousMonth };
+export type { CollectionStatus, MonthKey };
 
 export const monthKey = (date: Date): MonthKey => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
 
@@ -27,105 +31,18 @@ const LONG_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'Ju
 export const monthLabel = (key: MonthKey, short = false): string =>
   (MONTH_KEY.test(key) ? `${(short ? SHORT_MONTHS : LONG_MONTHS)[Number(key.slice(5, 7)) - 1]} ${key.slice(0, 4)}` : key);
 
-/** The month a payment pays for: the one it names, else the month it arrived in. */
-export const paysFor = (payment: Pick<CrmAccountPayment, 'paidOn' | 'billingMonth'>): MonthKey =>
-  (payment.billingMonth && MONTH_KEY.test(payment.billingMonth) ? payment.billingMonth : payment.paidOn.slice(0, 7));
-
-const addMonths = (key: MonthKey, by: number): MonthKey => {
-  const total = Number(key.slice(0, 4)) * 12 + (Number(key.slice(5, 7)) - 1) + by;
-  return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, '0')}`;
-};
-
-/** How many months from `from` to `to`, both counted. 0 when `to` is before `from`. */
-export const monthsBetween = (from: MonthKey, to: MonthKey): number => {
-  const count = (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + (Number(to.slice(5, 7)) - Number(from.slice(5, 7))) + 1;
-  return Math.max(0, count);
-};
-
-export const previousMonth = (key: MonthKey): MonthKey => addMonths(key, -1);
-export const nextMonth = (key: MonthKey): MonthKey => addMonths(key, 1);
-
-export type CollectionStatus = 'paid' | 'part' | 'due' | 'overdue' | 'none' | 'setup';
 export const COLLECTION_STATUS_LABEL: Record<CollectionStatus, string> = {
   paid: 'Paid', part: 'Part paid', due: 'Due', overdue: 'Overdue', none: 'Nothing due', setup: 'Needs a date',
 };
 
-export interface CollectionRow {
-  account: CrmClientAccount;
-  /** What the service bills in the review month. */
-  charges: number;
-  /** The payments that pay for the review month. */
-  paid: number;
-  monthUnpaid: number;
-  earlierUnpaid: number;
-  /** Everything owed up to and including the review month. */
-  collect: number;
-  /** What was paid beyond everything owed so far. */
-  credit: number;
-  /** When it is due in the review month ("2026-09-05"), or null. */
-  dueOn: string | null;
-  status: CollectionStatus;
-  /** What is missing before the sums can be complete ("Set a start month"), or null. */
-  setup: string | null;
-}
+/** One service in one review month: what it bills, what was paid for it, and what is still to collect. */
+export type CollectionRow = CollectionRowOf<CrmClientAccount>;
 
-const round = (value: number): number => Math.round(value * 100) / 100;
-const total = (payments: CrmAccountPayment[]): number => payments.reduce((sum, payment) => sum + payment.amount, 0);
-
-const daysIn = (key: MonthKey): number => new Date(Date.UTC(Number(key.slice(0, 4)), Number(key.slice(5, 7)), 0)).getUTCDate();
+const round = roundMoney;
 
 /** One service in one review month. `payments` may hold the payments of other services too. */
-export function collectionRow(account: CrmClientAccount, payments: CrmAccountPayment[], month: MonthKey): CollectionRow {
-  const mine = payments.filter((payment) => payment.accountId === account.id);
-  const paidFor = total(mine.filter((payment) => paysFor(payment) === month));
-  const paidBefore = total(mine.filter((payment) => paysFor(payment) < month));
-
-  if (account.billingType === 'monthly') {
-    const start = account.serviceStart ? account.serviceStart.slice(0, 7) : null;
-    const end = account.serviceEnd ? account.serviceEnd.slice(0, 7) : null;
-    const running = (start === null || start <= month) && (end === null || end >= month);
-    const charges = running ? account.agreedAmount : 0;
-    // What was already paid before the records began counts for the first month.
-    const paid = paidFor + (start === month || start === null ? account.openingPaid : 0);
-    // Without a first month nobody can say how many earlier months were billed.
-    const lastEarlier = end !== null && end < month ? end : previousMonth(month);
-    const earlierCharged = start !== null && start < month ? account.agreedAmount * monthsBetween(start, lastEarlier) : 0;
-    const earlierPaid = start !== null && start < month ? paidBefore + account.openingPaid : 0;
-    const owed = earlierCharged + charges - (earlierPaid + paid);
-    const monthUnpaid = Math.max(0, charges - paid);
-    const collect = Math.max(0, owed);
-    const earlierUnpaid = Math.max(0, Math.min(collect, earlierCharged - earlierPaid));
-    const dueOn = running && account.dueDay ? `${month}-${String(Math.min(account.dueDay, daysIn(month))).padStart(2, '0')}` : null;
-    const setup = start === null ? 'Set a start month to count the months before' : null;
-    return {
-      account, charges, paid: round(paid), monthUnpaid: round(monthUnpaid), earlierUnpaid: round(earlierUnpaid), collect: round(collect), credit: round(Math.max(0, -owed)), dueOn,
-      status: collect <= 0 ? (charges > 0 ? 'paid' : 'none') : earlierUnpaid > 0 ? 'overdue' : paid > 0 ? 'part' : 'due',
-      setup,
-    };
-  }
-
-  // A one-time fee is owed once, in the month it is due.
-  const dueMonth = account.dueDate ? account.dueDate.slice(0, 7) : account.serviceStart ? account.serviceStart.slice(0, 7) : null;
-  const paidEver = total(mine) + account.openingPaid;
-  const balance = Math.max(0, account.agreedAmount - paidEver);
-  const credit = Math.max(0, paidEver - account.agreedAmount);
-  if (dueMonth === null) {
-    return {
-      account, charges: 0, paid: round(paidFor), monthUnpaid: 0, earlierUnpaid: 0, collect: 0, credit: round(credit), dueOn: null,
-      status: balance > 0 ? 'setup' : 'paid', setup: balance > 0 ? 'Set a due date' : null,
-    };
-  }
-  const charges = dueMonth === month ? account.agreedAmount : 0;
-  const monthUnpaid = dueMonth === month ? balance : 0;
-  const earlierUnpaid = dueMonth < month ? balance : 0;
-  const collect = monthUnpaid + earlierUnpaid;
-  return {
-    account, charges, paid: round(paidFor + (dueMonth === month ? account.openingPaid : 0)), monthUnpaid: round(monthUnpaid), earlierUnpaid: round(earlierUnpaid), collect: round(collect), credit: round(credit),
-    dueOn: dueMonth === month ? (account.dueDate ?? null) : null,
-    status: collect <= 0 ? (dueMonth <= month ? 'paid' : 'none') : earlierUnpaid > 0 ? 'overdue' : paidEver > 0 ? 'part' : 'due',
-    setup: null,
-  };
-}
+export const collectionRow = (account: CrmClientAccount, payments: CrmAccountPayment[], month: MonthKey): CollectionRow =>
+  collectionRowOf(account, payments, month);
 
 export interface CollectionsTotals {
   /** The monthly fees of the services that run in the review month. */

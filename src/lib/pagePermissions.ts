@@ -8,6 +8,9 @@
 
 import { ALL_PAGE_KEYS, PAGE_CATALOG, type PageKey, type PageAccessLevel } from './pageCatalog';
 import { ACCESS_AREAS, bookingOpenFor, pageOfArea, type MemberAccess } from './memberAccess';
+// Whether one of the owner's pages is open for a person is one rule, read by the servers that write
+// reminders too (a person whose CRM is off gets no CRM reminders): api/_reminders/shared/pageAccess.ts.
+import { areaPageOpen, MEMBER_BLOCKED_PAGES as BLOCKED, MEMBER_CLOSED_UNTIL_GIVEN as CLOSED_UNTIL_GIVEN } from '../../api/_reminders/shared/pageAccess';
 
 export type BuiltinRole = 'owner' | 'admin' | 'member' | 'viewer';
 
@@ -21,11 +24,9 @@ const ALWAYS_AVAILABLE: PageKey[] = PAGE_CATALOG.filter((p) => p.alwaysAvailable
 //
 // Pages a built-in 'member' cannot reach — mirrors the routes currently gated
 // by `requireOrgAdmin`.
-const MEMBER_BLOCKED_PAGES: PageKey[] = [
-  'dashboard', 'inbox', 'team', 'comments', 'contracts', 'hr', 'reports',
-];
+const MEMBER_BLOCKED_PAGES: PageKey[] = [...BLOCKED];
 // Social media is closed for a member until the owner opens it for them.
-const MEMBER_CLOSED_UNTIL_GIVEN: PageKey[] = ['social'];
+const MEMBER_CLOSED_UNTIL_GIVEN: PageKey[] = [...CLOSED_UNTIL_GIVEN];
 
 // Pages a built-in 'viewer' may view — mirrors today's viewer sidebar surface.
 const VIEWER_VIEW_PAGES: PageKey[] = ['calendar', 'timeline', 'project_management'];
@@ -61,22 +62,18 @@ export const resolvePagePermissions = (input: {
   } else if (input.builtinRole === 'admin') {
     for (const k of ALL_PAGE_KEYS) out[k] = 'edit';
     // The owner can close a page for an admin too. Only 'off' says anything: an admin has all of an open page.
-    for (const area of ACCESS_AREAS) {
-      if (input.access?.[area] === 'off') out[pageOfArea(area)] = 'none';
-    }
     // HR is the owner's: an admin has it only when the owner gave it (Team page), like a member.
-    const hr = input.access?.hr;
-    out.hr = hr === 'use' || hr === 'manage' ? 'edit' : 'none';
+    for (const area of ACCESS_AREAS) {
+      if (!areaPageOpen('admin', input.access, area)) out[pageOfArea(area)] = 'none';
+    }
   } else if (input.builtinRole === 'viewer') {
     for (const k of VIEWER_VIEW_PAGES) out[k] = 'view';
   } else {
     // member (default)
     for (const k of ALL_PAGE_KEYS) out[k] = MEMBER_BLOCKED_PAGES.includes(k) ? 'none' : 'edit';
     for (const k of MEMBER_CLOSED_UNTIL_GIVEN) out[k] = 'none';
-    for (const area of ACCESS_AREAS) {
-      const level = input.access?.[area];
-      if (level) out[pageOfArea(area)] = level === 'off' ? 'none' : 'edit';
-    }
+    // A row says otherwise: 'off' closes the page, 'use' or 'manage' opens it.
+    for (const area of ACCESS_AREAS) out[pageOfArea(area)] = areaPageOpen('member', input.access, area) ? 'edit' : 'none';
   }
 
   // Booking is asked of the one rule the public booking page asks too, so closing it for a

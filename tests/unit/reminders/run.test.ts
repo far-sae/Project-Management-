@@ -18,7 +18,10 @@ describe("one pass over every reminder", () => {
 
     const out = await runReminders(t.store, t.now());
     // The follow-up that is due today is in the morning summary: no notice of its own beside it.
-    expect(out).toEqual({ sent: { "lead replies": 1, morning: 1, "follow-ups": 0, "unanswered replies": 0, "new leads": 0, "cold deals": 1 }, failed: [], skipped: [] });
+    expect(out).toMatchObject({ sent: { "lead replies": 1, morning: 1, "follow-ups": 0, "unanswered replies": 0, "new leads": 0, "cold deals": 1 }, failed: [], skipped: [] });
+    // Every job ran, and the others had nothing to say.
+    expect(Object.keys(out.sent)).toEqual(REMINDER_JOBS.map((j) => j.name));
+    expect(Object.values(out.sent).reduce((a, b) => a + b, 0)).toBe(3);
     expect(t.noticesOf(SAM).map((n) => n.type).sort()).toEqual(["crm_deals_cold", "crm_lead_reply", "daily_summary"]);
     expect(t.noticesOf(SAM).find((n) => n.type === "daily_summary")?.title).toBe("Your day: 1 task, 1 follow-up");
 
@@ -55,6 +58,22 @@ describe("one pass over every reminder", () => {
     expect(REMINDER_BUDGET_MS).toBeLessThanOrEqual(60_000);
   });
 
+  it("a job with a share of the time stops there, so the reminders after it still get their turn", async () => {
+    const t = team("2026-12-14T08:05:00.000Z");
+    let clock = 0;
+    const seen: boolean[] = [];
+    const jobs = [
+      // Each look takes 10 seconds. With 60% of 45 seconds it is told to stop after 27.
+      { name: "long", share: 0.6, run: async (ctx: { outOfTime(): boolean }) => { let n = 0; while (!ctx.outOfTime()) { clock += 10_000; n += 1; } return n; } },
+      { name: "cannot wait", run: async (ctx: { outOfTime(): boolean }) => { seen.push(ctx.outOfTime()); return 1; } },
+    ];
+    const out = await runReminders(t.store, t.now(), { clock: () => clock, jobs });
+    expect(out).toEqual({ sent: { long: 3, "cannot wait": 1 }, failed: [], skipped: [] });
+    expect(seen).toEqual([false]);
+    // The morning pass is the one that has much to read for each person.
+    expect(REMINDER_JOBS.filter((j) => j.share).map((j) => [j.name, j.share])).toEqual([["morning", 0.6]]);
+  });
+
   it("a job stops at the next person when the time is up", async () => {
     const t = team("2026-12-14T08:05:00.000Z");
     await t.morningDone(SAM);
@@ -86,6 +105,6 @@ describe("one pass over every reminder", () => {
   });
 
   it("has every reminder on its list, the urgent ones first", () => {
-    expect(REMINDER_JOBS.map((j) => j.name)).toEqual(["lead replies", "morning", "follow-ups", "unanswered replies", "new leads", "cold deals"]);
+    expect(REMINDER_JOBS.map((j) => j.name)).toEqual(["lead replies", "failed posts", "morning", "follow-ups", "meetings", "open shifts", "posts to approve", "unanswered replies", "new leads", "cold deals", "phone numbers", "plans", "autopilot paused"]);
   });
 });

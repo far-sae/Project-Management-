@@ -70,6 +70,7 @@ export const REMINDER_EMAIL_CATEGORY: Record<string, string> = {
   crm_reminder: 'crmReminders',
   hr_reminder: 'hrReminders',
   money_alert: 'moneyAlerts',
+  social_alert: 'socialAlerts',
 };
 
 /** The line under a reminder's email that says why it came, by switch. */
@@ -77,9 +78,22 @@ export const REMINDER_EMAIL_REASON: Record<string, string> = {
   crmReminders: "You're getting this because CRM reminders are on in your settings.",
   hrReminders: "You're getting this because HR reminders are on in your settings.",
   moneyAlerts: "You're getting this because money alerts are on in your settings.",
+  socialAlerts: "You're getting this because social media alerts are on in your settings.",
   dailySummary: "You're getting this because the morning summary is on in your settings.",
 };
 const DEFAULT_REASON = "You're getting this because of your notification settings.";
+
+/**
+ * Notices that are always emailed, whatever the person's switches say:
+ * without them the team stops working and nobody knows why ("Your team is
+ * out of credits", migration 287). The same list as ALWAYS_SENT_TYPES in
+ * api/_reminders/shared/types.ts; the database names them with the switch
+ * ALWAYS_PREF_KEY, so one added there later is always emailed too.
+ */
+export const ALWAYS_EMAILED_TYPES: readonly string[] = ['credits_out'];
+export const ALWAYS_PREF_KEY = 'always';
+const ALWAYS_REASON = 'This notice is always sent: it is about something your team needs to keep working.';
+const isAlwaysEmailed = (type: string, prefKey?: string | null): boolean => ALWAYS_EMAILED_TYPES.includes(type) || prefKey === ALWAYS_PREF_KEY;
 
 /**
  * True when this notice is emailed to this person. `prefKey` is the switch
@@ -88,6 +102,8 @@ const DEFAULT_REASON = "You're getting this because of your notification setting
  * here.
  */
 export function shouldEmailNotification(type: string, prefs: Record<string, unknown> | null | undefined, prefKey?: string | null): boolean {
+  // No switch stops these (not the one for all email either).
+  if (isAlwaysEmailed(type, prefKey)) return true;
   const category = EMAIL_CATEGORY[type] ?? REMINDER_EMAIL_CATEGORY[type] ?? (prefKey || undefined);
   if (!category) return false;
   const p = prefs ?? {};
@@ -184,6 +200,8 @@ const REMINDER_LABEL: Record<string, { eyebrow: string; tone: EmailTone }> = {
   crm_reminder: { eyebrow: 'CRM', tone: 'info' },
   hr_reminder: { eyebrow: 'HR', tone: 'info' },
   money_alert: { eyebrow: 'Money', tone: 'warning' },
+  social_alert: { eyebrow: 'Social media', tone: 'warning' },
+  credits_out: { eyebrow: 'Credits', tone: 'danger' },
 };
 
 /** A path inside the app ("/crm/tasks?follow-up=…"), or null. The same rule as the bell's own (src/lib/notificationLink.ts). */
@@ -239,7 +257,7 @@ export function renderGeneralNotificationEmail(row: ClaimedNotificationEmail, ap
     preheader: row.message || title,
     actionUrl: path ? `${base}${path}` : base,
     actionLabel: 'Open in TaskCalendar',
-    footer: REMINDER_EMAIL_REASON[prefKey] ?? DEFAULT_REASON,
+    footer: isAlwaysEmailed(row.type, row.pref_key) ? ALWAYS_REASON : REMINDER_EMAIL_REASON[prefKey] ?? DEFAULT_REASON,
     settingsUrl: `${base}/settings?tab=notifications`,
   });
 }

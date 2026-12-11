@@ -10,7 +10,7 @@ import { defaultStart, meetingState, startOf, whenLabel } from '@/lib/crmMeeting
 import type { CrmMeeting } from '@/services/supabase/crmHub/meetings';
 
 const h = vi.hoisted(() => ({
-  listLeadMeetings: vi.fn(), createMeeting: vi.fn(), cancelMeeting: vi.fn(), emailMeetingInvite: vi.fn(),
+  listLeadMeetings: vi.fn(), createMeeting: vi.fn(), cancelMeeting: vi.fn(), emailMeetingInvite: vi.fn(), setMeetingLeadReminder: vi.fn(),
   createMeetingInvite: vi.fn(), startMeeting: vi.fn(),
   call: { status: 'idle' },
   toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), message: vi.fn() }),
@@ -21,6 +21,7 @@ vi.mock('@/components/calling/CallProvider', () => ({ useCallContext: () => ({ a
 vi.mock('@/services/livekit/guestApi', () => ({ createMeetingInvite: h.createMeetingInvite }));
 vi.mock('@/services/supabase/crmHub/meetings', () => ({
   listLeadMeetings: h.listLeadMeetings, createMeeting: h.createMeeting, cancelMeeting: h.cancelMeeting, emailMeetingInvite: h.emailMeetingInvite,
+  setMeetingLeadReminder: h.setMeetingLeadReminder, LEAD_REMINDER_NOT_CHANGED_MESSAGE: 'The reminder could not be changed. Please try again.',
 }));
 vi.mock('@/services/automation/client', () => ({ errorSentence: (e: unknown) => (e instanceof Error ? e.message : 'The request could not be completed. Please try again.') }));
 // The invite is written in the CRM's email writer: it reads our company's name and the saved templates.
@@ -41,7 +42,8 @@ const ROOM = 'crm:ws-1:0b000000-0000-4000-8000-000000000002';
 const LINK = 'https://taskcalendar.co.uk/join/token';
 const meeting = (over: Partial<CrmMeeting> = {}): CrmMeeting => ({
   id: 'm1', organizationId: 'org-1', workspaceId: 'ws-1', contactId: 'lead-1', title: 'Website review', startsAt: new Date(2026, 11, 2, 15, 0, 0),
-  durationMinutes: 30, roomName: ROOM, joinUrl: LINK, notes: null, invitedEmail: null, invitedAt: null, cancelledAt: null, ...over,
+  durationMinutes: 30, roomName: ROOM, joinUrl: LINK, shareUrl: LINK, notes: null, invitedEmail: null, invitedAt: null, cancelledAt: null, callNotes: null,
+  remindLead: false, remindLeadReady: true, ...over,
 });
 
 const Harness: React.FC<{ email?: string | null; startOpen?: boolean; onChanged?: () => void }> = ({ email = 'elena@northwind.example', startOpen = false, onChanged }) => {
@@ -74,7 +76,7 @@ beforeAll(() => {
   if (!('ResizeObserver' in globalThis)) (globalThis as Record<string, unknown>).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
 });
 beforeEach(() => {
-  for (const fn of [h.listLeadMeetings, h.createMeeting, h.cancelMeeting, h.emailMeetingInvite, h.createMeetingInvite, h.startMeeting, h.toast.success, h.toast.error, h.toast.message]) fn.mockReset();
+  for (const fn of [h.listLeadMeetings, h.createMeeting, h.cancelMeeting, h.emailMeetingInvite, h.setMeetingLeadReminder, h.createMeetingInvite, h.startMeeting, h.toast.success, h.toast.error, h.toast.message]) fn.mockReset();
   h.call.status = 'idle';
   h.listLeadMeetings.mockResolvedValue({ meetings: [meeting()], ready: true });
   h.createMeetingInvite.mockResolvedValue({ url: LINK, expiresAt: '2026-12-03T15:00:00.000Z', roomName: ROOM });
@@ -115,6 +117,44 @@ describe('the meetings of a lead', () => {
     expect(row.textContent).toContain('Wed 2 Dec 2026, 15:00 · 30 minutes');
     expect(row.textContent).toContain('Invite emailed to elena@northwind.example on Sat 28 Nov 2026, 09:30');
     expect(within(row).getByRole('button', { name: 'Email the invite again for Website review' })).toBeTruthy();
+  });
+
+  it('offers the reminder for the lead only on a meeting whose invite went out, off until ticked, and switches it for that meeting', async () => {
+    h.listLeadMeetings.mockResolvedValue({
+      meetings: [
+        meeting({ invitedEmail: 'elena@northwind.example', invitedAt: new Date(2026, 10, 28, 9, 30, 0) }),
+        meeting({ id: 'm2', title: 'Kick-off', startsAt: new Date(2026, 11, 3, 15, 0, 0) }),
+      ],
+      ready: true,
+    });
+    await show();
+    // No invite went out for the second one: there is no reminder to offer.
+    expect(within(screen.getByRole('listitem', { name: 'Kick-off' })).queryByRole('checkbox')).toBeNull();
+    const box = within(screen.getByRole('listitem', { name: 'Website review' })).getByRole('checkbox', { name: 'Remind Elena Rossi by email the day before' }) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    await waitFor(() => expect(h.setMeetingLeadReminder).toHaveBeenCalledWith('m1', true));
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Elena Rossi gets one reminder by email the day before.'));
+    await waitFor(() => expect((within(screen.getByRole('listitem', { name: 'Website review' })).getByRole('checkbox') as HTMLInputElement).checked).toBe(true));
+  });
+
+  it('does not offer the reminder for a lead with no address, or while the database has no place for it', async () => {
+    h.listLeadMeetings.mockResolvedValue({ meetings: [meeting({ invitedEmail: 'elena@northwind.example', invitedAt: new Date(2026, 10, 28, 9, 30, 0), remindLeadReady: false })], ready: true });
+    await show();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    cleanup();
+    h.listLeadMeetings.mockResolvedValue({ meetings: [meeting({ invitedEmail: 'elena@northwind.example', invitedAt: new Date(2026, 10, 28, 9, 30, 0) })], ready: true });
+    await show({ email: null });
+    expect(screen.queryByRole('checkbox')).toBeNull();
+  });
+
+  it('says in plain words when the reminder could not be changed', async () => {
+    h.listLeadMeetings.mockResolvedValue({ meetings: [meeting({ invitedEmail: 'elena@northwind.example', invitedAt: new Date(2026, 10, 28, 9, 30, 0) })], ready: true });
+    h.setMeetingLeadReminder.mockRejectedValue(new Error('The reminder could not be changed. Please try again.'));
+    await show();
+    fireEvent.click(screen.getByRole('checkbox'));
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith('The reminder could not be changed. Please try again.'));
+    expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false);
   });
 
   it('joins a meeting as the host, in the room the link leads to', async () => {
@@ -228,7 +268,9 @@ describe('planning a meeting', () => {
     expect((within(dialog).getByLabelText('What it is about') as HTMLInputElement).value).toBe('Meeting with Elena Rossi');
     expect((within(dialog).getByLabelText('Day and time') as HTMLInputElement).value).toBe('2026-11-29T10:00');
     expect((within(dialog).getByLabelText('How long') as HTMLSelectElement).value).toBe('30');
-    expect((within(dialog).getByRole('checkbox') as HTMLInputElement).checked).toBe(true);
+    expect((within(dialog).getByRole('checkbox', { name: /Email the link/ }) as HTMLInputElement).checked).toBe(true);
+    // Writing to the lead a second time is never on by itself.
+    expect((within(dialog).getByRole('checkbox', { name: /Remind Elena Rossi by email the day before/ }) as HTMLInputElement).checked).toBe(false);
     // With the link emailed, the email is written next.
     expect(within(dialog).getByRole('button', { name: 'Next: write the email' })).toBeTruthy();
   });
@@ -250,6 +292,7 @@ describe('planning a meeting', () => {
     expect(h.createMeetingInvite).toHaveBeenCalledWith({ workspaceId: 'ws-1', startsAt: startsAt.toISOString(), label: 'Website review' });
     expect(h.createMeeting).toHaveBeenCalledWith({
       organizationId: 'org-1', workspaceId: 'ws-1', contactId: 'lead-1', title: 'Website review', startsAt, durationMinutes: 45, roomName: ROOM, joinUrl: LINK,
+      remindLead: false,
     });
     expect(h.emailMeetingInvite).toHaveBeenCalledWith('ws-1', 'm-new', {
       timeZone: expect.any(String), subject: usualSubject('Website review', startsAt), body: 'Hello Elena,\n\nBring the login details.',
@@ -273,10 +316,33 @@ describe('planning a meeting', () => {
 
   it('plans without an email when the box is unticked', async () => {
     const dialog = await openPlanner();
-    fireEvent.click(within(dialog).getByRole('checkbox'));
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Email the link/ }));
+    // With no invite there is no reminder to offer either.
+    expect(within(dialog).queryByRole('checkbox', { name: /Remind Elena Rossi/ })).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Plan the meeting' }));
     await waitFor(() => expect(h.createMeeting).toHaveBeenCalledTimes(1));
+    expect(h.createMeeting.mock.calls[0][0]).toMatchObject({ remindLead: false });
     expect(h.emailMeetingInvite).not.toHaveBeenCalled();
+  });
+
+  it('reminds the lead by email the day before only when that box is ticked', async () => {
+    const dialog = await openPlanner();
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Remind Elena Rossi by email the day before/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Next: write the email' }));
+    await sendFrom(dialog, 'Plan and email the link', 'Yes, plan and email');
+    await waitFor(() => expect(h.emailMeetingInvite).toHaveBeenCalledTimes(1));
+    expect(h.createMeeting.mock.calls[0][0]).toMatchObject({ remindLead: true });
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Meeting planned. The link was emailed to elena@northwind.example. Elena Rossi also gets a reminder the day before.'));
+  });
+
+  it('says so when the reminder could not be switched on, without set-up words', async () => {
+    // A database from before the switch: the meeting is planned without it.
+    h.createMeeting.mockImplementation(async (input: Record<string, unknown>) => meeting({ id: 'm-new', ...(input as Partial<CrmMeeting>), remindLead: false, remindLeadReady: false }));
+    const dialog = await openPlanner();
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Remind Elena Rossi/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Next: write the email' }));
+    await sendFrom(dialog, 'Plan and email the link', 'Yes, plan and email');
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Meeting planned. The link was emailed to elena@northwind.example. The reminder for the day before could not be switched on.'));
   });
 
   it('keeps the meeting when the email does not go out, and says both', async () => {

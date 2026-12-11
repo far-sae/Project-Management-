@@ -9,6 +9,12 @@
 
 export type CallCountry = "US" | "GB";
 
+/**
+ * The days a team's own number is kept after its month could not be paid for
+ * (it is paused meanwhile). After them it is given back to the phone company.
+ */
+export const UNPAID_DAYS = 7;
+
 export const COUNTRY_NAME: Record<CallCountry, string> = { US: "United States", GB: "United Kingdom" };
 export const COUNTRY_CODE: Record<CallCountry, string> = { US: "+1", GB: "+44" };
 

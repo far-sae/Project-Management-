@@ -265,6 +265,12 @@ export type StoredMeeting = {
   invitedEmail: string | null;
   invitedAt: string | null;
   cancelledAt: string | null;
+  /** Who planned it. */
+  createdBy?: string | null;
+  /** When it was planned. */
+  createdAt?: string | null;
+  /** "Remind the lead by email" is switched on for this meeting (migration 287). Off unless somebody ticked it. */
+  remindLead?: boolean;
 };
 
 export type NewActivity = { type: string; description: string; contactId: string | null; companyId: string | null; dealId: string | null; metadata: Record<string, unknown>; /** The person who logged it; none for an agent. */ userId?: string | null };
@@ -492,6 +498,13 @@ export interface AutoStore {
   getMeeting(workspaceId: string, id: string): Promise<StoredMeeting | null>;
   /** Writes down that the invite went out, and to which address. */
   markMeetingInvited(workspaceId: string, id: string, email: string, at: string): Promise<void>;
+  /**
+   * Meetings with "Remind the lead by email" switched on (migration 287) that are not cancelled, were not made by a
+   * booking (the booking page reminds its own) and start between the two moments, earliest first. None before that migration.
+   */
+  meetingsToRemind(from: string, until: string, limit: number): Promise<StoredMeeting[]>;
+  /** True when the address is on the organisation's do-not-contact list (people who asked to be deleted, migration 279). */
+  doNotContact(organizationId: string, address: string): Promise<boolean>;
   /** Changes the lead. A status change is marked as the server's own first. */
   updateLead(lead: Lead, patch: LeadPatch): Promise<void>;
   /** A follow-up (crm_tasks) for a person, as the app writes one without a project. */
