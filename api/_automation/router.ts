@@ -11,6 +11,7 @@ import type { AutoDeps } from "./deps.js";
 import { sendEmailToLead } from "./leadEmail.js";
 import { crmSendPlan, sendDueCrmEmails } from "./crmQueue.js";
 import { sendMeetingInvite } from "./meetings.js";
+import { remindLeadsOfMeetings } from "./meetingReminders.js";
 import { sendEmailToCompany } from "./companyEmail.js";
 import { FAILED_MESSAGE, NOT_FOUND_MESSAGE, setupSentence, TABLES_MISSING_MESSAGE } from "./messages.js";
 import { getOverview, setUp } from "./overview.js";
@@ -176,6 +177,8 @@ export async function route(deps: AutoDeps, r: RouteRequest): Promise<RouteResul
         if (reminders === "old") await remindOverdueDaily(deps.store, nowOf(deps)).catch((e) => console.error("[automation] overdue summary not sent", e instanceof Error ? e.name : "unknown"));
         // Never throws, and keeps to its own time (run.ts).
         if (reminders === "new" && deps.reminders) await runReminders(deps.reminders, nowOf(deps));
+        // The one reminder for somebody outside the team: a lead whose meeting has "Remind the lead by email" switched on. Never throws.
+        if (reminders === "new") await remindLeadsOfMeetings(deps);
         // New replies get their label, in the workspaces that switched it on (never throws, and keeps to a short time).
         await labelDueReplies(deps);
         return ok(await runDue(deps));

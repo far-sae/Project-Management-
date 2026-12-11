@@ -18,7 +18,10 @@ describe("one pass over every reminder", () => {
 
     const out = await runReminders(t.store, t.now());
     // The follow-up that is due today is in the morning summary: no notice of its own beside it.
-    expect(out).toEqual({ sent: { "lead replies": 1, morning: 1, "follow-ups": 0, "unanswered replies": 0, "new leads": 0, "cold deals": 1 }, failed: [], skipped: [] });
+    expect(out).toMatchObject({ sent: { "lead replies": 1, morning: 1, "follow-ups": 0, "unanswered replies": 0, "new leads": 0, "cold deals": 1 }, failed: [], skipped: [] });
+    // Every job ran, and the others had nothing to say.
+    expect(Object.keys(out.sent)).toEqual(REMINDER_JOBS.map((j) => j.name));
+    expect(Object.values(out.sent).reduce((a, b) => a + b, 0)).toBe(3);
     expect(t.noticesOf(SAM).map((n) => n.type).sort()).toEqual(["crm_deals_cold", "crm_lead_reply", "daily_summary"]);
     expect(t.noticesOf(SAM).find((n) => n.type === "daily_summary")?.title).toBe("Your day: 1 task, 1 follow-up");
 
@@ -86,6 +89,6 @@ describe("one pass over every reminder", () => {
   });
 
   it("has every reminder on its list, the urgent ones first", () => {
-    expect(REMINDER_JOBS.map((j) => j.name)).toEqual(["lead replies", "morning", "follow-ups", "unanswered replies", "new leads", "cold deals"]);
+    expect(REMINDER_JOBS.map((j) => j.name)).toEqual(["lead replies", "morning", "follow-ups", "meetings", "unanswered replies", "new leads", "cold deals"]);
   });
 });

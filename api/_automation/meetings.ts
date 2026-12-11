@@ -38,6 +38,8 @@ const BAD_LINK_MESSAGE = "This meeting has no link that can be sent. Make the me
 
 /** The only links this route ever sends: the join page of this app. */
 const JOIN_LINK = /^https:\/\/taskcalendar\.co\.uk\/join\/[A-Za-z0-9_.-]{20,4096}$/;
+/** True for a link this server may email: the join page of this app and nothing else. */
+export const isJoinLink = (url: string): boolean => JOIN_LINK.test(url);
 
 /**
  * "Wednesday 2 December 2026, 15:00 (Europe/London)": the start in the

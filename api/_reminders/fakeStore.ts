@@ -20,7 +20,7 @@ type LogRow = { kind: string; subjectId: string; userId: string; slot: string };
 type SeededFollowUp = FollowUp & { open: boolean; projectId: string | null };
 type SeededTask = DayTask & { assignees: string[]; createdBy: string | null; done: boolean };
 type SeededProject = DayProject & { ownerId: string | null; members: string[] };
-type SeededMeeting = DayCrmMeeting & { createdBy: string; cancelled: boolean };
+type SeededMeeting = DayCrmMeeting & { createdBy: string; cancelled: boolean; /** A video booking made it (crm_bookings.meeting_id). */ booked: boolean };
 type SeededBooking = DayBooking & { userId: string; status: "booked" | "cancelled" };
 type SeededSequenceTask = DaySequenceTask & { assignedTo: string; status: string };
 type SeededReply = LeadReply & { recorded: string };
@@ -121,7 +121,7 @@ export function fakeReminderStore(): FakeReminderStore {
       return row;
     },
     seedCrmMeeting(m) {
-      const row: SeededMeeting = { id: randomUUID(), workspaceId: null, contactId: null, cancelled: false, ...m };
+      const row: SeededMeeting = { id: randomUUID(), workspaceId: null, contactId: null, cancelled: false, booked: false, ...m };
       meetings.push(row);
       return row;
     },
@@ -247,7 +247,16 @@ export function fakeReminderStore(): FakeReminderStore {
     },
     async crmMeetings(userId, from, until) {
       check("crmMeetings");
-      return meetings.filter((m) => m.createdBy === userId && !m.cancelled && between(m.startsAt, from, until)).map(({ createdBy: _c, cancelled: _x, ...m }) => clone(m));
+      return meetings.filter((m) => m.createdBy === userId && !m.cancelled && !m.booked && between(m.startsAt, from, until)).map(({ createdBy: _c, cancelled: _x, booked: _b, ...m }) => clone(m));
+    },
+
+    // ── meetings planned by hand ──
+    async plannedMeetings(from, until, limit) {
+      check("plannedMeetings");
+      return meetings
+        .filter((m) => !m.cancelled && !m.booked && m.createdBy && between(m.startsAt, from, until))
+        .sort(byTime((m) => m.startsAt)).slice(0, limit)
+        .map((m) => ({ id: m.id, title: m.title, startsAt: m.startsAt, hostId: m.createdBy, organizationId: m.organizationId, workspaceId: m.workspaceId, contactId: m.contactId }));
     },
     async bookings(userId, from, until) {
       check("bookings");

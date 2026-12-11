@@ -71,6 +71,12 @@ const asMember = (userId: string): Array<{ userId: string }> => [{ userId }];
 export function reminderStore(sb: SupabaseClient): ReminderStore {
   let known = false;
 
+  /** Of these meetings, the ones a booking made (crm_bookings.meeting_id, migration 281). None before that migration. */
+  const bookedMeetings = async (ids: string[]): Promise<Set<string>> => {
+    if (ids.length === 0) return new Set();
+    return new Set(rowsIfThere("booked meetings", await sb.from("crm_bookings").select("meeting_id").in("meeting_id", ids)).map((b) => text(b.meeting_id)));
+  };
+
   return {
     // ── the groundwork ──
     async ready() {
@@ -232,7 +238,10 @@ export function reminderStore(sb: SupabaseClient): ReminderStore {
 
     async crmMeetings(userId, from, until) {
       const q = sb.from("crm_meetings").select("id, title, starts_at, organization_id, workspace_id, contact_id").eq("created_by", userId).is("cancelled_at", null).gte("starts_at", from).lte("starts_at", until);
-      return rowsIfThere("meetings", await q.order("starts_at", { ascending: true }).limit(100)).map((m) => ({
+      const found = rowsIfThere("meetings", await q.order("starts_at", { ascending: true }).limit(100));
+      // A video booking keeps a meeting of its own: it is listed as the booking, not a second time here.
+      const booked = await bookedMeetings(found.map((m) => text(m.id)));
+      return found.filter((m) => !booked.has(text(m.id))).map((m) => ({
         id: text(m.id), title: text(m.title), startsAt: text(m.starts_at), organizationId: text(m.organization_id), workspaceId: orNull(m.workspace_id), contactId: orNull(m.contact_id),
       }));
     },
@@ -323,6 +332,17 @@ export function reminderStore(sb: SupabaseClient): ReminderStore {
         return q.order("created_at", { ascending: true }).limit(limit);
       });
       return rows("new leads", answer as Answer).map(leadOf);
+    },
+
+    // ── meetings planned by hand ──
+    async plannedMeetings(from, until, limit) {
+      const q = sb.from("crm_meetings").select("id, title, starts_at, organization_id, workspace_id, contact_id, created_by").is("cancelled_at", null).not("created_by", "is", null).gte("starts_at", from).lte("starts_at", until);
+      const found = rowsIfThere("planned meetings", await q.order("starts_at", { ascending: true }).limit(limit));
+      // The booking page reminds its own meetings: never a second reminder from here.
+      const booked = await bookedMeetings(found.map((m) => text(m.id)));
+      return found.filter((m) => !booked.has(text(m.id))).map((m) => ({
+        id: text(m.id), title: text(m.title), startsAt: text(m.starts_at), hostId: text(m.created_by), organizationId: text(m.organization_id), workspaceId: orNull(m.workspace_id), contactId: orNull(m.contact_id),
+      }));
     },
 
     // ── deals ──
