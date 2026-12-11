@@ -5,6 +5,12 @@
 // its own: it does not need the CRM page to be open for the person. Closed
 // where there is nothing to say otherwise (no team around the screen), so
 // nothing of it shows by accident.
+//
+// Who has Booking is one rule, bookingOpenFor (api/_booking/shared/access.ts).
+// The page's answer asked here (canAccessPage, from lib/pagePermissions.ts) is
+// that rule's answer for the person's role and rows, and the server asks the
+// same rule before a visitor may open the person's public booking link. So
+// closing Booking for somebody hides it here and stops their link together.
 import { useOrganization } from '@/context/OrganizationContext';
 import { useSubscription } from '@/context/SubscriptionContext';
 import type { PageKey } from '@/lib/pageCatalog';

@@ -221,6 +221,20 @@ describe("the person's own yes", () => {
     expect(w.state.notices).toEqual([]);
   });
 
+  it("still reminds of a meeting booked before the owner closed Booking for the person, or the page was switched off", async () => {
+    // The page takes no new bookings then (router.ts). The meeting itself stays, and so do its reminders.
+    const closed = world();
+    closed.store.hostAccess = async () => ({ role: "member", rows: { booking: "off" } });
+    expect(await closed.run()).toEqual({ sent: 3, failed: 0, skipped: 0 });
+    expect(closed.toBooker()).toHaveLength(1);
+    expect(closed.state.notices).toHaveLength(1);
+    const left = world();
+    left.store.hostAccess = async () => ({ role: null, rows: {} });
+    expect((await left.run()).sent).toBe(3);
+    const off = world({ page: { enabled: false } });
+    expect((await off.run()).sent).toBe(3);
+  });
+
   it("reminds the booker whatever the confirmation switch says: the reminder switch is its own yes", async () => {
     const w = world({ page: { confirmEmail: false } });
     await w.run();

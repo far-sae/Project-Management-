@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { videoSigner } from "../../../api/_booking/invite";
 import { BOOKS_PER_PAGE_DAY, BOOKS_PER_SENDER, needsSignIn, route, tokenHash, type BookingDeps, type BookingMail } from "../../../api/_booking/router";
 import {
-  ABOUT_MESSAGE, BOOKING_GONE_MESSAGE, CHOICE_MESSAGE, COMPANY_MESSAGE, DEFAULT_FORM, EMAIL_MESSAGE, NAME_MESSAGE, NOT_YOURS_MESSAGE, PAGE_GONE_MESSAGE, PHONE_MESSAGE,
+  ABOUT_MESSAGE, BOOKING_GONE_MESSAGE, CHOICE_MESSAGE, COMPANY_MESSAGE, DEFAULT_FORM, EMAIL_MESSAGE, MOVE_CLOSED_MESSAGE, NAME_MESSAGE, NOT_YOURS_MESSAGE, PAGE_GONE_MESSAGE, PHONE_MESSAGE,
   SLOT_NOT_FREE_MESSAGE, SLOT_TAKEN_MESSAGE, TOO_LATE_MESSAGE, TOO_LONG_MESSAGE, TOO_MANY_MESSAGE, answerNeededMessage,
   type BookReply, type BookingForm, type BookingView, type ChangeReply, type PublicPage,
 } from "../../../api/_booking/shared/types";
@@ -74,6 +74,11 @@ function world(over: Partial<StoredPage> = {}) {
     eventFails: false,
     /** When each booking was last moved. */
     movedAt: new Map<string, string>(),
+    /** Who the page's person is in the organisation, and what the owner chose for them on the Team page. */
+    access: { role: "member" as string | null, rows: {} as Record<string, string> },
+    /** True: the database cannot say who has Booking right now. */
+    accessFails: false,
+    accessReads: 0,
   };
   const overlaps = (a: { startsAt: string; endsAt: string }, b: { startsAt: string; endsAt: string }) => a.startsAt < b.endsAt && a.endsAt > b.startsAt;
   const store: BookingStore = {
@@ -145,6 +150,11 @@ function world(over: Partial<StoredPage> = {}) {
     logEvent: async (event) => {
       if (state.eventFails) throw new Error("database down");
       state.events.push(event);
+    },
+    hostAccess: async () => {
+      state.accessReads += 1;
+      if (state.accessFails) throw new Error("database down");
+      return { role: state.access.role, rows: { ...state.access.rows } };
     },
   };
   const deps: BookingDeps = {
@@ -1103,6 +1113,177 @@ describe("what the server writes to a database that is older or newer", () => {
     const db = fakeDb(() => ({ data: [{ ...ROW, created_at: "2026-12-10T09:00:00.000Z" }, { ...ROW, id: "b2", created_at: "2026-12-10T09:00:00.000Z", moved_at: "2026-12-12T15:00:00+00:00", remind_token_hash: "a".repeat(64) }], error: null }));
     const got = await db.store.bookingsToRemind(NINE, TEN, 10);
     expect(got.map((b) => [b.id, b.setAt, b.remindTokenHash])).toEqual([["b1", "2026-12-10T09:00:00.000Z", null], ["b2", "2026-12-12T15:00:00.000Z", "a".repeat(64)]]);
+  });
+});
+
+describe("when the owner closed Booking for the person", () => {
+  const GONE = { status: 404, json: { error: PAGE_GONE_MESSAGE } };
+  /** Sam's page is switched on; what the owner chose for Sam on the Team page is what changes. */
+  const closed = (access: { role: string | null; rows?: Record<string, string> } = { role: "member", rows: { booking: "off" } }) => {
+    const w = world();
+    w.state.access = { role: access.role, rows: access.rows ?? {} };
+    return w;
+  };
+  /** Elena booked nine o'clock while Sam still had Booking; then the owner closed it. */
+  const bookedThenClosed = async (over: Partial<StoredPage> = {}) => {
+    const w = world(over);
+    const reply = (await w.book()).json as BookReply;
+    w.state.mails.length = 0;
+    w.state.notices.length = 0;
+    w.state.access = { role: "member", rows: { booking: "off" } };
+    return { w, token: reply.token };
+  };
+
+  it("answers a visitor exactly like a page that is switched off, and never says why", async () => {
+    const w = closed();
+    const off = world({ enabled: false });
+    const read = await w.call("page", { method: "GET" });
+    expect(read).toEqual(GONE);
+    expect(read).toEqual(await off.call("page", { method: "GET" }));
+    const booked = await w.book();
+    expect(booked).toEqual(GONE);
+    expect(booked).toEqual(await off.book());
+    expect(JSON.stringify([read, booked])).not.toMatch(/owner|access|closed|team|member|Sam/i);
+    // Nothing was made of it.
+    expect(w.state.bookings).toEqual([]);
+    expect(w.state.leads).toEqual([]);
+    expect(w.state.notices).toEqual([]);
+    expect(w.state.events).toEqual([]);
+  });
+
+  it("goes by the same rule as the app: an admin, a member by their rows, a viewer never, the owner always", async () => {
+    const status = async (role: string | null, rows: Record<string, string> = {}) => (await closed({ role, rows }).call("page", { method: "GET" })).status;
+    expect(await status("owner", { booking: "off" })).toBe(200);
+    expect(await status("admin")).toBe(200);
+    expect(await status("admin", { booking: "off" })).toBe(404);
+    expect(await status("member")).toBe(200);
+    expect(await status("member", { booking: "use" })).toBe(200);
+    expect(await status("member", { booking: "off" })).toBe(404);
+    // As they had it while Booking was a part of the CRM.
+    expect(await status("member", { crm: "off" })).toBe(404);
+    expect(await status("member", { crm: "use", crm_booking: "off" })).toBe(404);
+    expect(await status("member", { crm: "off", booking: "use" })).toBe(200);
+    expect(await status("viewer", { booking: "use" })).toBe(404);
+  });
+
+  it("is gone too when the person is no longer in the organisation", async () => {
+    const w = closed({ role: null });
+    expect(await w.call("page", { method: "GET" })).toEqual(GONE);
+    expect(await w.book()).toEqual(GONE);
+    expect(w.state.bookings).toEqual([]);
+  });
+
+  it("keeps working when who has Booking cannot be read: an outage turns no lead away", async () => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const w = closed();
+      w.state.accessFails = true;
+      expect((await w.call("page", { method: "GET" })).status).toBe(200);
+      expect((await w.book()).status).toBe(200);
+      expect(w.state.bookings).toHaveLength(1);
+      // It is written down for us, with nothing of the visitor or the person in it.
+      expect(said).toHaveBeenCalled();
+      expect(JSON.stringify(said.mock.calls)).not.toMatch(/elena|harbourdental|sam-harbour/i);
+    } finally {
+      said.mockRestore();
+    }
+  });
+
+  it("keeps working on a server whose store cannot ask yet", async () => {
+    const w = closed();
+    (w.deps.store as { hostAccess?: unknown }).hostAccess = undefined;
+    expect((await w.call("page", { method: "GET" })).status).toBe(200);
+    expect((await w.book()).status).toBe(200);
+  });
+
+  it("still counts every try against the sender, and a robot learns nothing either", async () => {
+    const w = closed();
+    w.state.over.add("look:");
+    expect(await w.call("page", { method: "GET" })).toEqual({ status: 429, json: { error: TOO_MANY_MESSAGE } });
+    const robot = closed();
+    expect(await robot.book({ website: "https://spam.example" })).toEqual(await world({ enabled: false }).book({ website: "https://spam.example" }));
+  });
+
+  it("does not ask for a page that is switched off or not there: there is nothing to close", async () => {
+    const off = world({ enabled: false });
+    await off.call("page", { method: "GET" });
+    await off.call("page", { method: "GET", slug: "nobody-here" });
+    expect(off.state.accessReads).toBe(0);
+  });
+
+  it("keeps a meeting that was already booked, and shows it to the booker", async () => {
+    const { w, token } = await bookedThenClosed();
+    expect(w.state.bookings[0]).toMatchObject({ status: "booked", startsAt: NINE });
+    expect(w.state.followUps).toHaveLength(1);
+    const out = await w.call("manage", { method: "GET", token });
+    expect(out.status).toBe(200);
+    // Still theirs to cancel; there is no page to pick another time on.
+    expect(out.json as BookingView).toMatchObject({ status: "booked", start: NINE, title: "Intro call", hostName: "Sam Carter", canChange: true, slug: null });
+    // Just as with a page that is switched off.
+    const off = world();
+    const other = ((await off.book()).json as BookReply).token;
+    off.state.page = { ...off.state.page!, enabled: false };
+    expect(out.json).toEqual((await off.call("manage", { method: "GET", token: other })).json);
+  });
+
+  it("lets the booker cancel it: the time is free, the follow-up is gone, the person is told", async () => {
+    const { w, token } = await bookedThenClosed({ confirmEmail: true });
+    const out = await w.call("cancel", { token });
+    expect(out.status).toBe(200);
+    // Nothing to book a new time on.
+    expect((out.json as ChangeReply).booking).toMatchObject({ status: "cancelled", canChange: false, slug: null });
+    expect(w.state.bookings[0].status).toBe("cancelled");
+    expect(w.state.followUps).toHaveLength(0);
+    expect(w.state.notices).toEqual([expect.objectContaining({ to: [SAM], title: "Booking cancelled" })]);
+    expect(w.state.mails[0].subject).toContain("Cancelled");
+    expect(w.state.events.at(-1)).toMatchObject({ kind: "cancelled", actor: { kind: "booker" } });
+  });
+
+  it("lets the person and the owner cancel it from the app", async () => {
+    const { w } = await bookedThenClosed();
+    expect((await w.call("host-cancel", { userId: OWNER, body: { id: "booking-1" } })).status).toBe(200);
+    expect(w.state.bookings[0].status).toBe("cancelled");
+  });
+
+  it("refuses another time with a plain sentence, and changes nothing", async () => {
+    const { w, token } = await bookedThenClosed({ confirmEmail: true });
+    const out = await w.call("move", { token, body: { start: TEN } });
+    expect(out).toEqual({ status: 404, json: { error: MOVE_CLOSED_MESSAGE } });
+    expect(MOVE_CLOSED_MESSAGE).not.toMatch(/owner|access|closed|team|switched/i);
+    expect(w.state.bookings[0]).toMatchObject({ status: "booked", startsAt: NINE, sequence: 0 });
+    expect(w.state.followUps[0].dueAt).toBe(NINE);
+    expect(w.state.mails).toEqual([]);
+    expect(w.state.notices).toEqual([]);
+    // The times of the page are not handed out to them either.
+    expect(await w.call("page", { method: "GET", token })).toEqual(GONE);
+  });
+
+  it("says the same when the page is switched off, so nobody can tell the two apart", async () => {
+    const { w, token } = await bookedThenClosed();
+    const off = world();
+    const other = ((await off.book()).json as BookReply).token;
+    off.state.page = { ...off.state.page!, enabled: false };
+    expect(await w.call("move", { token, body: { start: TEN } })).toEqual(await off.call("move", { token: other, body: { start: TEN } }));
+  });
+
+  it("still lets them move while who has Booking cannot be read", async () => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const { w, token } = await bookedThenClosed();
+      w.state.accessFails = true;
+      expect((await w.call("move", { token, body: { start: TEN } })).status).toBe(200);
+      expect(((await w.call("manage", { method: "GET", token })).json as BookingView).slug).toBe("sam-harbour");
+    } finally {
+      said.mockRestore();
+    }
+  });
+
+  it("takes bookings again as soon as the owner opens Booking again", async () => {
+    const { w, token } = await bookedThenClosed();
+    w.state.access = { role: "member", rows: { booking: "use" } };
+    expect((await w.call("page", { method: "GET" })).status).toBe(200);
+    expect((await w.call("move", { token, body: { start: TEN } })).status).toBe(200);
+    expect(((await w.call("manage", { method: "GET", token })).json as BookingView).slug).toBe("sam-harbour");
   });
 });
 

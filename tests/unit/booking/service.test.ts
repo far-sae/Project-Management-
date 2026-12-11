@@ -37,7 +37,7 @@ vi.mock('@/services/supabase/config', () => ({
 }));
 
 import {
-  ACTIVITY_LIST_MAX, BOOKINGS_LIST_MAX, getMyBookingPage, listBookingActivity, listBookings, newBookingPage, saveBookingPage,
+  ACTIVITY_LIST_MAX, BOOKINGS_LIST_MAX, getMyBookingPage, hasLiveBookingPage, listBookingActivity, listBookings, newBookingPage, saveBookingPage,
 } from '@/services/supabase/crmHub/booking';
 
 const SCOPE = { organizationId: 'org-1', workspaceId: 'ws-1', userId: 'u1' };
@@ -133,5 +133,24 @@ describe('the log of what happened', () => {
     const got = await listBookingActivity('ws-1');
     expect(got.ready).toBe(true);
     expect(got.events.map((e) => [e.id, e.booking])).toEqual([['e2', null], ['e1', null]]);
+  });
+});
+
+describe('whether a person has a booking page that is on (asked before the owner closes Booking for them)', () => {
+  it('asks for a page of that person that is switched on, in any workspace of the organisation', async () => {
+    h.answer = () => ({ data: [{ id: 'page-1' }], error: null });
+    expect(await hasLiveBookingPage('org-1', 'u1')).toBe(true);
+    expect(h.calls[0]).toMatchObject({ table: 'crm_booking_pages', columns: 'id', filters: [['organization_id', 'org-1'], ['user_id', 'u1'], ['enabled', true]], limit: 1 });
+    h.answer = () => ({ data: [], error: null });
+    expect(await hasLiveBookingPage('org-1', 'u1')).toBe(false);
+  });
+
+  it('says no where booking pages are not there, and that it does not know when it could not be read', async () => {
+    h.answer = () => ({ data: null, error: { code: '42P01', message: 'relation "crm_booking_pages" does not exist' } });
+    expect(await hasLiveBookingPage('org-1', 'u1')).toBe(false);
+    h.answer = () => ({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } });
+    expect(await hasLiveBookingPage('org-1', 'u1')).toBeNull();
+    h.answer = () => { throw new Error('network down'); };
+    expect(await hasLiveBookingPage('org-1', 'u1')).toBeNull();
   });
 });

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { StoreError } from "../_signroom/errors.js";
 import { supabaseStore as leadFormStore, type NewLead } from "../_leadForm/store.js";
+import { OLD_BOOKING_PART } from "./shared/access.js";
 import { cleanForm } from "./shared/form.js";
 import { REMINDER_KINDS, REMINDER_TOS, type ReminderKind, type ReminderRow, type ReminderTo } from "./shared/reminders.js";
 import { cleanDailyMax, cleanDaysOff, cleanExtraDays, cleanHours, isTimeZone, type Busy } from "./shared/slots.js";
@@ -203,7 +204,22 @@ export interface BookingStore {
   suppressed(organizationId: string, email: string): Promise<boolean>;
   /** One line of the activity log. Writes nothing where the log is not there yet (before migration 284). */
   logEvent?(event: BookingEvent): Promise<void>;
+  /**
+   * Who a page's person is in the organisation, and what the owner chose for
+   * them on the Team page: what bookingOpenFor (shared/access.ts) reads to say
+   * whether they still have Booking. Throws when it cannot be read: the router
+   * then keeps the page working, since an outage must turn no lead away.
+   */
+  hostAccess?(organizationId: string, userId: string): Promise<HostAccess>;
 }
+
+/** A person's place in an organisation and their rows of org_member_access that say something about Booking. */
+export type HostAccess = {
+  /** "owner", "admin", "member" or "viewer"; null for somebody who is not an active member of it (any more). */
+  role: string | null;
+  /** By page or part key: 'off', 'use' or 'manage'. */
+  rows: Record<string, string>;
+};
 
 type Row = Record<string, any>;
 
@@ -582,6 +598,28 @@ export function supabaseStore(sb: SupabaseClient): BookingStore & ReminderStore 
       });
       // The log is not there yet (migration 284): what happened is simply not written down.
       if (!notThere(got.error)) must(got);
+    },
+
+    async hostAccess(organizationId, userId) {
+      const [org, chosen] = await Promise.all([
+        sb.from("organizations").select("owner_id, members").eq("organization_id", organizationId).maybeSingle(),
+        // Only the rows that say something about Booking: its own, and the CRM's from when Booking was a part of it.
+        sb.from("org_member_access").select("area, level").eq("organization_id", organizationId).eq("user_id", userId).in("area", ["booking", "crm", OLD_BOOKING_PART]),
+      ]);
+      const o = must(org) as Row | null;
+      let role: string | null = null;
+      if (o && o.owner_id === userId) role = "owner";
+      else if (o) {
+        const member = (Array.isArray(o.members) ? (o.members as Row[]) : []).find((m) => m && m.userId === userId);
+        // Active unless it says otherwise, as everywhere else in the app.
+        const active = member && (member.status === undefined || member.status === null || member.status === "active");
+        if (active) role = typeof member.role === "string" && member.role ? member.role : "member";
+      }
+      const rows: Record<string, string> = {};
+      // Before the owner could choose pages for one person (migration 213) nothing was chosen for anybody.
+      const list = notThere(chosen.error) ? [] : ((must(chosen) as Row[] | null) ?? []);
+      for (const r of list) if (typeof r.area === "string" && typeof r.level === "string") rows[r.area] = r.level;
+      return { role, rows };
     },
 
     // ── Reminders before the meeting ──────────────────────────────────────

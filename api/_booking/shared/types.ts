@@ -145,7 +145,7 @@ export type BookingView = {
   link: string | null;
   /** The booker's own time zone, as they sent it. */
   timeZone: string;
-  /** The page to pick another time on; null when the page is switched off. */
+  /** The page to pick another time on; null when the page takes no bookings (switched off, gone, or Booking closed for its person). The booker is not told which. */
   slug: string | null;
   /** False once the meeting has started or was cancelled: nothing is left to change. */
   canChange: boolean;
@@ -164,6 +164,8 @@ export type BookReply ={ ok: true; token: string; emailed: boolean; booking: Boo
 export type ChangeReply = { ok: true; emailed: boolean; booking: BookingView };
 
 export const PAGE_GONE_MESSAGE = "This booking page is not available.";
+/** What a booker reads when they ask for another time on a page that takes no bookings (switched off, or not there any more). It never says why. */
+export const MOVE_CLOSED_MESSAGE = "This page is not taking bookings any more. You can keep your meeting or cancel it.";
 export const BOOKING_GONE_MESSAGE = "This booking was not found.";
 export const NAME_MESSAGE = "Please enter your name.";
 export const EMAIL_MESSAGE = "Please enter a valid email address.";
