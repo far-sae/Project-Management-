@@ -24,7 +24,7 @@ const s = vi.hoisted(() => {
     { taskId: 't3', projectId: 'p2', title: 'Gym timetable', status: 'todo', priority: 'low', dueDate: null, assignees: [{ userId: 'u-tom', displayName: 'Tom Okafor' }], createdAt: new Date(2026, 11, 2), updatedAt: new Date(2026, 11, 2), completedAt: null },
   ];
   const members = [
-    { userId: 'u-sam', displayName: 'Sam', email: 'sam@example.test', role: 'owner' },
+    { userId: 'u-sam', displayName: 'Sam', email: 'sam@example.test', role: 'owner', photoURL: 'https://files.example/sam.jpg' },
     { userId: 'u-dana', displayName: 'Dana', email: 'dana@example.test', role: 'member' },
     { userId: 'u-sam', displayName: 'Sam', email: 'sam@example.test', role: 'owner' },
     { userId: 'u-tom', displayName: 'Tom Okafor', email: 'tom@example.test', role: 'member' },
@@ -211,26 +211,21 @@ describe('Reports', () => {
     expect(create).toHaveBeenCalledTimes(buttons.length);
   });
 
-  it('shows contracts only to people who may see contracts, without a toast on every visit', async () => {
-    renderPage();
-    fireEvent.click(screen.getByRole('button', { name: 'Business Reports' }));
-    await waitFor(() => expect(screen.getAllByText('Harbour Dental').length).toBeGreaterThan(0));
-    expect(s.getContracts).toHaveBeenCalledWith('org-1');
-    expect(s.toast.success).not.toHaveBeenCalled();
-    expect(screen.queryByText(/\$1,200/)).toBeNull();
-    cleanup();
-
-    s.access.contracts = false;
+  it('has no Business Reports or Workload tab, and never reads contracts', () => {
     renderPage();
     expect(screen.queryByRole('button', { name: 'Business Reports' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Workload/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Project Analytics' })).toBeNull();
+    expect(s.getContracts).not.toHaveBeenCalled();
   });
 
-  it('says plainly when contracts could not be read', async () => {
-    s.getContracts.mockRejectedValue(new Error('permission denied for table contracts'));
+  it('shows each person’s profile picture in Tasks by person, or the first letter when there is none', () => {
     renderPage();
-    fireEvent.click(screen.getByRole('button', { name: 'Business Reports' }));
-    await waitFor(() => expect(screen.getByText(/could not be loaded/i)).toBeTruthy());
-    expect(screen.queryByText(/permission denied for table/)).toBeNull();
-    expect(screen.queryByText('No contracts yet')).toBeNull();
+    const work = screen.getByTestId('workload');
+    const sam = within(work).getByText('Sam').closest('div.flex.items-center.justify-between') as HTMLElement;
+    expect(sam.querySelector('img')?.getAttribute('src')).toBe('https://files.example/sam.jpg');
+    const tom = within(work).getByText('Tom Okafor').closest('div.flex.items-center.justify-between') as HTMLElement;
+    expect(tom.querySelector('img')).toBeNull();
+    expect(tom.textContent).toContain('T');
   });
 });

@@ -3,7 +3,6 @@ import { MemberAvatar } from '@/components/common/MemberAvatar';
 import { publicText } from '@/lib/publicError';
 import { publicMessage } from '@/lib/publicError';
 import React, { useCallback, useMemo, useState, useEffect } from 'react';
-import { useOrgCurrency } from '@/hooks/useOrgCurrency';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -13,7 +12,7 @@ import {
 import {
   BarChart3, TrendingUp, Loader2, ArrowRight,
   Users, Briefcase, Timer, LayoutDashboard, FolderKanban, Lock,
-  FileText, RefreshCw, AlertTriangle, AlertCircle, X, Download,
+  RefreshCw, AlertCircle, X, Download,
   Sparkles, Brain, ShieldAlert, Lightbulb, MessageSquare, Send, Trophy,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -38,14 +37,12 @@ import { usePartOpen } from '@/hooks/usePartOpen';
 import { removeOrganizationMember } from '@/services/supabase/organizations';
 import { canRemoveFromOrganization } from '@/lib/adminPowers';
 import { fenceOf } from '@/lib/adminHome';
-import { getOrganizationContracts, type Contract } from '@/services/supabase/contracts';
 import { getOrganizationTimeEntries, type TimeEntry } from '@/services/supabase/timeEntries';
 import { getUserComments } from '@/services/supabase/database';
 import { columnsOf, isTaskDone } from '@/lib/taskStats';
 import {
   addedIn,
   aiCounts,
-  contractMetrics,
   decimalHours,
   formatSeconds,
   hoursReport,
@@ -120,33 +117,20 @@ export const Reports: React.FC = () => {
     filterProjects, filterTasks, isAll, selected: sidebarWorkspace, select: selectWorkspace, workspaces,
   } = useSelectedWorkspace();
   const org = useOrganization();
-  const { organization, refreshOrganization, isAdmin, isOwner: isOrgOwner, canAccessPage } = org;
+  const { organization, refreshOrganization, isAdmin, isOwner: isOrgOwner } = org;
   const { hasFeature } = useSubscription();
-  const companyCurrency = useOrgCurrency();
   const mayExport = usePartOpen()('action_export');
-  // Contracts are shown only to people who may open the Contracts page.
-  const mayContracts = Boolean(canAccessPage?.('contracts'));
 
-  // Tab state
-  const [activeTab, setActiveTab] = useState<'projects' | 'business'>('projects');
   const [reportWorkspaceId, setReportWorkspaceId] = useState<string>(ALL_WORKSPACES_ID);
   // The sidebar already scopes the projects and tasks to one workspace; while
   // it does, the report covers exactly that workspace: drop any in-page choice.
   useEffect(() => {
     if (!isAll) setReportWorkspaceId(ALL_WORKSPACES_ID);
   }, [isAll]);
-  useEffect(() => {
-    if (!mayContracts) setActiveTab('projects');
-  }, [mayContracts]);
   const [dateRange, setDateRange] = useState<DateRangeValue>(ALL_TIME);
   const range = useMemo(() => ({ start: dateRange.start, end: dateRange.end }), [dateRange]);
   const rangeNote = dateRange.preset === 'all' ? 'All time' : 'In the chosen time';
 
-  // Business reports state
-  const [businessContracts, setBusinessContracts] = useState<Contract[] | null>(null);
-  const [businessLoading, setBusinessLoading] = useState(false);
-  const [businessError, setBusinessError] = useState<string | null>(null);
-  const [selectedCurrency, setSelectedCurrency] = useState<string>('ALL');
 
   // Hours: shifts from the clock and time noted with comments.
   const [entries, setEntries] = useState<TimeEntry[]>([]);
@@ -204,24 +188,6 @@ export const Reports: React.FC = () => {
     void loadHours();
   }, [loadHours]);
 
-  const fetchBusinessData = useCallback(async () => {
-    if (!orgId || orgId.startsWith('local-')) return;
-    setBusinessLoading(true);
-    setBusinessError(null);
-    try {
-      setBusinessContracts(await getOrganizationContracts(orgId));
-    } catch (error) {
-      setBusinessError(publicMessage(error, 'Please try again.'));
-    } finally {
-      setBusinessLoading(false);
-    }
-  }, [orgId]);
-
-  // Fetch business data when the tab is opened (only for people who may see contracts).
-  useEffect(() => {
-    if (activeTab === 'business' && mayContracts) void fetchBusinessData();
-  }, [activeTab, mayContracts, fetchBusinessData]);
-
   // ── what the report covers ───────────────────────────────────────────────
   const columns = useMemo(() => columnsOf(allProjects), [allProjects]);
   const scopedProjects = useMemo(() => filterProjects(allProjects), [allProjects, filterProjects]);
@@ -255,6 +221,13 @@ export const Reports: React.FC = () => {
     [filteredProjects, scopedTasks, columns, range],
   );
   const workload = useMemo(() => workloadRows(scopedTasks, columns, range, new Date()), [scopedTasks, columns, range]);
+  /** Each person's profile picture: from the team list, else from their tasks. */
+  const photoOf = useMemo(() => {
+    const photos = new Map<string, string>();
+    for (const t of scopedTasks) for (const a of t.assignees ?? []) if (a?.userId && a.photoURL) photos.set(a.userId, a.photoURL);
+    for (const m of organization?.members ?? []) if (m.userId && m.photoURL) photos.set(m.userId, m.photoURL);
+    return photos;
+  }, [scopedTasks, organization?.members]);
   const workloadOf = useMemo(() => new Map(workload.map((w) => [w.key, w])), [workload]);
 
   const workspaceStats = useMemo(
@@ -375,11 +348,6 @@ export const Reports: React.FC = () => {
     }
   };
 
-  const businessMetrics = useMemo(
-    () => contractMetrics(businessContracts ?? [], { currency: selectedCurrency, now: new Date(), companyCurrency }),
-    [businessContracts, selectedCurrency, companyCurrency],
-  );
-
   // ── CSV ──────────────────────────────────────────────────────────────────
   const csvProjects = () =>
     downloadCsv('report-projects', [
@@ -435,13 +403,8 @@ export const Reports: React.FC = () => {
         <div className="flex w-full flex-col gap-6 px-4 py-6 lg:px-6">
         <PageHeader
           title="Reports"
-          description={
-            activeTab === 'projects'
-              ? 'Tasks, workload, hours and workspaces'
-              : 'Contracts: values and clients'
-          }
+          description="Tasks, workload, hours and workspaces"
           actions={
-            activeTab === 'projects' ? (
               <>
                 <DateRangeFilter value={dateRange} onChange={setDateRange} />
                 {/* Only offer the in-page workspace filter while the sidebar
@@ -465,45 +428,11 @@ export const Reports: React.FC = () => {
                   </>
                 )}
               </>
-            ) : undefined
           }
         />
 
-        {/* Tab Navigation */}
-        <div className="border-b">
-          <div className="flex gap-4">
-            <button
-              onClick={() => setActiveTab('projects')}
-              className={`-mb-px px-1 py-2 font-medium text-sm border-b-2 transition-colors ${activeTab === 'projects'
-                ? 'border-primary text-foreground'
-                : 'border-transparent text-muted-foreground hover:text-foreground'
-                }`}
-            >
-              Project Analytics
-            </button>
-            {mayContracts && (
-              <button
-                onClick={() => setActiveTab('business')}
-                className={`-mb-px px-1 py-2 font-medium text-sm border-b-2 transition-colors ${activeTab === 'business'
-                  ? 'border-primary text-foreground'
-                  : 'border-transparent text-muted-foreground hover:text-foreground'
-                  }`}
-              >
-                Business Reports
-              </button>
-            )}
-            <button
-              onClick={() => navigate('/workload')}
-              className="-mb-px px-1 py-2 font-medium text-sm border-b-2 transition-colors border-transparent text-muted-foreground hover:text-foreground"
-            >
-              Workload →
-            </button>
-          </div>
-        </div>
-
-        {/* Project Analytics Tab */}
-        {activeTab === 'projects' && (
-          <>
+        {/* Project Analytics */}
+        <>
             {tasksError && (
               <Alert variant="destructive">
                 <AlertCircle className="h-4 w-4" />
@@ -877,9 +806,11 @@ export const Reports: React.FC = () => {
                           {workload.map((w) => (
                             <div key={w.key} className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
                               <div className="flex items-center gap-3 min-w-0">
-                                <div className="w-8 h-8 rounded-full bg-info-soft flex items-center justify-center text-info-soft-foreground font-medium text-sm shrink-0">
-                                  {w.userId ? w.name.charAt(0).toUpperCase() : '–'}
-                                </div>
+                                {w.userId ? (
+                                  <MemberAvatar name={w.name} photoURL={photoOf.get(w.userId)} />
+                                ) : (
+                                  <div className="w-8 h-8 rounded-full bg-info-soft flex items-center justify-center text-info-soft-foreground font-medium text-sm shrink-0" aria-hidden>–</div>
+                                )}
                                 <div className="min-w-0">
                                   <p className="font-medium text-foreground truncate">{w.name}</p>
                                   <p className="text-xs text-muted-foreground">
@@ -1057,186 +988,7 @@ export const Reports: React.FC = () => {
                 </div>
               </>
             )}
-          </>
-        )}
-
-        {/* Business Reports Tab */}
-        {activeTab === 'business' && mayContracts && (
-          <>
-            {businessError && (
-              <Alert variant="destructive">
-                <AlertCircle className="h-4 w-4" />
-                <AlertTitle>Contracts could not be loaded</AlertTitle>
-                <AlertDescription>{businessError}</AlertDescription>
-              </Alert>
-            )}
-            {businessLoading && businessContracts === null ? (
-              <div className="flex justify-center py-16">
-                <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-              </div>
-            ) : businessContracts === null ? null : businessContracts.length === 0 ? (
-              <div className="text-center py-16 text-muted-foreground border border-border rounded-lg">
-                <FileText className="h-5 w-5 mx-auto mb-3 text-muted-foreground" />
-                <p className="text-sm font-medium text-foreground">No contracts yet</p>
-                <p className="text-xs">Create contracts to see business metrics</p>
-                <Button
-                  className="mt-4"
-                  onClick={() => navigate('/contracts')}
-                >
-                  Go to Contracts
-                </Button>
-              </div>
-            ) : (
-              <div className="space-y-6">
-                {/* Header with Currency Filter and Refresh */}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-4">
-                    <Select value={selectedCurrency} onValueChange={setSelectedCurrency}>
-                      <SelectTrigger className="w-[220px]">
-                        <SelectValue placeholder="All currencies" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="ALL">All currencies</SelectItem>
-                        {businessMetrics.byCurrency.map((c) => (
-                          <SelectItem key={c.currency} value={c.currency}>
-                            {c.symbol} {c.currency}{c.label !== c.currency ? ` - ${c.label}` : ''}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <p className="text-sm text-muted-foreground">
-                      Contracts are for the whole organisation, not one workspace. Rejected contracts are not counted as money.
-                    </p>
-                  </div>
-                  <Button variant="outline" size="sm" onClick={() => void fetchBusinessData()} disabled={businessLoading}>
-                    <RefreshCw className={`w-4 h-4 ${businessLoading ? 'animate-spin' : ''}`} />
-                    Refresh
-                  </Button>
-                </div>
-
-                {/* KPI Cards */}
-                <StatStrip
-                  items={[
-                    { label: 'Contracts', value: businessMetrics.total },
-                    { label: 'Total value', value: businessMetrics.totalValueText },
-                    { label: 'Average value', value: businessMetrics.avgValueText },
-                    { label: 'Active', value: businessMetrics.active, note: 'Accepted and not ended', tone: 'success' },
-                  ]}
-                />
-
-                {/* Status and Currency Distribution */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <Card>
-                    <CardHeader>
-                      <CardTitle>Contract status</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="space-y-3">
-                        {[
-                          { status: 'Draft', count: businessMetrics.byStatus.draft, color: 'bg-muted-foreground/40' },
-                          { status: 'Pending', count: businessMetrics.byStatus.pending, color: 'bg-warning' },
-                          { status: 'Accepted', count: businessMetrics.byStatus.accepted, color: 'bg-success' },
-                          { status: 'Rejected', count: businessMetrics.byStatus.rejected, color: 'bg-destructive' },
-                          { status: 'Expired', count: businessMetrics.byStatus.expired, color: 'bg-muted-foreground' },
-                        ].map((item) => (
-                          <div key={item.status} className="flex items-center justify-between">
-                            <div className="flex items-center gap-2">
-                              <div className={`w-3 h-3 rounded-full ${item.color}`} />
-                              <span>{item.status}</span>
-                            </div>
-                            <span className="font-medium">{item.count}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </CardContent>
-                  </Card>
-
-                  <Card>
-                    <CardHeader>
-                      <CardTitle>By currency</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="space-y-3">
-                        {businessMetrics.byCurrency.map((c) => (
-                          <div key={c.currency} className="flex items-center justify-between">
-                            <span>{c.symbol} {c.currency}</span>
-                            <div className="text-right">
-                              <span className="font-medium block">{c.count} contracts</span>
-                              <span className="text-sm text-muted-foreground">{c.valueText}</span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </CardContent>
-                  </Card>
-                </div>
-
-                {/* Top Clients, ranked inside each currency */}
-                {businessMetrics.topClients.length > 0 && (
-                  <Card>
-                    <CardHeader>
-                      <CardTitle>Top clients by value</CardTitle>
-                      <p className="text-sm text-muted-foreground">Ranked inside each currency</p>
-                    </CardHeader>
-                    <CardContent className="space-y-4">
-                      {businessMetrics.topClients.map((group) => (
-                        <div key={group.currency} className="space-y-2">
-                          {businessMetrics.topClients.length > 1 && (
-                            <p className="text-xs font-medium text-muted-foreground">{group.currency}</p>
-                          )}
-                          {group.clients.map((client) => (
-                            <div key={`${group.currency}-${client.name}`} className="flex items-center justify-between p-3 bg-muted/40 rounded-lg">
-                              <div>
-                                <p className="font-medium">{client.name}</p>
-                                <p className="text-sm text-muted-foreground">{client.count} contracts</p>
-                              </div>
-                              <p className="font-semibold text-primary">{client.valueText}</p>
-                            </div>
-                          ))}
-                        </div>
-                      ))}
-                    </CardContent>
-                  </Card>
-                )}
-
-                {/* Expiring Soon Alert */}
-                {businessMetrics.expiringSoon.length > 0 && (
-                  <Card className="border-warning/30 bg-warning-soft">
-                    <CardHeader>
-                      <div className="flex items-center gap-2">
-                        <AlertTriangle className="h-4 w-4 text-warning-soft-foreground" />
-                        <CardTitle className="text-warning-soft-foreground">Contracts ending soon</CardTitle>
-                      </div>
-                      <p className="text-sm text-warning-soft-foreground">
-                        {businessMetrics.expiringSoon.length} contract(s) end in the next 30 days
-                      </p>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="space-y-2">
-                        {businessMetrics.expiringSoon.slice(0, 5).map((contract) => (
-                          <div key={contract.contractId} className="flex items-center justify-between p-2 bg-card rounded border border-warning/50">
-                            <div>
-                              <p className="font-medium">{contract.title}</p>
-                              <p className="text-sm text-muted-foreground">{contract.client}</p>
-                            </div>
-                            <div className="text-right">
-                              <p className="text-sm font-medium text-warning-soft-foreground">
-                                {format(new Date(contract.endDate!), 'MMM d, yyyy')}
-                              </p>
-                              {contract.valueText && (
-                                <p className="text-xs text-muted-foreground">{contract.valueText}</p>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </CardContent>
-                  </Card>
-                )}
-              </div>
-            )}
-          </>
-        )}
+        </>
         </div>
         </div>
       </main>
