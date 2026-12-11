@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { ResponsiveContainer, AreaChart, Area } from 'recharts';
 import { palette } from './palette';
@@ -22,6 +22,8 @@ interface Props {
 export const KpiTile: React.FC<Props> = ({
   label, value, deltaPct = null, hint, sparkline, accent = false, icon: Icon,
 }) => {
+  // Each tile needs its own gradient id: with one shared id every tile drew the first tile's fill.
+  const gradientId = `spark-${useId().replace(/:/g, '')}`;
   const deltaColor =
     deltaPct == null ? '' : deltaPct >= 0 ? 'text-success' : 'text-destructive';
   const deltaPrefix = deltaPct == null ? '' : deltaPct > 0 ? '+' : '';
@@ -51,7 +53,7 @@ export const KpiTile: React.FC<Props> = ({
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={sparkline} margin={{ top: 2, right: 0, bottom: 0, left: 0 }}>
                   <defs>
-                    <linearGradient id="spark-grad" x1="0" y1="0" x2="0" y2="1">
+                    <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stopColor={accent ? palette.accent : palette.primary} stopOpacity={0.35} />
                       <stop offset="100%" stopColor={accent ? palette.accent : palette.primary} stopOpacity={0} />
                     </linearGradient>
@@ -61,7 +63,7 @@ export const KpiTile: React.FC<Props> = ({
                     dataKey="value"
                     stroke={accent ? palette.accent : palette.primary}
                     strokeWidth={1.5}
-                    fill="url(#spark-grad)"
+                    fill={`url(#${gradientId})`}
                   />
                 </AreaChart>
               </ResponsiveContainer>
