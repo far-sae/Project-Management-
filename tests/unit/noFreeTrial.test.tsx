@@ -90,10 +90,12 @@ afterEach(() => {
 describe('the free plan, as the pages tell it', () => {
   it('is told with the plan’s real numbers', () => {
     const starter = getPricingForCountry('GB').tiers.starter;
+    // The free plan is for one person (the owner's decision of 2026-12-12; it was two).
+    expect(PLAN_SEATS.starter).toBe(1);
     expect(FREE_PLAN_SUMMARY).toBe(
-      `Free plan: ${PLAN_SEATS.starter} people, ${starter.limits.projects} projects, every feature, ${PLAN_CREDITS.starter} AI credits a month`,
+      `Free plan: 1 person, ${starter.limits.projects} projects, every feature, ${PLAN_CREDITS.starter} AI credits a month`,
     );
-    expect(FREE_PLAN_SUMMARY).toBe('Free plan: 2 people, 3 projects, every feature, 50 AI credits a month');
+    expect(FREE_PLAN_SUMMARY).toBe('Free plan: 1 person, 3 projects, every feature, 50 AI credits a month');
   });
 
   it('the plans promise no trial, and say what the free plan is', () => {
