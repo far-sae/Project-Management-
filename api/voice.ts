@@ -22,6 +22,12 @@ import { supabasePhoneCheckStore } from "./_prospect/phoneStore.js";
 import { OTHER_WORKSPACE_MESSAGE, workspaceFencedOut } from "./_signroom/adminFence.js";
 import { supabaseRecordCheckStore } from "./_prospect/recordStore.js";
 import { route as prospectRoute } from "./_prospect/router.js";
+import { supabaseAiChatStore } from "./_automation/aiChatStore.js";
+import { recordingDeleter, route as privacyRoute, supabaseEraseStore } from "./_prospect/erase.js";
+import { route as signalRoute } from "./_prospect/signalRouter.js";
+import { supabaseSignalSettingsStore, supabaseWatchStore } from "./_prospect/signalStore.js";
+import { runSignalWatch } from "./_prospect/signalWatch.js";
+import { doNotContactEmails } from "./_prospect/doNotContact.js";
 import { route as realRoute, webhook as realWebhook, WEBHOOKS, type RouteRequest, type RouteResult, type VoiceDeps, type Webhook, type WebhookRequest } from "./_voice/router.js";
 import { supabaseStore } from "./_voice/store.js";
 import { numbersRoute, settleNumbers, supabaseNumbersStore, type NumbersDeps } from "./_voice/numbers.js";
@@ -68,6 +74,10 @@ export type VoiceHandlerDeps = {
    * <CRON_SECRET>" instead. Null when the database is not configured.
    */
   prospectsCron?: () => Promise<{ ran: number; added: number } | null>;
+  /** Buying signals (paths under "signals") and "delete this person everywhere" (paths under "privacy"). Here for the same reason. */
+  crmExtras?: (deps: VoiceDeps, r: RouteRequest) => Promise<RouteResult>;
+  /** The daily look for buying signals (signals/ops/run), for the scheduler only. Null when the database is not configured. */
+  signalsCron?: () => Promise<{ ran: number; found: number } | null>;
   /** A team's own phone numbers (the Calls page). Share this function too, for the same reason. */
   numbers?: (deps: VoiceDeps, r: RouteRequest) => Promise<RouteResult>;
   /** The daily run that settles the month of every number that is due. Null when the server is not set up. */
@@ -233,6 +243,8 @@ export function voiceHandler(d: VoiceHandlerDeps) {
     if ((req.method === "GET" || req.method === "POST") && path.length === 3 && path[0] === "prospects" && path[1] === "ops" && path[2] === "run") return prospectsCronRun(d, req, res);
     if ((req.method === "GET" || req.method === "POST") && path.length === 3 && path[0] === "numbers" && path[1] === "ops" && path[2] === "run") return cronRun(d, req, res, "numbers", d.numbersCron);
 
+    if ((req.method === "GET" || req.method === "POST") && path.length === 3 && path[0] === "signals" && path[1] === "ops" && path[2] === "run") return cronRun(d, req, res, "signals", d.signalsCron);
+
     if (refuseForeign(req, res)) return;
     if (refuseOversize(req, res, MAX_BODY_BYTES, BODY_TOO_LARGE_MESSAGE)) return;
     const who = await d.signedIn(req, res);
@@ -257,6 +269,7 @@ export function voiceHandler(d: VoiceHandlerDeps) {
       }
       out = path[0] === "prospects" && d.prospects ? await d.prospects(deps, request)
         : path[0] === "numbers" && d.numbers ? await d.numbers(deps, request)
+        : (path[0] === "signals" || path[0] === "privacy") && d.crmExtras ? await d.crmExtras(deps, request)
         : await d.route(deps, request);
     } catch (e) {
       console.error("[voice] failed", e instanceof Error ? e.name : "unknown");
@@ -401,6 +414,7 @@ export default voiceHandler({
       store: deps.store, fetch: deps.fetch, config: () => readProspectConfig(), ai: prospectAi(), credits: deps.credits, everyTeam: everyTeamPays(),
       leadOrgs: () => readLeadOrgs(), phoneAccount: phoneLookupAccount, phoneStore: sb ? supabasePhoneCheckStore(sb) : undefined,
       recordStore: sb ? supabaseRecordCheckStore(sb) : undefined,
+      doNotContact: sb ? (organizationId, emails) => doNotContactEmails(sb, organizationId, emails) : undefined,
     }, r);
   },
   numbers: async (_deps, r) => {
@@ -414,5 +428,17 @@ export default voiceHandler({
   prospectsCron: async () => {
     const sb = adminClient();
     return sb ? runAutoSearches({ store: supabaseAutoStore(sb), config: () => readProspectConfig(), fetch, now: () => new Date(), credits: creditsOf(sb), everyTeam: everyTeamPays(), phoneAccount: phoneLookupAccount }) : null;
+  },
+  crmExtras: async (deps, r) => {
+    const sb = adminClient();
+    if (!sb) return { status: 503, json: { error: UNAVAILABLE_MESSAGE } };
+    // Who is in which organisation (the calling store), and what the owner gave each person (org_member_access).
+    const people = { workspaceOrg: (id: string) => deps.store.workspaceOrg(id), orgRole: (org: string, user: string) => deps.store.orgRole(org, user), access: (org: string, user: string) => supabaseAiChatStore(sb).access(org, user) };
+    if (r.path[0] === "privacy") return privacyRoute({ store: supabaseEraseStore(sb, people), deleteRecording: recordingDeleter(fetch, () => readConfig().config) }, r);
+    return signalRoute({ store: people, settings: supabaseSignalSettingsStore(sb), config: () => readProspectConfig(), credits: deps.credits, everyTeam: everyTeamPays(sb) }, r);
+  },
+  signalsCron: async () => {
+    const sb = adminClient();
+    return sb ? runSignalWatch({ store: supabaseWatchStore(sb), config: () => readProspectConfig(), fetch, now: () => new Date(), credits: creditsOf(sb), everyTeam: everyTeamPays(sb) }) : null;
   },
 });

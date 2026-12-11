@@ -3,6 +3,7 @@ import type { AutoSearch, AutoStore, CompanySeed, NewLead } from "./auto.js";
 import { APOLLO_ID_FIELD, PDL_ID_FIELD, companyKeyOf } from "./shared/lead.js";
 import { withProspectColumn } from "../_lib/prospectColumn.js";
 import { isPhoneCheckColumnMissing, phoneCheckColumns } from "./phoneStore.js";
+import { doNotContactEmails } from "./doNotContact.js";
 
 /**
  * The database behind finding leads by itself, with the service role: the run
@@ -131,6 +132,8 @@ export function supabaseAutoStore(sb: SupabaseClient): AutoStore {
       if (error && checked && isPhoneCheckColumnMissing(error)) ({ error } = await insert(row));
       if (error) throw new Error("a lead could not be added");
     },
+
+    doNotContact: (organizationId, emails) => doNotContactEmails(sb, organizationId, emails),
 
     async finishRun(id, run) {
       const { error } = await sb

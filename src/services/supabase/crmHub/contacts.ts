@@ -109,6 +109,9 @@ export const getContact = async (id: string): Promise<CrmContact | null> => {
   return data ? mapContact(data) : null;
 };
 
+/** What a person reads when they add somebody who asked to be deleted from this organisation. */
+export const DO_NOT_CONTACT_MESSAGE = 'This person asked to be deleted. They are on your do-not-contact list and cannot be added again.';
+
 export const createContact = async (input: CreateContactInput, ownerId: string | null): Promise<CrmContact> => {
   const row = {
     organization_id: input.organizationId,
@@ -136,6 +139,8 @@ export const createContact = async (input: CreateContactInput, ownerId: string |
   const checked = input.phoneCheck?.checkedAt ? { ...row, ...phoneCheckColumns(input.phoneCheck) } : null;
   let { data, error } = await insert(checked ?? row);
   if (error && checked && isPhoneCheckColumnMissing(error)) ({ data, error } = await insert(row));
+  // No row came back and nothing failed: the database left the person out, because they asked to be deleted (migration 279).
+  if (error?.code === 'PGRST116') throw new Error(DO_NOT_CONTACT_MESSAGE);
   if (error) throw error;
   const contact = mapContact(data);
   tryLogActivity(

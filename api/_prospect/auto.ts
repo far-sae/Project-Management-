@@ -86,6 +86,8 @@ export type AutoStore = {
   /** The ids of these companies in the workspace, by companyKeyOf(name); the missing ones are created. */
   companyIds(organizationId: string, workspaceId: string, companies: CompanySeed[], ownerId: string | null): Promise<Map<string, string>>;
   insertLead(lead: NewLead): Promise<void>;
+  /** Which of these emails (lowercase) are on the organisation's do-not-contact list. Left out: none. */
+  doNotContact?(organizationId: string, emails: string[]): Promise<Set<string>>;
   finishRun(id: string, run: { at: string; added: number; note: string; totalAdded: number }): Promise<void>;
 };
 
@@ -172,7 +174,9 @@ async function runPdl(d: AutoDeps, config: ProspectConfig, credits: Credits, sea
     if (result.people.length > 0) await credits.settle({ ...payer, action: "lead_found", units: result.people.length, ref: newRef(`leads-auto:${search.id}`) });
   }
   const found = count(result.people.length, "person was found", "people were found");
-  const fresh = result.people.filter((p) => p.email !== "" && !known.emails.has(p.email.toLowerCase()) && !known.apolloIds.has(p.id));
+  // Somebody who asked to be deleted is never added again (the do-not-contact list, migration 279).
+  const gone = d.store.doNotContact ? await d.store.doNotContact(search.organizationId, result.people.flatMap((p) => (p.email ? [p.email] : []))) : new Set<string>();
+  const fresh = result.people.filter((p) => p.email !== "" && !known.emails.has(p.email.toLowerCase()) && !known.apolloIds.has(p.id) && !gone.has(p.email.toLowerCase()));
   if (fresh.length === 0) return { added: 0, note: "Nobody new matched today." };
 
   const today = d.now().toISOString().slice(0, 10);

@@ -53,6 +53,8 @@ export interface LeadFormStore {
   /** The workspace's company of this name (compared without capitals), made when it does not exist. */
   companyByName(organizationId: string, workspaceId: string, name: string, ownerId: string | null): Promise<string>;
   insertLead(lead: NewLead): Promise<string>;
+  /** True when this email or number is on the organisation's do-not-contact list (somebody who asked to be deleted). Left out: nobody is. */
+  doNotContact?(organizationId: string, email: string, phone: string | null): Promise<boolean>;
   /** One line on the lead's timeline. `kind` is the CRM's own activity type. */
   note(lead: { id: string; organizationId: string; workspaceId: string }, kind: "contact_created" | "note", description: string, formId: string): Promise<void>;
   /** The organisation's owner and admins, for the "new lead" notice when the form gives its leads to nobody. */
@@ -152,6 +154,14 @@ export function supabaseStore(sb: SupabaseClient): LeadFormStore {
           .single(),
       ) as Row;
       return made.id as string;
+    },
+
+    async doNotContact(organizationId, email, phone) {
+      const { data, error } = await sb.rpc("crm_do_not_contact_check", { p_org: organizationId, p_emails: [email], p_phones: phone ? [phone] : [] });
+      // Before migration 279 there is no list. The database itself keeps an erased person out in any case.
+      if (error) return false;
+      const found = (data ?? {}) as { emails?: unknown; phones?: unknown };
+      return (Array.isArray(found.emails) && found.emails.length > 0) || (Array.isArray(found.phones) && found.phones.length > 0);
     },
 
     async note(lead, kind, description, formId) {
