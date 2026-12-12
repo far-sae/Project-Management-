@@ -8,6 +8,7 @@ import {
 import { PREFERRED_CURRENCY_KEY, localeCurrency } from "@/lib/preferredCurrency";
 import { ArrowRight, Coins } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { PRICE_CHANGE_SHORT } from "@/lib/legalBrand";
 import { TOUR } from "@/components/landing/ProductTour";
 import { HUE, PILL, WRAP, type Hue } from "@/components/landing/palette";
 import { useInViewOnce } from "@/components/landing/useInViewOnce";
@@ -274,6 +275,10 @@ const PricingSection = () => {
             </p>
           </div>
         </div>
+        <p className="mt-6 text-center text-sm text-muted-foreground">
+          {PRICE_CHANGE_SHORT}{" "}
+          <Link to="/terms#prices" className="underline underline-offset-2 hover:text-foreground">How price changes work</Link>
+        </p>
       </div>
     </section>
   );

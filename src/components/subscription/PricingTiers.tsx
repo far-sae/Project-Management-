@@ -10,7 +10,8 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Check, Loader2, Star, Zap, Users, Gift } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useNavigate } from 'react-router-dom';
+import { PRICE_CHANGE_SHORT } from '@/lib/legalBrand';
+import { Link, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
 interface PricingTiersProps {
@@ -256,6 +257,10 @@ export const PricingTiers: React.FC<PricingTiersProps> = ({ onSelectPlan, loadin
       <p className="text-center text-sm text-muted-foreground mt-8 max-w-2xl mx-auto">
         <strong className="text-foreground">{FREE_PLAN_SUMMARY}.</strong> No card needed.
         Pay monthly or yearly with the switch above. Move to a bigger plan any time.
+      </p>
+      <p className="text-center text-xs text-muted-foreground mt-3 max-w-2xl mx-auto">
+        {PRICE_CHANGE_SHORT}{' '}
+        <Link to="/terms#prices" className="underline underline-offset-2 hover:text-foreground">How price changes work</Link>
       </p>
     </div>
   );
