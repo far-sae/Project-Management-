@@ -3,7 +3,7 @@
 // search at the top, the example searches to start from, a person's initials,
 // and the bar that stays in sight while people are chosen.
 import React, { useId } from 'react';
-import { Coins, Database, MailCheck, MailX, Search, Sparkles, X } from 'lucide-react';
+import { Database, MailCheck, MailX, Search, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
@@ -23,16 +23,13 @@ const Chip: React.FC<{ icon: React.ReactNode; children: React.ReactNode; tone?: 
   </span>
 );
 
-/** Where the people come from, whether emails are checked, and the credits used on this visit. */
-export const SourceBar: React.FC<{ source: LeadSource; verify: boolean; deepVerify?: boolean; credits: number }> = ({ source, verify, deepVerify = false, credits }) => (
+/** Where the people come from and whether emails are checked. (The team's credits are shown once, at the top of the page.) */
+export const SourceBar: React.FC<{ source: LeadSource; verify: boolean; deepVerify?: boolean }> = ({ source, verify, deepVerify = false }) => (
   <div role="region" aria-label="Lead source" className="flex flex-wrap items-center gap-2">
     <Chip icon={<Database className="h-3.5 w-3.5" aria-hidden />}>Source: {SOURCE_NAME[source]}</Chip>
     {verify
       ? <Chip tone="good" icon={<MailCheck className="h-3.5 w-3.5" aria-hidden />}>{deepVerify ? 'Emails checked twice before adding' : 'Emails checked before adding'}</Chip>
       : <Chip tone="muted" icon={<MailX className="h-3.5 w-3.5" aria-hidden />}>Emails not checked</Chip>}
-    <Chip tone="muted" icon={<Coins className="h-3.5 w-3.5" aria-hidden />}>
-      {credits.toLocaleString('en-GB')} {credits === 1 ? 'credit' : 'credits'} used this visit
-    </Chip>
   </div>
 );
 

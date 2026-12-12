@@ -158,9 +158,11 @@ const TermsPage = () => {
           <li>If we lower a price, it may apply at once.</li>
         </UL>
         <P>
-          <B>Cancelling.</B> You can cancel a paid plan at any time in Settings. It stays active until the end of the
-          period you paid for, then your organisation moves to the free plan. Nothing here takes away rights you have by
-          law as a consumer.
+          <B>Cancelling and refunds.</B> You can cancel a paid plan at any time in Settings. It stays active until the
+          end of the period you already paid for (the month, or the year for a yearly plan), then your organisation moves
+          to the free plan. There are no refunds: not for the rest of a month or year you already paid for, not for
+          unused credits, and not for credit packs you bought. Nothing here takes away rights you have by law as a
+          consumer.
         </P>
 
         <H2>9. Agreements, invoices and electronic signatures</H2>

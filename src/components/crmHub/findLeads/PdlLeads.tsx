@@ -99,7 +99,6 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
   const [people, setPeople] = useState<RevealedPerson[] | null>(null);
   const [total, setTotal] = useState(0);
   const [nextToken, setNextToken] = useState<string | null>(null);
-  const [credits, setCredits] = useState(0);
   const [chosen, setChosen] = useState<string[]>([]);
   const [checks, setChecks] = useState<Map<string, EmailCheck>>(() => new Map());
   const [checking, setChecking] = useState(false);
@@ -172,7 +171,6 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
       setTotal(answer.total);
       setContactHidden(answer.contactHidden === true);
       setNextToken(answer.nextToken ?? null);
-      setCredits((n) => n + (answer.credits ?? found.length));
       setAsked(filters);
     } catch (err) {
       toast.error(errorSentence(err));
@@ -333,7 +331,7 @@ export const PdlLeads: React.FC<Props> = ({ workspaceId, organizationId, deepVer
 
   return (
     <>
-      <SourceBar source="pdl" verify deepVerify={deepVerify} credits={credits} />
+      <SourceBar source="pdl" verify deepVerify={deepVerify} />
       <QuickSearch
         form={form} onChange={(patch) => setForm((old) => ({ ...old, ...patch }))} onSearch={askToSearch} searching={searching} source="pdl"
         ai={<AiAssist bare workspaceId={workspaceId} onFilled={(filters) => { setForm(filtersToForm(filters)); setProblem(null); setOpenSearch(null); }} />}

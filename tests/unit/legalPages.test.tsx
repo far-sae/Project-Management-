@@ -27,6 +27,13 @@ describe('the Terms', () => {
     expect(t).toMatch(/credits you have already bought/i);
   });
 
+  it('say there are no refunds, and that a cancelled plan runs to the end of the period paid for', () => {
+    const t = textOf(<TermsPage />);
+    expect(t).toMatch(/no refunds?/i);
+    expect(t).toMatch(/until the end of the (month|period) (you )?(already )?paid for/i);
+    expect(t).toMatch(/rights you have by law/i);
+  });
+
   it('cover what the product does today: credits, calls, email, social, leads, booking, agreements, AI', () => {
     const t = textOf(<TermsPage />);
     for (const words of ['credits', 'Phone numbers', 'recorded', 'Email campaigns', 'Social media', 'Find leads', 'Booking pages', 'electronic signature', 'AI']) {

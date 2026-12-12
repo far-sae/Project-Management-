@@ -136,7 +136,8 @@ describe('a search', () => {
     expect(within(priya).getByText('+447700900123')).toBeTruthy();
     expect(within(priya).getByRole('link', { name: 'LinkedIn of Priya Nair' }).getAttribute('href')).toBe('https://linkedin.com/in/p1');
     expect(within(priya).getByText('Leeds, United Kingdom')).toBeTruthy();
-    expect(screen.getByText(/3 credits used/)).toBeTruthy();
+    // The credits are shown once, at the top of the page: no second count on the lead source bar.
+    expect(screen.queryByText(/credits? used this visit/)).toBeNull();
     expect(screen.getByText(/140 people found/)).toBeTruthy();
   });
 
