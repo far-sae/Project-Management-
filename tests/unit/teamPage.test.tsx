@@ -375,11 +375,16 @@ describe('the pages of one person, chosen by the owner', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(h.saveGivenParts).toHaveBeenCalledTimes(1));
     expect(h.saveGivenParts.mock.calls[0]).toEqual(['org1', 'alice', ['action_ai', 'ai_social'], [], 'me']);
-    cleanup();
+  });
+
+  it('an Org admin without the Social page, or whose AI · Social is closed, cannot give it', async () => {
+    h.isOwner = false;
     h.noPages = new Set(['social']);
     const noSocial = await openPages();
     fireEvent.click(toggle(noSocial, 'AI Assistant: AI page (chat with agents)'));
     expect(toggle(noSocial, 'AI Assistant: AI · Social').hasAttribute('disabled')).toBe(true);
+    // Email & marketing is still theirs to give.
+    expect(toggle(noSocial, 'AI Assistant: AI · Email & marketing').hasAttribute('disabled')).toBe(false);
     cleanup();
     h.noPages = new Set();
     h.closed = new Set(['ai_social']);

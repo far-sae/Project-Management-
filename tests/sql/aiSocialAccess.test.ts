@@ -52,6 +52,35 @@ const levelOf = (db: PGlite, user: string, area: string) =>
 const take = (db: PGlite, who: string, user: string, area: string) =>
   asUser(db, who, () => db.query(`delete from org_member_access where organization_id = $1 and user_id = $2 and area = $3`, [ORG, user, area]));
 
+describe('nobody loses reels: a member who had them through the Email agent is given the Social agent, once', () => {
+  it('only a member with the Email agent and the Social page; never again after the first run', async () => {
+    const db = await openDb(...FILES.filter((f) => f !== FILE));
+    const MIA = '88888888-8888-4888-8888-888888888888'; // Mia: a member with the Email agent, no Social page
+    await db.query(`insert into organizations (organization_id, owner_id, name, members) values ($1, $2, 'Kestrel Gym', $3::jsonb)`, [
+      ORG, OWNER, JSON.stringify([
+        { userId: OWNER, role: 'owner', status: 'active' },
+        { userId: DANA, role: 'admin', status: 'active' },
+        { userId: TOM, role: 'member', status: 'active' },
+        { userId: MIA, role: 'member', status: 'active' },
+        { userId: VIC, role: 'viewer', status: 'active' },
+      ]),
+    ]);
+    const rows = [[TOM, 'ai_email', 'use'], [TOM, 'social', 'use'], [MIA, 'ai_email', 'use'], [VIC, 'ai_email', 'use'], [VIC, 'social', 'use'], [DANA, 'ai_email', 'use']];
+    for (const [user, area, level] of rows) {
+      await db.query(`insert into org_member_access (organization_id, user_id, area, level) values ($1, $2, $3, $4)`, [ORG, user, area, level]);
+    }
+    await runFile(db, FILE);
+    expect(await levelOf(db, TOM, 'ai_social')).toBe('use');
+    expect(await levelOf(db, MIA, 'ai_social')).toBeUndefined();
+    expect(await levelOf(db, VIC, 'ai_social')).toBeUndefined();
+    expect(await levelOf(db, DANA, 'ai_social')).toBeUndefined();
+    // The owner takes it away again: running the file again does not give it back.
+    await db.query(`delete from org_member_access where organization_id = $1 and user_id = $2 and area = 'ai_social'`, [ORG, TOM]);
+    await runFile(db, FILE);
+    expect(await levelOf(db, TOM, 'ai_social')).toBeUndefined();
+  });
+});
+
 describe('AI · Social, set by an admin', () => {
   let db: PGlite;
   beforeAll(async () => { db = await team(); });

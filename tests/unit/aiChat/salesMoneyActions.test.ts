@@ -40,11 +40,13 @@ describe('the kinds of change', () => {
     const kinds = (id: string) => AGENTS.find((a) => a.id === id)?.kinds ?? [];
     expect(kinds('sales')).toEqual(expect.arrayContaining(['create_company', 'log_call', 'draft_quote']));
     expect(kinds('money')).toContain('record_payment');
-    expect(kinds('email')).toContain('draft_social_post');
+    // A post for social media is the Social agent's now, not the Email agent's.
+    expect(kinds('social')).toContain('draft_social_post');
+    expect(kinds('email')).not.toContain('draft_social_post');
     expect(outputSchemaOf('sales').safeParse({ reply: 'x', question: null, actions: [newCompany, call, quote] }).success).toBe(true);
     expect(outputSchemaOf('sales').safeParse({ reply: 'x', question: null, actions: [{ ...call, outcome: 'shouted' }] }).success).toBe(false);
     expect(outputSchemaOf('money').safeParse({ reply: 'x', question: null, actions: [payment, { ...payment, amount: null }] }).success).toBe(true);
-    expect(outputSchemaOf('email').safeParse({ reply: 'x', question: null, actions: [post] }).success).toBe(true);
+    expect(outputSchemaOf('social').safeParse({ reply: 'x', question: null, actions: [post] }).success).toBe(true);
   });
 
   it('a payment is never recorded by "Yes" alone: its receipt cannot be taken back', () => {
@@ -60,8 +62,9 @@ describe('what the AI is told', () => {
   it('whether the person may record payments, and may draft posts for social media', () => {
     expect(section(dataFor('money', ctx()), 'you_may')).toContain('You may record a payment on an invoice.');
     expect(section(dataFor('money', ctx({ rights: { ...RIGHTS, canRecordPayment: false } })), 'you_may')).not.toContain('You may record a payment on an invoice.');
-    expect(section(dataFor('email', ctx()), 'you_may')).toEqual(['You may draft posts for social media.']);
-    expect(dataFor('email', ctx({ rights: { ...RIGHTS, canPostSocial: false } })).some((s) => s.name === 'you_may')).toBe(false);
+    expect(section(dataFor('social', ctx()), 'you_may')).toEqual(['You may make posts for social media and put them on the calendar.']);
+    expect(section(dataFor('social', ctx({ rights: { ...RIGHTS, canPostSocial: false } })), 'you_may')).toEqual(['You may not make posts for social media.']);
+    expect(dataFor('email', ctx()).some((s) => s.name === 'you_may')).toBe(false);
   });
 
   it('the documents of the team, for somebody who sees the people in HR', () => {
@@ -245,9 +248,9 @@ describe('money: a payment on an invoice', () => {
   });
 });
 
-describe('email: a post for social media', () => {
+describe('social: a post for social media', () => {
   it('is saved as a draft, and nothing is posted', async () => {
-    const plan = resolvePlan('email', [post], ctx());
+    const plan = resolvePlan('social', [post], ctx());
     expect(plan.notes).toEqual([]);
     expect(plan.items[0]).toMatchObject({ kind: 'draft_social_post', workspaceId: WS, title: 'Winter offer', text: 'Our winter offer is here: 20% off a new website until January.' });
     expect(plan.items[0].head).toBe('New social post draft: “Winter offer” (not posted)');
@@ -262,10 +265,10 @@ describe('email: a post for social media', () => {
   });
 
   it('is left out without words, without a workspace, or when Social media is not open for the person', () => {
-    expect(resolvePlan('email', [{ ...post, text: ' ' }], ctx()).notes).toEqual(['A social post without words was left out.']);
-    expect(resolvePlan('email', [post], ctx({ workspaceId: null, workspaces: [] })).notes).toEqual(['The social post was left out: posts are kept in a workspace, and there is none yet.']);
-    expect(resolvePlan('email', [post], ctx({ rights: { ...RIGHTS, canPostSocial: false } })).notes).toEqual(['Social media is not open for you, so the post was left out.']);
+    expect(resolvePlan('social', [{ ...post, text: ' ' }], ctx()).notes).toEqual(['A social post without words was left out.']);
+    expect(resolvePlan('social', [post], ctx({ workspaceId: null, workspaces: [] })).notes).toEqual(['The social post was left out: posts are kept in a workspace, and there is none yet.']);
+    expect(resolvePlan('social', [post], ctx({ rights: { ...RIGHTS, canPostSocial: false } })).notes).toEqual(['Social media is not open for you, so the post was left out.']);
     // A post without a title is named by its first words.
-    expect(resolvePlan('email', [{ ...post, title: ' ' }], ctx()).items[0]).toMatchObject({ title: 'Our winter offer is here: 20% off a new website until January.' });
+    expect(resolvePlan('social', [{ ...post, title: ' ' }], ctx()).items[0]).toMatchObject({ title: 'Our winter offer is here: 20% off a new website until January.' });
   });
 });

@@ -25,7 +25,8 @@ describe('the kinds of change', () => {
     const kinds = (id: string) => AGENTS.find((a) => a.id === id)?.kinds ?? [];
     expect(kinds('hr')).toContain('create_pay_run');
     expect(kinds('money')).toEqual(expect.arrayContaining(['draft_invoice', 'draft_agreement']));
-    for (const agent of AGENTS) expect(agent.line.length).toBeLessThanOrEqual(70);
+    // The Social agent's line is the owner's own words (99 characters); every other line stays short.
+    for (const agent of AGENTS) expect(agent.line.length).toBeLessThanOrEqual(agent.id === 'social' ? 100 : 70);
     expect(outputSchemaOf('hr').safeParse({ reply: 'x', question: null, actions: [payRun] }).success).toBe(true);
     expect(outputSchemaOf('hr').safeParse({ reply: 'x', question: null, actions: [{ ...payRun, period_end: undefined }] }).success).toBe(false);
     expect(outputSchemaOf('money').safeParse({ reply: 'x', question: null, actions: [

@@ -30,14 +30,14 @@ const COSTS = { social_ai: 2, social_picture: 15, social_video_second: 25 };
 const wallet = (over: Partial<CreditsOverview> = {}): CreditsOverview => ({
   plan: 500, topup: 0, balance: 500, planGrant: 2000, periodEnd: null, tier: 'team', unlimited: false, enforced: true, costs: COSTS, ...over,
 });
-const planned = (raw: RawAction = reel, c = ctx()): Extract<PlanItem, { kind: 'make_media' }> => resolvePlan('email', [raw], c).items[0] as Extract<PlanItem, { kind: 'make_media' }>;
+const planned = (raw: RawAction = reel, c = ctx()): Extract<PlanItem, { kind: 'make_media' }> => resolvePlan('social', [raw], c).items[0] as Extract<PlanItem, { kind: 'make_media' }>;
 const refused = (status: number, message: string, paused = false) => Object.assign(new Error(message), { status, paused });
 
 describe('the plan for a reel', () => {
   it('says what will be made, for which workspace, and that nothing is posted', () => {
-    const plan = resolvePlan('email', [reel], ctx());
+    const plan = resolvePlan('social', [reel], ctx());
     expect(plan.notes).toEqual([]);
-    expect(plan.items[0]).toMatchObject({ kind: 'make_media', agent: 'email', danger: false, workspaceId: WS, media: 'video', seconds: 8, voice: false, about: 'December whitening offer at Harbour Dental', caption: 'A brighter smile for Christmas.' });
+    expect(plan.items[0]).toMatchObject({ kind: 'make_media', agent: 'social', danger: false, workspaceId: WS, media: 'video', seconds: 8, voice: false, about: 'December whitening offer at Harbour Dental', caption: 'A brighter smile for Christmas.' });
     expect(plan.items[0].head).toBe('Make a reel: 8 seconds, made with AI');
     expect(plan.items[0].details).toEqual([
       'About: “December whitening offer at Harbour Dental”',
@@ -57,16 +57,16 @@ describe('the plan for a reel', () => {
     expect(picture.details[2]).toBe('For the workspace “Studio”. It takes about a minute.');
   });
 
-  it('is left out, with the one sentence, for somebody without the marketing agent and Social media', () => {
-    const plan = resolvePlan('email', [reel], ctx({ rights: { ...RIGHTS, canMakeMedia: false } }));
+  it('is left out, with the one sentence, for somebody without the Social agent and Social media', () => {
+    const plan = resolvePlan('social', [reel], ctx({ rights: { ...RIGHTS, canMakeMedia: false } }));
     expect(plan.items).toEqual([]);
     expect(plan.notes).toEqual([MEDIA_CLOSED_MESSAGE]);
   });
 
   it('is left out without a workspace, without words, and beyond three in one plan', () => {
-    expect(resolvePlan('email', [reel], ctx({ workspaceId: null, workspaces: [] })).notes).toEqual(['The reel was left out: it is made for a workspace, and there is none yet.']);
-    expect(resolvePlan('email', [{ ...reel, about: ' ', caption: '' } as RawAction], ctx()).notes).toEqual(['A reel or picture was left out: it did not say what it is about.']);
-    const many = resolvePlan('email', [reel, reel, reel, reel], ctx());
+    expect(resolvePlan('social', [reel], ctx({ workspaceId: null, workspaces: [] })).notes).toEqual(['The reel was left out: it is made for a workspace, and there is none yet.']);
+    expect(resolvePlan('social', [{ ...reel, about: ' ', caption: '' } as RawAction], ctx()).notes).toEqual(['A reel or picture was left out: it did not say what it is about.']);
+    const many = resolvePlan('social', [reel, reel, reel, reel], ctx());
     expect(many.items).toHaveLength(3);
     expect(many.notes).toEqual(['At most 3 reels or pictures in one plan. The rest was left out.']);
   });

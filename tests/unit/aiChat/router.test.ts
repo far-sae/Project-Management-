@@ -6,13 +6,14 @@ import { AGENTS, AGENT_IDS, routeAgents, type AgentId } from '../../../api/_auto
 const ALL = [...AGENT_IDS];
 
 describe('the agents', () => {
-  it('are six, each with a name, colour, icon and one short line', () => {
-    expect(AGENTS.map((a) => a.id)).toEqual(['projects', 'sales', 'email', 'hr', 'money', 'reports']);
+  it('are seven, each with a name, colour, icon and one short line', () => {
+    expect(AGENTS.map((a) => a.id)).toEqual(['projects', 'sales', 'email', 'social', 'hr', 'money', 'reports']);
     for (const a of AGENTS) {
       expect(a.name.length).toBeGreaterThan(1);
       expect(a.color).toMatch(/^#[0-9a-f]{6}$/);
       expect(a.icon.length).toBeGreaterThan(2);
-      expect(a.line.length).toBeLessThan(70);
+      // The Social agent's line is the owner's own words, so the longest one is 99 characters.
+      expect(a.line.length).toBeLessThanOrEqual(100);
       expect(a.reading.endsWith('…')).toBe(true);
     }
   });
@@ -67,8 +68,8 @@ describe('routeAgents', () => {
       ['change the company currency to USD', 'money'],
       ['set our time zone to Europe/London', 'money'],
       ['rename the company to Northwind Studio Ltd', 'money'],
-      ['draft a social post about our winter offer', 'email'],
-      ['write a post for Instagram about the new gym', 'email'],
+      ['draft a social post about our winter offer', 'social'],
+      ['write a post for Instagram about the new gym', 'social'],
       ['whose documents expire soon', 'hr'],
       ['what documents does Dana have?', 'hr'],
     ];

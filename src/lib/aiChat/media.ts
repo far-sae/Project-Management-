@@ -1,6 +1,6 @@
 // "Make a reel for me" on the AI page, after the person said yes.
 //
-// The marketing agent only plans it. The making is the AI Studio's own work
+// The Social agent only plans it. The making is the AI Studio's own work
 // (src/services/social/studio.ts): `studioWrite` writes the post and a prompt,
 // `studioMedia` starts the video or picture, `studioJob` says how it is doing.
 // Those routes check that the person may make posts in the workspace and

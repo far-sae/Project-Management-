@@ -35,15 +35,15 @@ describe('asking for a reel or a picture', () => {
     ]) expect(asksForMedia(message), message).toBe(false);
   });
 
-  it('goes to the marketing agent (Email), also when a customer is only who it is for', () => {
-    expect(routeAgents('make a reel for me', ALL)).toEqual(['email']);
-    expect(routeAgents('make me a 15 second video for Instagram', ALL)).toEqual(['email']);
-    expect(routeAgents('make a picture post for our December offer', ALL)).toEqual(['email']);
-    expect(routeAgents('make a reel about our whitening offer for our clients', ALL)).toEqual(['email']);
-    // Somebody without the marketing agent: it goes where a request that names nothing goes.
+  it('goes to the Social agent, also when a customer is only who it is for', () => {
+    expect(routeAgents('make a reel for me', ALL)).toEqual(['social']);
+    expect(routeAgents('make me a 15 second video for Instagram', ALL)).toEqual(['social']);
+    expect(routeAgents('make a picture post for our December offer', ALL)).toEqual(['social']);
+    expect(routeAgents('make a reel about our whitening offer for our clients', ALL)).toEqual(['social']);
+    // Somebody without the Social agent: it goes where a request that names nothing goes.
     expect(routeAgents('make a reel for me', ['projects', 'reports'])).toEqual(['projects']);
     // Other work in the same message keeps its own agent.
-    expect(routeAgents('make a reel about the offer and create a project for the shoot', ALL)).toEqual(['email', 'projects']);
+    expect(routeAgents('make a reel about the offer and create a project for the shoot', ALL)).toEqual(['social', 'projects']);
   });
 
   it('knows a message that asks for nothing else', () => {
@@ -53,16 +53,16 @@ describe('asking for a reel or a picture', () => {
     expect(mediaOnly('create a project for the shoot')).toBe(false);
   });
 
-  it('the marketing agent plans it, and still says it never sends', () => {
-    const email = AGENTS.find((a) => a.id === 'email');
-    expect(email?.kinds).toContain('make_media');
-    expect(email?.line).toMatch(/reels/i);
-    expect(email?.line).toMatch(/never sends/i);
-    expect(AGENTS.filter((a) => a.kinds.includes('make_media')).map((a) => a.id)).toEqual(['email']);
+  it('the Social agent plans it; the Email agent still says it never sends', () => {
+    const social = AGENTS.find((a) => a.id === 'social');
+    expect(social?.kinds).toContain('make_media');
+    expect(social?.line).toMatch(/reels/i);
+    expect(AGENTS.find((a) => a.id === 'email')?.line).toMatch(/never sends/i);
+    expect(AGENTS.filter((a) => a.kinds.includes('make_media')).map((a) => a.id)).toEqual(['social']);
   });
 
   it('says who it is for in one plain sentence', () => {
-    expect(MEDIA_CLOSED_MESSAGE).toBe('Making reels is for people with the marketing agent and Social media. Ask the owner on the Team page.');
+    expect(MEDIA_CLOSED_MESSAGE).toBe('Making reels is for people with the Social agent and Social media. Ask the owner on the Team page.');
   });
 });
 

@@ -127,7 +127,7 @@ export type CtxRights = {
   canRecordPayment?: boolean;
   /** Has the Social media page to work in. */
   canPostSocial?: boolean;
-  /** May have a reel or a picture made with AI: the marketing agent, and Social media with its AI Studio. */
+  /** May have a reel or a picture made with AI: the Social agent, and Social media with its AI Studio. */
   canMakeMedia?: boolean;
   /** Sees the people of the team in HR (their documents). */
   seesHrPeople?: boolean;

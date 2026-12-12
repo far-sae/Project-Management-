@@ -1,5 +1,5 @@
 // "Make a reel for me" on the AI page, from the message to the finished
-// preview: the marketing agent's plan with what it costs, nothing made before
+// preview: the Social agent's plan with what it costs, nothing made before
 // "Yes, do it", then the steps as the AI Studio writes and makes it, the video
 // in the chat, and "Open in New post". The AI, the maker and the credits are
 // stand-ins; nothing is called for real.
@@ -15,7 +15,7 @@ import type { CreditsOverview } from '@/services/credits';
 
 const WS = 'ws-studio';
 const h = vi.hoisted(() => ({
-  agents: ['projects', 'sales', 'email', 'hr', 'money', 'reports'] as string[],
+  agents: ['projects', 'sales', 'email', 'social', 'hr', 'money', 'reports'] as string[],
   canMakeMedia: true,
   only: 'ws-studio' as string | null,
   ask: vi.fn(), apply: vi.fn(),
@@ -115,7 +115,7 @@ beforeEach(() => {
   h.keepMedia.mockResolvedValue(undefined);
   h.credits = wallet();
   h.canMakeMedia = true;
-  h.agents = ['projects', 'sales', 'email', 'hr', 'money', 'reports'];
+  h.agents = ['projects', 'sales', 'email', 'social', 'hr', 'money', 'reports'];
   h.only = 'ws-studio';
 });
 afterEach(() => {
@@ -125,13 +125,13 @@ afterEach(() => {
 });
 
 describe('"Make a reel" on the AI page', () => {
-  it('the marketing agent plans it with what it costs; nothing is made or charged before the yes', async () => {
+  it('the Social agent plans it with what it costs; nothing is made or charged before the yes', async () => {
     open();
     expect(screen.getByRole('button', { name: 'Make a reel about our December offer' })).toBeTruthy();
     say('Make a reel about our December whitening offer');
     expect(await screen.findByText(PLAN.reply)).toBeTruthy();
     expect(h.ask).toHaveBeenCalledTimes(1);
-    expect((h.ask.mock.calls[0] as [AiTurnRequest])[0]).toMatchObject({ agent: 'email', workspaceId: WS });
+    expect((h.ask.mock.calls[0] as [AiTurnRequest])[0]).toMatchObject({ agent: 'social', workspaceId: WS });
     const changes = screen.getByRole('list', { name: 'The changes' });
     expect(within(changes).getByText('Make a reel: 8 seconds, made with AI')).toBeTruthy();
     expect(within(changes).getByText(/Caption idea: “A brighter smile for Christmas.”/)).toBeTruthy();
@@ -228,7 +228,7 @@ describe('"Make a reel" on the AI page', () => {
 
   it('a chat opened again carries on: a reel still being made is asked about, a finished one shows at once', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const item = { id: 'a1', agent: 'email', kind: 'make_media', danger: false, head: 'Make a reel: 8 seconds, made with AI', details: [], needs: null, workspaceId: WS, workspaceName: 'Studio', media: 'video', seconds: 8, voice: false, about: REEL.about, caption: REEL.caption };
+    const item = { id: 'a1', agent: 'social', kind: 'make_media', danger: false, head: 'Make a reel: 8 seconds, made with AI', details: [], needs: null, workspaceId: WS, workspaceName: 'Studio', media: 'video', seconds: 8, voice: false, about: REEL.about, caption: REEL.caption };
     const making: MediaWork = {
       runId: 'run-before', rev: 2, workspaceId: WS, kind: 'video', seconds: 8, voice: false, about: REEL.about, stage: 'making', jobId: 'job-1', status: 'running',
       written: { title: WRITTEN.title, text: WRITTEN.text, tags: WRITTEN.tags, hashtags: WRITTEN.hashtags }, prompt: WRITTEN.videoPrompt, url: null, problem: null, paused: false,
@@ -240,7 +240,7 @@ describe('"Make a reel" on the AI page', () => {
         id: 'm-2', role: 'assistant', content: PLAN.reply, createdAt: new Date(),
         payload: {
           picked: 'auto',
-          runs: [{ agent: 'email', status: 'done', steps: [], reply: PLAN.reply, question: null, notes: [], error: null, items: [item] }],
+          runs: [{ agent: 'social', status: 'done', steps: [], reply: PLAN.reply, question: null, notes: [], error: null, items: [item] }],
           results: [],
           media: { a1: making, a9: { stage: 'done', url: 'javascript:alert(1)' } },
         },
@@ -300,7 +300,7 @@ describe('"Make a reel" on the AI page', () => {
     };
     const chats = await import('@/services/aiChat');
     vi.mocked(chats.listMessages).mockResolvedValueOnce([
-      { id: 'm-2', role: 'assistant', content: 'A reel.', createdAt: new Date(), payload: { runs: [{ agent: 'email', status: 'done', steps: [], reply: 'A reel.', question: null, notes: [], error: null, items: [] }], results: [], media: { a1: done } } },
+      { id: 'm-2', role: 'assistant', content: 'A reel.', createdAt: new Date(), payload: { runs: [{ agent: 'social', status: 'done', steps: [], reply: 'A reel.', question: null, notes: [], error: null, items: [] }], results: [], media: { a1: done } } },
     ]);
     open();
     fireEvent.click(await screen.findByRole('button', { name: 'Reel for December' }));
@@ -312,7 +312,7 @@ describe('"Make a reel" on the AI page', () => {
   });
 });
 
-describe('somebody without the marketing agent and Social media', () => {
+describe('somebody without the Social agent and Social media', () => {
   it('is told so at once, in the one sentence, and no agent is asked or paid for', async () => {
     h.canMakeMedia = false;
     open();
@@ -340,7 +340,7 @@ describe('somebody without the marketing agent and Social media', () => {
   it('a plan the page is handed anyway leaves the reel out', async () => {
     h.canMakeMedia = false;
     open();
-    // "Draft …" is the marketing agent's own work; the reel in its answer is not for this person.
+    // "Draft …" is the Social agent's own work; the reel in its answer is not for this person.
     say('draft a post for Instagram');
     expect(await screen.findByText(PLAN.reply)).toBeTruthy();
     expect(screen.queryByRole('list', { name: 'The changes' })).toBeNull();
