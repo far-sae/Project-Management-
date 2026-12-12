@@ -14,7 +14,7 @@ import { setInternalsVisible } from '@/lib/publicError';
 
 const h = vi.hoisted(() => ({
   load: vi.fn(), save: vi.fn(), ready: vi.fn(), run: vi.fn(), approve: vi.fn(), postNow: vi.fn(), publish: vi.fn(),
-  remake: vi.fn(), improve: vi.fn(), learn: vi.fn(), saveText: vi.fn(), setMedia: vi.fn(), upload: vi.fn(), trends: vi.fn(),
+  remake: vi.fn(), improve: vi.fn(), learn: vi.fn(), saveText: vi.fn(), setMedia: vi.fn(), upload: vi.fn(), trends: vi.fn(), picks: vi.fn(),
   internals: { visible: false },
   credits: null as CreditsOverview | null,
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
@@ -27,6 +27,7 @@ vi.mock('@/services/social/autopilot', async (original) => ({
   ...(await original<typeof import('@/services/social/autopilot')>()),
   loadAutopilot: h.load, saveAutopilot: h.save, autopilotReady: h.ready, runAutopilot: h.run, approveAutopilotPosts: h.approve, postAutopilotNow: h.postNow,
   remakeAutopilotMedia: h.remake, improveAutopilotPost: h.improve, learnFromWebsite: h.learn, saveAutopilotText: h.saveText, setAutopilotMedia: h.setMedia, refreshAutopilotTrends: h.trends,
+  saveTrendPicks: h.picks,
 }));
 vi.mock('@/services/supabase/social', () => ({ uploadSocialMedia: h.upload, runSocialPublish: h.publish }));
 
@@ -73,7 +74,8 @@ async function open(d: AutopilotData, props: { content?: SocialContent[]; canEdi
 }
 
 beforeEach(() => {
-  for (const f of [h.load, h.save, h.ready, h.run, h.approve, h.postNow, h.publish, h.remake, h.improve, h.learn, h.saveText, h.setMedia, h.upload, h.trends, h.toast.success, h.toast.error, h.toast.warning, onChanged, onDelete]) f.mockReset();
+  for (const f of [h.load, h.save, h.ready, h.run, h.approve, h.postNow, h.publish, h.remake, h.improve, h.learn, h.saveText, h.setMedia, h.upload, h.trends, h.picks, h.toast.success, h.toast.error, h.toast.warning, onChanged, onDelete]) f.mockReset();
+  h.picks.mockResolvedValue(undefined);
   for (const f of [h.remake, h.improve, h.saveText, h.setMedia]) f.mockResolvedValue(undefined);
   h.ready.mockResolvedValue({ writing: true, media: true, posting: true });
   h.save.mockResolvedValue({ customKept: true });
@@ -572,6 +574,66 @@ describe('the latest trends', () => {
     expect(within(off).queryByRole('button', { name: /Look up/ })).toBeNull();
     expect(within(off).getByText(TREND_WORDS)).toBeTruthy();
   });
+
+  const ITEMS = [
+    { title: 'Question openings', line: 'Start a reel with a question people ask you.' },
+    { title: 'Before and after', line: 'Show a change in two quick shots.' },
+  ];
+  const listed = (custom: Partial<typeof DEFAULT_CUSTOM> = {}) => data({
+    settings: settings({ mode: 'ask', brief: 'Harbour Dental is a family dentist in Leeds.', custom: { ...DEFAULT_CUSTOM, ...custom } }),
+    notes: [note('trends', 'What is working right now', `YouTube\n- ${TREND_WORDS}`, { items: ITEMS })],
+  });
+
+  it('lets the owner pick the trends to follow; with nothing picked it picks by itself', async () => {
+    const learned = await openTrends(listed());
+    expect(within(learned).getByText('Nothing picked. The autopilot picks the trends that fit by itself.')).toBeTruthy();
+    expect(within(learned).getByText('Start a reel with a question people ask you.')).toBeTruthy();
+    // The notes from the search are still there.
+    expect(within(learned).getByText(TREND_WORDS)).toBeTruthy();
+    const pick = within(learned).getByRole('group', { name: 'Use or skip Question openings' });
+    expect(within(pick).getByRole('button', { name: 'Skip' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(within(pick).getByRole('button', { name: 'Use' }));
+    await waitFor(() => expect(h.picks).toHaveBeenCalledTimes(1));
+    expect(h.picks.mock.calls[0][0]).toBe(WS);
+    expect(h.picks.mock.calls[0][1]).toMatchObject({ trendPicks: [ITEMS[0]], ownTrends: [] });
+    expect(h.picks.mock.calls[0][2]).toBe('u1');
+  });
+
+  it('skips a picked trend, and still shows one picked before the latest search', async () => {
+    const learned = await openTrends(listed({ trendPicks: [ITEMS[1], { title: 'Old trend', line: 'From last week.' }] }));
+    expect(within(learned).getByText('The next plan uses only the trends you picked and your own.')).toBeTruthy();
+    const pick = within(learned).getByRole('group', { name: 'Use or skip Before and after' });
+    expect(within(pick).getByRole('button', { name: 'Use' }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(learned).getByText('Old trend')).toBeTruthy();
+    fireEvent.click(within(within(learned).getByRole('group', { name: 'Use or skip Old trend' })).getByRole('button', { name: 'Skip' }));
+    await waitFor(() => expect(h.picks).toHaveBeenCalledTimes(1));
+    expect(h.picks.mock.calls[0][1]).toMatchObject({ trendPicks: [ITEMS[1]] });
+  });
+
+  it('adds and removes the owner’s own trend or topic', async () => {
+    const learned = await openTrends(listed({ ownTrends: ['Winter smiles'] }));
+    fireEvent.change(within(learned).getByLabelText('Your own trend or topic'), { target: { value: '  Back to school  ' } });
+    fireEvent.click(within(learned).getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(h.picks).toHaveBeenCalledTimes(1));
+    expect(h.picks.mock.calls[0][1]).toMatchObject({ ownTrends: ['Winter smiles', 'Back to school'] });
+    fireEvent.click(within(learned).getByRole('button', { name: 'Remove Winter smiles' }));
+    await waitFor(() => expect(h.picks).toHaveBeenCalledTimes(2));
+    expect(h.picks.mock.calls[1][1].ownTrends).not.toContain('Winter smiles');
+  });
+
+  it('says so in plain words when a pick cannot be saved', async () => {
+    h.picks.mockRejectedValue(new Error('Only the owner or an admin can change the autopilot.'));
+    const learned = await openTrends(listed());
+    fireEvent.click(within(within(learned).getByRole('group', { name: 'Use or skip Question openings' })).getByRole('button', { name: 'Use' }));
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith('Only the owner or an admin can change the autopilot.'));
+  });
+
+  it('shows the picks, but no way to change them, to somebody who cannot change the autopilot', async () => {
+    const learned = await openTrends(listed({ trendPicks: [ITEMS[0]] }), { canEdit: false });
+    expect(within(learned).getByText('Question openings')).toBeTruthy();
+    expect(within(learned).queryByRole('button', { name: 'Use' })).toBeNull();
+    expect(within(learned).queryByLabelText('Your own trend or topic')).toBeNull();
+  });
 });
 
 describe('the owner’s own wishes', () => {
@@ -596,7 +658,25 @@ describe('the owner’s own wishes', () => {
     expect(h.save.mock.calls[0][2].custom).toEqual({
       goal: 'leads', callToAction: 'Book a free check-up', topics: 'Whitening, braces', avoid: 'Other dentists', link: 'harbourdental.co.uk/book', rules: 'Always name Leeds.',
       captionLength: 'short', emoji: 'none', fixedTags: ['HarbourDental', 'leeds'], mix: 'videos', look: 'Bright and clean', trendsEveryDays: 1, videoSeconds: 8,
+      music: 'auto', trendPicks: [], ownTrends: [],
     });
+  });
+
+  it('chooses the music of the videos, and says plainly what it can and cannot do', async () => {
+    await open(data());
+    const music = screen.getByLabelText('Music') as HTMLSelectElement;
+    expect(music.value).toBe('auto');
+    expect([...music.options].map((o) => o.textContent)).toEqual(['Let it choose', 'Upbeat', 'Calm', 'Cinematic', 'Fun', 'Corporate', 'No music (natural sound only)']);
+    expect(screen.getByText('Autopilot makes its own music for each video. It does not add the platforms’ own trending sounds.')).toBeTruthy();
+    fireEvent.change(music, { target: { value: 'none' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
+    expect(h.save.mock.calls[0][2].custom).toMatchObject({ music: 'none' });
+  });
+
+  it('cannot choose music when no videos are made', async () => {
+    await open(data({ settings: settings({ mode: 'ask', brief: 'Harbour Dental is a family dentist in Leeds.', formats: ['image'] }) }));
+    expect((screen.getByLabelText('Music') as HTMLSelectElement).disabled).toBe(true);
   });
 
   it('shows what was saved before', async () => {

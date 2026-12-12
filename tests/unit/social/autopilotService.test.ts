@@ -20,6 +20,7 @@ vi.mock('@/services/supabase/config', () => ({
         const link = {
           eq: (c: string, v: unknown) => { call.filters.push(['eq', c, v]); return link; },
           in: (c: string, v: unknown) => { call.filters.push(['in', c, v]); return link; },
+          select: () => link,
           then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: null, error: h.errors.length ? (h.errors.shift() ?? null) : h.error }).then(ok),
         };
         return link;
@@ -29,7 +30,7 @@ vi.mock('@/services/supabase/config', () => ({
   },
 }));
 
-import { approveAutopilotPosts, mediaJobsOf, postAutopilotNow, saveAutopilot, saveAutopilotText, setAutopilotMedia, settingsOfRow } from '@/services/social/autopilot';
+import { approveAutopilotPosts, mediaJobsOf, postAutopilotNow, saveAutopilot, saveAutopilotText, saveTrendPicks, setAutopilotMedia, settingsOfRow } from '@/services/social/autopilot';
 import { DEFAULT_CUSTOM, DEFAULT_SETTINGS } from '../../../api/_social/shared/autopilot';
 
 const WS = '11111111-1111-4111-8111-111111111111';
@@ -187,5 +188,23 @@ describe('saving the settings', () => {
     h.error = { code: '42501', message: 'new row violates row-level security policy for table "social_autopilot"' };
     await expect(saveAutopilot(ORG, WS, { ...s, custom: { ...DEFAULT_CUSTOM, goal: 'sales' } })).rejects.toThrow('Only the owner or an admin can change the autopilot.');
     expect(h.calls).toHaveLength(1);
+  });
+});
+
+describe('picking the trends', () => {
+  it('writes only the wishes, cleaned, and nothing else of the settings', async () => {
+    const custom = { ...DEFAULT_CUSTOM, goal: 'sales' as const, trendPicks: [{ title: ' Before and after ', line: 'Show a change.' }], ownTrends: ['  Winter smiles '] };
+    await saveTrendPicks(WS, custom, 'u1');
+    expect(h.calls).toHaveLength(1);
+    expect(h.calls[0]).toMatchObject({ table: 'social_autopilot', op: 'update', filters: [['eq', 'workspace_id', WS]] });
+    expect(Object.keys(h.calls[0].values).sort()).toEqual(['custom', 'updated_at', 'updated_by']);
+    expect(h.calls[0].values.custom).toMatchObject({ goal: 'sales', trendPicks: [{ title: 'Before and after', line: 'Show a change.' }], ownTrends: ['Winter smiles'] });
+  });
+
+  it('says so in plain words when it cannot be saved', async () => {
+    h.error = { code: '42501', message: 'new row violates row-level security policy for table "social_autopilot"' };
+    await expect(saveTrendPicks(WS, DEFAULT_CUSTOM, 'u1')).rejects.toThrow('Only the owner or an admin can change the autopilot.');
+    h.error = { code: 'XX000', message: 'boom' };
+    await expect(saveTrendPicks(WS, DEFAULT_CUSTOM, 'u1')).rejects.toThrow('Your pick could not be saved. Please try again.');
   });
 });
