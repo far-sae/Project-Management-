@@ -12,10 +12,10 @@
 import { VIDEO_LENGTHS, VIDEO_SECONDS, VOICE_MAX_SECONDS } from "../../_social/shared/autopilot.js";
 import { ABOUT_MAX } from "../../_social/shared/compose.js";
 
-export type AgentId = "projects" | "sales" | "email" | "hr" | "money" | "reports";
+export type AgentId = "projects" | "sales" | "email" | "social" | "hr" | "money" | "reports";
 
 /** The page an agent works in, as the owner opens or closes it on the Team page. Null: everybody. */
-export type AgentArea = "dashboard" | "crm" | "email" | null;
+export type AgentArea = "dashboard" | "crm" | "email" | "social" | null;
 
 /** Every change an agent may plan. */
 export const AI_ACTION_KINDS = [
@@ -57,6 +57,7 @@ export const AI_ACTION_KINDS = [
   "update_company",
   "draft_social_post",
   "make_media",
+  "schedule_social_post",
 ] as const;
 export type AiActionKind = (typeof AI_ACTION_KINDS)[number];
 
@@ -65,11 +66,12 @@ export const DELETE_KINDS: readonly AiActionKind[] = ["delete_task", "delete_lea
 /**
  * Changes that cannot be taken back, or that reach further than they look:
  * every delete, an email that goes out (to a lead, or an invitation), a
- * payment (its receipt is kept for good) and the company's own settings (the
- * currency and the time zone of everything new). In the plan they are in red
- * and start unticked, so none of them happens by pressing "Yes, do it" alone.
+ * payment (its receipt is kept for good), the company's own settings (the
+ * currency and the time zone of everything new), and a social post that goes
+ * out (now or at a time on the calendar). In the plan they are in red and
+ * start unticked, so none of them happens by pressing "Yes, do it" alone.
  */
-export const CAREFUL_KINDS: readonly AiActionKind[] = [...DELETE_KINDS, "email_lead", "invite_person", "record_payment", "update_company"];
+export const CAREFUL_KINDS: readonly AiActionKind[] = [...DELETE_KINDS, "email_lead", "invite_person", "record_payment", "update_company", "schedule_social_post"];
 
 export type AgentDef = {
   id: AgentId;
@@ -77,7 +79,7 @@ export type AgentDef = {
   /** A colour for the agent's avatar and card. */
   color: string;
   /** The name of its icon (the page maps it to a picture). */
-  icon: "folder-kanban" | "handshake" | "mail" | "user-check" | "wallet" | "bar-chart";
+  icon: "folder-kanban" | "handshake" | "mail" | "megaphone" | "user-check" | "wallet" | "bar-chart";
   /** What it does, in one short line. */
   line: string;
   /** What the card says while the agent reads. */
@@ -106,8 +108,14 @@ export const AGENTS: readonly AgentDef[] = [
   },
   {
     id: "email", name: "Email", color: "#9333ea", icon: "mail",
-    line: "Email drafts, social posts and reels. It never sends or posts.", reading: "Reading your email…", area: "email",
-    kinds: ["draft_template", "draft_campaign", "draft_social_post", "make_media"],
+    line: "Email templates and campaigns as drafts. It never sends.", reading: "Reading your email…", area: "email",
+    kinds: ["draft_template", "draft_campaign"],
+  },
+  {
+    // The home of social posts, reels and pictures. It posts nothing by itself: a post goes out only after the person's yes.
+    id: "social", name: "Social", color: "#0891b2", icon: "megaphone",
+    line: "Writes posts, makes pictures and reels, plans your social calendar and explains how your posts did.", reading: "Reading your social media…", area: "social",
+    kinds: ["draft_social_post", "make_media", "schedule_social_post"],
   },
   {
     id: "hr", name: "HR", color: "#ea580c", icon: "user-check",
@@ -138,12 +146,14 @@ export const AI_PART = "action_ai";
  * a person only when the AI page is on, its own switch is on, and the person
  * may use its part of the app anyway. For a member and a viewer every switch is
  * off until it is given (a row 'use'); for an admin on until closed ('off').
- * The database knows the same keys: 262_ai_access_by_admins.sql.
+ * The database knows the same keys: 262_ai_access_by_admins.sql, and
+ * 291_ai_social_agent.sql for the Social agent.
  */
 export const AGENT_PARTS: Readonly<Record<AgentId, string>> = {
   projects: "ai_projects",
   sales: "ai_sales",
   email: "ai_email",
+  social: "ai_social",
   hr: "ai_hr",
   money: "ai_money",
   reports: "ai_reports",
@@ -231,6 +241,12 @@ export type RawAction =
   | { type: "record_payment"; invoice: string; amount: number | null; date: string | null; method: string | null; reference: string | null }
   | { type: "update_company"; name: string | null; currency: string | null; time_zone: string | null }
   | { type: "draft_social_post"; title: string; text: string }
+  /**
+   * A draft on the calendar, or posted now. `post`: a draft (SP1) or one this
+   * plan writes (A1). `accounts`: account refs with commas (SA1, SA2), or null
+   * for every connected account. `date` and `time` null: now.
+   */
+  | { type: "schedule_social_post"; post: string; accounts: string | null; date: string | null; time: string | null }
   /** A reel (a short video) or a picture made with AI. `seconds`: 8, 15, 20 or 30 for a video, 0 for a picture. */
   | { type: "make_media"; media: "video" | "image"; seconds: number; speaks: boolean; about: string; caption: string }
   | {
@@ -253,13 +269,13 @@ export type AiTurnReply = {
 // ── a reel or a picture ─────────────────────────────────────────────────────
 
 /**
- * "Make a reel for me": the marketing agent (Email) plans it, the person says
- * yes, and the page has the AI Studio of Social media write the post and make
- * the video or picture. It is for the owner, Org admins, and a member who has
- * the AI page, the marketing agent and Social media. Everybody else reads this
- * one sentence, from the server and from the page.
+ * "Make a reel for me": the Social agent plans it, the person says yes, and
+ * the page has the AI Studio of Social media write the post and make the
+ * video or picture. It is for the owner, Org admins, and a member who has the
+ * AI page, the Social agent and Social media. Everybody else reads this one
+ * sentence, from the server and from the page.
  */
-export const MEDIA_CLOSED_MESSAGE = "Making reels is for people with the marketing agent and Social media. Ask the owner on the Team page.";
+export const MEDIA_CLOSED_MESSAGE = "Making reels is for people with the Social agent and Social media. Ask the owner on the Team page.";
 /** Most reels and pictures in one plan: each one costs credits. */
 export const MEDIA_PER_PLAN_MAX = 3;
 /** The longest caption idea kept. */
@@ -314,7 +330,7 @@ export function mediaOnly(message: string): boolean {
   const phrase = mediaPhrase(text);
   if (!phrase) return false;
   const rest = text.replace(phrase, " ").replace(CUSTOMER_MENTION, " ");
-  return !(["projects", "sales", "hr", "money"] as const).some((id) => WORDS[id].test(rest));
+  return !(["projects", "sales", "email", "hr", "money"] as const).some((id) => WORDS[id].test(rest));
 }
 
 // ── which agent ─────────────────────────────────────────────────────────────
@@ -324,7 +340,10 @@ const WORDS: Record<Exclude<AgentId, "reports">, RegExp> = {
   projects: /\b(projects?|tasks?|boards?|columns?|deadlines?|milestones?|sprints?|workspaces?|kanban|to-?dos?|assign(ed|ee)?|overdue tasks?|invit(e|es|ed|ing|ations?)|roles?|org admins?|admins?|viewers?|team ?mates?)\b/,
   // A quote is made from a deal, so it is Sales'. A call written down goes on a lead's timeline.
   sales: /\b(leads?|deals?|crm|clients?|customers?|prospects?|follow[- ]?ups?|pipeline|sales|compan(y|ies)|contacts?|call ?backs?|quotes?|quotations?|(a|the|my|our|this|that|phone|sales) calls?|calls? (with|to|from)|phoned|rang)\b/,
-  email: /\b(e-?mails?|campaigns?|templates?|newsletters?|sequences?|subject lines?|mail ?outs?|social (media )?posts?|social media|posts? (for|on|to) (social media|facebook|instagram|linkedin|tiktok|youtube|x|twitter)|facebook|instagram|linkedin|tiktok)\b/,
+  email: /\b(e-?mails?|campaigns?|templates?|newsletters?|sequences?|subject lines?|mail ?outs?)\b/,
+  // Social media: posts, reels, the platforms, the calendar of posts, how posts did, the autopilot and trends.
+  // A bare "post" is a verb too ("post the job"), so only "posts" and "a/the/my… post" count.
+  social: /\b(social( media)?|posts|(a|the|this|that|my|our|new|next|instagram|facebook|linkedin|tiktok|youtube|x|twitter) post|posting|reels?|captions?|hashtags?|instagram|facebook|linkedin|tiktok|youtube|twitter|autopilot|trending|trends|followers?)\b/,
   // Pay is asked for in many words: every one of them is HR's (a pay run, and the payslips made from it).
   hr: /\b(leave|holidays?|vacations?|days? off|time off|sick|hours|timesheets?|clock(ed)? (in|out)|attendance|worked|annual leave|pay ?slips?|payroll|pay ?runs?|pay periods?|salar(y|ies)|wages?|overtime|employees?|staff|documents?|passports?|visas?|certificates?)\b/,
   money: /\b(invoices?|invoiced|inv-?\d+|payments?|paid|unpaid|money|revenue|income|currenc(y|ies)|bills?|billing|receipts?|agreements?|contracts?|ndas?|statements? of work|engagement letters?|expenses?|proposals?|time ?zones?)\b/,
@@ -381,10 +400,10 @@ export function routeAgents(message: string, available: readonly AgentId[], befo
   // The phrases that settle it are read first and taken out; the plain words are counted in what is left.
   const settled = new Map<AgentId, number>();
   let rest = text;
-  // "Make a reel…" is the marketing agent's, whatever else the sentence names (Instagram, the offer, who it is for).
+  // "Make a reel…" is the Social agent's, whatever else the sentence names (Instagram, the offer, who it is for).
   const media = mediaPhrase(rest);
   if (media) {
-    settled.set("email", 10);
+    settled.set("social", 10);
     rest = rest.replace(media, " ");
   }
   for (const [phrase, id] of DECIDES) {

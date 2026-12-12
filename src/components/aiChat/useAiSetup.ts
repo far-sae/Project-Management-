@@ -31,8 +31,7 @@ export type AiSetup = {
   actor: AiActor | null;
   /**
    * May ask for a reel or a picture to be made ("make a reel for me"): has the
-   * marketing agent (Email) and may make posts in Social media, its AI Studio
-   * not closed. The owner always; an Org admin unless one of them was closed;
+   * Social agent and may make posts in Social media, its AI Studio not closed. The owner always; an Org admin unless one of them was closed;
    * a member only when given them. The server says the same.
    */
   canMakeMedia: boolean;
@@ -73,6 +72,8 @@ export function useAiSetup(): AiSetup {
       projects: open.projects,
       sales: !viewer && open.crm,
       email: !viewer && open.email,
+      // The Social agent needs the Social page, as the Email agent needs the Email page.
+      social: !viewer && org.canAccessPage('social'),
       hr: !viewer,
       money: !viewer && open.invoices,
       reports: true,
@@ -80,7 +81,8 @@ export function useAiSetup(): AiSetup {
     // Each agent also has its own switch (Team page, "Pages": "AI · Sales"…): off for a member and a viewer
     // until given, on for an admin until closed. Only the agents the person has are shown anywhere on the page.
     return AGENTS.map((a) => a.id).filter((id) => can[id] && partOpen(agentPart(id)));
-  }, [closed, org.isViewer, open, partOpen]);
+    // canAccessPage changes with the person's rows; the org object carries it.
+  }, [closed, org, open, partOpen]);
 
   const workspaceId = scope.selected?.workspaceId ?? scope.preferredWorkspaceId ?? null;
   const onlyWorkspaceId = scope.isAll ? null : scope.selected?.workspaceId ?? null;
@@ -141,7 +143,7 @@ export function useAiSetup(): AiSetup {
     await org.refreshOrganization?.({ silent: true });
   };
 
-  const canMakeMedia = agents.includes('email') && rights.canMakeMedia;
+  const canMakeMedia = agents.includes('social') && rights.canMakeMedia;
   const selectWorkspace = (id: string) => scope.select?.(id);
 
   return { ready, closed, agents, organizationId, workspaceId, onlyWorkspaceId, env, actor, canMakeMedia, selectWorkspace, refresh };

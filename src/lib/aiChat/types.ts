@@ -4,6 +4,8 @@
 import type { AgentId, AiActionKind } from '../../../api/_automation/shared/aiChat';
 import type { FilingState } from '../../../api/_payroll/shared/filing';
 import type { ProjectAiBefore, ProjectAiChanges, ProjectAiPerson, ProjectAiPriority } from '../../../api/_automation/shared/projectAi';
+import type { PostMedia } from '../../../api/_social/shared/platforms';
+import type { Performance } from '@/lib/socialPerformance';
 
 export type { AgentId, AiActionKind };
 
@@ -73,6 +75,32 @@ export type CtxInvoice = { id?: string; revision?: number; number: string; custo
  * lines of its text that name money (`terms`, of the few whose text was read).
  */
 export type CtxAgreement = { ref: string; id: string; title: string; type: string; status: string; people: string[]; created: string; terms: string[] };
+
+/** A social account of the workspace (SA1). `provider`: instagram, facebook… */
+export type CtxSocialAccount = { ref: string; id: string; provider: string; name: string; connected: boolean };
+/**
+ * A post of Social media (SP1). `when`: when it goes or went out, "YYYY-MM-DD
+ * HH:MM" where the person is, or null. `draft`: it can still be put on the
+ * calendar (a draft that goes to no account yet).
+ */
+export type CtxSocialPost = { ref: string; id: string; title: string; text: string; status: string; when: string | null; accountId: string | null; media: PostMedia | null; draft: boolean };
+/** What the autopilot is doing: its switch, how many posts a week, its work, its latest notes. */
+export type CtxAutopilot = { mode: string; postsPerWeek: number; jobs: { waiting: number; running: number; done: number; failed: number }; notes: Array<{ kind: string; title: string; body: string }> };
+/**
+ * Social media of one workspace (the one the person is in), as the Social
+ * agent reads it. Nothing of another workspace is in here. `results`: the
+ * numbers of the last 30 days as Social → Analytics counts them. Null where a
+ * part could not be read.
+ */
+export type CtxSocial = {
+  workspaceId: string;
+  workspaceName: string;
+  accounts: CtxSocialAccount[];
+  posts: CtxSocialPost[];
+  results: Performance | null;
+  autopilot: CtxAutopilot | null;
+  trends: Array<{ title: string; line: string }> | null;
+};
 
 /** What the person may do, as the page knows it. */
 export type CtxRights = {
@@ -149,6 +177,10 @@ export type AiCtx = {
   payFiling?: FilingState;
   /** Parts of the app that were not read because they are not open for the person (Reports says so instead of "none"). */
   closed?: Array<'projects' | 'crm' | 'email' | 'hr' | 'invoices'>;
+  /** Social media of the workspace the person is in, when the Social agent read it. */
+  social?: CtxSocial;
+  /** The moment the agent read (ms), to tell a time that has passed. */
+  nowMs?: number;
 };
 
 // ── the plan ────────────────────────────────────────────────────────────────
@@ -209,6 +241,16 @@ export type PlanPayload =
   | { kind: 'record_payment'; workspaceId: string; invoiceId: string; invoiceNumber: string; revision: number; amount: string; currency: string; day: string; method: string; reference: string }
   | { kind: 'update_company'; changes: { name?: string; currency?: string; timeZone?: string } }
   | { kind: 'draft_social_post'; workspaceId: string; title: string; text: string }
+  /**
+   * A draft put on the calendar (`day` and `time` where the person is), or
+   * posted now (both null). `postId`: the listed draft; `postItem`: a draft of
+   * the same plan. One post for each of `accounts`, with what its platform
+   * needs. It goes out only after the person ticked it and said yes.
+   */
+  | {
+      kind: 'schedule_social_post'; workspaceId: string; postId: string | null; postItem: string | null; title: string; text: string; media: PostMedia | null;
+      accounts: Array<{ accountId: string; provider: string; name: string; options: Record<string, unknown> }>; day: string | null; time: string | null;
+    }
   /**
    * A reel (a video) or a picture made with AI, for one workspace. `seconds`:
    * 8, 15, 20 or 30 for a video, 0 for a picture. `voice`: a voice speaks a

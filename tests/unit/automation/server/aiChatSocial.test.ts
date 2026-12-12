@@ -116,7 +116,7 @@ describe("the Social agent", () => {
     expect(routeAgents("Write an Instagram post about the open day", [...all])).toEqual(["social"]);
     expect(routeAgents("How did my posts do this month?", [...all])).toEqual(["social"]);
     expect(routeAgents("Schedule the post for Friday at 9", [...all])).toEqual(["social"]);
-    expect(routeAgents("Draft an email to welcome new clients", [...all])).toEqual(["email"]);
+    expect(routeAgents("Draft an email campaign for the winter offer", [...all])).toEqual(["email"]);
   });
 });
 

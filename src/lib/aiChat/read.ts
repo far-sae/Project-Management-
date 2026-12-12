@@ -5,8 +5,12 @@
 // A read that fails is said in the steps; the agent goes on with what it has.
 import type { ProjectAiPriority } from '../../../api/_automation/shared/projectAi';
 import { filingStateFor } from '../../../api/_payroll/shared/filing';
+import { trendItemsOf } from '../../../api/_social/shared/autopilot';
+import type { PostMedia } from '../../../api/_social/shared/platforms';
+import { spanOf } from '@/lib/socialInsights';
+import { performance, type PerfPost, type PerfSnapshot } from '@/lib/socialPerformance';
 import { NEW_PROJECT_COLUMNS } from './plan';
-import type { AgentId, AiCtx, CtxHours, CtxLead, CtxPerson, CtxRights, TeamRole } from './types';
+import type { AgentId, AiCtx, CtxHours, CtxLead, CtxPerson, CtxRights, CtxSocial, TeamRole } from './types';
 
 const LEAD_STATUSES = ['new', 'open', 'in_progress', 'open_deal', 'unqualified', 'attempted_to_contact', 'connected', 'bad_timing'];
 /** How far back hours are read. */
@@ -29,6 +33,22 @@ export type RInvoice = { id?: string; revision?: number; number: string; custome
 export type RDocument = { userId: string; title: string; category: string; fileName: string; expiresOn: string | null };
 
 export type RAgreement = { id: string; title: string; type: string; status: string; created: string; participants?: Array<{ name?: string; email?: string; role?: string }>; trashedAt?: string };
+
+export type RSocialAccount = { id: string; workspaceId: string; provider: string; displayName: string; status: string };
+export type RSocialPost = {
+  id: string; workspaceId: string; accountId: string | null; title: string; body: string; status: string;
+  scheduledAt: Date | null; publishedAt: Date | null; media: PostMedia | null; createdAt: Date;
+};
+export type RAutopilot = {
+  saved: boolean; mode: string; postsPerWeek: number; jobs: { waiting: number; running: number; done: number; failed: number };
+  notes: Array<{ kind: string; title: string; body: string; data: Record<string, unknown>; createdAt: string }>;
+};
+
+/** How many social posts the Social agent lists (the newest first), and how many autopilot notes. */
+export const SOCIAL_POSTS_LISTED = 100;
+const AUTOPILOT_NOTES_KEPT = 5;
+/** The numbers are read from this many days back: the 30 days the answer is about, and the 30 before to compare with. */
+const NUMBERS_DAYS = 60;
 
 /** How many agreements are listed for the agent, and of how many the text is read (the ones the message is about first). */
 export const AGREEMENTS_LISTED = 100;
@@ -85,6 +105,12 @@ export type Readers = {
   agreementText?(workspaceId: string, id: string): Promise<string>;
   /** Which workspace each person is placed in (the Team page), or null when people are not placed in workspaces. */
   placements?(organizationId: string): Promise<Array<{ userId: string; workspaceId: string }> | null>;
+  /** The social accounts and posts of one workspace (Social media). */
+  social?(workspaceId: string): Promise<{ accounts: RSocialAccount[]; posts: RSocialPost[] }>;
+  /** The posts on the pages and their daily records, as Social → Analytics reads them. */
+  socialNumbers?(workspaceId: string, since: Date): Promise<{ posts: PerfPost[]; snapshots: PerfSnapshot[] }>;
+  /** The autopilot of one workspace: its switch, its work and its latest notes (the trends among them). */
+  autopilot?(workspaceId: string): Promise<RAutopilot>;
 };
 
 /** Who is asking, where, and what is open for them. */
@@ -134,6 +160,17 @@ export function dayIn(instant: Date, zone: string): string {
   }
 }
 
+/** The day and the time (YYYY-MM-DD HH:MM) an instant falls on in a time zone. */
+export function whenIn(instant: Date, zone: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(instant);
+    const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '00';
+    return `${dayIn(instant, zone)} ${get('hour')}:${get('minute')}`;
+  } catch {
+    return instant.toISOString().slice(0, 16).replace('T', ' ');
+  }
+}
+
 const priorityOf = (v: string): ProjectAiPriority => (v === 'low' ? 'low' : v === 'high' || v === 'urgent' ? 'high' : 'medium');
 const count = (n: number, one: string, many: string) => `Read ${n} ${n === 1 ? one : many}`;
 
@@ -164,6 +201,7 @@ export function emptyCtx(env: ReadEnv): AiCtx {
     invoices: [],
     currency: env.currency,
     payFiling: filingStateFor(env.country),
+    nowMs: env.now.getTime(),
     ...(env.teamOwnerId !== undefined ? { teamOwnerId: env.teamOwnerId } : {}),
     ...(env.companyTimeZone !== undefined ? { companyTimeZone: env.companyTimeZone } : {}),
   };
@@ -398,6 +436,66 @@ export async function readFor(agent: AgentId, env: ReadEnv, step: (text: string)
     step(count(ctx.documents.length, 'document', 'documents'));
   }
 
+  /**
+   * Social media of the workspace the person is in, and of no other: its
+   * accounts, its posts, the numbers of its pages (as Social → Analytics
+   * counts them, for the last 30 days), and the autopilot with its trends.
+   * Only for somebody who may make posts there. Whatever a reader gives that
+   * belongs to another workspace is left out here too.
+   */
+  async function readSocial() {
+    const ws = env.workspaceId ?? ctx.workspaces[0]?.id ?? null;
+    if (!env.rights.canPostSocial || !ws) {
+      if (!ws) step('No workspace yet');
+      return;
+    }
+    const [data, numbers, pilot] = await Promise.all([
+      r.social ? attempt('social media', () => r.social!(ws)) : Promise.resolve(null),
+      r.socialNumbers ? attempt('numbers of your posts', () => r.socialNumbers!(ws, new Date(env.now.getTime() - NUMBERS_DAYS * 86_400_000))) : Promise.resolve(null),
+      r.autopilot ? attempt('autopilot', () => r.autopilot!(ws)) : Promise.resolve(null),
+    ]);
+    const accounts = (data?.accounts ?? []).filter((a) => a && a.workspaceId === ws);
+    const ours = new Set(accounts.map((a) => a.id));
+    const posts = (data?.posts ?? [])
+      .filter((p) => p && p.workspaceId === ws)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .slice(0, SOCIAL_POSTS_LISTED);
+    const zone = env.timeZone;
+    const social: CtxSocial = {
+      workspaceId: ws,
+      workspaceName: ctx.workspaces.find((w) => w.id === ws)?.name ?? '',
+      accounts: accounts.map((a, i) => ({ ref: `SA${i + 1}`, id: a.id, provider: a.provider, name: a.displayName, connected: a.status === 'connected' })),
+      posts: posts.map((p, i) => {
+        const at = p.publishedAt ?? p.scheduledAt;
+        return {
+          ref: `SP${i + 1}`, id: p.id, title: p.title, text: p.body, status: p.status, when: at ? whenIn(at, zone) : null,
+          accountId: p.accountId, media: p.media, draft: !p.accountId && (p.status === 'draft' || p.status === 'in_review' || p.status === 'approved'),
+        };
+      }),
+      results: null,
+      autopilot: null,
+      trends: null,
+    };
+    if (numbers) {
+      // Only the posts of this workspace's own accounts (when they are known).
+      const mine = data ? numbers.posts.filter((p) => ours.has(p.accountId)) : numbers.posts;
+      const kept = new Set(mine.map((p) => p.id));
+      social.results = performance(mine, numbers.snapshots.filter((s) => kept.has(s.postId)), spanOf('', '', env.now), '', env.now);
+    }
+    if (pilot) {
+      social.autopilot = {
+        mode: pilot.saved ? pilot.mode : 'off', postsPerWeek: pilot.postsPerWeek, jobs: pilot.jobs,
+        notes: pilot.notes.filter((n) => n.kind !== 'trends').slice(0, AUTOPILOT_NOTES_KEPT).map((n) => ({ kind: n.kind, title: n.title, body: n.body })),
+      };
+      const latest = pilot.notes.find((n) => n.kind === 'trends');
+      social.trends = latest ? trendItemsOf(latest.data) : [];
+    }
+    ctx.social = social;
+    if (data) step(count(social.posts.length, 'social post', 'social posts'));
+    if (social.results) step(social.results.any ? count(social.results.totals.posts, 'post with numbers', 'posts with numbers') : 'No numbers of your posts yet');
+    if (pilot) step('Read the autopilot');
+  }
+
   switch (agent) {
     case 'projects':
       await readWorkspaces();
@@ -411,9 +509,13 @@ export async function readFor(agent: AgentId, env: ReadEnv, step: (text: string)
       await readCrm();
       break;
     case 'email':
-      // The workspace's name, for the plan of a reel ("For the workspace …").
       await readWorkspaces(true);
       await readEmail();
+      break;
+    case 'social':
+      // The workspace's name, for the plan of a reel ("For the workspace …").
+      await readWorkspaces(true);
+      await readSocial();
       break;
     case 'hr':
       await readTime();
@@ -488,6 +590,19 @@ export async function realReaders(): Promise<Readers> {
     placements: async (org) => {
       const placed = await hrWorkspaces.listPersonWorkspaces(org);
       return placed.available ? placed.assignments : null;
+    },
+    social: async (w) => {
+      const social = await import('@/services/supabase/social');
+      const data = await social.listSocialData(w);
+      return { accounts: data.accounts, posts: data.content };
+    },
+    socialNumbers: async (w, since) => (await import('@/services/supabase/socialPerformance')).listSocialPerformance(w, since),
+    autopilot: async (w) => {
+      const pilot = await (await import('@/services/social/autopilot')).loadAutopilot(w);
+      return {
+        saved: pilot.saved, mode: pilot.settings.mode, postsPerWeek: pilot.settings.postsPerWeek, jobs: pilot.jobs,
+        notes: pilot.notes.map((n) => ({ kind: n.kind, title: n.title, body: n.body, data: n.data, createdAt: n.createdAt })),
+      };
     },
   };
 }

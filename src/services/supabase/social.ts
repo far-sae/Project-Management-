@@ -49,10 +49,12 @@ export const saveSocialAccountToken = async (accountId: string, accessToken: str
   const response = await fetch('/api/social/account-secret', { method: 'POST', headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ accountId, accessToken, ...(refreshToken ? { refreshToken } : {}) }) });
   if (!response.ok) { const body = await response.json().catch(() => ({})) as { error?: string }; throw new Error(body.error ?? 'Could not connect social account'); }
 };
-export const createSocialContent = async (input: { organizationId: string; workspaceId: string; title: string; body: string; mediaUrls?: string[]; campaignId?: string; accountId?: string; projectId?: string; taskId?: string; crmContactId?: string; crmCompanyId?: string; scheduledAt?: string; userId?: string }) => {
+/** Saves a post (a draft, or one waiting for approval when it has a time). Answers with its id. */
+export const createSocialContent = async (input: { organizationId: string; workspaceId: string; title: string; body: string; mediaUrls?: string[]; campaignId?: string; accountId?: string; projectId?: string; taskId?: string; crmContactId?: string; crmCompanyId?: string; scheduledAt?: string; userId?: string }): Promise<string> => {
   const scheduled = Boolean(input.scheduledAt);
-  const { error } = await supabase.from('social_content').insert({ organization_id: input.organizationId, workspace_id: input.workspaceId, title: input.title, body: input.body, media_urls: input.mediaUrls ?? [], campaign_id: input.campaignId || null, account_id: input.accountId || null, project_id: input.projectId || null, task_id: input.taskId || null, crm_contact_id: input.crmContactId || null, crm_company_id: input.crmCompanyId || null, scheduled_at: input.scheduledAt || null, status: scheduled ? 'in_review' : 'draft', created_by: input.userId ?? null });
+  const { data, error } = await supabase.from('social_content').insert({ organization_id: input.organizationId, workspace_id: input.workspaceId, title: input.title, body: input.body, media_urls: input.mediaUrls ?? [], campaign_id: input.campaignId || null, account_id: input.accountId || null, project_id: input.projectId || null, task_id: input.taskId || null, crm_contact_id: input.crmContactId || null, crm_company_id: input.crmCompanyId || null, scheduled_at: input.scheduledAt || null, status: scheduled ? 'in_review' : 'draft', created_by: input.userId ?? null }).select('id').single();
   if (error) throw error;
+  return String((data as { id: unknown }).id);
 };
 export const updateSocialContentStatus = async (id: string, status: SocialContentStatus, userId?: string, scheduledAt?: Date | null) => {
   const updates: Row = { status };

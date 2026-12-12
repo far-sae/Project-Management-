@@ -263,6 +263,7 @@ export const ACCESS_PARTS: AccessPart[] = [
   { key: AGENT_PARTS.projects, area: 'ai', label: 'AI · Projects', needs: AI_PART },
   { key: AGENT_PARTS.sales, area: 'ai', label: 'AI · Sales (CRM)', hint: 'Needs the CRM page too.', needs: AI_PART },
   { key: AGENT_PARTS.email, area: 'ai', label: 'AI · Email & marketing', hint: 'Needs the Email page too.', needs: AI_PART },
+  { key: AGENT_PARTS.social, area: 'ai', label: 'AI · Social', hint: 'Needs the Social page too.', needs: AI_PART },
   { key: AGENT_PARTS.hr, area: 'ai', label: 'AI · HR', needs: AI_PART },
   { key: AGENT_PARTS.money, area: 'ai', label: 'AI · Money', hint: 'Needs CRM → Invoices too.', needs: AI_PART },
   { key: AGENT_PARTS.reports, area: 'ai', label: 'AI · Reports', needs: AI_PART },
@@ -346,8 +347,8 @@ export const aiMenuOpen = (open: (key: string) => boolean): boolean =>
  * only those the admin has themselves. The AI page, and each agent whose
  * switch is open for the admin and whose part of the app they may use (the
  * CRM page for Sales and Money, CRM -> Invoices for Money, Email for Email,
- * Project Management for Projects). The database says the same:
- * 262_ai_access_by_admins.sql.
+ * Social for Social, Project Management for Projects). The database says the
+ * same: 262_ai_access_by_admins.sql and 291_ai_social_agent.sql.
  */
 export function aiKeysAdminMayGive(me: { partOpen: (key: string) => boolean; canAccessPage: (page: AccessArea) => boolean }): string[] {
   if (!me.partOpen(AI_PART)) return [];

@@ -113,17 +113,18 @@ export function agentOpen(agent: AgentId, role: OrgRole | null, rows: Record<str
 
 /**
  * Whether a person may have a reel or a picture made from the AI page ("make
- * a reel for me"). It is the marketing agent's work and it is made by Social
- * media's AI Studio, so both must be open for them: the marketing agent as
- * agentOpen says it, and Social media with the right to make posts (the same
- * rule as the Studio's own routes, usesSocial; the Studio tab not closed).
- * So: the owner always; an Org admin unless the owner closed the AI page, the
- * marketing agent or Social media for them; a member only when the owner gave
- * them all three; a viewer never. The Studio's routes check Social media again
- * when the reel is made, for the workspace it is made in.
+ * a reel for me"). It is the Social agent's work and it is made by Social
+ * media's AI Studio, so both must be open for them: the Social agent as
+ * agentOpen says it (it needs the Social page too), and Social media with the
+ * right to make posts (the same rule as the Studio's own routes, usesSocial;
+ * the Studio tab not closed). So: the owner always; an Org admin unless the
+ * owner closed the AI page, the Social agent or Social media for them; a
+ * member only when the owner gave them all three; a viewer never. The Studio's
+ * routes check Social media again when the reel is made, for the workspace it
+ * is made in.
  */
 export function mediaOpen(role: OrgRole | null, rows: Record<string, string>): boolean {
-  if (!agentOpen("email", role, rows)) return false;
+  if (!agentOpen("social", role, rows)) return false;
   if (role === "owner") return true;
   if (rows.social_studio === "off") return false;
   return usesSocial(role, rows.social ?? null);
@@ -408,6 +409,13 @@ const KIND_SCHEMAS: Record<AiActionKind, z.ZodObject> = {
     title: z.string().describe("A few words to know the post by."),
     text: z.string().describe("The words of the post, ready to post."),
   }),
+  schedule_social_post: z.object({
+    type: z.literal("schedule_social_post"),
+    post: ref("A draft ref (SP1), or A<n> for a draft this plan writes."),
+    accounts: opt("The refs of the connected accounts it goes to, with commas (SA1, SA2), or null for every connected account."),
+    date: opt("The day it goes out, YYYY-MM-DD, or null to post it now."),
+    time: opt("The time it goes out where the person is, HH:MM on the 24-hour clock, or null to post it now."),
+  }),
   // No field here may be nothing: a picture has 0 seconds, and a caption idea is always written.
   make_media: z.object({
     type: z.literal("make_media"),
@@ -501,7 +509,7 @@ How you answer:
 - question: one short question when you cannot tell what to do (for example which of two projects). Then plan no changes.
 - When something cannot be done with your changes, say so plainly and say which page of the app it is on. Never talk about set-up, settings of the server, databases or code.
 - In a change, write "" (an empty text) where these rules say null for a text or a choice. Only an amount or another number can be null.
-- Other agents may be working on this same message, each on its own part: Projects (projects, tasks, people of the team), Sales (leads, deals, companies, quotes), Email (email and social drafts, and reels and pictures made with AI), HR (leave, hours, pay), Money (invoices, payments, agreements, expenses), Reports (counting). Never say that you cannot do a thing another agent does: leave that part to that agent and say nothing about it, or one short sentence naming the agent that does it. When nothing in the message is yours, reply is an empty text and you plan nothing.
+- Other agents may be working on this same message, each on its own part: Projects (projects, tasks, people of the team), Sales (leads, deals, companies, quotes), Email (email templates and campaigns), Social (social posts, reels and pictures made with AI, the social calendar, how posts did), HR (leave, hours, pay), Money (invoices, payments, agreements, expenses), Reports (counting). Never say that you cannot do a thing another agent does: leave that part to that agent and say nothing about it, or one short sentence naming the agent that does it. When nothing in the message is yours, reply is an empty text and you plan nothing.
 - Use only refs that are in the data (P1, T3, U2, L1…). To use something an earlier change of this same plan makes, write A and its number: A1 is the first change of the plan.
 - Dates: today and the next days are listed with their weekday names. "next Friday" is the first Friday after today; "tomorrow", "in two weeks" count from today. Write every date as YYYY-MM-DD.
 - At most ${AI_CHAT_MAX_ACTIONS} changes.`;
@@ -544,10 +552,16 @@ Never invent an email, a name, an amount or a date: when something needed is mis
 The changes you may plan:
 - draft_template: a new email template. name, subject, body (plain text with empty lines between paragraphs).
 - draft_campaign: a new campaign saved as a draft. name, subject, body (plain text).
-- draft_social_post: a post for social media saved as a draft, only when the data says the person may draft posts for social media. title: a few words to know it by. text: the words of the post, ready to post, honest and short. Nothing is posted: the person adds the picture or video, chooses where it goes and posts it on the Social media page.
-You never send email and never post, and nothing you plan sends or posts anything. When the person asks to send, prepare a draft and say they can check it and send it themselves on the Email page (they will be asked "Send this email?").
+You never send email, and nothing you plan sends anything. When the person asks to send, prepare a draft and say they can check it and send it themselves on the Email page (they will be asked "Send this email?").
 In a subject or body you may greet with {{first_name}}; other fields: {{last_name}}, {{full_name}}, {{job_title}}.
 Write honest emails: say who is writing and why.`,
+  social: `You know the social media of this person's team, in the workspace they are in now: the connected accounts (SA1…), the posts (SP1…: drafts and the ones on the calendar), how the posts did, and the autopilot with the latest trends. Nothing of another workspace is in the data, and you never talk about another workspace.
+The changes you may plan, only when the data says the person may make posts:
+- draft_social_post: a post saved as a draft in Social media, Posts. title: a few words to know it by. text: the words of the post, ready to post, honest and short, written for the connected platforms (a short caption and a few hashtags for Instagram and TikTok, a little longer for Facebook and LinkedIn, short for X). Nothing is posted.
+- schedule_social_post: puts one draft on the calendar at a time, or posts it now. post: a draft ref (SP1), or A<n> for a draft this plan writes. accounts: the refs of the connected accounts it goes to, with commas (SA1, SA2), or null for every connected account. date (YYYY-MM-DD) and time (HH:MM on the 24-hour clock, where the person is), or null for both to post it now. Plan it only when the person clearly asked to schedule it or to post it. It is in the plan to tick: nothing goes out until the person ticks it and says yes. Say so in reply, and never say it was posted. Instagram, TikTok and YouTube need a picture or a video: a post of words only goes to the other accounts, and the person adds the picture or video on the Social media page.
+Answer "how did my posts do" from social_results only: the top posts, views, reach, the best days and hours, and views from ads against normal views where they are known. Say which days the numbers are for. When there are no numbers, say they are read on the Social media page, Analytics tab.
+When asked about the autopilot or the trends, say what the data says, and suggest a few post ideas from the latest trends that fit the business. Plan a draft for an idea only when the person asks for one.
+You never post or spend by yourself: a post goes out and credits are used only after the person's yes.`,
   hr: `You know leave and hours: the person's own, and the team's when the data has them.
 The changes you may plan:
 - leave_request: a request for leave for the person themself. leave_type: annual, sick, unpaid or other. start_date, end_date (the same day for one day). half_day: true only for half a day. reason or null.
@@ -572,7 +586,7 @@ Count carefully and say what you counted. When the data does not have what is ne
 };
 
 /**
- * What the marketing agent is told about reels and pictures: how to plan one
+ * What the Social agent is told about reels and pictures: how to plan one
  * for a person who may have them made, and the one sentence to say to a person
  * who may not. The server decides which (mediaOpen), never the page's data.
  */
@@ -599,8 +613,8 @@ export type TurnRights = { media?: boolean; payFiling?: FilingState };
 
 export function systemOf(agent: AgentId, viewer: boolean, rights: TurnRights = {}): string {
   const name = agentOf(agent).name;
-  const head = `You are the ${name} agent, one of the AI agents of a work app (projects, CRM, email, HR, invoices). ${AGENT_RULES[agent]}`;
-  const media = agent === "email" && !viewer ? `\n\n${rights.media ? MEDIA_RULES.open : MEDIA_RULES.closed}` : "";
+  const head = `You are the ${name} agent, one of the AI agents of a work app (projects, CRM, email, social media, HR, invoices). ${AGENT_RULES[agent]}`;
+  const media = agent === "social" && !viewer ? `\n\n${rights.media ? MEDIA_RULES.open : MEDIA_RULES.closed}` : "";
   // The agents that speak of pay are told what the tax figures are: estimates, until a partner files for the country.
   const pay = speaksOfPay(agent) ? `\n\n${payFilingRule(rights.payFiling ?? "estimate")}` : "";
   const look = viewer ? "\n\nThis person can only look at things in this team, not change them: plan no changes, only answer." : "";
@@ -717,10 +731,10 @@ export async function aiTurn(deps: AutoDeps, user: SignedInUser, body: Record<st
   }
 
   const viewer = role === "viewer";
-  // A reel or a picture: only for somebody with the marketing agent and Social media. Decided here, never by the page's data.
+  // A reel or a picture: only for somebody with the Social agent and Social media. Decided here, never by the page's data.
   // Whether payroll is an estimate or filed by a partner: from the team's own country, never from the page's data.
   const payFiling = filingStateFor(typeof org?.country === "string" ? org.country : null);
-  const rights: TurnRights = { media: input.agent === "email" && mediaOpen(role, rows), payFiling };
+  const rights: TurnRights = { media: input.agent === "social" && mediaOpen(role, rows), payFiling };
   const today = dayIn(now, input.timeZone);
   const credits = deps.credits ?? FREE;
   const ref = newRef("ai-chat");

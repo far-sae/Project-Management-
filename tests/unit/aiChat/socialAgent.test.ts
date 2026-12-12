@@ -3,7 +3,7 @@
 // trends), writes posts as drafts, and may put a draft on the calendar or post
 // it. That last one is careful: it starts unticked, in red, and nothing goes
 // out until the person ticks it and says "Yes, do it".
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyItems, type AiServices } from '@/lib/aiChat/apply';
 import { dataFor } from '@/lib/aiChat/data';
 import { resolvePlan } from '@/lib/aiChat/plan';
@@ -146,6 +146,15 @@ const draft = { type: 'draft_social_post' as const, title: 'Spin class', text: '
 const schedule = { type: 'schedule_social_post' as const, post: 'SP1', accounts: null as string | null, date: '2026-12-11' as string | null, time: '09:00' as string | null };
 
 describe('the Social agent plans', () => {
+  // "Today" is the test team's Monday 7 December, for the yes too.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(at('2026-12-07T10:00:00Z'));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('a post written for the person is saved as a draft in Social → Posts; nothing is posted', async () => {
     const plan = resolvePlan('social', [draft], ctx());
     expect(plan.items[0]).toMatchObject({ kind: 'draft_social_post', workspaceId: WS, danger: false });
@@ -176,7 +185,7 @@ describe('the Social agent plans', () => {
 
   it('is left out for a post that is not a draft, a time that is past, no account that can take it, or no right to post', () => {
     expect(resolvePlan('social', [{ ...schedule, post: 'SP2' }], ctx()).notes).toEqual(['“Open day” is not a draft, so it was not put on the calendar again.']);
-    expect(resolvePlan('social', [{ ...schedule, date: '2026-12-07', time: '08:00' }], ctx()).notes).toEqual(['That time has passed, so the post was not put on the calendar.']);
+    expect(resolvePlan('social', [{ ...schedule, accounts: 'SA2', date: '2026-12-06', time: '08:00' }], ctx()).notes).toEqual(['That time has passed, so the post was not put on the calendar.']);
     expect(resolvePlan('social', [{ ...schedule, accounts: 'SA1' }], ctx()).items).toEqual([]);
     expect(resolvePlan('social', [schedule], ctx({ rights: { ...RIGHTS, canPostSocial: false } }))).toEqual({ items: [], notes: ['Social media is not open for you, so the post was left out.'] });
     expect(resolvePlan('social', [{ ...schedule, post: 'SP7' }], ctx()).notes).toEqual(['A post to put on the calendar was left out: it could not be found.']);

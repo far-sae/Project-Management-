@@ -5,6 +5,7 @@
 // in plain words. Nothing is changed here.
 import { agentOf, MEDIA_CLOSED_MESSAGE, MEDIA_PER_PLAN_MAX, mediaAskOf, type RawAction } from '../../../api/_automation/shared/aiChat';
 import type { ProjectAiChanges, ProjectAiPerson, ProjectAiPriority } from '../../../api/_automation/shared/projectAi';
+import { isPlatform, PLATFORM_NAME, postProblems } from '../../../api/_social/shared/platforms';
 import { OUTCOMES, type CallOutcome } from '../../../api/_voice/shared/types';
 import { orgRoleChoices } from '@/lib/adminPowers';
 import { isValidTimeZone } from '@/lib/companyTime';
@@ -13,6 +14,7 @@ import { loggedDescription } from '@/lib/crmLoggedActivity';
 import { countLeaveDays, LEAVE_TYPE_LABEL } from '@/lib/leave';
 import { ACCESS_PAGES } from '@/lib/memberAccess';
 import { PROJECTS_FULL_MESSAGE } from '@/lib/publicError';
+import { optionsFor } from '@/lib/socialCompose';
 import type { AgentId, AiCtx, CtxColumn, CtxLead, CtxProject, InvoiceLine, PlanItem, PlanPayload, ResolvedPlan, TeamRole } from './types';
 
 /** The columns a new project starts with (the app's own five). */
@@ -1096,7 +1098,8 @@ export function resolvePlan(agent: AgentId, raw: RawAction[], ctx: AiCtx, firstN
           notes.add('A social post without words was left out.');
           return null;
         }
-        const workspaceId = ctx.workspaceId ?? ctx.workspaces[0]?.id ?? null;
+        // Kept in the workspace whose Social media the agent read: the one the person is in.
+        const workspaceId = ctx.social?.workspaceId ?? ctx.workspaceId ?? ctx.workspaces[0]?.id ?? null;
         if (!workspaceId) {
           notes.add('The social post was left out: posts are kept in a workspace, and there is none yet.');
           return null;
@@ -1110,6 +1113,93 @@ export function resolvePlan(agent: AgentId, raw: RawAction[], ctx: AiCtx, firstN
             'Saved as a draft on the Social media page. You add the picture or video, choose where it goes and post it yourself.',
           ],
           needs: null,
+        });
+      }
+
+      case 'schedule_social_post': {
+        if (!ctx.rights.canPostSocial) {
+          notes.add('Social media is not open for you, so the post was left out.');
+          return null;
+        }
+        const social = ctx.social;
+        if (!social) {
+          notes.add('The post was not put on the calendar: Social media could not be read.');
+          return null;
+        }
+        // The post: a draft of the list (SP1), or one this plan writes (A1).
+        const listed = byRef(social.posts, a.post);
+        const fresh = listed ? null : earlier(a.post, 'draft_social_post');
+        if (!listed && !fresh) {
+          notes.add('A post to put on the calendar was left out: it could not be found.');
+          return null;
+        }
+        if (listed && !listed.draft) {
+          notes.add(`“${listed.title}” is not a draft, so it was not put on the calendar again.`);
+          return null;
+        }
+        const title = listed ? listed.title : (fresh as Extract<PlanItem, { kind: 'draft_social_post' }>).title;
+        const text = listed ? listed.text : (fresh as Extract<PlanItem, { kind: 'draft_social_post' }>).text;
+        const media = listed?.media ?? null;
+        // The accounts: the ones named, or every connected one. Each must be able to take this post as it is.
+        const asked = (a.accounts ?? '').split(/[\s,;]+/).map((r) => r.trim()).filter(Boolean);
+        const chosen = asked.length > 0 ? asked.map((r) => byRef(social.accounts, r)) : social.accounts.filter((x) => x.connected);
+        if (chosen.some((x) => !x)) notes.add('An account that could not be found was left out.');
+        const shared = { title, text, tags: [] as string[] };
+        const going: Extract<PlanPayload, { kind: 'schedule_social_post' }>['accounts'] = [];
+        for (const account of chosen) {
+          if (!account) continue;
+          if (!isPlatform(account.provider)) continue;
+          const name = PLATFORM_NAME[account.provider];
+          if (!account.connected) {
+            notes.add(`${name} is not connected, so it was left out. Connect it on the Social media page, Accounts tab.`);
+            continue;
+          }
+          const options = optionsFor(account.provider, shared, undefined) as unknown as Record<string, unknown>;
+          const problems = postProblems(account.provider, optionsFor(account.provider, shared, undefined), media);
+          if (problems.length > 0) {
+            notes.add(`${name}: ${problems[0]} So it was left out.`);
+            continue;
+          }
+          going.push({ accountId: account.id, provider: account.provider, name, options });
+        }
+        if (going.length === 0) {
+          notes.add(chosen.length === 0 ? 'No account is connected yet, so the post was not put on the calendar.' : 'No connected account can take this post as it is, so it was not put on the calendar.');
+          return null;
+        }
+        // When: a day and a time where the person is, or now.
+        const dayAsked = oneLine(a.date, 10);
+        const timeAsked = oneLine(a.time, 5);
+        let day: string | null = null;
+        let time: string | null = null;
+        if (dayAsked || timeAsked) {
+          day = realDay(dayAsked, ctx.today);
+          time = /^([01]\d|2[0-3]):[0-5]\d$/.test(timeAsked) ? timeAsked : null;
+          if (!day || !time) {
+            notes.add('The post was not put on the calendar: it needs a real day and a time (such as 09:00).');
+            return null;
+          }
+          const [y, m, d] = day.split('-').map(Number);
+          const [hh, mm] = time.split(':').map(Number);
+          if (new Date(y, m - 1, d, hh, mm).getTime() <= (ctx.nowMs ?? Date.now())) {
+            notes.add('That time has passed, so the post was not put on the calendar.');
+            return null;
+          }
+        }
+        const names = going.map((g) => g.name);
+        const where = names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+        const now = day === null;
+        return push({
+          kind: 'schedule_social_post', workspaceId: social.workspaceId, postId: listed?.id ?? null, postItem: fresh?.id ?? null, title, text, media,
+          accounts: going, day, time,
+          head: now ? `Post now on ${where}: “${title}”` : `Schedule “${title}” for ${dayText(day)} at ${time} on ${where}`,
+          details: [
+            `“${text.length > 300 ? `${text.slice(0, 300)}…` : text}”`,
+            now
+              ? 'It goes out only if you tick it and press “Yes, do it”. Then it is posted straight away.'
+              : 'It goes out only if you tick it and press “Yes, do it”. You can still change or stop it on the Social media page before then.',
+          ],
+          needs: fresh?.id ?? null,
+          danger: true,
         });
       }
 

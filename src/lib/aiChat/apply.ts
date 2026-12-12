@@ -10,6 +10,8 @@
 import { publicMessage } from '@/lib/publicError';
 import { applyPlan, localDay } from '@/lib/projectAi/applyPlan';
 import type { ProjectAiAction } from '../../../api/_automation/shared/projectAi';
+import type { NewSocialPosts } from '@/services/supabase/social';
+import { dayText } from './plan';
 import type { ItemResult, InvoiceLine, PlanItem } from './types';
 
 /** The services a change goes through. The page uses the real ones; tests hand in their own. */
@@ -78,8 +80,14 @@ export type AiServices = {
   recordPayment(workspaceId: string, invoiceId: string, payment: { revision: number; amount: string; paidOn: string; method: string; reference: string }): Promise<unknown>;
   /** The company's own name, currency and time zone: only what is given changes. */
   updateCompany(organizationId: string, changes: { name?: string; currency?: string; timeZone?: string }): Promise<unknown>;
-  /** A post for social media, saved as a draft. Nothing is posted. */
-  draftSocialPost(input: { organizationId: string; workspaceId: string; title: string; body: string; userId: string }): Promise<unknown>;
+  /** A post for social media, saved as a draft. Nothing is posted. Answers with the draft's id. */
+  draftSocialPost(input: { organizationId: string; workspaceId: string; title: string; body: string; userId: string }): Promise<{ id: string } | void>;
+  /** One post for each account, approved by the person, going out at `scheduledAt` (now when left out). The composer's own way. */
+  scheduleSocialPosts(input: NewSocialPosts): Promise<string>;
+  /** Drafts taken out of the list once they are on the calendar. */
+  removeSocialDrafts(ids: string[]): Promise<void>;
+  /** Asks the server to send what is due now, instead of at its next run. */
+  publishSocialNow(): Promise<void>;
 };
 
 /** Who makes the changes, in which team. `hr`: they can open the HR page (the link to their leave). */
@@ -287,7 +295,10 @@ export async function realServices(): Promise<AiServices> {
         ...(changes.currency || changes.timeZone ? { settings } : {}),
       });
     },
-    draftSocialPost: (input) => social.createSocialContent(input),
+    draftSocialPost: async (input) => ({ id: await social.createSocialContent(input) }),
+    scheduleSocialPosts: (input) => social.createSocialPosts(input),
+    removeSocialDrafts: (ids) => social.deleteSocialContent(ids),
+    publishSocialNow: () => social.runSocialPublish(),
   };
 }
 
@@ -531,9 +542,38 @@ async function applyOne(item: PlanItem, actor: AiActor, s: AiServices, made: Map
       await s.updateCompany(org, { ...item.changes });
       return { message: 'Changed.', link: { to: '/settings?tab=organization', label: 'Open the settings' } };
 
-    case 'draft_social_post':
-      await s.draftSocialPost({ organizationId: org, workspaceId: item.workspaceId, title: item.title, body: item.text, userId: actor.userId });
-      return { message: 'Saved as a draft. It was not posted.', link: { to: '/social', label: 'Open Social media' } };
+    case 'draft_social_post': {
+      const draft = await s.draftSocialPost({ organizationId: org, workspaceId: item.workspaceId, title: item.title, body: item.text, userId: actor.userId });
+      const id = draft && typeof draft === 'object' && typeof draft.id === 'string' ? draft.id : '';
+      return { message: 'Saved as a draft. It was not posted.', link: { to: '/social', label: 'Open Social media' }, ...(id ? { made: { id, name: item.title, workspaceId: item.workspaceId } } : {}) };
+    }
+
+    // Only ever here after the person ticked it (it starts unticked) and pressed "Yes, do it".
+    case 'schedule_social_post': {
+      const draftId = item.postId ?? from(item.postItem)?.id ?? null;
+      const now = item.day === null || item.time === null;
+      let scheduledAt: Date | undefined;
+      if (!now) {
+        const [y, m, d] = (item.day as string).split('-').map(Number);
+        const [hh, mm] = (item.time as string).split(':').map(Number);
+        // The day and the time are the person's own: their clock, their time zone.
+        scheduledAt = new Date(y, m - 1, d, hh, mm, 0);
+        if (scheduledAt.getTime() <= Date.now()) throw new PlainError('That time has passed. Ask again with a new time.');
+      }
+      await s.scheduleSocialPosts({
+        organizationId: org, workspaceId: item.workspaceId, userId: actor.userId, title: item.title, body: item.text, media: item.media,
+        ...(scheduledAt ? { scheduledAt } : {}),
+        posts: item.accounts.map((a) => ({ accountId: a.accountId, options: a.options })),
+      });
+      // The draft is on the calendar now: it leaves the drafts. When that fails it only stays there too.
+      if (draftId) await s.removeSocialDrafts([draftId]).catch(() => undefined);
+      if (now) {
+        // Not waited for: a video can take minutes, and the Social media page shows each account's result as it comes.
+        void s.publishSocialNow().catch(() => undefined);
+        return { message: 'Posting now. A video can take a few minutes.', link: { to: '/social', label: 'Open Social media' } };
+      }
+      return { message: `Scheduled for ${dayText(item.day)} at ${item.time}. You can change or stop it on the Social media page.`, link: { to: '/social', label: 'Open Social media' } };
+    }
 
     // A reel or a picture is not made here: the AI page has the AI Studio make it and shows it in the chat (src/lib/aiChat/media.ts).
     case 'make_media':

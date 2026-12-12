@@ -63,11 +63,12 @@ const wideScreen = (): boolean => typeof window.matchMedia !== 'function' || win
 const EXAMPLES: Array<{ agent: AgentId; text: string; media?: boolean }> = [
   { agent: 'projects', text: 'Create a project for our new website with 5 tasks, due next Friday' },
   { agent: 'reports', text: 'Which tasks are overdue, and who has them?' },
-  { agent: 'email', text: 'Make a reel about our December offer', media: true },
+  { agent: 'social', text: 'Make a reel about our December offer', media: true },
   { agent: 'sales', text: 'Add a lead Priya Nair from Northwind Studio and a follow-up for Friday' },
   { agent: 'email', text: 'Draft an email to welcome new clients' },
   { agent: 'hr', text: 'Book annual leave from 21 to 24 December' },
   { agent: 'money', text: 'How much is unpaid on our invoices?' },
+  { agent: 'social', text: 'How did my posts do this month?' },
 ];
 
 let localIds = 0;
@@ -259,8 +260,8 @@ export const AiPage: React.FC = () => {
       setError('No agent is open for you. Ask the owner of your team.');
       return;
     }
-    // Other work in the same message goes to its agents. The marketing agent says the sentence itself; without it the page does.
-    const notice = noMedia && !declined && !agents.includes('email') ? MEDIA_CLOSED_MESSAGE : undefined;
+    // Other work in the same message goes to its agents. The Social agent says the sentence itself; without it the page does.
+    const notice = noMedia && !declined && !agents.includes('social') ? MEDIA_CLOSED_MESSAGE : undefined;
     setBusy(true);
     setError(null);
     setText('');

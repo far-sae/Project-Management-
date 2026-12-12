@@ -4,7 +4,10 @@
 // No ids ever leave the page: the refs stand in for them.
 import { AI_DATA_CHARS_MAX, AI_DATA_LINE_MAX, AI_DATA_LINES_MAX, type AiDataSection } from '../../../api/_automation/shared/aiChat';
 import { PAY_FILING_SECTION, payFilingLines, speaksOfPay } from '../../../api/_payroll/shared/filing';
+import { isPlatform, PLATFORM_NAME } from '../../../api/_social/shared/platforms';
+import type { Performance } from '@/lib/socialPerformance';
 import { isDoneColumn, leadName, TEAM_ROLE_NAME } from './plan';
+import { whenIn } from './read';
 import type { AgentId, AiCtx } from './types';
 
 /** The most of each kind of thing one turn sends: the newest first, as the readers sort them. */
@@ -158,6 +161,83 @@ function invoices(ctx: AiCtx): AiDataSection {
   };
 }
 
+const n = (v: number) => Math.round(v).toLocaleString('en-GB');
+const pct = (v: number | null) => (v === null ? 'not known' : `${(Math.round(v * 10) / 10).toLocaleString('en-GB')}%`);
+const platformName = (p: string) => (isPlatform(p) ? PLATFORM_NAME[p] : p ? p[0].toUpperCase() + p.slice(1) : 'Other');
+const snippet = (text: string, max = 200) => {
+  const t = text.replace(/\s+/g, ' ').trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+};
+const AUTOPILOT_MODE: Record<string, string> = { off: 'Off', ask: 'Ask me first', auto: 'Fully automatic' };
+const NOTE_WORDS: Record<string, string> = { study: 'Study of your pages', plan: 'Plan', problem: 'Needs your attention' };
+
+/** How the posts did, from the same figures as Social → Analytics (the last 30 days). */
+function socialResults(p: Performance, zone: string): string[] {
+  if (!p.known) return ['No numbers have been read from the pages yet.'];
+  if (!p.any) return ['No posts went out in the last 30 days.'];
+  const t = p.totals;
+  const lines = [
+    `Last 30 days: ${t.posts} ${t.posts === 1 ? 'post' : 'posts'}, ${n(t.views)} views, ${n(t.reach)} reach, ${n(t.engagement)} likes, comments, shares and saves; engagement rate ${pct(t.rate)}.`,
+    `The ${p.before.days} days before: ${p.before.posts} posts, ${n(p.before.views)} views, ${n(p.before.reach)} reach.`,
+  ];
+  for (const post of p.top.slice(0, 5)) {
+    const when = post.postedAt ? `posted ${whenIn(post.postedAt, zone)}` : '';
+    lines.push(bits(`Top post: ${platformName(post.platform)}${post.postType ? ` ${post.postType}` : ''}`, `"${snippet(post.caption || 'No caption', 120)}"`, `${n(post.views)} views`, `${n(post.reach)} reach`, when));
+  }
+  for (const row of p.byPlatform) lines.push(bits(`On ${platformName(row.platform)}`, `${row.posts} posts`, `${n(row.views)} views`, `${n(row.reach)} reach`, `engagement rate ${pct(row.rate)}`));
+  const days = p.byWeekday.filter((d) => d.posts > 0).sort((a, b) => b.avgViews - a.avgViews).slice(0, 3);
+  if (days.length > 0) lines.push(`Best days: ${days.map((d) => `${d.label} (${n(d.avgViews)} views a post, ${d.posts} posts)`).join(', ')}.`);
+  const hours = p.byHour.filter((h) => h.posts > 0).sort((a, b) => b.avgViews - a.avgViews).slice(0, 3);
+  if (hours.length > 0) lines.push(`Best hours: ${hours.map((h) => `${String(h.hour).padStart(2, '0')}:00 (${n(h.avgViews)} views a post, ${h.posts} posts)`).join(', ')}.`);
+  lines.push(
+    p.ads.any
+      ? `From ads vs normal: ${n(p.ads.adViews)} views from ads and ${n(p.ads.organicViews)} normal views (${pct(p.ads.share)} from ads), from the ${p.ads.posts} posts whose platform says which is which.`
+      : 'From ads vs normal: not known; the platforms did not say which views came from ads.',
+  );
+  return lines;
+}
+
+/** Social media of the workspace the person is in: what they may do, the accounts, the posts, the numbers, the autopilot and the trends. */
+function social(ctx: AiCtx): AiDataSection[] {
+  const s = ctx.social;
+  const may = ctx.rights.canPostSocial
+    ? ['You may make posts for social media and put them on the calendar.']
+    : ['You may not make posts for social media.'];
+  if (!s) return [{ name: 'you_may', lines: may }, { name: 'social', lines: ['Social media could not be read.'] }];
+  const account = new Map(s.accounts.map((a) => [a.id, a]));
+  const out: AiDataSection[] = [
+    { name: 'you_may', lines: may },
+    { name: 'social_workspace', lines: [`Everything below is of the workspace ${s.workspaceName || 'you are in'} only.`] },
+    { name: 'social_accounts', lines: orNone(s.accounts.map((a) => bits(`${a.ref} ${platformName(a.provider)}`, a.name, a.connected ? 'connected' : 'not connected')), 'No accounts connected yet.') },
+    {
+      name: 'social_posts',
+      lines: orNone(s.posts.map((p) => {
+        const on = p.accountId ? account.get(p.accountId) : undefined;
+        return bits(
+          `${p.ref} ${p.title || 'Post'}`,
+          `${p.status.replace(/_/g, ' ')}${p.when ? ` ${p.when}` : ''}`,
+          p.media ? (p.media.kind === 'video' ? 'video' : 'picture') : 'no picture or video',
+          on && `on ${platformName(on.provider)}`,
+          `"${snippet(p.text)}"`,
+        );
+      }), 'No posts yet.'),
+    },
+    { name: 'social_results', lines: s.results ? socialResults(s.results, ctx.timeZone) : ['The numbers of the posts could not be read.'] },
+  ];
+  if (s.autopilot) {
+    const a = s.autopilot;
+    out.push({
+      name: 'social_autopilot',
+      lines: [
+        bits(`Autopilot: ${AUTOPILOT_MODE[a.mode] ?? a.mode}`, `${a.postsPerWeek} posts a week`, `${a.jobs.waiting} pictures or videos waiting`, `${a.jobs.running} being made`, `${a.jobs.failed} failed`),
+        ...a.notes.map((note) => bits(NOTE_WORDS[note.kind] ?? note.kind, note.title, snippet(note.body, 300))),
+      ],
+    });
+  }
+  if (s.trends) out.push({ name: 'social_trends', lines: orNone(s.trends.map((t) => `${t.title}: ${t.line}`), 'No trends read yet.') });
+  return out;
+}
+
 const CLOSED_WORDS: Record<NonNullable<AiCtx['closed']>[number], string> = {
   projects: 'projects and tasks', crm: 'the CRM (leads and deals)', email: 'email', hr: "the team's leave and hours", invoices: 'invoices',
 };
@@ -184,7 +264,9 @@ function sectionsFor(agent: AgentId, ctx: AiCtx): AiDataSection[] {
         ...(ctx.companies ? [{ name: 'companies', lines: orNone(ctx.companies.slice(0, DATA_LIMITS.companies).map((c) => c.name), 'No companies yet.') }] : []),
       ];
     case 'email':
-      return [you(ctx), ...(ctx.rights.canPostSocial ? [{ name: 'you_may', lines: ['You may draft posts for social media.'] }] : []), ...email(ctx)];
+      return [you(ctx), ...email(ctx)];
+    case 'social':
+      return [you(ctx), ...social(ctx)];
     case 'hr':
       return [
         you(ctx),

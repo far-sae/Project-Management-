@@ -1,7 +1,7 @@
 // An agent's face: its colour and icon in a circle. While it works, a soft
 // ring breathes around it (still for people who asked for less motion).
 import React from 'react';
-import { BarChart3, FolderKanban, Handshake, Mail, Sparkles, UserCheck, Wallet, type LucideIcon } from 'lucide-react';
+import { BarChart3, FolderKanban, Handshake, Mail, Megaphone, Sparkles, UserCheck, Wallet, type LucideIcon } from 'lucide-react';
 import { agentOf, type AgentDef, type AgentId } from '../../../api/_automation/shared/aiChat';
 import { cn } from '@/lib/utils';
 
@@ -9,6 +9,7 @@ const ICONS: Record<AgentDef['icon'], LucideIcon> = {
   'folder-kanban': FolderKanban,
   handshake: Handshake,
   mail: Mail,
+  megaphone: Megaphone,
   'user-check': UserCheck,
   wallet: Wallet,
   'bar-chart': BarChart3,
