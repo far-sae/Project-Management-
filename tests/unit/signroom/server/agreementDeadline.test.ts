@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agreementAction, getAgreement } from "../../../../api/_signroom/agreements";
 import { cancelAgreement, changeDeadline, DEADLINE_SETUP_MESSAGE, sendAgreement } from "../../../../api/_signroom/agreementSend";
 import { sha } from "../../../../api/_signroom/billing";
+import { agreementReminders } from "../../../../api/_signroom/reminders";
 import { actionOf, route } from "../../../../api/_signroom/router";
 import { agreementGuestAction, findInvitation } from "../../../../api/_signroom/signGuest";
 import type { Agreement } from "../../../../api/_signroom/shared/types";
@@ -222,6 +223,8 @@ describe("the automatic reminders follow the new deadline", () => {
 
     await changeDeadline(t.deps, OWNER, a.id, { deadline: "2026-12-24" }, ORIGIN);
     expect(t.store.reminderPlans()[0].dueDate).toBe("2026-12-24");
+    // The agreement's page shows the new date's two reminders, not the one sent for the old date.
+    expect((await agreementReminders(t.deps, OWNER, a.id)).lines.map((l) => l.text)).toEqual(["Reminder planned for 22 Dec", "Reminder planned for 24 Dec"]);
 
     // The old deadline day passes quietly.
     at("2026-12-14T09:00:00Z");

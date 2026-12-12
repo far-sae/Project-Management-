@@ -62,6 +62,8 @@ export function fakeStore(): Store & {
   reminderRows(): Reminder[];
   /** Test helper: migration 282 is not run (true): the reminders' tables are not there. */
   setRemindersMissing(missing: boolean): void;
+  /** Test helper: migration 289 is not run (true): a sent agreement's deadline cannot change, nor can an expired one open again. */
+  setDeadlineChangesMissing(missing: boolean): void;
   /** Test helpers: an address on the organisation's do-not-email list, and a person who asked to be deleted. */
   suppressEmail(workspaceId: string, address: string): void;
   eraseEmail(workspaceId: string, address: string): void;
@@ -129,6 +131,7 @@ export function fakeStore(): Store & {
   const reminderPlans: ReminderPlan[] = [];
   const reminders: Reminder[] = [];
   let remindersMissing = false;
+  let deadlineChangesMissing = false;
   /** As the database answers before migration 282 is run. */
   const needReminders = () => {
     if (remindersMissing) throw new StoreError("Could not find the table 'public.sr_reminder_plans' in the schema cache");
@@ -222,6 +225,9 @@ export function fakeStore(): Store & {
     "archivedAt", "trashedAt", "legalHold", "events", "finalSnapshot", "artifacts",
   ]);
   const FINISHED_FREE = new Set(["archivedAt", "trashedAt", "legalHold", "events", "exportedAt", "deletionAt"]);
+  /** Migration 289: what may change while awaiting signatures (the deadline too), and when an expired agreement opens again. */
+  const AWAITING_FREE = new Set([...SENT_FREE, "deadline"]);
+  const REOPEN_FREE = new Set(["status", "deadline", "lastReminderAt", "archivedAt", "trashedAt", "legalHold", "events"]);
   const BLANKABLE = ["senderId", "documentHash", "senderSignedHash", "deadline", "sendKey", "templateVersionId", "archivedAt", "trashedAt", "sentAt", "completedAt", "lastReminderAt", "exportedAt", "deletionAt", "linkOrigin"];
   const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
@@ -523,7 +529,17 @@ export function fakeStore(): Store & {
       if (cur.artifacts && !same(next.artifacts, cur.artifacts)) throw new StoreError("Completed artifacts are immutable.");
       if (cur.finalSnapshot && !same(next.finalSnapshot, cur.finalSnapshot)) throw new StoreError("The final evidence snapshot is immutable.");
       if (cur.status !== "Draft") {
-        const free = cur.status === "Awaiting signatures" || cur.status === "Finalising" ? SENT_FREE : FINISHED_FREE;
+        // Migration 289: an agreement awaiting signatures may get a new deadline, and an expired one may open again with one.
+        const reopens = !deadlineChangesMissing && cur.status === "Expired" && next.status === "Awaiting signatures";
+        if (reopens && !(typeof next.deadline === "string" && next.deadline >= new Date().toISOString().slice(0, 10)))
+          throw new StoreError("An agreement opens again only with a deadline of today or later.");
+        const free = reopens
+          ? REOPEN_FREE
+          : cur.status === "Awaiting signatures" && !deadlineChangesMissing
+            ? AWAITING_FREE
+            : cur.status === "Awaiting signatures" || cur.status === "Finalising"
+              ? SENT_FREE
+              : FINISHED_FREE;
         for (const k of new Set([...Object.keys(next), ...Object.keys(cur)]))
           if (!free.has(k) && k !== "rowVersion" && k !== "updated" && !same(next[k], (cur as Record<string, unknown>)[k]))
             throw new StoreError("Sent and finished agreements cannot change.");
@@ -956,6 +972,9 @@ export function fakeStore(): Store & {
     reminderRows: () => reminders.map(clone),
     setRemindersMissing(missing) {
       remindersMissing = missing;
+    },
+    setDeadlineChangesMissing(missing) {
+      deadlineChangesMissing = missing;
     },
     suppressEmail(workspaceId, address) {
       const w = tcWorkspaces.get(workspaceId.toLowerCase());

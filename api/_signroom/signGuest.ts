@@ -272,6 +272,8 @@ async function documentView(d: MailDeps, s: SignSession, first: StoredAgreement,
       // Sent to read: the page offers the document and no signing.
       ...(asksForSignature(a) ? {} : { needsSignature: false }),
       fields: s.purpose === "sign" ? ownFields(a, me.id) : [],
+      // The day to sign by, as it is now: the sender may have moved it since the document was sent.
+      ...(s.purpose === "sign" && a.deadline ? { deadline: a.deadline } : {}),
       pages: a.pages,
       consent: a.frozen?.consent,
       content: a.sourceKind === "authored" ? a.content : "",

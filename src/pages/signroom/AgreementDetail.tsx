@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ConfirmSend } from '@/components/common/ConfirmSend';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
-  ArrowRight, Check, ChevronLeft, Copy, Download, FileText, Loader2, Lock, RotateCcw, Send, ShieldCheck, Trash2,
+  ArrowRight, CalendarClock, Check, ChevronLeft, Copy, Download, FileText, Loader2, Lock, PencilLine, RotateCcw, Send, ShieldCheck, Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
@@ -24,6 +24,7 @@ import { Card, Notice } from '@/components/signroom/agreements/Card';
 import { SenderFirstSigning } from '@/components/signroom/agreements/SenderFirstSigning';
 import { TextPromptDialog } from '@/components/signroom/agreements/TextPromptDialog';
 import { DeleteAgreementButton } from '@/components/signroom/agreements/DeleteAgreement';
+import { canChangeDeadline, ChangeDeadlineDialog, expiredByDeadline } from '@/components/signroom/agreements/ChangeDeadline';
 import {
   downloadAgreementPdf, exportEvidence, messageOf, type AgreementArtifactKind,
 } from '@/components/signroom/agreements/files';
@@ -33,7 +34,10 @@ import { usePartOpen } from '@/hooks/usePartOpen';
 /** How often an agreement that is out for signature is checked for progress. */
 const REFRESH_MS = 3000;
 
-type Ask = 'cancel' | 'hold' | 'delete' | null;
+type Ask = 'cancel' | 'hold' | 'delete' | 'deadline' | 'redo' | null;
+
+/** The reason "Change and send again" gives when it cancels: the signers read it in their cancellation email. */
+const REDO_REASON = 'The sender is changing it and will send a new version.';
 
 /** One agreement after it has left the editor: who has signed, the files, and what the sender can still do. */
 export const AgreementDetailPage: React.FC = () => {
@@ -135,6 +139,49 @@ export const AgreementDetailPage: React.FC = () => {
       );
     } catch (e) {
       toast.error(messageOf(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** "Change deadline": a new date, and (switched on) a short email to each signer who has not signed. */
+  const saveDeadline = async (deadline: string, notify: boolean) => {
+    const reopens = expiredByDeadline(a);
+    setBusy(true);
+    try {
+      const next = await client.call<Agreement>(`agreements/${a.id}/deadline`, { deadline, notify });
+      setA(next);
+      setAsk(null);
+      toast.success(
+        reopens
+          ? notify ? 'Deadline changed. It is open again, and the signers got new links.' : 'Deadline changed. It is open again. Press Resend invitations to send new links.'
+          : notify ? 'Deadline changed. The signers got an email.' : 'Deadline changed.',
+      );
+    } catch (e) {
+      toast.error(messageOf(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** "Change and send again": the sent one is cancelled (its links stop), then an editable copy opens. */
+  const redo = async () => {
+    setBusy(true);
+    try {
+      setA(await client.call<Agreement>(`agreements/${a.id}/cancel`, { reason: REDO_REASON }));
+    } catch (e) {
+      toast.error(messageOf(e));
+      setBusy(false);
+      return;
+    }
+    try {
+      const copy = await client.call<Agreement>(`agreements/${a.id}/duplicate`, {});
+      toast.success('Cancelled. Change the copy and send it again.');
+      navigate(`/crm/agreements/${copy.id}/edit`);
+    } catch (e) {
+      // The cancel stands: "Duplicate as draft" on this page makes the copy.
+      setAsk(null);
+      toast.error(`Cancelled, but the copy could not be made. Press Duplicate as draft. ${messageOf(e)}`);
     } finally {
       setBusy(false);
     }
@@ -310,16 +357,28 @@ export const AgreementDetailPage: React.FC = () => {
                   })}
                 </ul>
               )}
-              {a.status === 'Awaiting signatures' && (
+              {(a.status === 'Awaiting signatures' || canChangeDeadline(a)) && (
                 <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3">
-                  {may.send && (
+                  {a.status === 'Awaiting signatures' && may.send && (
                     <Button variant="outline" disabled={busy} onClick={() => setAskResend(true)}>
                       <Send aria-hidden /> Resend invitations
                     </Button>
                   )}
-                  <Button variant="ghost" className="text-destructive hover:text-destructive" disabled={busy} onClick={() => setAsk('cancel')}>
-                    Cancel agreement
-                  </Button>
+                  {canChangeDeadline(a) && (
+                    <Button variant="outline" disabled={busy} onClick={() => setAsk('deadline')}>
+                      <CalendarClock aria-hidden /> Change deadline
+                    </Button>
+                  )}
+                  {a.status === 'Awaiting signatures' && (
+                    <>
+                      <Button variant="outline" disabled={busy} onClick={() => setAsk('redo')}>
+                        <PencilLine aria-hidden /> Change and send again
+                      </Button>
+                      <Button variant="ghost" className="text-destructive hover:text-destructive" disabled={busy} onClick={() => setAsk('cancel')}>
+                        Cancel agreement
+                      </Button>
+                    </>
+                  )}
                 </div>
               )}
             </Card>
@@ -401,7 +460,7 @@ export const AgreementDetailPage: React.FC = () => {
             {/* The automatic reminders: what is planned, what went, and "Stop reminders". Kept beside the signing record below, never in it. */}
             {a.status !== 'Draft' && !toRead && (
               <ReminderBox
-                key={`${a.status}:${a.participants.map((p) => p.progress).join()}`}
+                key={`${a.status}:${a.deadline}:${a.participants.map((p) => p.progress).join()}`}
                 what="agreement"
                 path={`agreements/${a.id}/reminders`}
                 to={a.participants.filter((p) => p.role === 'signer' && p.progress !== 'signed').map((p) => p.name || p.email).join(', ') || 'the signers'}
@@ -504,6 +563,31 @@ export const AgreementDetailPage: React.FC = () => {
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               Schedule deletion
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <ChangeDeadlineDialog
+        open={ask === 'deadline'}
+        onOpenChange={(open) => { if (!open) setAsk(null); }}
+        agreement={a}
+        busy={busy}
+        maySend={may.send}
+        onSave={(deadline, notify) => void saveDeadline(deadline, notify)}
+      />
+      <AlertDialog open={ask === 'redo'} onOpenChange={(open) => { if (!open && !busy) setAsk(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Change and send again?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This cancels the one you sent. Its links stop working. A copy opens for you to change and send. Go on?
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Keep it</AlertDialogCancel>
+            <AlertDialogAction disabled={busy} onClick={(e) => { e.preventDefault(); void redo(); }}>
+              {busy && <Loader2 className="animate-spin" aria-hidden />}
+              Go on
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

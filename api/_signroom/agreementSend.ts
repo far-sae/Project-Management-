@@ -1,15 +1,16 @@
 import { isMailboxRef } from "./crmEmailStore.js";
 import { randomUUID } from "node:crypto";
-import { completedEmail, inviteEmail, readEmail } from "./agreementEmails.js";
+import { completedEmail, deadlineEmail, inviteEmail, readEmail } from "./agreementEmails.js";
 import type { SignedInUser } from "./context.js";
-import { AppError } from "./errors.js";
+import { AppError, StoreError } from "./errors.js";
 import { openAgreement, parseFields, publicAgreement, withEvent, writeAgreement } from "./agreements.js";
 import { finalPdf, validateDrawing } from "./agreementPdf.js";
 import { choiceOf, newSecret, sha } from "./billing.js";
 import { brandingOf } from "./branding.js";
 import { AUTO_REMINDER, enqueue, queueMail, workspaceMailReady, type JobAttachment } from "./jobs.js";
 import { pdfFilename, type MailDeps } from "./mail.js";
-import { planAgreementReminders } from "./reminders.js";
+import { moveAgreementReminders, planAgreementReminders } from "./reminders.js";
+import { dayWords, isYmd, longDay } from "./shared/reminderTimes.js";
 import { acceptSignature } from "./signing.js";
 import type { StoredAgreement } from "./store.js";
 import { hasClientSlots } from "./shared/clientSigning.js";
@@ -138,6 +139,8 @@ export async function invite(
      * queued twice.
      */
     auto?: { dedupe: string; words: (link: string) => { subject: string; text: string; html: string } };
+    /** Words of its own for a hand-sent reminder (a new deadline), which stays a "reminder" email. */
+    words?: (link: string) => { subject: string; text: string; html: string };
   } = {},
 ): Promise<{ participant: Participant; jobId: string | null }> {
   const complete = purpose === "complete";
@@ -173,6 +176,7 @@ export async function invite(
     tokenId = token.id;
     const link = origin.replace(/\/+$/, "") + "/sign#access=" + raw;
     const auto = !complete && purpose === "reminder" ? opts.auto : undefined;
+    const own = !complete && purpose === "reminder" ? opts.words : undefined;
     const job = await queueMail(d, {
       workspaceId: a.workspaceId,
       agreementId: a.id,
@@ -182,7 +186,9 @@ export async function invite(
       subject: complete ? `Completed: ${a.title}` : a.subject || "Please sign: " + a.title,
       ...(auto
         ? auto.words(link)
-        : complete
+        : own
+          ? own(link)
+          : complete
           ? completedEmail({ name: p.name, company: senderCompany(ws, a), title: a.title, link })
           : inviteEmail({ name: p.name, company: senderCompany(ws, a), title: a.title, message: a.message || "", link })),
       purpose: auto ? AUTO_REMINDER : complete ? "completion" : purpose,
@@ -555,6 +561,91 @@ export async function resendInvitations(d: MailDeps, user: SignedInUser, id: str
   }
   const out = await writeInvited(d, a, invited, { type: "Invitations resent; previous links and sessions revoked", actor: user.email });
   return publicAgreement(await afterJobs(d, out, jobIds));
+}
+
+/** Said to the people who run the site when migration 289 is not run yet (the page hides it from everybody else). */
+export const DEADLINE_SETUP_MESSAGE =
+  "Changing the deadline of a sent agreement is not set up yet: run supabase/crm_setup.sql in the Supabase SQL editor, then try again.";
+/** What the database (sr_agreements_guard) says before 289 lets a sent agreement's deadline change. */
+const LOCKED = "Sent and finished agreements cannot change.";
+const EXPIRED_BY_DEADLINE = "Agreement expired";
+
+/** "20 Dec 2026": a day as the agreement's history says it. */
+const shortDay = (ymd: string) => `${dayWords(ymd)} ${ymd.slice(0, 4)}`;
+
+/**
+ * POST agreements/:id/deadline { deadline, notify }: a new deadline for an
+ * agreement that was sent. It may be waiting for signatures, or have expired
+ * because its deadline passed, which opens it again. The frozen snapshot (the
+ * deadline as sent, inside it) never changes: the agreement's own deadline is
+ * the one the signing page, the expiry and the reminders go by. One event
+ * says what changed and who changed it.
+ *
+ * With `notify` (the sender's yes to the emails), each signer who has not
+ * signed and has had a link gets a short email with a fresh link. While the
+ * agreement was waiting, their old link keeps working; an expired agreement's
+ * links were all revoked when it expired, so the new link is the one that
+ * works. Without `notify` nobody is emailed (an agreement opened again then
+ * needs "Resend invitations" before anybody can sign).
+ */
+export async function changeDeadline(d: MailDeps, user: SignedInUser, id: string, b: Body, origin: string): Promise<Agreement> {
+  const { ctx, a } = await openAgreement(d.store, user, id, "deadline");
+  const reopens = a.status === "Expired" && a.events.some((e) => e.type === EXPIRED_BY_DEADLINE);
+  if (!(a.status === AWAITING || reopens) || !asksForSignature(a))
+    throw new AppError("Only a sent agreement that is waiting for signatures, or that expired, can get a new deadline.", 409);
+  const deadline = typeof b.deadline === "string" ? b.deadline.trim() : "";
+  if (!isYmd(deadline)) throw new AppError("Choose a valid date.");
+  if (deadline < nowOf(d).toISOString().slice(0, 10)) throw new AppError("Choose today or a later date.");
+  if (deadline === a.deadline && !reopens) throw new AppError("That is already the deadline.", 409);
+  // With the switch on, the email goes to each signer invited and not signed, and to a due signer whose invitation never went.
+  const due = dueSigners(a).map((p) => p.id);
+  const told =
+    b.notify === true
+      ? a.participants.filter((p) => p.role === "signer" && p.progress !== "signed" && (p.progress !== "waiting" || due.includes(p.id)))
+      : [];
+  if (told.length) {
+    // As for resend (Rulings A5 and B18): refuse before anything changes.
+    if (!(await workspaceMailReady(d, ctx.workspace.id))) throw new AppError(UNAVAILABLE_MESSAGE, 503);
+    refuseVerdict(
+      await (d.spend ?? realSpend)(d.sb, RESEND_TOOL, "agreement:" + a.id, 5, 60),
+      (m) => `Emails for this agreement have been sent 5 times this hour. Try again in ${minutes(m)}.`,
+    );
+  }
+  const from = a.deadline ?? "";
+  const type = from ? `Deadline changed from ${shortDay(from)} to ${shortDay(deadline)}` : `Deadline set to ${shortDay(deadline)}`;
+  let out: StoredAgreement;
+  try {
+    out = await writeAgreement(d.store, a, {
+      deadline,
+      ...(reopens ? { status: AWAITING } : {}),
+      // The older repeat reminder starts counting again from the emails that go now.
+      ...(told.length ? { lastReminderAt: nowOf(d).toISOString() } : {}),
+      events: withEvent(a, type, user.email, { from, to: deadline, reopened: reopens, notified: told.length }).events,
+    });
+  } catch (e) {
+    if (e instanceof StoreError && e.message.includes(LOCKED)) throw new AppError(DEADLINE_SETUP_MESSAGE, 503);
+    throw e;
+  }
+  await moveAgreementReminders(d, out);
+  if (!told.length) return publicAgreement(out);
+
+  const invited: Participant[] = [];
+  const jobIds: string[] = [];
+  const company = senderCompany(ctx.workspace, out);
+  for (const p of told) {
+    const r =
+      p.progress === "waiting"
+        ? await invite(d, ctx.workspace, out, p, origin, "invite")
+        : await invite(d, ctx.workspace, out, p, origin, "reminder", {
+            // A link that still works is kept; an expired agreement's were all revoked, so a fresh version starts.
+            rotate: reopens,
+            words: (link) => deadlineEmail({ name: p.name, company, title: out.title, deadline: longDay(deadline), reopened: reopens, link }),
+          });
+    if (r.participant !== p) invited.push(r.participant);
+    if (r.jobId) jobIds.push(r.jobId);
+  }
+  const written = invited.length ? await writeInvited(d, out, invited) : out;
+  return publicAgreement(await afterJobs(d, written, jobIds));
 }
 
 /**
