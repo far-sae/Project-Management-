@@ -25,6 +25,9 @@ import { KLING_MODEL } from "../../../api/_social/autopilot/runway";
 import { MAKER_NO_CREDIT, MEDIA_PAUSED_SENTENCE, MEDIA_PAUSED_TITLE, packJobPrompt, unpackJobPrompt, videoLengthOf } from "../../../api/_social/shared/autopilot";
 import { STUDIO_REFUSED } from "../../../api/_social/shared/studio";
 import { fakeCredits } from "../credits/fakeCredits";
+import { MUSIC_NAME, musicPhrase, soundSentence, splitTrends, trendItemsOf } from "../../../api/_social/shared/autopilot";
+import { trendsForPlan } from "../../../api/_social/autopilot/brain";
+import { jobOf as engineJobOf } from "../../../api/_social/autopilot/engine";
 
 const WS = "11111111-1111-4111-8111-111111111111";
 const ORG = "22222222-2222-4222-8222-222222222222";
@@ -1868,5 +1871,159 @@ describe("the AI Studio's routes", () => {
       broke.d.credits = fakeCredits({ empty: true }).credits;
       expect((await ask(broke, "studio-write", { workspaceId: WS, about: "Whitening" })).code).toBe(402);
     });
+  });
+});
+
+// ── Picking the trends, and the music of the videos ──────────────────────
+
+describe("the music of the videos", () => {
+  it("is chosen by the owner, and anything odd is 'let it choose'", () => {
+    expect(Object.keys(MUSIC_NAME)).toEqual(["auto", "upbeat", "calm", "cinematic", "fun", "corporate", "none"]);
+    expect(MUSIC_NAME.auto).toBe("Let it choose");
+    expect(MUSIC_NAME.none).toBe("No music (natural sound only)");
+    expect(cleanCustom({}).music).toBe("auto");
+    expect(cleanCustom({ music: "calm" }).music).toBe("calm");
+    expect(cleanCustom({ music: "techno" }).music).toBe("auto");
+  });
+
+  it("is written in the same words for the plan and for the maker", () => {
+    expect(musicPhrase("auto", false)).toBe("");
+    expect(musicPhrase("auto", true)).toBe("with music and natural sound");
+    expect(musicPhrase("upbeat", false)).toBe("with upbeat, lively music and natural sound");
+    expect(musicPhrase("none", true)).toBe("with natural sound only and no music");
+    expect(soundSentence("auto", false)).toBe("");
+    expect(soundSentence("auto", true)).toBe("Natural sound and music.");
+    expect(soundSentence("calm", false)).toBe("Calm, gentle music and natural sound.");
+    expect(soundSentence("cinematic", true)).toBe("Cinematic, sweeping music and natural sound.");
+    expect(soundSentence("fun", true)).toBe("Fun, playful music and natural sound.");
+    expect(soundSentence("corporate", false)).toBe("Light, modern corporate music and natural sound.");
+    expect(soundSentence("none", false)).toBe("No music: natural sound only.");
+  });
+
+  it("goes into the maker's prompt for the short and the long model; 'let it choose' is as before", () => {
+    expect(videoPrompt("A cup.", "", 8, "auto")).toBe("A cup. No speech and no voice-over.");
+    expect(videoPrompt("A cup.", "", 30, "auto")).toBe("A cup. Natural sound and music. No speech and no voice-over.");
+    expect(videoPrompt("A cup.", "", 8, "calm")).toBe("A cup. Calm, gentle music and natural sound. No speech and no voice-over.");
+    expect(videoPrompt("A cup.", "Hello there", 8, "fun")).toBe(`A cup. A clear voice says: "Hello there" Fun, playful music and natural sound.`);
+    expect(videoPrompt("A cup.", "", 20, "none")).toBe("A cup. No music: natural sound only. No speech and no voice-over.");
+    expect(videoPrompt("A cup.", "", 20, "upbeat")).toContain("Upbeat, lively music and natural sound.");
+  });
+
+  it("goes into the plan, and a short video with music is made with its sound on", async () => {
+    const c = fakeClaude({ plan: { ...PLAN_REPLY, posts: [planned({ format: "video", spoken: "" })] } });
+    const w = world({ claude: c.claude, settings: { voice: "without", custom: { ...DEFAULT_CUSTOM, music: "calm" } } });
+    await untilPlanned(w);
+    expect(c.asked.find((a) => a.system.startsWith("You plan one week"))?.system).toContain("A video is an upright 8-second clip with calm, gentle music and natural sound.");
+    const video = w.k.jobs.find((j) => j.kind === "video");
+    expect(video).toMatchObject({ withVoice: true });
+    expect(video?.prompt).toContain("Calm, gentle music and natural sound.");
+    await w.run();
+    expect(w.calls.find((x) => x.url.endsWith("/v1/text_to_video"))?.body).toMatchObject({ model: VIDEO_MODEL, audio: true });
+  });
+
+  it("says 'no music' to a long video, in the plan and to the maker", async () => {
+    const c = fakeClaude();
+    const w = world({ claude: c.claude, settings: { custom: { ...DEFAULT_CUSTOM, videoSeconds: 20, music: "none" } } });
+    await untilPlanned(w);
+    expect(c.asked.find((a) => a.system.startsWith("You plan one week"))?.system).toContain("A video is an upright 20-second clip with natural sound only and no music and no voice.");
+    expect(w.k.jobs.find((j) => j.kind === "video")?.prompt).toContain("No music: natural sound only.");
+  });
+
+  it("is kept when a picture or video is made again", async () => {
+    const w = world({ settings: { custom: { ...DEFAULT_CUSTOM, videoSeconds: 15, music: "cinematic" } } });
+    await untilPlanned(w);
+    const group = w.k.posts.find((p) => p.idea.format === "video")?.groupId as string;
+    await remake(w.store, w.d, w.row(), group, { change: "Warmer light" });
+    expect(w.k.jobs.at(-1)?.prompt).toContain("Cinematic, sweeping music and natural sound.");
+  });
+
+  it("leaves a short video without a voice silent when it may choose, as before", () => {
+    expect(engineJobOf("g1", "video", "A cup.", "", 8, "auto")).toMatchObject({ withVoice: false });
+    expect(engineJobOf("g1", "video", "A cup.", "", 8, "none")).toMatchObject({ withVoice: true });
+  });
+});
+
+const TRENDS_WITH_LIST = [
+  "Instagram",
+  "- Short tip reels with a question as the first line are doing well. Use one tip from your own work in each reel.",
+  "",
+  "LIST:",
+  "- Question openings | Start a reel with a question people ask you.",
+  "Before and after | Show a change in two quick shots.",
+  "  - Day in the life |  A short look at a normal working day. ",
+  "Question openings | The same again.",
+  "",
+].join("\n");
+
+describe("picking the trends", () => {
+  it("splits a look-up into the note and a short list of trends", () => {
+    const found = splitTrends(TRENDS_WITH_LIST);
+    expect(found.text).toBe("Instagram\n- Short tip reels with a question as the first line are doing well. Use one tip from your own work in each reel.");
+    expect(found.items).toEqual([
+      { title: "Question openings", line: "Start a reel with a question people ask you." },
+      { title: "Before and after", line: "Show a change in two quick shots." },
+      { title: "Day in the life", line: "A short look at a normal working day." },
+    ]);
+    // A look-up written before the list existed: the note only.
+    expect(splitTrends("YouTube\n- Titles with a number do well.")).toEqual({ text: "YouTube\n- Titles with a number do well.", items: [] });
+    // Never more than eight.
+    const many = `Notes\nLIST:\n${Array.from({ length: 12 }, (_, i) => `Trend ${i} | Line ${i}`).join("\n")}`;
+    expect(splitTrends(many).items).toHaveLength(8);
+  });
+
+  it("reads the list kept with a note, and anything odd is no list", () => {
+    expect(trendItemsOf({ items: [{ title: "Question openings", line: "Ask first." }, { title: "", line: "x" }, "y", { title: 5 }] })).toEqual([{ title: "Question openings", line: "Ask first." }]);
+    expect(trendItemsOf({})).toEqual([]);
+    expect(trendItemsOf({ items: "nope" })).toEqual([]);
+  });
+
+  it("keeps the picks with the other wishes, tolerant of old rows", () => {
+    expect(cleanCustom({})).toMatchObject({ trendPicks: [], ownTrends: [] });
+    expect(cleanCustom({ trendPicks: "x", ownTrends: 4 })).toMatchObject({ trendPicks: [], ownTrends: [] });
+    const kept = cleanCustom({
+      trendPicks: [{ title: " Question openings ", line: "Ask first." }, { title: "question openings", line: "again" }, { line: "no title" }, ...Array.from({ length: 10 }, (_, i) => ({ title: `T${i}`, line: "" }))],
+      ownTrends: ["  Winter smiles ", "", "winter smiles", 7, "x".repeat(300), "a", "b", "c", "d"],
+    });
+    expect(kept.trendPicks[0]).toEqual({ title: "Question openings", line: "Ask first." });
+    expect(kept.trendPicks).toHaveLength(8);
+    expect(kept.ownTrends[0]).toBe("Winter smiles");
+    expect(kept.ownTrends[1]).toHaveLength(120);
+    expect(kept.ownTrends).toHaveLength(5);
+  });
+
+  it("are kept with the note when the trends are looked up", async () => {
+    const w = world({ claude: fakeClaude({ trends: TRENDS_WITH_LIST }).claude });
+    await w.run();
+    const n = w.k.notes.find((x) => x.kind === "trends");
+    expect(n?.body).not.toContain("LIST:");
+    expect(n?.data).toEqual({ items: splitTrends(TRENDS_WITH_LIST).items });
+  });
+
+  it("hands the plan only the picked trends and the owner's own, or everything when nothing is picked", () => {
+    expect(trendsForPlan(DEFAULT_CUSTOM, "All the notes")).toEqual({ picked: false, text: "All the notes" });
+    const picked = trendsForPlan({ ...DEFAULT_CUSTOM, trendPicks: [{ title: "Before and after", line: "Show a change." }], ownTrends: ["Winter smiles"] }, "All the notes");
+    expect(picked.picked).toBe(true);
+    expect(picked.text).toBe("Picked from the latest trends:\n- Before and after: Show a change.\nThe owner's own trends and topics:\n- Winter smiles");
+    expect(picked.text).not.toContain("All the notes");
+  });
+
+  it("plans the week from the picks only", async () => {
+    const c = fakeClaude();
+    const w = world({ claude: c.claude, settings: { custom: { ...DEFAULT_CUSTOM, trendPicks: [{ title: "Before and after", line: "Show a change." }], ownTrends: ["Winter smiles"] } } });
+    await untilPlanned(w);
+    const ask = c.asked.find((a) => a.system.startsWith("You plan one week"));
+    expect(ask?.system).toContain("The owner picked the trends in the trends block. Use only those trends, and no other trend.");
+    expect(ask?.user).toContain("- Before and after: Show a change.");
+    expect(ask?.user).toContain("- Winter smiles");
+    expect(ask?.user).not.toContain("short tip reels");
+  });
+
+  it("plans as before when nothing is picked", async () => {
+    const c = fakeClaude();
+    const w = world({ claude: c.claude });
+    await untilPlanned(w);
+    const ask = c.asked.find((a) => a.system.startsWith("You plan one week"));
+    expect(ask?.system).toContain("Use the trends where they fit the business.");
+    expect(ask?.user).toContain("short tip reels");
   });
 });

@@ -32,8 +32,8 @@ import { AiError } from "../../_automation/ai.js";
 import { isPlatform, startingOptions, type Platform, type PlatformOptions, type PostMedia } from "../shared/platforms.js";
 import {
   CHANGE_MAX, CREDIT_CENTS, MAKER_NO_CREDIT, MEDIA_PAUSED_BODY, MEDIA_PAUSED_TITLE, NO_CREDITS_BODY, NO_CREDITS_TITLE, SPOKEN_MAX, VIDEO_SECONDS,
-  canSpeak, jobCredits, median, videoLengthOf, score, siteOf, verdictOf,
-  type AutopilotSettings, type JobStatus, type MediaFormat, type NoteKind, type PostIdea } from "../shared/autopilot.js";
+  canSpeak, jobCredits, median, shortWithSound, videoLengthOf, score, siteOf, verdictOf,
+  type AutopilotSettings, type JobStatus, type MediaFormat, type MusicChoice, type NoteKind, type PostIdea } from "../shared/autopilot.js";
 import { FeedError, readFeed, type FeedItem } from "./feed.js";
 import type { FeedOwner } from "./numbers.js";
 import { MakerError, fetchMade, imageRequest, makerOn, startMaking, taskState, videoPrompt, videoRequest } from "./runway.js";
@@ -502,13 +502,16 @@ export async function runMedia(store: PilotStore, d: EngineDeps, row: PilotRow):
 
 /**
  * The job that makes an idea's picture or video: what is asked of the maker,
- * with the video's length. A video too long to speak has no voice.
+ * with the video's length. A video too long to speak has no voice. `music`:
+ * the owner's choice. `withVoice` is the short model's sound switch: on for a
+ * voice, and for any music choice but "let it choose" (as before: silent).
  */
-export function jobOf(groupId: string, format: MediaFormat, visual: string, spoken: string, seconds: number = VIDEO_SECONDS): NewJob {
+export function jobOf(groupId: string, format: MediaFormat, visual: string, spoken: string, seconds: number = VIDEO_SECONDS, music: MusicChoice = "auto"): NewJob {
   if (format !== "video") return { groupId, kind: "image", prompt: visual, withVoice: false };
   const length = videoLengthOf(seconds);
-  const said = canSpeak(length) ? spoken.trim() : "";
-  return { groupId, kind: "video", prompt: videoPrompt(visual, said, length), withVoice: said !== "", seconds: length };
+  const short = canSpeak(length);
+  const said = short ? spoken.trim() : "";
+  return { groupId, kind: "video", prompt: videoPrompt(visual, said, length, music), withVoice: short && shortWithSound(said !== "", music), seconds: length };
 }
 
 const NOT_OUT_YET = ["draft", "in_review", "scheduled"];
@@ -531,7 +534,7 @@ export async function remake(store: PilotStore, d: EngineDeps, row: PilotRow, gr
   const spoken = idea.format === "video" && canSpeak(idea.seconds ?? VIDEO_SECONDS) ? (input.spoken === undefined ? idea.spoken : cut(input.spoken.trim(), SPOKEN_MAX)) : "";
   await store.cancelJobs(groupId);
   await store.resetGroup(row.workspaceId, groupId, { ...idea, visual, spoken });
-  await store.createJob(row, jobOf(groupId, idea.format, visual, spoken, idea.seconds));
+  await store.createJob(row, jobOf(groupId, idea.format, visual, spoken, idea.seconds, row.settings.custom.music));
   return "ok";
 }
 
@@ -572,7 +575,7 @@ export async function improvePost(store: PilotStore, d: EngineDeps, row: PilotRo
   await store.createPosts(row, accounts.map((a) => ({
     accountId: a.id, groupId, campaignId: group.campaignId, title: answer.title, body: answer.caption, options: optionsFor(a.provider, shared, s), scheduledAt: when, idea: next,
   })));
-  await store.createJob(row, jobOf(groupId, idea.format, answer.visual, answer.spoken, idea.seconds));
+  await store.createJob(row, jobOf(groupId, idea.format, answer.visual, answer.spoken, idea.seconds, s.custom.music));
   await store.markRetried(row.workspaceId, group.groupId);
   await store.addNote(row, { kind: "plan", title: `A second try for “${group.title}”`.slice(0, 200), body: `${answer.why} This time: ${answer.change}.`, costMicroUsd: meter.cost(), data: { improves: contentId } });
   return "ok";
@@ -640,8 +643,8 @@ async function learnSite(store: PilotStore, d: EngineDeps, row: PilotRow, did: s
 async function lookUpTrends(store: PilotStore, d: EngineDeps, row: PilotRow, did: string[]): Promise<boolean> {
   const meter = metered(d.claude);
   const platforms = [...new Set(chosenAccounts(row.settings, await store.accounts(row.workspaceId)).map((a) => a.provider))];
-  const text = await paidThinking(d, row, "social_research", () => askTrends(meter.ai, { workspaceId: row.workspaceId, feature: "web" }, { settings: row.settings, platforms, today: todayWords(d.now(), row.settings.timezone) }));
-  if (!text) {
+  const found = await paidThinking(d, row, "social_research", () => askTrends(meter.ai, { workspaceId: row.workspaceId, feature: "web" }, { settings: row.settings, platforms, today: todayWords(d.now(), row.settings.timezone) }));
+  if (!found.text) {
     await store.stamp(row.workspaceId, "trends_at", dueAgainIn(RETRY_MS, d.now(), trendsEvery(row)));
     // The look-up was still paid for: its cost is written down with the notice.
     const last = await store.latestNote(row.workspaceId, "problem");
@@ -651,7 +654,8 @@ async function lookUpTrends(store: PilotStore, d: EngineDeps, row: PilotRow, did
     did.push("looked for the latest trends and found none this time");
     return false;
   }
-  await store.addNote(row, { kind: "trends", title: "What is working right now", body: text, costMicroUsd: meter.cost() });
+  // The short list goes with the note: the owner picks from it which trends the plans follow.
+  await store.addNote(row, { kind: "trends", title: "What is working right now", body: found.text, costMicroUsd: meter.cost(), data: { items: found.items } });
   await store.stamp(row.workspaceId, "trends_at", new Date(d.now()));
   did.push("looked up the latest trends");
   return true;
@@ -725,7 +729,7 @@ async function planWeek(store: PilotStore, d: EngineDeps, row: PilotRow, did: st
     }));
     if (rows.length === 0) continue;
     await store.createPosts(row, rows);
-    await store.createJob(row, jobOf(groupId, post.format, post.visual, post.spoken, post.idea.seconds));
+    await store.createJob(row, jobOf(groupId, post.format, post.visual, post.spoken, post.idea.seconds, s.custom.music));
   }
   await store.addNote(row, {
     kind: "plan", title: answer.campaignName.trim().slice(0, 120) || "The week's plan", body: answer.summary.trim(), costMicroUsd: meter.cost(),
