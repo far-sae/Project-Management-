@@ -1,7 +1,7 @@
 import { signReminderEmail } from "./agreementEmails.js";
 import { invite, linkOriginOf, senderCompany } from "./agreementSend.js";
 import { openAgreement } from "./agreements.js";
-import { artifactBytes, billingAction, LINK_INTRO, newSecret, sha } from "./billing.js";
+import { artifactBytes, billingAction, DUE_DATE_CHANGED, LINK_INTRO, newSecret, sha } from "./billing.js";
 import type { SignedInUser } from "./context.js";
 import { knownZone } from "./crmEmail.js";
 import { AppError, StoreError } from "./errors.js";
@@ -130,6 +130,40 @@ export async function planInvoiceReminders(
   } catch (e) {
     if (!notSetUp(e)) console.error("[signroom] reminders not switched on", errorTag(e));
   }
+}
+
+/**
+ * A sent invoice got a new due date: its reminders go by the new date. The
+ * plan keeps whether they are on and how they go. Never throws.
+ */
+export async function moveInvoiceReminders(d: Pick<MailDeps, "store">, i: Invoice): Promise<void> {
+  try {
+    const plan = await d.store.getReminderPlan({ invoiceId: i.id });
+    if (!plan || plan.dueDate === i.dueDate) return;
+    await d.store.saveReminderPlan({
+      workspaceId: plan.workspaceId,
+      invoiceId: i.id,
+      active: plan.active,
+      dueDate: i.dueDate,
+      attachPdf: plan.attachPdf,
+      includeLink: plan.includeLink,
+      ...(plan.linkOrigin ? { linkOrigin: plan.linkOrigin } : {}),
+      changedBy: plan.changedBy,
+    });
+  } catch (e) {
+    if (!notSetUp(e)) console.error("[signroom] reminders not moved", errorTag(e));
+  }
+}
+
+/**
+ * Who an invoice reminder is for, as its row is keyed: the address, and once
+ * the due date was changed the address with that date. A reminder sent for
+ * the old date then never stops one for the new date. An invoice whose date
+ * never changed keeps the key it always had.
+ */
+export function invoiceReminderKey(i: Invoice): string {
+  const to = (i.customer?.email ?? "").trim().toLowerCase();
+  return i.events.some((e) => e.type.startsWith(DUE_DATE_CHANGED)) ? `${to}|${i.dueDate}` : to;
 }
 
 // ------------------------------------------------------------- who is still waited for
@@ -266,10 +300,11 @@ async function remindClient(d: MailDeps, plan: ReminderPlan, rows: Reminder[], z
   const to = (i.customer?.email ?? "").trim().toLowerCase();
   if (!to) return 0;
   const now = nowOf(d);
+  const key = invoiceReminderKey(i);
   let started = 0;
   for (const slot of invoiceSlots(i, zone)) {
     if (slotState(slot, now) !== "open") continue;
-    const mine = await take(d, plan, slot.kind, { key: to, address: to }, rows.find((r) => r.kind === slot.kind && r.recipientKey === to));
+    const mine = await take(d, plan, slot.kind, { key, address: to }, rows.find((r) => r.kind === slot.kind && r.recipientKey === key));
     if (!mine) continue;
     let live = false;
     let linkId: string | null = null;
@@ -472,6 +507,8 @@ type Facts = {
   repeatDays: number;
   /** "unless it is signed first" */
   unless: string;
+  /** The reminder rows that belong to the deadline as it is now (an invoice's due date can change). All when left out. */
+  current?: (r: Reminder) => boolean;
 };
 
 function agreementFacts(a: Agreement): Facts {
@@ -523,6 +560,7 @@ function invoiceFacts(i: Invoice): Facts {
     slots: (zone) => invoiceSlots(i, zone),
     repeatDays: 0,
     unless: "unless it is marked paid first",
+    current: (r) => r.recipientKey === invoiceReminderKey(i),
   };
 }
 
@@ -536,6 +574,7 @@ async function viewOf(d: MailDeps, f: Facts): Promise<ReminderView> {
       rows = await d.store.listReminders([plan.id]);
       // The page is as current as the job runner: a reminder it has finished since the last run is written down now.
       rows = await Promise.all(rows.map((r) => (r.status === "queued" ? settleFromJob(d, r) : r)));
+      if (f.current) rows = rows.filter(f.current);
     }
   } catch (e) {
     if (!notSetUp(e)) throw e;

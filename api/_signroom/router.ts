@@ -8,7 +8,7 @@ import { writeEmail } from "./aiEmail.js";
 import { readReceipt, RECEIPT_SIZE_MESSAGE } from "./receiptReader.js";
 import { cancelAgreement, releaseFirst, resendInvitations, sendAgreement, signFirst } from "./agreementSend.js";
 import { crmEmailAction } from "./crmEmailActions.js";
-import { billingAction, billingArtifact, billingDelivery, billingPreview, billingSend, deleteInvoice } from "./billing.js";
+import { billingAction, billingArtifact, billingDelivery, billingDueDate, billingPreview, billingSend, deleteInvoice } from "./billing.js";
 import { clientAction, clientFromCompany, clientFromPerson } from "./clients.js";
 import { clientAccount } from "./clientAccounts.js";
 import { agreementDeliveries, invoiceDeliveries } from "./deliveries.js";
@@ -72,7 +72,7 @@ export const FAILED_MESSAGE = "Something went wrong. Please try again.";
 const notFound = (): RouteResult => ({ status: 404, json: { error: NOT_FOUND_MESSAGE } });
 const ok = (json: unknown): RouteResult => ({ status: 200, json });
 
-const BILLING_ACTIONS = ["save", "issue", "payment", "void"];
+const BILLING_ACTIONS = ["save", "issue", "payment", "void", "copy"];
 const WORKSPACE_ACTIONS = ["settings", "email-settings", "branding"] as const;
 const EMAIL_ACTIONS = ["save", "test", "disconnect", "verify", "authorize", "confirm"] as const;
 const CRM_EMAIL_ACTIONS = ["settings", "add", "check", "remove", "default", "reading"] as const;
@@ -131,6 +131,8 @@ export function actionOf(method: string, path: string[], query: Record<string, s
     if (method === "POST" && (third === "send" || third === "send-receipt")) return "action_send_invoice";
     // Switching reminders on is a yes to emails going out; switching them off is open to anyone who can open the invoice.
     if (method === "POST" && third === "reminders" && body.on === true) return "action_send_invoice";
+    // A new due date is open to whoever may void the invoice; emailing the client the new PDF is a send.
+    if (method === "POST" && third === "due-date" && body.notify === true) return "action_send_invoice";
     if (method === "POST" && third === "payment") return "action_record_payment";
     if (method === "POST" && third === "issue" && body.createReceipt === true) return "action_record_payment";
     if (method === "GET" && third === "artifact") return "action_export";
@@ -309,6 +311,7 @@ async function userRoute(deps: RouteDeps, r: RouteRequest, user: NonNullable<Rou
       return ok(await billingSend(deps.mail, user, second, third, body, r.origin));
     }
     if (n === 3 && method === "POST" && third === "delete") return ok(await deleteInvoice(store, user, second));
+    if (n === 3 && method === "POST" && third === "due-date") return ok(await billingDueDate(deps.mail, user, second, body, r.origin));
     if (n === 3 && method === "POST" && BILLING_ACTIONS.includes(third)) {
       return ok(await billingAction(store, user, "POST", second, third, body));
     }

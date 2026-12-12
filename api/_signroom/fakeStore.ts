@@ -404,6 +404,18 @@ export function fakeStore(): Store & {
       events.push({ ...clone(event), invoiceId: id });
       return assemble(inv);
     },
+    async changeDueDate(workspaceId, id, revision, patch, evs) {
+      const inv = invoices.get(id);
+      if (!inv || inv.workspaceId !== workspaceId || inv.revision !== revision || inv.status !== "Issued") return null;
+      // As migration 290's rule: only while no payment is recorded, and never before the invoice date.
+      if ([...payments.values()].some((p) => p.invoiceId === id)) throw new AppError("An issued invoice cannot be changed.");
+      if (!patch.invoiceHash || patch.dueDate < inv.issueDate) throw new AppError("An issued invoice cannot be changed.");
+      inv.dueDate = patch.dueDate;
+      inv.invoiceHash = patch.invoiceHash;
+      bump(inv);
+      for (const e of evs) events.push({ ...clone(e), invoiceId: id });
+      return assemble(inv);
+    },
     async setReceiptHash(paymentId, hash) {
       const p = payments.get(paymentId);
       if (!p || p.receiptHash) return false;

@@ -19,6 +19,10 @@ export const CRM_EMAIL_MISSING_MESSAGE =
 export const REMINDERS_MISSING_MESSAGE =
   "Automatic reminders are not set up yet: run supabase/crm_setup.sql in the Supabase SQL editor, then try again.";
 
+/** Before 290 the database keeps every issued invoice frozen, its due date too. */
+export const DUE_DATE_MISSING_MESSAGE =
+  "Changing the due date of a sent invoice is not set up yet: run supabase/crm_setup.sql in the Supabase SQL editor, then try again.";
+
 /** What 282 adds: the automatic reminders' tables, and the workspace's choice for new documents. */
 const ADDED_BY_282 = ["sr_reminder", "auto_reminders"];
 

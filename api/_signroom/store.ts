@@ -188,6 +188,19 @@ export interface Store {
     patch: Pick<Partial<Invoice>, "status" | "sentAt" | "invoiceHash">,
     event: InvoiceEvent,
   ): Promise<Invoice | null>;
+  /**
+   * The one change an issued invoice allows: a new due date and the PDF made
+   * for it, only while it is Issued with no payment and still at `revision`.
+   * null when it is not. Before migration 290 the database refuses it with
+   * "An issued invoice cannot be changed." (a StoreError).
+   */
+  changeDueDate(
+    workspaceId: string,
+    id: string,
+    revision: number,
+    patch: { dueDate: string; invoiceHash: string },
+    events: InvoiceEvent[],
+  ): Promise<Invoice | null>;
   /** Only while the payment's receipt hash is still empty. True only if this call set it. No revision change, no event. */
   setReceiptHash(paymentId: string, hash: string): Promise<boolean>;
   /** Only while the invoice's hash is still empty. True only if this call set it. No revision change, no event. */
@@ -1224,6 +1237,21 @@ export function supabaseStore(sb: SupabaseClient): Store {
         .maybeSingle();
       if (!must(r)) return null;
       await addEvent(id, event);
+      return invoiceById(workspaceId, id);
+    },
+
+    async changeDueDate(workspaceId, id, revision, patch, events) {
+      const r = await sb
+        .from("sr_invoices")
+        .update({ due_date: patch.dueDate, invoice_hash: patch.invoiceHash, revision: revision + 1, updated_at: new Date().toISOString() })
+        .eq("id", id)
+        .eq("workspace_id", workspaceId)
+        .eq("revision", revision)
+        .eq("status", "Issued")
+        .select("id")
+        .maybeSingle();
+      if (!must(r)) return null;
+      for (const e of events) await addEvent(id, e);
       return invoiceById(workspaceId, id);
     },
 

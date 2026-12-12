@@ -1,6 +1,7 @@
 import { isMailboxRef } from "./crmEmailStore.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { AppError } from "./errors.js";
+import { AppError, StoreError } from "./errors.js";
+import { DUE_DATE_MISSING_MESSAGE } from "./setupMessages.js";
 import { currentWorkspace, type SignedInUser } from "./context.js";
 import { brandingOf } from "./branding.js";
 import { accountOf, dealOf, listFilter } from "./crmLinks.js";
@@ -14,7 +15,7 @@ import { balance, CURRENCIES, decimal, money, totals } from "./shared/invoiceMat
 import { email, isUuid, text } from "./validate.js";
 import { canSend, deliveryAddress, sendMail, type MailDeps } from "./mail.js";
 import { minutes, spend as realSpend, UNAVAILABLE_MESSAGE } from "./host/rateLimit.js";
-import { planInvoiceReminders } from "./reminders.js";
+import { moveInvoiceReminders, planInvoiceReminders } from "./reminders.js";
 
 type Body = Record<string, unknown>;
 type Ctx = { workspace: Workspace; role: "Owner" | "Member"; user: SignedInUser };
@@ -316,7 +317,132 @@ export async function billingAction(
     return out;
   }
 
+  // "Change and send again": a new draft with what this invoice billed, to change and send. This one is never touched.
+  if (action === "copy") return copyOf(store, ctx, i);
+
   throw new AppError("Billing action not found.", 404);
+}
+
+/**
+ * A new draft with what `i` billed: the same client and person, lines, tax,
+ * currency, notes and reference, and the deal, client service (the same
+ * month) and billing plan while they are still there. Its own number, dated
+ * today, due on the same day unless that day has passed (then by the
+ * client's payment terms). `i` itself is never touched.
+ */
+async function copyOf(store: Store, ctx: Ctx, i: Invoice): Promise<Invoice> {
+  const { workspace, user } = ctx;
+  const client = await store.getClient(workspace.id, i.clientId);
+  if (!client) throw new AppError("Client not found.", 404);
+  if (client.archived) throw new AppError("Restore this client before making a new invoice for them.", 409);
+  // A link that is gone (a deleted deal, service or plan) is left off: the copy is still made, for the client alone.
+  const dealId = await dealOf(store, workspace.id, i.dealId).catch(() => null);
+  const service = i.accountId ? await accountOf(store, workspace.id, i.accountId, i.billingMonth).catch(() => null) : null;
+  let projectId: string | undefined;
+  if (i.projectId) {
+    const plan = await visibleProject(store, ctx, i.clientId, i.projectId).catch(() => null);
+    if (plan && !plan.archived && plan.currency === i.currency) projectId = plan.id;
+  }
+  const now = new Date();
+  const number = await store.takeInvoiceNumber(workspace.id, now.getUTCFullYear());
+  const t = now.toISOString();
+  const issued = londonToday(now);
+  return store.insertInvoice(
+    {
+      workspaceId: workspace.id,
+      clientId: client.id,
+      dealId,
+      ...(service ? { accountId: service.accountId, billingMonth: service.billingMonth } : {}),
+      ...(projectId ? { projectId } : {}),
+      createdBy: user.id,
+      revision: 1,
+      status: "Draft",
+      number,
+      currency: i.currency,
+      issueDate: issued,
+      dueDate: i.dueDate >= issued ? i.dueDate : addDays(issued, client.account?.paymentTermsDays ?? 30),
+      lines: structuredClone(i.lines),
+      taxBps: i.taxBps,
+      subtotalMinor: i.subtotalMinor,
+      taxMinor: i.taxMinor,
+      totalMinor: i.totalMinor,
+      notes: i.notes ?? "",
+      project: i.project ?? "",
+      ...(i.customer ? { customer: structuredClone(i.customer) } : {}),
+      created: t,
+      updated: t,
+    } as Omit<Invoice, "id" | "payments" | "events">,
+    event(`Draft created from ${i.number}`, user.email),
+  );
+}
+
+/** How the history line of a new due date starts: "Due date changed from 20 Dec 2026 to 10 Jan 2027". */
+export const DUE_DATE_CHANGED = "Due date changed from ";
+/** The history line that keeps the PDF a new due date replaced (its sha256, as stored). */
+export const EARLIER_PDF = "Earlier PDF kept: ";
+export const DUE_DATE_NOT_OPEN = "Only a sent invoice with no payment can get a new due date.";
+export const NO_ADDRESS = "This invoice has no customer email address, so it cannot be sent.";
+
+/** "20 Dec 2026" for a YYYY-MM-DD date. */
+export const shortDay = (ymd: string): string =>
+  new Date(ymd + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+export type DueDateResult = { invoice: Invoice; emailed: boolean; emailError?: string };
+
+/**
+ * POST billing/:id/due-date { revision, dueDate, notify }: a new due date for
+ * an issued invoice with no payment (as Xero allows until it is paid). Open
+ * to whoever may void it. The PDF is made again, as issue makes it, with the
+ * new date; the earlier one stays stored and is named in the history. The
+ * number, the lines and the amounts never change. The reminders move to the
+ * new date. `notify: true` is the person's yes to email the client the new
+ * PDF; the date is changed even when that email cannot go.
+ */
+export async function billingDueDate(deps: MailDeps, user: SignedInUser, id: string, body: Body, origin: string): Promise<DueDateResult> {
+  const { store } = deps;
+  const ctx = await currentWorkspace(store, user);
+  const i = await visibleInvoice(store, ctx, id);
+  if (i.status !== "Issued" || i.payments.length) throw new AppError(DUE_DATE_NOT_OPEN, 409);
+  if (body.revision !== undefined && Number(body.revision) !== i.revision) throw new AppError("The invoice changed. Reload it and try again.", 409);
+  const dueDate = date(body.dueDate);
+  if (dueDate < i.issueDate) throw new AppError("The due date cannot be before the invoice date.");
+  if (dueDate === i.dueDate) throw new AppError("That is already the due date.");
+  const notify = choiceOf(body.notify, false);
+  if (notify && !(i.customer?.email ?? "").trim()) throw new AppError(NO_ADDRESS);
+
+  // The invoice as it was issued (its letterhead, its customer, its lines), with the new date.
+  const invoiceHash = await store.putBlob(ctx.workspace.id, await financialPdf({ ...i, dueDate }, undefined, loader(store)));
+  const events = [event(`${DUE_DATE_CHANGED}${shortDay(i.dueDate)} to ${shortDay(dueDate)}`, user.email)];
+  if (i.invoiceHash) events.push(event(EARLIER_PDF + i.invoiceHash, user.email));
+  let out: Invoice | null;
+  try {
+    out = await store.changeDueDate(ctx.workspace.id, i.id, i.revision, { dueDate, invoiceHash }, events);
+  } catch (e) {
+    if (!(e instanceof AppError || e instanceof StoreError) || !/issued invoice cannot be changed/i.test(e.message)) throw e;
+    // A payment that came in meanwhile, or a database without migration 290.
+    const now = await reload(store, ctx, i.id);
+    if (now.status !== "Issued" || now.payments.length) throw new AppError(DUE_DATE_NOT_OPEN, 409);
+    throw new AppError(DUE_DATE_MISSING_MESSAGE, 503);
+  }
+  if (!out) throw new AppError("The invoice changed. Reload it and try again.", 409);
+  await moveInvoiceReminders(deps, out);
+  if (!notify) return { invoice: out, emailed: false };
+
+  const company = out.branding?.companyName || ctx.workspace.name;
+  const message = [
+    `Your invoice from ${company} has a new due date.`,
+    `${out.number} · Invoice total: ${money(out.totalMinor, out.currency)}.`,
+    `The due date is now ${shortDay(out.dueDate)}.`,
+    `Amount still to pay: ${money(balance(out), out.currency)}.`,
+    "The PDF is attached.",
+  ].join("\n");
+  try {
+    const sent = await billingSend(deps, user, out.id, "send", { attachPdf: true, includeLink: false, subject: `Invoice ${out.number}: new due date`, message }, origin);
+    return { invoice: sent, emailed: true };
+  } catch (e) {
+    console.error("[signroom] new due date not emailed", e instanceof AppError ? e.status : e instanceof Error ? e.name : "error");
+    return { invoice: await reload(store, ctx, out.id), emailed: false, emailError: e instanceof AppError ? e.message : "The email could not be sent. Please try again." };
+  }
 }
 
 /** How a PDF draws a stored letterhead: straight from this store. */
@@ -334,7 +460,9 @@ export async function deleteInvoice(store: Store, user: SignedInUser, id: string
   const ctx = await currentWorkspace(store, user);
   if (ctx.role !== "Owner") throw new AppError("Only the owner can delete an invoice.", 403);
   const i = await visibleInvoice(store, ctx, id);
-  const files = [...new Set([i.invoiceHash, ...i.payments.map((p) => p.receiptHash)].filter((hash): hash is string => Boolean(hash)))];
+  // The PDFs a new due date replaced are its files too.
+  const earlier = i.events.filter((e) => e.type.startsWith(EARLIER_PDF)).map((e) => e.type.slice(EARLIER_PDF.length)).filter((hash) => /^[0-9a-f]{64}$/.test(hash));
+  const files = [...new Set([i.invoiceHash, ...i.payments.map((p) => p.receiptHash), ...earlier].filter((hash): hash is string => Boolean(hash)))];
   if (!(await store.deleteInvoice(ctx.workspace.id, i.id))) throw new AppError("Invoice not found.", 404);
   // Its stored files go too, each one unless something else still uses the same file.
   for (const hash of files) {

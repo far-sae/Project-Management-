@@ -3,6 +3,8 @@
 // PDF with the new date, both dates in its history, the reminders and the
 // client's page follow the new date, and the client can be emailed. And
 // "Change and send again": void, then an editable copy.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { artifactBytes, billingAction, billingDueDate, billingSend, deleteInvoice } from "../../../../api/_signroom/billing";
 import { AppError, StoreError } from "../../../../api/_signroom/errors";
@@ -251,7 +253,7 @@ describe("the reminders follow the new date", () => {
     const now = (await t.store.getInvoice(WS, i.id))!;
     await change(t, now, { dueDate: "2027-01-10" });
     expect(t.store.reminderPlans()[0]).toMatchObject({ invoiceId: i.id, active: true, dueDate: "2027-01-10" });
-    expect((await invoiceReminders(t.deps, OWNER, i.id)).lines.map((l) => l.text)).toEqual(["Reminder planned for 8 Jan", "Reminder planned for 10 Jan"]);
+    expect((await invoiceReminders(t.deps, OWNER, i.id)).lines.map((l) => l.text)).toEqual(["Reminder planned for 8 Jan 2027", "Reminder planned for 10 Jan 2027"]);
 
     // Nothing on the old date.
     at("2026-12-20T09:00:00Z");
@@ -329,5 +331,30 @@ describe("change and send again: a copy of the invoice", () => {
       taxPercent: "0",
     })) as Invoice;
     expect(saved.totalMinor).toBe(30000);
+  });
+});
+
+describe("migration 290", () => {
+  const sql = readFileSync(resolve(process.cwd(), "supabase/migrations/290_invoice_due_date.sql"), "utf8");
+  const code = sql.split("\n").filter((line) => !line.trim().startsWith("--")).join("\n");
+
+  it("can be run twice and does nothing before 184", () => {
+    expect(code).toContain("create or replace function public.sr_invoices_freeze()");
+    expect(code).toContain("drop trigger if exists sr_invoices_freeze on public.sr_invoices");
+    expect(code).toContain("to_regclass('public.sr_invoices') is null");
+  });
+
+  it("frees the due date only on an issued invoice with no payment, with a new PDF, not before the invoice date", () => {
+    const rule = code.slice(code.indexOf("v_new_due := "), code.indexOf("if v_new_due then"));
+    expect(rule).toContain("old.status = 'Issued' and new.status = 'Issued'");
+    expect(rule).toContain("not exists (select 1 from public.sr_payments p where p.invoice_id = old.id)");
+    expect(rule).toContain("new.due_date >= old.issue_date");
+    expect(rule).toContain("new.invoice_hash is not null");
+    expect(code).toContain("v_free := array_append(v_free, 'due_date');");
+    // Everything else stays as 184 has it.
+    expect(code).toContain("raise exception 'The linked deal cannot change.'");
+    expect(code.match(/raise exception 'An issued invoice cannot be changed\.'/g)).toHaveLength(2);
+    expect(code).toContain("and not v_new_due then");
+    expect(code).not.toMatch(/'(lines|total_minor|number|customer|tax_bps)'/);
   });
 });
