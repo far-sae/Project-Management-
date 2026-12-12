@@ -161,6 +161,11 @@ export type Payment = {
 
 export type InvoiceEvent = { at: string; type: string; actor: string };
 
+/** How the history line of a new due date starts: "Due date changed from 20 Dec 2026 to 10 Jan 2027". */
+export const DUE_DATE_CHANGED = "Due date changed from ";
+/** The history line that keeps the PDF a new due date replaced (its sha256, as stored). Kept in the record, not shown. */
+export const EARLIER_PDF = "Earlier PDF kept: ";
+
 export type Invoice = {
   /** The CRM deal this invoice bills for, when it was raised from one. */
   dealId?: string | null;

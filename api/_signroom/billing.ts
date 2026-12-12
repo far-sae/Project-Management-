@@ -9,7 +9,7 @@ import { visibleProject } from "./projects.js";
 import { financialPdf } from "./financialPdf.js";
 import type { BlobLoader } from "./pdf.js";
 import type { Store } from "./store.js";
-import type { Client, Invoice, InvoiceEvent, Payment, Workspace } from "./shared/types.js";
+import { DUE_DATE_CHANGED, EARLIER_PDF, type Client, type Invoice, type InvoiceEvent, type Payment, type Workspace } from "./shared/types.js";
 import { londonToday } from "./shared/accounts.js";
 import { balance, CURRENCIES, decimal, money, totals } from "./shared/invoiceMath.js";
 import { email, isUuid, text } from "./validate.js";
@@ -376,10 +376,7 @@ async function copyOf(store: Store, ctx: Ctx, i: Invoice): Promise<Invoice> {
   );
 }
 
-/** How the history line of a new due date starts: "Due date changed from 20 Dec 2026 to 10 Jan 2027". */
-export const DUE_DATE_CHANGED = "Due date changed from ";
-/** The history line that keeps the PDF a new due date replaced (its sha256, as stored). */
-export const EARLIER_PDF = "Earlier PDF kept: ";
+export { DUE_DATE_CHANGED, EARLIER_PDF };
 export const DUE_DATE_NOT_OPEN = "Only a sent invoice with no payment can get a new due date.";
 export const NO_ADDRESS = "This invoice has no customer email address, so it cannot be sent.";
 

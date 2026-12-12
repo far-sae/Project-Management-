@@ -1,7 +1,7 @@
 import { signReminderEmail } from "./agreementEmails.js";
 import { invite, linkOriginOf, senderCompany } from "./agreementSend.js";
 import { openAgreement } from "./agreements.js";
-import { artifactBytes, billingAction, DUE_DATE_CHANGED, LINK_INTRO, newSecret, sha } from "./billing.js";
+import { artifactBytes, billingAction, LINK_INTRO, newSecret, sha } from "./billing.js";
 import type { SignedInUser } from "./context.js";
 import { knownZone } from "./crmEmail.js";
 import { AppError, StoreError } from "./errors.js";
@@ -24,7 +24,7 @@ import {
   type ReminderKind,
   type ReminderSlot,
 } from "./shared/reminderTimes.js";
-import { asksForSignature, type Agreement, type Delivery, type Invoice, type ReminderLine, type ReminderView, type Workspace } from "./shared/types.js";
+import { asksForSignature, DUE_DATE_CHANGED, type Agreement, type Delivery, type Invoice, type ReminderLine, type ReminderView, type Workspace } from "./shared/types.js";
 import type { Store, StoredAgreement } from "./store.js";
 
 /**

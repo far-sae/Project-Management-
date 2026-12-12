@@ -1,7 +1,7 @@
 // An issued invoice: read-only, with its payments, receipts, emails and history.
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Ban, Copy, Download, Eye, EyeOff, Loader2, MoreHorizontal, Send, Wallet } from 'lucide-react';
+import { Ban, CalendarClock, Copy, Download, Eye, EyeOff, Loader2, MoreHorizontal, PencilLine, Send, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
 import { balance, taxByRate, taxWord } from '../../../../api/_signroom/shared/invoiceMath';
 import type { Invoice, Payment, ProjectList } from '../../../../api/_signroom/shared/types';
@@ -26,6 +26,7 @@ import { PdfDialog, PdfFrame } from './PdfFrame';
 import { RecordPaymentDialog, type PaymentInput } from './RecordPaymentDialog';
 import { Card, HEAD_ROW, ROW, TD, TD_DATE, TD_MONEY, TH, TH_RIGHT, savePdf } from './shared';
 import { InvoiceActivity } from './InvoiceActivity';
+import { ChangeDueDateDialog, type DueDateChoice } from './ChangeDueDateDialog';
 import { useServerData, type DeliveryInfo } from './useBilling';
 import { usePartOpen } from '@/hooks/usePartOpen';
 
@@ -50,6 +51,8 @@ export const InvoiceRecord: React.FC<Props> = ({ invoice, delivery, startWithPay
   const [copying, setCopying] = useState(false);
   const [paying, setPaying] = useState(false);
   const [confirmVoid, setConfirmVoid] = useState(false);
+  const [changingDate, setChangingDate] = useState(false);
+  const [confirmRedo, setConfirmRedo] = useState(false);
   const [receipt, setReceipt] = useState<Payment | null>(null);
   /** The email waiting for "Yes, send it": the invoice, or one of its receipts. Nothing goes out before the answer. */
   const [asking, setAsking] = useState<{ payment: Payment | null } | null>(null);
@@ -62,6 +65,8 @@ export const InvoiceRecord: React.FC<Props> = ({ invoice, delivery, startWithPay
   const may = { pay: partOpen('action_record_payment'), send: partOpen('action_send_invoice'), export: partOpen('action_export') };
   const canPay = may.pay && (invoice.status === 'Issued' || invoice.status === 'Part paid');
   const canVoid = invoice.status === 'Issued' && invoice.payments.length === 0;
+  // A new due date, and "Change and send again", are open to whoever may void it: sent, and nothing paid yet.
+  const canChange = canVoid;
   const email = invoice.customer?.email ?? '';
   const money = (minor: number) => formatMinor(minor, invoice.currency);
   const perLineTax = invoice.lines.some((l) => l.taxBps !== undefined);
@@ -104,6 +109,51 @@ export const InvoiceRecord: React.FC<Props> = ({ invoice, delivery, startWithPay
     if (ok) setPaying(false);
   };
   const voidInvoice = () => act('void', { revision: invoice.revision }, 'Invoice voided.');
+
+  /** The new due date; with `notify` the client is emailed the new PDF too. The date stays changed even when the email cannot go. */
+  const changeDueDate = async (choice: DueDateChoice) => {
+    setBusy(true);
+    try {
+      const out = await client.call<{ invoice: Invoice; emailed: boolean; emailError?: string }>(
+        `billing/${invoice.id}/due-date`,
+        { revision: invoice.revision, dueDate: choice.dueDate, notify: choice.notify },
+      );
+      onChange(out.invoice);
+      setChangingDate(false);
+      const changed = `Due date changed to ${shortDate(out.invoice.dueDate)}.`;
+      toast.success(out.emailed ? `${changed} Email sent to ${email}.` : changed);
+      if (choice.notify && !out.emailed) toast.error(`The email was not sent. ${errorSentence(new Error(out.emailError ?? ''), 'Please try again.')}`);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** "Change and send again": void this invoice, then a copy to change and send, opened straight away. */
+  const changeAndSendAgain = async () => {
+    setConfirmRedo(false);
+    setBusy(true);
+    try {
+      let voided: Invoice;
+      try {
+        voided = await client.call<Invoice>(`billing/${invoice.id}/void`, { revision: invoice.revision });
+      } catch (error) {
+        fail(error);
+        return;
+      }
+      onChange(voided);
+      try {
+        const copy = await client.call<Invoice>(`billing/${invoice.id}/copy`, {});
+        toast.success(`${invoice.number} is voided. ${copy.number} is ready to change and send.`);
+        navigate(`/crm/invoices/${copy.id}`);
+      } catch (error) {
+        toast.error(`${invoice.number} is voided, but the copy could not be made. ${errorSentence(error, 'Use New invoice from this one.')}`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const download = async (path: string, filename: string) => {
     try {
@@ -166,6 +216,16 @@ export const InvoiceRecord: React.FC<Props> = ({ invoice, delivery, startWithPay
           {may.export && (
             <Button variant="outline" onClick={() => void download(`billing/${invoice.id}/artifact`, `${invoice.number}.pdf`)}>
               <Download aria-hidden /> Download PDF
+            </Button>
+          )}
+          {canChange && (
+            <Button variant="outline" onClick={() => setChangingDate(true)} disabled={busy}>
+              <CalendarClock aria-hidden /> Change due date
+            </Button>
+          )}
+          {canChange && (
+            <Button variant="outline" onClick={() => setConfirmRedo(true)} disabled={busy}>
+              <PencilLine aria-hidden /> Change and send again
             </Button>
           )}
           {invoice.lines.length > 0 && (
@@ -353,7 +413,7 @@ export const InvoiceRecord: React.FC<Props> = ({ invoice, delivery, startWithPay
       {/* The automatic reminders: what is planned, what went, and "Stop reminders". Read again when the invoice is sent or paid. */}
       {!voided && (
         <ReminderBox
-          key={`${invoice.status}:${invoice.sentAt ?? ''}:${invoice.payments.length}`}
+          key={`${invoice.status}:${invoice.sentAt ?? ''}:${invoice.payments.length}:${invoice.dueDate}`}
           what="invoice"
           path={`billing/${invoice.id}/reminders`}
           to={email || 'the client'}
@@ -398,6 +458,30 @@ export const InvoiceRecord: React.FC<Props> = ({ invoice, delivery, startWithPay
           if (chosen) void (chosen.payment ? sendReceipt(chosen.payment, choice) : send(choice));
         }}
       />
+
+      <ChangeDueDateDialog
+        open={changingDate}
+        onOpenChange={setChangingDate}
+        invoice={invoice}
+        busy={busy}
+        maySend={may.send}
+        onSave={(choice) => void changeDueDate(choice)}
+      />
+
+      <AlertDialog open={confirmRedo} onOpenChange={setConfirmRedo}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Change and send {invoice.number} again?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This voids the invoice you sent. A copy opens for you to change and send. Go on?
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void changeAndSendAgain()} disabled={busy}>Go on</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={confirmVoid} onOpenChange={setConfirmVoid}>
         <AlertDialogContent>
