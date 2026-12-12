@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 import { signroomClient } from '@/services/signroom/client';
 import { missingGuestFields } from '@/lib/signroom/agreementFields';
+import { shortDate } from '@/lib/signroom/agreementFormat';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -37,6 +38,8 @@ type GuestDocument = {
   artifacts: string[];
   /** false: sent to read ("No signature needed"); there is nothing to sign. */
   needsSignature?: boolean;
+  /** The day to sign by (YYYY-MM-DD), as it is now: the sender may have moved it. */
+  deadline?: string;
 };
 
 type Stage = 'loading' | 'entry' | 'code' | 'document' | 'signed' | 'declined' | 'unavailable';
@@ -356,6 +359,7 @@ export const GuestSigning: React.FC<{ access: string }> = ({ access }) => {
             <Notice icon={<PenLine />}>
               <span className="text-foreground">{doc.sender} has asked you to sign this document.</span>{' '}
               Read every page first. You sign by typing your name and ticking the consent box. You can decline instead.
+              {doc.deadline && <> Please sign by <span className="text-foreground">{shortDate(doc.deadline)}</span>.</>}
             </Notice>
 
             <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_24rem]">

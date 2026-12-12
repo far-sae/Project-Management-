@@ -192,6 +192,14 @@ describe('the signing step', () => {
     );
     expect(screen.getByText('Consent version 2026-11-v1. Signing date is recorded in UTC by the server.')).toBeTruthy();
     expect(screen.getByText('These are the terms.')).toBeTruthy();
+    expect(screen.queryByText(/Please sign by/)).toBeNull();
+  });
+
+  it('says the day to sign by, as the sender last set it', async () => {
+    verified({ deadline: '2027-01-10' });
+    open();
+    await screen.findByRole('heading', { name: 'Service agreement' });
+    expect(screen.getByText(/Please sign by/).textContent).toContain('Please sign by 10 Jan 2027.');
   });
 
   it('can be signed only when every required field is filled and consent is given, then posts it', async () => {

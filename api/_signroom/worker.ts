@@ -239,10 +239,25 @@ const EXPIRY_NOTICE = "Expiry notification queued";
  * write it twice. A final loss is logged; the next run tries again (the
  * notice itself is deduped).
  */
+/**
+ * The sender was told of this expiry: the notice event comes after the last
+ * change of deadline. An agreement opened again with a new deadline (and
+ * expired once more) is told again.
+ */
+function expiryNoticed(a: StoredAgreement): boolean {
+  let moved = 0;
+  for (const e of a.events) if (/^Deadline (changed from|set to) /.test(e.type)) moved = e.seq;
+  return a.events.some((e) => e.type === EXPIRY_NOTICE && e.seq > moved);
+}
+
+/** The notice's job key: the first expiry keeps the key it always had; each later one has the deadline it passed. */
+const expiryDedupe = (a: StoredAgreement) =>
+  `notice:expired:${a.id}` + (a.frozen && (a.frozen.settings.deadline ?? "") !== (a.deadline ?? "") ? `:${a.deadline}` : "");
+
 async function expiryEventOnce(d: MailDeps, row: StoredAgreement): Promise<void> {
   for (let n = 0; n < 3; n++) {
     const a = await d.store.getAgreement(row.workspaceId, row.id);
-    if (!a || a.events.some((e) => e.type === EXPIRY_NOTICE)) return;
+    if (!a || expiryNoticed(a)) return;
     if (await d.store.updateAgreement(a.workspaceId, a.id, a.rowVersion, { events: withEvent(a, EXPIRY_NOTICE, "system").events })) return;
   }
   console.error("[signroom] event append failed", EXPIRY_NOTICE);
@@ -258,7 +273,7 @@ async function expiryEventOnce(d: MailDeps, row: StoredAgreement): Promise<void>
 async function remindOrExpire(d: MailDeps, row: StoredAgreement): Promise<void> {
   const a = await expireIfDue(d.store, row);
   if (a.status === "Expired") {
-    if (a.events.some((e) => e.type === EXPIRY_NOTICE)) return;
+    if (expiryNoticed(a)) return;
     // Ruling B20: the notice goes to the sender address frozen at send.
     const to = a.frozen?.sender?.email;
     if (to)
@@ -269,7 +284,7 @@ async function remindOrExpire(d: MailDeps, row: StoredAgreement): Promise<void> 
         subject: `Expired: ${a.title}`,
         text: "The signing deadline has passed. Remaining signing access was revoked.",
         purpose: "notice",
-        dedupe: `notice:expired:${a.id}`,
+        dedupe: expiryDedupe(a),
       });
     await expiryEventOnce(d, a);
     return;

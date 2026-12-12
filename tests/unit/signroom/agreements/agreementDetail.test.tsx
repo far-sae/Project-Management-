@@ -561,3 +561,117 @@ describe('automatic reminders on the agreement page', () => {
     }
   });
 });
+
+describe('a new deadline, and changing a sent agreement', () => {
+  const expiredOne = () => awaiting({
+    status: 'Expired',
+    deadline: '2026-11-20',
+    events: [
+      { seq: 1, type: 'Agreement frozen and sent', actor: 'sam@example.com', at: '2026-11-04T09:00:00.000Z', detail: {} },
+      { seq: 2, type: 'Agreement expired', actor: 'system', at: '2026-11-21T00:05:00.000Z', detail: {} },
+    ],
+  });
+  const openWindow = async () => {
+    fireEvent.click(button(/Change deadline/));
+    return screen.findByRole('dialog', { name: 'Change the deadline' });
+  };
+
+  it('saves a new date and tells the signers by email unless switched off', async () => {
+    stored = awaiting({ deadline: '2026-12-14' });
+    serve({ 'agreements/a1/deadline': (b) => ({ ...stored, deadline: String(b.deadline) }) });
+    renderPage();
+    await opened();
+    const dialog = await openWindow();
+    const date = within(dialog).getByLabelText('New deadline') as HTMLInputElement;
+    expect(date.value).toBe('2026-12-14');
+    const tell = within(dialog).getByRole('switch', { name: 'Tell the signers by email' });
+    expect(tell.getAttribute('aria-checked')).toBe('true');
+    fireEvent.change(date, { target: { value: '2027-01-10' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Deadline changed. The signers got an email.'));
+    expect(posted('agreements/a1/deadline')).toEqual([{ deadline: '2027-01-10', notify: true }]);
+    expect(screen.getByText(/Deadline 10 Jan 2027/)).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Change the deadline' })).toBeNull();
+  });
+
+  it('sends no email with the switch off', async () => {
+    stored = awaiting({ deadline: '2026-12-14' });
+    serve({ 'agreements/a1/deadline': (b) => ({ ...stored, deadline: String(b.deadline) }) });
+    renderPage();
+    await opened();
+    const dialog = await openWindow();
+    fireEvent.change(within(dialog).getByLabelText('New deadline'), { target: { value: '2027-01-10' } });
+    fireEvent.click(within(dialog).getByRole('switch', { name: 'Tell the signers by email' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Deadline changed.'));
+    expect(posted('agreements/a1/deadline')).toEqual([{ deadline: '2027-01-10', notify: false }]);
+  });
+
+  it('keeps the window open and shows the server sentence when it is refused', async () => {
+    serve({ 'agreements/a1/deadline': () => { throw new SignroomError('Choose today or a later date.', 400); } });
+    renderPage();
+    await opened();
+    const dialog = await openWindow();
+    fireEvent.change(within(dialog).getByLabelText('New deadline'), { target: { value: '2027-01-10' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Choose today or a later date.'));
+    expect(screen.getByRole('dialog', { name: 'Change the deadline' })).toBeTruthy();
+  });
+
+  it('opens an agreement that expired again, and says what happens to the links', async () => {
+    stored = expiredOne();
+    serve({ 'agreements/a1/deadline': (b) => ({ ...stored, status: 'Awaiting signatures', deadline: String(b.deadline) }) });
+    renderPage();
+    await opened();
+    expect(screen.queryByRole('button', { name: /Change and send again/ })).toBeNull();
+    const dialog = await openWindow();
+    expect(within(dialog).getByText('It expired, so the old links stopped working. The signers get new links by email.')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('switch', { name: 'Tell the signers by email' }));
+    expect(within(dialog).getByText('It expired, so the old links stopped working. Nobody can sign until you press Resend invitations.')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('switch', { name: 'Tell the signers by email' }));
+    fireEvent.change(within(dialog).getByLabelText('New deadline'), { target: { value: '2027-01-10' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Deadline changed. It is open again, and the signers got new links.'));
+    expect(screen.getByText('Awaiting signatures')).toBeTruthy();
+  });
+
+  it('is not offered for a draft, a cancelled or a completed agreement', async () => {
+    for (const a of [agreement(), awaiting({ status: 'Cancelled' }), completed()]) {
+      stored = a;
+      serve();
+      renderPage();
+      await opened();
+      expect(screen.queryByRole('button', { name: /Change deadline/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Change and send again/ })).toBeNull();
+      cleanup();
+      sr.call.mockReset();
+    }
+  });
+
+  it('change and send again: asks first, cancels, then opens an editable copy', async () => {
+    serve({
+      'agreements/a1/cancel': () => ({ ...stored, status: 'Cancelled' }),
+      'agreements/a1/duplicate': () => agreement({ id: 'copy1' }),
+    });
+    renderPage();
+    await opened();
+    fireEvent.click(button(/Change and send again/));
+    const ask = await screen.findByRole('alertdialog', { name: 'Change and send again?' });
+    expect(within(ask).getByText('This cancels the one you sent. Its links stop working. A copy opens for you to change and send. Go on?')).toBeTruthy();
+    fireEvent.click(within(ask).getByRole('button', { name: 'Go on' }));
+    expect(await screen.findByText('editor for copy1')).toBeTruthy();
+    expect(posted('agreements/a1/cancel')).toEqual([{ reason: 'The sender is changing it and will send a new version.' }]);
+    expect(posted('agreements/a1/duplicate')).toEqual([{}]);
+    expect(toast.success).toHaveBeenCalledWith('Cancelled. Change the copy and send it again.');
+  });
+
+  it('change and send again: a refused cancel opens nothing', async () => {
+    serve({ 'agreements/a1/cancel': () => { throw new SignroomError('Only an agreement awaiting signatures can be cancelled.', 409); } });
+    renderPage();
+    await opened();
+    fireEvent.click(button(/Change and send again/));
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Change and send again?' })).getByRole('button', { name: 'Go on' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Only an agreement awaiting signatures can be cancelled.'));
+    expect(posted('agreements/a1/duplicate')).toEqual([]);
+  });
+});

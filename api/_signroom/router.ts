@@ -6,7 +6,7 @@ import { deleteTemplate, getTemplate, renameTemplate } from "./agreementTemplate
 import { draftAgreement, draftQuestions, type DraftDeps } from "./aiDraft.js";
 import { writeEmail } from "./aiEmail.js";
 import { readReceipt, RECEIPT_SIZE_MESSAGE } from "./receiptReader.js";
-import { cancelAgreement, releaseFirst, resendInvitations, sendAgreement, signFirst } from "./agreementSend.js";
+import { cancelAgreement, changeDeadline, releaseFirst, resendInvitations, sendAgreement, signFirst } from "./agreementSend.js";
 import { crmEmailAction } from "./crmEmailActions.js";
 import { billingAction, billingArtifact, billingDelivery, billingDueDate, billingPreview, billingSend, deleteInvoice } from "./billing.js";
 import { clientAction, clientFromCompany, clientFromPerson } from "./clients.js";
@@ -140,6 +140,8 @@ export function actionOf(method: string, path: string[], query: Record<string, s
   if (head === "agreements") {
     if (method === "POST" && (third === "send" || third === "resend" || third === "release-first")) return "action_send_agreement";
     if (method === "POST" && third === "reminders" && body.on === true) return "action_send_agreement";
+    // A new deadline that is emailed to the signers is a send; without the emails it is open to whoever can cancel.
+    if (method === "POST" && third === "deadline" && body.notify === true) return "action_send_agreement";
     if (method === "POST" && third === "export") return "action_export";
     if (method === "GET" && third === "artifact-url" && query.download === "1") return "action_export";
   }
@@ -276,6 +278,8 @@ async function userRoute(deps: RouteDeps, r: RouteRequest, user: NonNullable<Rou
     if (n === 3 && method === "POST" && third === "send") return ok(await sendAgreement(deps.mail, user, second, body, r.origin));
     if (n === 3 && method === "POST" && third === "cancel") return ok(await cancelAgreement(deps.mail, user, second, body));
     if (n === 3 && method === "POST" && third === "resend") return ok(await resendInvitations(deps.mail, user, second, r.origin));
+    // A new deadline for a sent agreement, also to open an expired one again.
+    if (n === 3 && method === "POST" && third === "deadline") return ok(await changeDeadline(deps.mail, user, second, body, r.origin));
     if (n === 3 && method === "POST" && third === "sign-first") return ok(await signFirst(deps.mail, user, second, body));
     if (n === 3 && method === "POST" && third === "release-first") return ok(await releaseFirst(deps.mail, user, second, r.origin));
     if (n === 3 && method === "POST" && third === "export") return ok(await exportEvidence(store, user, second));

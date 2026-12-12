@@ -178,6 +178,40 @@ const signersToRemind = (a: Agreement) => a.participants.filter((p) => p.role ==
 /** An invoice the client still owes on: issued, not paid in full, not voided. */
 const invoiceOwed = (i: Invoice): boolean => (i.status === "Issued" || i.status === "Part paid") && balance(i) > 0;
 
+/**
+ * A signer's reminders are for one deadline. While the agreement keeps the
+ * deadline it was sent with, the key is the signer's id (as it always was);
+ * once the deadline was moved, the key carries the new date, so the new date's
+ * two reminders are new ones even where the old date's were already sent.
+ */
+export function reminderKeyOf(a: Agreement, personId: string): string {
+  const moved = !!a.frozen && (a.frozen.settings.deadline ?? "") !== (a.deadline ?? "");
+  return moved ? `${personId}@${a.deadline}` : personId;
+}
+
+/** The rows of an agreement's reminders that are for its deadline as it is now. */
+const forThisDeadline = (a: Agreement) => (r: Reminder) => {
+  const at = r.recipientKey.indexOf("@");
+  return reminderKeyOf(a, at < 0 ? r.recipientKey : r.recipientKey.slice(0, at)) === r.recipientKey;
+};
+
+/**
+ * The deadline of an agreement was moved: its reminders, if somebody switched
+ * them on (or off), are now for the new date. An agreement nobody said yes for
+ * gets nothing. Never throws: the deadline has already changed.
+ */
+export async function moveAgreementReminders(d: Pick<MailDeps, "store">, a: Agreement): Promise<void> {
+  if (!isYmd(a.deadline)) return;
+  try {
+    const plan = await d.store.getReminderPlan({ agreementId: a.id });
+    if (!plan) return;
+    const { id: _id, updated: _u, ...kept } = plan;
+    await d.store.saveReminderPlan({ ...kept, dueDate: a.deadline });
+  } catch (e) {
+    if (!notSetUp(e)) console.error("[signroom] reminders not moved", errorTag(e));
+  }
+}
+
 const agreementSlots = (a: Agreement, zone: string): ReminderSlot[] =>
   reminderSlots({ dueDate: a.deadline, sentAt: a.sentAt ?? "", zone, lastMoment: a.deadline + "T23:59:59.999Z" });
 
@@ -233,7 +267,8 @@ async function remindSigners(d: MailDeps, plan: ReminderPlan, rows: Reminder[], 
   for (const slot of agreementSlots(a, zone)) {
     if (slotState(slot, now) !== "open") continue;
     for (const p of signersToRemind(a)) {
-      const mine = await take(d, plan, slot.kind, { key: p.id, address: p.email }, rows.find((r) => r.kind === slot.kind && r.recipientKey === p.id));
+      const key = reminderKeyOf(a, p.id);
+      const mine = await take(d, plan, slot.kind, { key, address: p.email }, rows.find((r) => r.kind === slot.kind && r.recipientKey === key));
       if (!mine) continue;
       let jobId: string | null = null;
       try {
@@ -257,7 +292,7 @@ async function remindSigners(d: MailDeps, plan: ReminderPlan, rows: Reminder[], 
           ({ jobId } = await invite(d, ws, a, p, linkOriginOf(a), "reminder", {
             rotate: false,
             auto: {
-              dedupe: `${AUTO_REMINDER}:${a.id}:${p.id}:${slot.kind}`,
+              dedupe: `${AUTO_REMINDER}:${a.id}:${key}:${slot.kind}`,
               words: (link) => signReminderEmail({ name: p.name, company, title: a.title, deadline: longDay(a.deadline), lastDay: slot.kind === "due", link }),
             },
           }));
@@ -507,7 +542,7 @@ type Facts = {
   repeatDays: number;
   /** "unless it is signed first" */
   unless: string;
-  /** The reminder rows that belong to the deadline as it is now (an invoice's due date can change). All when left out. */
+  /** The reminder rows for the date as it is now (an agreement's deadline or an invoice's due date can be moved). All when left out. */
   current?: (r: Reminder) => boolean;
 };
 
@@ -534,6 +569,7 @@ function agreementFacts(a: Agreement): Facts {
     slots: (zone) => agreementSlots(a, zone),
     repeatDays: open && a.reminderDays > 0 ? a.reminderDays : 0,
     unless: "unless it is signed first",
+    current: forThisDeadline(a),
   };
 }
 
@@ -586,7 +622,7 @@ async function viewOf(d: MailDeps, f: Facts): Promise<ReminderView> {
   const lines: ReminderLine[] = [];
   const slots = f.dueDate ? f.slots(zone) : [];
   for (const kind of ["before", "due"] as const) {
-    const mine = rows.filter((r) => r.kind === kind);
+    const mine = rows.filter((r) => r.kind === kind && (!f.current || f.current(r)));
     const slot = slots.find((s) => s.kind === kind);
     const live = on && f.open && !!slot && slotState(slot, now) === "open";
     if (mine.length) lines.push(...mine.map((r) => lineOf(r, zone, live)));

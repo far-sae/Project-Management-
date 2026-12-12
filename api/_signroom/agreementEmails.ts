@@ -84,6 +84,29 @@ export function signReminderEmail(p: { name: string; company: string; title: str
   };
 }
 
+/**
+ * The sender moved the deadline (and said yes to telling the signers). The
+ * link is a fresh one: only a hash of a link is kept, so the one sent before
+ * cannot be written out again. While the agreement was waiting, that old link
+ * still works; when it had expired (`reopened`), the old link stopped.
+ */
+export function deadlineEmail(p: { name: string; company: string; title: string; deadline: string; reopened: boolean; link: string }) {
+  return {
+    subject: `New deadline: ${p.title}`,
+    ...both({
+      greeting: greet(p.name),
+      lines: [
+        `${p.company} has changed the deadline.`,
+        p.reopened
+          ? `The deadline to sign “${p.title}” is now ${p.deadline}. The link we sent before has stopped working. Please use this one.`
+          : `The deadline to sign “${p.title}” is now ${p.deadline}. Your link still works. You can also use this one.`,
+      ],
+      button: { label: "Review and sign", url: p.link },
+      small: "You confirm your email with a short code first. Signing takes about a minute. If you have already signed, please ignore this email.",
+    }),
+  };
+}
+
 /** To each person who signed (and each copy): it is done, and where the signed copy is. */
 export function completedEmail(p: { name: string; company: string; title: string; link: string }) {
   return both({
