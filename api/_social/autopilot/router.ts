@@ -367,11 +367,11 @@ async function studio(d: PilotRouterDeps, req: VercelRequest, res: VercelRespons
       const settings = row ? { ...row.settings, brief: row.settings.brief.trim() || ask.about } : { ...DEFAULT_SETTINGS, brief: ask.about };
       const platforms = ask.platforms.length ? ask.platforms : [...new Set(chosenAccounts({ ...settings, accountIds: [] }, await d.store.accounts(workspaceId)).map((a) => a.provider))];
       try {
-        const text = await paidThinking(d.engine, payer, "social_research", () => askTrends(ai, { workspaceId, feature: "web" }, { settings, platforms, today: todayWords(now, settings.timezone) }));
-        if (text) {
-          // Kept like the autopilot's own look-up, so the autopilot and the next Studio post use it too.
-          await d.store.addNote(owner, { kind: "trends", title: "What is working right now", body: text });
-          trends = { text, at: new Date(now).toISOString() };
+        const found = await paidThinking(d.engine, payer, "social_research", () => askTrends(ai, { workspaceId, feature: "web" }, { settings, platforms, today: todayWords(now, settings.timezone) }));
+        if (found.text) {
+          // Kept like the autopilot's own look-up (with its list to pick from), so the autopilot and the next Studio post use it too.
+          await d.store.addNote(owner, { kind: "trends", title: "What is working right now", body: found.text, data: { items: found.items } });
+          trends = { text: found.text, at: new Date(now).toISOString() };
         }
       } catch (e) {
         // The look-up failed (and was given back): the post is written with what is known.

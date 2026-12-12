@@ -24,7 +24,7 @@
  * What the maker answers is never passed on as it is: a failure becomes one
  * plain sentence, and a log line carries a status only.
  */
-import { VIDEO_SECONDS, VOICE_MAX_SECONDS, videoLengthOf } from "../shared/autopilot.js";
+import { VIDEO_SECONDS, VOICE_MAX_SECONDS, soundSentence, videoLengthOf, type MusicChoice } from "../shared/autopilot.js";
 
 type Env = Record<string, string | undefined>;
 export type MakerDeps = { fetch: typeof fetch; env: Env };
@@ -64,19 +64,22 @@ export const imageRequest = (prompt: string): MakeRequest => ({
  * The words of a video's prompt: what is seen, then what is said. Without a
  * voice the model is told so in words too, or it makes people talk anyway. A
  * video longer than eight seconds never has a voice (its model cannot be
- * switched to speak a line well): `spoken` is left out.
+ * switched to speak a line well): `spoken` is left out. `music`: the owner's
+ * choice, in the words of `soundSentence` (left to choose: as before).
  */
-export function videoPrompt(visual: string, spoken: string, seconds: number = VIDEO_SECONDS): string {
+export function videoPrompt(visual: string, spoken: string, seconds: number = VIDEO_SECONDS, music: MusicChoice = "auto"): string {
   const long = videoLengthOf(seconds) > VOICE_MAX_SECONDS;
   const said = long ? "" : spoken.trim().replace(/["“”]/g, "'");
-  const tail = said ? ` A clear voice says: "${said}"` : long ? " Natural sound and music. No speech and no voice-over." : " No speech and no voice-over.";
+  const parts = [said ? `A clear voice says: "${said}"` : "", soundSentence(music, long), said ? "" : "No speech and no voice-over."].filter(Boolean);
+  const tail = ` ${parts.join(" ")}`;
   return cut(visual.trim(), (long ? KLING_PROMPT_MAX : VIDEO_PROMPT_MAX) - tail.length) + tail;
 }
 
 /**
  * What is sent to have a video made. `prompt` is the whole prompt (see `videoPrompt`).
  * Eight seconds or less: `veo3.1_fast` (4, 6 or 8 seconds), `withVoice` switches
- * the sound. Longer: `kling_4`, which always has sound.
+ * the sound (on for a voice, and for music; see shortWithSound). Longer:
+ * `kling_4`, which always has sound.
  */
 export function videoRequest(prompt: string, withVoice: boolean, seconds: number = VIDEO_SECONDS): MakeRequest {
   const length = videoLengthOf(seconds);

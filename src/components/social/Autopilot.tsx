@@ -13,7 +13,7 @@ import { StatStrip } from '@/components/common/StatStrip';
 import { StatusPill, type StatusTone } from '@/components/common/StatusPill';
 import { AutopilotEdit } from '@/components/social/AutopilotEdit';
 import { AutopilotLive, liveIdeas, stillMaking, type Idea, type Step } from '@/components/social/AutopilotLive';
-import { AutopilotLearned } from '@/components/social/AutopilotLearned';
+import { AutopilotLearned, type TrendPicks } from '@/components/social/AutopilotLearned';
 import { AutopilotSettingsForm } from '@/components/social/AutopilotSettingsForm';
 import { OutOfCreditsHint } from '@/components/credits/OutOfCreditsHint';
 import { useCredits } from '@/hooks/useCredits';
@@ -27,7 +27,7 @@ import {
 } from '../../../api/_social/shared/autopilot';
 import { PLATFORM_NAME, isPlatform } from '../../../api/_social/shared/platforms';
 import {
-  approveAutopilotPosts, autopilotReady, improveAutopilotPost, learnFromWebsite, loadAutopilot, postAutopilotNow, refreshAutopilotTrends, runAutopilot, saveAutopilot, type AutopilotData,
+  approveAutopilotPosts, autopilotReady, improveAutopilotPost, learnFromWebsite, loadAutopilot, postAutopilotNow, refreshAutopilotTrends, runAutopilot, saveAutopilot, saveTrendPicks, type AutopilotData,
 } from '@/services/social/autopilot';
 import { runSocialPublish } from '@/services/supabase/social';
 import type { SocialAccount, SocialContent } from '@/types/social';
@@ -126,6 +126,8 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
   const [refreshing, setRefreshing] = useState(false);
   /** The last save could not keep the newer options. */
   const [customLost, setCustomLost] = useState(false);
+  /** A pick of the trends to follow is being saved. */
+  const [picking, setPicking] = useState(false);
   /** The team's credits: the autopilot's only limit. */
   const { credits } = useCredits();
   const outOfCredits = autopilotOutOfCredits(credits);
@@ -316,6 +318,25 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
     }
   };
 
+  /**
+   * Saves the trends picked to follow, on their own: with the saved wishes, so
+   * what is being typed in the settings is not saved with them. The form gets
+   * the same picks, so a later Save keeps them.
+   */
+  const savePicks = async (next: TrendPicks) => {
+    if (!data) return;
+    setPicking(true);
+    try {
+      await saveTrendPicks(workspaceId, { ...data.settings.custom, ...next }, userId);
+      setForm((old) => (old ? { ...old, custom: { ...old.custom, ...next } } : old));
+      await load();
+    } catch (error) {
+      toast.error(publicMessage(error, 'Your pick could not be saved. Please try again.'));
+    } finally {
+      setPicking(false);
+    }
+  };
+
   const secondTry = async (contentId: string) => {
     setImproving(contentId);
     try {
@@ -490,6 +511,10 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
       <AutopilotLearned
         study={study} trends={trends} siteNotes={data.siteNotes} playbook={data.playbook}
         canRefresh={canEdit && mode !== 'off' && Boolean(ready?.writing)} refreshing={refreshing} onRefreshTrends={() => void refreshTrends()} when={when}
+        picks={{ trendPicks: data.settings.custom.trendPicks, ownTrends: data.settings.custom.ownTrends }}
+        canPick={canEdit} pickReady={data.saved && data.customReady !== false && !customLost}
+        pickHint={data.saved ? undefined : 'Save the settings below first. Then you can pick the trends to follow.'}
+        picking={picking} onPicks={(next) => void savePicks(next)}
       />
 
       <section aria-label="How its posts did" className={CARD}>

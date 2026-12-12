@@ -65,6 +65,100 @@ export function videoLengthOf(seconds: unknown): number {
 /** Whether a video of this length can have a voice. */
 export const canSpeak = (seconds: number): boolean => videoLengthOf(seconds) <= VOICE_MAX_SECONDS;
 
+/**
+ * The music of the autopilot's videos. The maker makes its own music for each
+ * video: no platform's library or trending sound is added. auto: as before
+ * (a long video has music and natural sound; a short one without a voice is silent).
+ */
+export type MusicChoice = "auto" | "upbeat" | "calm" | "cinematic" | "fun" | "corporate" | "none";
+export const MUSIC_NAME: Record<MusicChoice, string> = {
+  auto: "Let it choose", upbeat: "Upbeat", calm: "Calm", cinematic: "Cinematic", fun: "Fun", corporate: "Corporate", none: "No music (natural sound only)",
+};
+const MUSIC_STYLE: Record<Exclude<MusicChoice, "auto" | "none">, string> = {
+  upbeat: "upbeat, lively", calm: "calm, gentle", cinematic: "cinematic, sweeping", fun: "fun, playful", corporate: "light, modern corporate",
+};
+
+/**
+ * The video's sound, as the plan reads it after "an upright 8-second clip":
+ * "with calm, gentle music and natural sound". "" for a short video that may choose.
+ */
+export function musicPhrase(music: MusicChoice, long: boolean): string {
+  if (music === "auto") return long ? "with music and natural sound" : "";
+  if (music === "none") return "with natural sound only and no music";
+  return `with ${MUSIC_STYLE[music]} music and natural sound`;
+}
+
+/** The video's sound, as one sentence for the maker's prompt. "" for a short video that may choose. */
+export function soundSentence(music: MusicChoice, long: boolean): string {
+  if (music === "auto") return long ? "Natural sound and music." : "";
+  if (music === "none") return "No music: natural sound only.";
+  const style = MUSIC_STYLE[music];
+  return `${style.charAt(0).toUpperCase()}${style.slice(1)} music and natural sound.`;
+}
+
+/** A short video needs its sound switched on for a voice, or for any music choice but "let it choose". */
+export const shortWithSound = (said: boolean, music: MusicChoice): boolean => said || music !== "auto";
+
+/** One trend of a look-up, or one the owner picked: a few words and one line. */
+export type TrendItem = { title: string; line: string };
+/** The most trends a look-up lists, and the owner may pick. */
+export const TREND_LIST_MAX = 8;
+export const OWN_TRENDS_MAX = 5;
+export const TREND_LIMITS = { title: 80, line: 200, own: 120 } as const;
+
+const trendKey = (title: string): string => title.trim().toLowerCase().replace(/\s+/g, " ");
+/** Whether two trends are the same one: by their title, whatever its capitals or spaces. */
+export const sameTrend = (a: TrendItem, b: TrendItem): boolean => trendKey(a.title) === trendKey(b.title);
+
+/** Trends as they are kept: a title each, each once, eight at most. Anything odd is left out. */
+export function cleanTrendItems(raw: unknown): TrendItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: TrendItem[] = [];
+  for (const r of raw) {
+    if (!r || typeof r !== "object" || Array.isArray(r)) continue;
+    const o = r as Record<string, unknown>;
+    const title = typeof o.title === "string" ? o.title.trim().replace(/\s+/g, " ").slice(0, TREND_LIMITS.title) : "";
+    if (!title) continue;
+    const item = { title, line: typeof o.line === "string" ? o.line.trim().replace(/\s+/g, " ").slice(0, TREND_LIMITS.line) : "" };
+    if (!out.some((x) => sameTrend(x, item))) out.push(item);
+    if (out.length === TREND_LIST_MAX) break;
+  }
+  return out;
+}
+
+/** The owner's own trends or topics as they are kept: each once, five at most. */
+export function cleanOwnTrends(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const r of raw) {
+    const t = typeof r === "string" ? r.trim().replace(/\s+/g, " ").slice(0, TREND_LIMITS.own) : "";
+    if (t && !out.some((x) => trendKey(x) === trendKey(t))) out.push(t);
+    if (out.length === OWN_TRENDS_MAX) break;
+  }
+  return out;
+}
+
+/** The list of trends kept with a trends note (its `data.items`). None for a note written before the list existed. */
+export const trendItemsOf = (data: Record<string, unknown>): TrendItem[] => cleanTrendItems(data.items);
+
+/** The line a look-up starts its short list of trends with. */
+export const TREND_LIST_MARK = "LIST:";
+
+/**
+ * A look-up's answer as the note and the short list: the list follows a line
+ * of its own that says "LIST:", one trend a line, "Title | one line".
+ */
+export function splitTrends(answer: string): { text: string; items: TrendItem[] } {
+  const lines = answer.split(/\r?\n/);
+  const at = lines.findIndex((l) => l.trim().toUpperCase() === TREND_LIST_MARK);
+  if (at < 0) return { text: answer.trim(), items: [] };
+  const items = lines.slice(at + 1).map((l) => l.trim().replace(/^(?:[-*•]|\d+[.)])\s*/, "")).filter(Boolean).map((l) => {
+    const bar = l.indexOf("|");
+    return bar < 0 ? { title: l, line: "" } : { title: l.slice(0, bar), line: l.slice(bar + 1) };
+  });
+  return { text: lines.slice(0, at).join("\n").trim(), items: cleanTrendItems(items) };
+}
+
 /** The owner's own wishes for the posts. Everything is optional: left alone, the autopilot chooses. */
 export type AutopilotCustom = {
   goal: PostGoal;
@@ -90,10 +184,17 @@ export type AutopilotCustom = {
   /** How long its videos are, in seconds. Kept with the other wishes (no column of its own). */
   /** How long its videos are, 4 to 30 seconds (videoLengthOf says what the maker really makes). */
   videoSeconds: number;
+  /** The music of its videos. */
+  music: MusicChoice;
+  /** The trends of a look-up the owner picked to follow. Empty, with no own ones: it picks for itself. */
+  trendPicks: TrendItem[];
+  /** Trends or topics the owner typed in to follow. */
+  ownTrends: string[];
 };
 
 export const DEFAULT_CUSTOM: AutopilotCustom = {
   goal: "auto", topics: "", avoid: "", callToAction: "", link: "", captionLength: "auto", emoji: "auto", fixedTags: [], look: "", mix: "auto", trendsEveryDays: 7, rules: "", videoSeconds: VIDEO_SECONDS,
+  music: "auto", trendPicks: [], ownTrends: [],
 };
 
 export const CUSTOM_LIMITS = { topics: 600, avoid: 600, callToAction: 120, link: 300, look: 400, rules: 800, fixedTags: 5, tag: 40 } as const;
@@ -139,6 +240,9 @@ export function cleanCustom(raw: unknown): AutopilotCustom {
     trendsEveryDays: oneOf<TrendsEvery>(Number(r.trendsEveryDays), TRENDS_EVERY, 7),
     rules: words(r.rules, CUSTOM_LIMITS.rules),
     videoSeconds: videoLengthOf(r.videoSeconds),
+    music: oneOf<MusicChoice>(r.music, Object.keys(MUSIC_NAME) as MusicChoice[], "auto"),
+    trendPicks: cleanTrendItems(r.trendPicks),
+    ownTrends: cleanOwnTrends(r.ownTrends),
   };
 }
 

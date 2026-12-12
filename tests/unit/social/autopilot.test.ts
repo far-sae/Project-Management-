@@ -2015,7 +2015,7 @@ describe("picking the trends", () => {
     expect(ask?.system).toContain("The owner picked the trends in the trends block. Use only those trends, and no other trend.");
     expect(ask?.user).toContain("- Before and after: Show a change.");
     expect(ask?.user).toContain("- Winter smiles");
-    expect(ask?.user).not.toContain("Short tip reels");
+    expect(ask?.user).not.toContain("short tip reels");
   });
 
   it("plans as before when nothing is picked", async () => {
@@ -2024,6 +2024,6 @@ describe("picking the trends", () => {
     await untilPlanned(w);
     const ask = c.asked.find((a) => a.system.startsWith("You plan one week"));
     expect(ask?.system).toContain("Use the trends where they fit the business.");
-    expect(ask?.user).toContain("Short tip reels");
+    expect(ask?.user).toContain("short tip reels");
   });
 });

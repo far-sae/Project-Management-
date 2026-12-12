@@ -10,7 +10,7 @@ import { supabase } from '@/services/supabase/config';
 import { creditsChanged } from '@/services/creditsSignal';
 import {
   DEFAULT_SETTINGS, SETTING_LIMITS, STUDIO_JOB_LIKE, cleanCustom, cleanDays, cleanTimes, linkOf,
-  type AutopilotMode, type AutopilotNote, type AutopilotReady, type AutopilotSettings, type FeedPost, type JobStatus,
+  type AutopilotCustom, type AutopilotMode, type AutopilotNote, type AutopilotReady, type AutopilotSettings, type FeedPost, type JobStatus,
   type MediaFormat, type NoteKind, type RunReport, type SiteReading, type VoiceChoice,
 } from '../../../api/_social/shared/autopilot';
 import { isPlatform, type PostMedia, type TikTokPrivacy } from '../../../api/_social/shared/platforms';
@@ -178,6 +178,23 @@ export async function saveAutopilot(organizationId: string, workspaceId: string,
     throw new Error(error.code === '42501' ? 'Only the owner or an admin can change the autopilot.' : 'The settings could not be saved. Please try again.');
   }
   return { customKept };
+}
+
+export const PICK_FAILED_MESSAGE = 'Your pick could not be saved. Please try again.';
+
+/**
+ * Saves the trends picked to follow, and the owner's own. Only the wishes are
+ * written (`custom`: pass the saved ones with the new picks), so settings
+ * still being typed in the form are not saved with them. Only the owner and
+ * admins are let through by the database, as for the settings.
+ */
+export async function saveTrendPicks(workspaceId: string, custom: AutopilotCustom, userId?: string): Promise<void> {
+  const { data, error } = await supabase.from('social_autopilot')
+    .update({ custom: cleanCustom(custom), updated_by: userId ?? null, updated_at: new Date().toISOString() })
+    .eq('workspace_id', workspaceId).select('workspace_id');
+  // No row changed: the database let nobody through (or nothing is saved yet).
+  if (error?.code === '42501' || (!error && Array.isArray(data) && data.length === 0)) throw new Error('Only the owner or an admin can change the autopilot.');
+  if (error) throw new Error(PICK_FAILED_MESSAGE);
 }
 
 async function call<T>(route: 'ready' | 'run' | 'remake' | 'improve' | 'learn' | 'trends', body?: unknown): Promise<T> {

@@ -9,9 +9,9 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { SetupHint } from '@/components/common/SetupHint';
 import {
-  AUTOPILOT_MODES, CAPTION_NAME, CUSTOM_LIMITS, EMOJI_NAME, GOAL_NAME, MIX_NAME, MODE_HINT, MODE_NAME, SETTING_LIMITS, TRENDS_EVERY, TRENDS_EVERY_NAME, VIDEO_LENGTHS, POST_RHYTHMS, rhythmOf, VOICE_MAX_SECONDS, VOICE_NAME, STUDIO_SECONDS, videoLengthOf,
+  AUTOPILOT_MODES, CAPTION_NAME, CUSTOM_LIMITS, EMOJI_NAME, GOAL_NAME, MIX_NAME, MODE_HINT, MODE_NAME, MUSIC_NAME, SETTING_LIMITS, TRENDS_EVERY, TRENDS_EVERY_NAME, VIDEO_LENGTHS, POST_RHYTHMS, rhythmOf, VOICE_MAX_SECONDS, VOICE_NAME, STUDIO_SECONDS, videoLengthOf,
   WEEKDAY_NAME, WEEK_ORDER, readTags, readTimes, siteOf,
-  type AutopilotCustom, type AutopilotSettings, type CaptionLength, type EmojiUse, type MediaFormat, type MediaMix, type PostGoal, type TrendsEvery, type VoiceChoice,
+  type AutopilotCustom, type AutopilotSettings, type CaptionLength, type EmojiUse, type MediaFormat, type MediaMix, type MusicChoice, type PostGoal, type TrendsEvery, type VoiceChoice,
 } from '../../../api/_social/shared/autopilot';
 import { PLATFORM_NAME, TIKTOK_PRIVACY_LABEL, isPlatform, type TikTokPrivacy } from '../../../api/_social/shared/platforms';
 import type { SocialAccount } from '@/types/social';
@@ -229,6 +229,11 @@ export const AutopilotSettingsForm: React.FC<Props> = ({ form, onChange, postabl
           id="ap-voice" label="Voice in videos" value={form.voice} names={VOICE_NAME} onChange={(v) => set('voice', v)}
           disabled={!form.formats.includes('video') || c.videoSeconds > VOICE_MAX_SECONDS}
           hint={c.videoSeconds > VOICE_MAX_SECONDS ? `Only a video of ${VOICE_MAX_SECONDS} seconds can have a voice.` : undefined}
+        />
+        <Choice<MusicChoice>
+          id="ap-music" label="Music" value={c.music} names={MUSIC_NAME} onChange={(v) => setCustom('music', v)}
+          disabled={!form.formats.includes('video')}
+          hint="Autopilot makes its own music for each video. It does not add the platforms’ own trending sounds."
         />
         <div className={WIDE}>
           <Label htmlFor="ap-look">How pictures and videos should look</Label>
