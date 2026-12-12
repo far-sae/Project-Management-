@@ -183,6 +183,23 @@ export const DEFAULT_SETTINGS: AutopilotSettings = {
 };
 
 export const WEEKDAY_NAME = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
+/**
+ * Quick picks for how often the autopilot posts: each sets the posts a week
+ * and the days (empty: any day). "Every 2 days" is four a week on alternate
+ * days, "every 3 days" two a week, three days apart.
+ */
+export const POST_RHYTHMS = [
+  { name: "Twice a day", postsPerWeek: 14, postDays: [] as number[] },
+  { name: "Every day", postsPerWeek: 7, postDays: [] as number[] },
+  { name: "Every 2 days", postsPerWeek: 4, postDays: [0, 1, 3, 5] },
+  { name: "Every 3 days", postsPerWeek: 2, postDays: [2, 5] },
+  { name: "Once a week", postsPerWeek: 1, postDays: [] as number[] },
+] as const;
+/** The quick pick the settings match, or null for the owner's own number. */
+export function rhythmOf(s: { postsPerWeek: number; postDays: readonly number[] }): string | null {
+  const days = [...s.postDays].sort((a, b) => a - b).join(",");
+  return POST_RHYTHMS.find((r) => r.postsPerWeek === s.postsPerWeek && [...r.postDays].sort((a, b) => a - b).join(",") === days)?.name ?? null;
+}
 /** The order a week is shown in: Monday first. */
 export const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
 export const POST_TIMES_MAX = 6;

@@ -945,6 +945,32 @@ describe('Make one post now', () => {
   });
 });
 
+describe('how often it posts', () => {
+  it('is picked in one press: every day, every 2 days and so on, which sets the posts a week and the days', async () => {
+    h.load.mockResolvedValue(data());
+    await open(data());
+    const often = screen.getByRole('group', { name: 'How often it posts' });
+    // Four a week on any day is "my own number" until a pick is pressed.
+    expect(within(often).getByRole('button', { name: 'My own number' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(within(often).getByRole('button', { name: 'Every 2 days' }));
+    expect((screen.getByLabelText('Posts each week') as HTMLInputElement).value).toBe('4');
+    expect(within(often).getByRole('button', { name: 'Every 2 days' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.save.mock.calls[0]?.[2]).toMatchObject({ postsPerWeek: 4, postDays: [0, 1, 3, 5] }));
+  });
+
+  it('every day is seven a week on any day; twice a day is fourteen', async () => {
+    h.load.mockResolvedValue(data());
+    await open(data());
+    const often = screen.getByRole('group', { name: 'How often it posts' });
+    fireEvent.click(within(often).getByRole('button', { name: 'Twice a day' }));
+    expect((screen.getByLabelText('Posts each week') as HTMLInputElement).value).toBe('14');
+    fireEvent.click(within(often).getByRole('button', { name: 'Every day' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.save.mock.calls[0]?.[2]).toMatchObject({ postsPerWeek: 7, postDays: [] }));
+  });
+});
+
 describe('the length of its videos', () => {
   it('is any length from 4 to 30 seconds, typed or picked, and saved with the other wishes', async () => {
     h.load.mockResolvedValue(data());

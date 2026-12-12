@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { SetupHint } from '@/components/common/SetupHint';
 import {
-  AUTOPILOT_MODES, CAPTION_NAME, CUSTOM_LIMITS, EMOJI_NAME, GOAL_NAME, MIX_NAME, MODE_HINT, MODE_NAME, SETTING_LIMITS, TRENDS_EVERY, TRENDS_EVERY_NAME, VIDEO_LENGTHS, VOICE_MAX_SECONDS, VOICE_NAME, STUDIO_SECONDS, videoLengthOf,
+  AUTOPILOT_MODES, CAPTION_NAME, CUSTOM_LIMITS, EMOJI_NAME, GOAL_NAME, MIX_NAME, MODE_HINT, MODE_NAME, SETTING_LIMITS, TRENDS_EVERY, TRENDS_EVERY_NAME, VIDEO_LENGTHS, POST_RHYTHMS, rhythmOf, VOICE_MAX_SECONDS, VOICE_NAME, STUDIO_SECONDS, videoLengthOf,
   WEEKDAY_NAME, WEEK_ORDER, readTags, readTimes, siteOf,
   type AutopilotCustom, type AutopilotSettings, type CaptionLength, type EmojiUse, type MediaFormat, type MediaMix, type PostGoal, type TrendsEvery, type VoiceChoice,
 } from '../../../api/_social/shared/autopilot';
@@ -238,6 +238,26 @@ export const AutopilotSettingsForm: React.FC<Props> = ({ form, onChange, postabl
       </Group>
 
       <Group title="When it posts" hint="How often, on which days and at which times.">
+        <div className={WIDE}>
+          <span className="text-sm font-medium">How often</span>
+          <div role="group" aria-label="How often it posts" className="mt-2 flex flex-wrap gap-2">
+            {POST_RHYTHMS.map((r) => {
+              const on = rhythmOf(form) === r.name;
+              return (
+                <Button
+                  key={r.name} type="button" size="sm" variant={on ? 'secondary' : 'outline'} aria-pressed={on}
+                  onClick={() => onChange({ ...form, postsPerWeek: r.postsPerWeek, postDays: [...r.postDays] })}
+                >
+                  {r.name}
+                </Button>
+              );
+            })}
+            <Button type="button" size="sm" variant={rhythmOf(form) === null ? 'secondary' : 'outline'} aria-pressed={rhythmOf(form) === null} onClick={() => document.getElementById('ap-posts')?.focus()}>
+              My own number
+            </Button>
+          </div>
+          <p className={HINT}>Or set the posts each week and the days yourself below.</p>
+        </div>
         <div>
           <Label htmlFor="ap-posts">Posts each week</Label>
           <Input id="ap-posts" type="number" min={SETTING_LIMITS.postsMin} max={SETTING_LIMITS.postsMax} value={form.postsPerWeek} onChange={(e) => set('postsPerWeek', Math.min(SETTING_LIMITS.postsMax, Math.max(SETTING_LIMITS.postsMin, Number(e.target.value) || SETTING_LIMITS.postsMin)))} />
