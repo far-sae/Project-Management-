@@ -402,6 +402,109 @@ describe('the website, the days and the times', () => {
     expect((screen.getByLabelText('Your business') as HTMLTextAreaElement).value).toBe('Harbour Dental is a family dentist in Leeds.');
   });
 
+  const FOUND = {
+    brief: 'Harbour Dental is a family dentist in Leeds.', audience: 'Families in Leeds', tone: 'Friendly', language: 'English', notes: 'Book at harbourdental.co.uk/book.',
+    custom: {
+      goal: 'leads', callToAction: 'Book a free check-up', topics: 'Whitening, clear braces', avoid: 'Other dentists', link: 'https://harbourdental.co.uk/book',
+      rules: 'Always name Leeds.', captionLength: 'short', emoji: 'few', fixedTags: ['HarbourDental', 'Leeds'],
+    },
+  };
+  const value = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value;
+
+  it('reads a new website by itself once the box is left, once for each address', async () => {
+    let finish: (v: typeof FOUND) => void = () => undefined;
+    h.learn.mockImplementation(() => new Promise((r) => { finish = r; }));
+    await open(data({ saved: false, settings: settings() }));
+    expect(screen.getByText('When you add your website, the boxes below fill in by themselves. You can change anything.')).toBeTruthy();
+    const box = screen.getByLabelText('Your website');
+    fireEvent.change(box, { target: { value: 'harbourdental.co.uk' } });
+    expect(h.learn).not.toHaveBeenCalled();
+    fireEvent.blur(box);
+    expect(h.learn).toHaveBeenCalledTimes(1);
+    expect(h.learn).toHaveBeenCalledWith(WS, 'harbourdental.co.uk');
+    expect(screen.getAllByText('Reading your website…').length).toBeGreaterThan(0);
+    await act(async () => { finish(FOUND); });
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Filled in from your website. Check it, then press Save.'));
+    expect(value('What people should do after a post')).toBe('Book a free check-up');
+    expect(value('Topics to post about')).toBe('Whitening, clear braces');
+    expect(value('Never post about, never say')).toBe('Other dentists');
+    expect(value('Link for the posts')).toBe('https://harbourdental.co.uk/book');
+    expect(value('Your own rules')).toBe('Always name Leeds.');
+    expect(value('What the posts are for')).toBe('leads');
+    expect(value('Length of the text')).toBe('short');
+    expect(value('Emoji')).toBe('few');
+    expect(value('Tags on every post')).toBe('#HarbourDental #Leeds');
+    expect(h.save).not.toHaveBeenCalled();
+    // The same address again, even written another way: not read again.
+    fireEvent.blur(box);
+    fireEvent.change(box, { target: { value: 'https://harbourdental.co.uk/' } });
+    fireEvent.blur(box);
+    expect(h.learn).toHaveBeenCalledTimes(1);
+    // A different address is read once.
+    h.learn.mockResolvedValue(FOUND);
+    fireEvent.change(box, { target: { value: 'kestrelgym.com' } });
+    fireEvent.blur(box);
+    expect(h.learn).toHaveBeenCalledTimes(2);
+    expect(h.learn).toHaveBeenLastCalledWith(WS, 'kestrelgym.com');
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledTimes(2));
+  });
+
+  it('reads a pasted website at once', async () => {
+    h.learn.mockResolvedValue(FOUND);
+    await open(data({ saved: false, settings: settings() }));
+    const box = screen.getByLabelText('Your website');
+    fireEvent.paste(box);
+    fireEvent.change(box, { target: { value: 'harbourdental.co.uk' } });
+    expect(h.learn).toHaveBeenCalledTimes(1);
+    fireEvent.blur(box);
+    expect(h.learn).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalled());
+  });
+
+  it('does not read by itself an address that is not a website, or the one already saved', async () => {
+    await open(data({ settings: settings({ mode: 'ask', brief: 'Harbour Dental is a family dentist in Leeds.', website: 'harbourdental.co.uk' }) }));
+    const box = screen.getByLabelText('Your website');
+    fireEvent.blur(box);
+    fireEvent.change(box, { target: { value: 'my shop' } });
+    fireEvent.blur(box);
+    fireEvent.change(box, { target: { value: 'www.harbourdental.co.uk' } });
+    fireEvent.blur(box);
+    expect(h.learn).not.toHaveBeenCalled();
+  });
+
+  it('fills only the empty boxes, and keeps what the person wrote', async () => {
+    h.learn.mockResolvedValue(FOUND);
+    await open(data({ saved: false, settings: settings({ brief: 'Our own words.', custom: { ...DEFAULT_CUSTOM, topics: 'Braces only', goal: 'sales', fixedTags: ['Mine'] } }) }));
+    const box = screen.getByLabelText('Your website');
+    fireEvent.change(box, { target: { value: 'harbourdental.co.uk' } });
+    fireEvent.blur(box);
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalled());
+    expect(value('Your business')).toBe('Our own words.');
+    expect(value('Topics to post about')).toBe('Braces only');
+    expect(value('What the posts are for')).toBe('sales');
+    expect(value('Tags on every post')).toBe('#Mine');
+    expect(value('Who you want to reach')).toBe('Families in Leeds');
+    expect(value('What people should do after a post')).toBe('Book a free check-up');
+  });
+
+  it('fills all the boxes again only after a yes', async () => {
+    h.learn.mockResolvedValue(FOUND);
+    await open(data({ settings: settings({ mode: 'ask', brief: 'Our own words.', website: 'harbourdental.co.uk', custom: { ...DEFAULT_CUSTOM, topics: 'Braces only' } }) }));
+    fireEvent.click(screen.getByRole('button', { name: 'Fill all boxes again from my website' }));
+    let dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'No' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(h.learn).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Fill all boxes again from my website' }));
+    dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Yes, fill them again' }));
+    await waitFor(() => expect(h.toast.success).toHaveBeenCalledWith('Filled in from your website. Check it, then press Save.'));
+    expect(h.learn).toHaveBeenCalledWith(WS, 'harbourdental.co.uk');
+    expect(value('Your business')).toBe('Harbour Dental is a family dentist in Leeds.');
+    expect(value('Topics to post about')).toBe('Whitening, clear braces');
+    expect(h.save).not.toHaveBeenCalled();
+  });
+
   it('will not save an address that is not a website', async () => {
     await open(data());
     fireEvent.change(screen.getByLabelText('Your website'), { target: { value: 'my shop' } });

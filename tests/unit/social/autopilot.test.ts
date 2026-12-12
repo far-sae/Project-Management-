@@ -372,7 +372,7 @@ const STUDIO_REPLY = {
 /** A stand-in for Claude: a fixed reply in the asked shape, or a fixed text for a web look-up. */
 const SITE_NOTES = "What it is and where: Harbour Dental is a family dentist in Leeds. What it sells: check-ups from £45, whitening, clear braces.";
 
-function fakeClaude(over: { plan?: unknown; fail?: boolean; site?: string; trends?: string } = {}) {
+function fakeClaude(over: { plan?: unknown; fail?: boolean; site?: string; trends?: string; form?: Record<string, unknown> } = {}) {
   const asked: Array<{ kind: "shape" | "web"; system: string; user: string; tools?: unknown }> = [];
   const usage = { input_tokens: 1000, output_tokens: 500, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
   const claude = {
@@ -384,7 +384,7 @@ function fakeClaude(over: { plan?: unknown; fail?: boolean; site?: string; trend
           if (over.fail) throw new Error("network");
           const parsed_output = system.startsWith("You plan one week") ? (over.plan ?? PLAN_REPLY) : system.startsWith("You make a second") ? IMPROVE_REPLY
             : system.startsWith("You write one social media post") ? STUDIO_REPLY
-            : system.startsWith("You fill in a short form") ? { brief: "Harbour Dental is a family dentist in Leeds. It offers check-ups, whitening and clear braces.", audience: "Families in Leeds", tone: "Friendly and calm", language: "English" }
+            : system.startsWith("You fill in a short form") ? { brief: "Harbour Dental is a family dentist in Leeds. It offers check-ups, whitening and clear braces.", audience: "Families in Leeds", tone: "Friendly and calm", language: "English", ...over.form }
               : STUDY_REPLY;
           return { model: "claude-opus-5-5", stop_reason: "end_turn", usage, content: [], parsed_output };
         },
@@ -1081,7 +1081,10 @@ describe("the autopilot's routes", () => {
     expect(bad.code).toBe(400);
     const out = res();
     await handler(world())(req("POST", { workspaceId: WS, website: "harbourdental.co.uk" }), out as never, "learn");
-    expect(out.body).toEqual({ brief: "Harbour Dental is a family dentist in Leeds. It offers check-ups, whitening and clear braces.", audience: "Families in Leeds", tone: "Friendly and calm", language: "English", notes: SITE_NOTES });
+    expect(out.body).toEqual({ brief: "Harbour Dental is a family dentist in Leeds. It offers check-ups, whitening and clear braces.", audience: "Families in Leeds", tone: "Friendly and calm", language: "English", notes: SITE_NOTES,
+      // An answer without suggestions for the boxes leaves them all to the person.
+      custom: { goal: "auto", callToAction: "", topics: "", avoid: "", link: "", rules: "", captionLength: "auto", emoji: "auto", fixedTags: [] },
+    });
     const unreadable = res();
     await handler(world({ claude: fakeClaude({ site: "UNREADABLE" }).claude }))(req("POST", { workspaceId: WS, website: "harbourdental.co.uk" }), unreadable as never, "learn");
     expect(unreadable.code).toBe(422);
@@ -1089,6 +1092,30 @@ describe("the autopilot's routes", () => {
     const off = res();
     await handler(world({ claude: null }))(req("POST", { workspaceId: WS, website: "harbourdental.co.uk" }), off as never, "learn");
     expect(off.code).toBe(503);
+  });
+
+  it("suggests the boxes of what it posts and how it writes from the website, cleaned, with no made-up link", async () => {
+    const site = "What it is and where: Harbour Dental is a family dentist in Leeds. Opening hours and contact: book at harbourdental.co.uk/book.";
+    const c = fakeClaude({
+      site,
+      form: {
+        goal: "LEADS", callToAction: " Book a free check-up ", topics: "Whitening, clear braces", avoid: "Other dentists, promises of perfect teeth",
+        link: "https://harbourdental.co.uk/offers", rules: "Always name Leeds. Write we, not I.", captionLength: "very long", emoji: "few", tags: ["#HarbourDental", "Leeds Dentist"],
+      },
+    });
+    const out = res();
+    await handler(world({ claude: c.claude }))(req("POST", { workspaceId: WS, website: "harbourdental.co.uk" }), out as never, "learn");
+    expect(out.code).toBe(200);
+    expect((out.body as { custom: unknown }).custom).toEqual({
+      goal: "leads", callToAction: "Book a free check-up", topics: "Whitening, clear braces", avoid: "Other dentists, promises of perfect teeth",
+      link: "", rules: "Always name Leeds. Write we, not I.", captionLength: "auto", emoji: "few", fixedTags: ["HarbourDental", "LeedsDentist"],
+    });
+    const form = c.asked.find((a) => a.system.startsWith("You fill in a short form"));
+    expect(form?.system).toContain("never invent");
+    const good = fakeClaude({ site, form: { link: "harbourdental.co.uk/book" } });
+    const kept = res();
+    await handler(world({ claude: good.claude }))(req("POST", { workspaceId: WS, website: "harbourdental.co.uk" }), kept as never, "learn");
+    expect((kept.body as { custom: { link: string } }).custom.link).toBe("https://harbourdental.co.uk/book");
   });
 
   it("runs the timer only with the worker's secret", async () => {
