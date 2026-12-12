@@ -1,7 +1,8 @@
 // The top of the Analytics tab: how the posts on the workspace's own pages
 // did (also the ones not made here), with the reels and short videos on their
 // own, the kinds of post side by side, views over time, and the days and
-// hours that do best.
+// hours that do best. "From ads vs normal" shows the views that came from ads
+// against the normal ones, only where a platform says which is which.
 import React, { useMemo, useState } from 'react';
 import { ExternalLink, Loader2, RefreshCw } from 'lucide-react';
 import { StatStrip } from '@/components/common/StatStrip';
