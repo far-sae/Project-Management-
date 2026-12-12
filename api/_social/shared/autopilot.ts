@@ -526,7 +526,86 @@ export const NO_CREDITS_SENTENCE = `${NO_CREDITS_TITLE}. ${NO_CREDITS_BODY}`;
 export type AutopilotReady = { writing: boolean; media: boolean; posting: boolean; mediaPaused: boolean };
 
 /** What the autopilot proposes after reading the business's website. */
-export type SiteReading = { brief: string; audience: string; tone: string; language: string; notes: string };
+/** The boxes of "What it posts" and "How it writes" that reading the website can fill. */
+export type SiteCustom = Pick<AutopilotCustom, "goal" | "callToAction" | "topics" | "avoid" | "link" | "rules" | "captionLength" | "emoji" | "fixedTags">;
+
+/**
+ * What reading the website proposes for the form. `custom` is missing from an
+ * answer of an older server: then only the business boxes are filled.
+ */
+export type SiteReading = { brief: string; audience: string; tone: string; language: string; notes: string; custom?: SiteCustom };
+
+/** "harbourdental.co.uk/book" for any way of writing that page: no https, no www, no ending slash, no ? or #. */
+const bareLink = (raw: string): string =>
+  raw.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/[?#].*$/, "").replace(/[/.,;:!)\]]+$/, "");
+
+/** The web addresses written in a text, each made bare. */
+const linksIn = (text: string): Set<string> =>
+  new Set((text.match(/(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s<>"'()[\]]*)?/gi) ?? []).map(bareLink));
+
+/**
+ * A link for the posts that reading the website suggests, as it is kept: a
+ * page of the same site that the notes of the site name, or the site itself.
+ * Anything else ("" for none) could be made up, so it is left out.
+ */
+export function siteLinkOf(raw: unknown, website: string, notes: string): string {
+  const link = typeof raw === "string" ? linkOf(raw) : "";
+  const site = siteOf(website);
+  if (!link || !site) return "";
+  const host = new URL(link).hostname.toLowerCase().replace(/^www\./, "");
+  if (host !== site.domain && !host.endsWith(`.${site.domain}`)) return "";
+  const want = bareLink(link);
+  return want === bareLink(site.url) || linksIn(notes).has(want) ? link : "";
+}
+
+/** An answer that means "nothing", which leaves the box empty. */
+const NOTHING_SAID = /^(n\/?a|none|nothing|unknown|not stated|not known|-+)\.?$/i;
+const said = (value: unknown): unknown => (typeof value === "string" ? (NOTHING_SAID.test(value.trim()) ? "" : value.replace(/\s+/g, " ")) : value);
+const choiceOf = (value: unknown): unknown => (typeof value === "string" ? value.trim().toLowerCase() : value);
+
+/**
+ * What the AI suggests for the boxes, cleaned through the form's own limits
+ * and choices. Anything odd is empty, or "let it choose".
+ */
+export function siteCustomOf(raw: unknown, website: string, notes: string): SiteCustom {
+  const r = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const tags = Array.isArray(r.tags) ? r.tags.map((t) => (typeof t === "string" ? t.replace(/[^\p{L}\p{N}_]/gu, "") : "")) : [];
+  const c = cleanCustom({
+    goal: choiceOf(r.goal), captionLength: choiceOf(r.captionLength), emoji: choiceOf(r.emoji),
+    callToAction: said(r.callToAction), topics: said(r.topics), avoid: said(r.avoid), rules: said(r.rules), fixedTags: tags,
+  });
+  return {
+    goal: c.goal, callToAction: c.callToAction, topics: c.topics, avoid: c.avoid, link: siteLinkOf(r.link, website, notes),
+    rules: c.rules, captionLength: c.captionLength, emoji: c.emoji, fixedTags: c.fixedTags,
+  };
+}
+
+/**
+ * The form with what was read from the website. Only boxes that are empty, or
+ * still on "Let it choose", are filled (the ready-made language counts as not
+ * chosen): what the person wrote is kept. `everything` writes over the boxes
+ * too ("Fill all boxes again"), but a box the website says nothing about keeps
+ * what it has. Nothing is saved here.
+ */
+export function fillFromSite(form: AutopilotSettings, found: SiteReading, everything = false): AutopilotSettings {
+  const text = (old: string, next: string): string => (next.trim() && (everything || !old.trim()) ? next : old);
+  const pick = <T extends string>(old: T, next: T): T => (next !== "auto" && (everything || old === "auto") ? next : old);
+  const s = cleanCustom(found.custom);
+  const c = form.custom;
+  const language = typeof found.language === "string" ? found.language : "";
+  return {
+    ...form,
+    brief: text(form.brief, found.brief ?? ""), audience: text(form.audience, found.audience ?? ""), tone: text(form.tone, found.tone ?? ""),
+    language: language.trim() && (everything || !form.language.trim() || form.language === DEFAULT_SETTINGS.language) ? language : form.language,
+    custom: {
+      ...c,
+      goal: pick(c.goal, s.goal), captionLength: pick(c.captionLength, s.captionLength), emoji: pick(c.emoji, s.emoji),
+      callToAction: text(c.callToAction, s.callToAction), topics: text(c.topics, s.topics), avoid: text(c.avoid, s.avoid),
+      link: text(c.link, s.link), rules: text(c.rules, s.rules),
+      fixedTags: s.fixedTags.length > 0 && (everything || c.fixedTags.length === 0) ? s.fixedTags : c.fixedTags,
+    },
+  };
+}
 
 /**
  * What one run did, for the "Run now" button. One run is one step (reading

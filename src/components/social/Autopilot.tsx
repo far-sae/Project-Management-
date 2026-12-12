@@ -22,7 +22,7 @@ import { wholeCredits, type CreditsOverview } from '@/services/credits';
 import { OUT_OF_CREDITS_MESSAGE } from '../../../api/_credits/shared/actions';
 import {
   MEDIA_PAUSED_OWNER, MEDIA_PAUSED_SENTENCE, MEDIA_PAUSED_TITLE, MODE_HINT, MODE_NAME, NOTE_NAME, NO_CREDITS_SENTENCE, NO_CREDITS_TITLE, VERDICT_NAME,
-  interactions, settingProblems, verdictOf,
+  fillFromSite, interactions, settingProblems, siteOf, verdictOf,
   type AutopilotMode, type AutopilotNote, type AutopilotReady, type AutopilotSettings, type Verdict,
 } from '../../../api/_social/shared/autopilot';
 import { PLATFORM_NAME, isPlatform } from '../../../api/_social/shared/platforms';
@@ -100,6 +100,9 @@ export function autopilotOutOfCredits(credits: CreditsOverview | null): boolean 
   return credits.balance < (Number.isFinite(cheapest) ? cheapest : 1);
 }
 
+/** One website address however it is written (with or without https or www), or null when it is not a website. */
+const siteKey = (website: string): string | null => siteOf(website)?.url.replace(/^https:\/\/www\./, 'https://') ?? null;
+
 export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accounts, content, canEdit, userId, onChanged, onDelete }) => {
   const [data, setData] = useState<AutopilotData | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -120,6 +123,10 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
   const [reading, setReading] = useState(false);
   /** What the website said when it was read for the form: saved with the form, so it is not read twice. */
   const [siteNotes, setSiteNotes] = useState<string | null>(null);
+  /** The last website address read for the form (as siteOf writes it): the same address is not read again by itself. Null until the settings are in. */
+  const lastRead = useRef<string | null>(null);
+  /** "Fill all boxes again from my website" waits for a yes. */
+  const [confirmRefill, setConfirmRefill] = useState(false);
   /** Goes up when the form is filled again from what is saved, so half-typed boxes start clean. */
   const [formVersion, setFormVersion] = useState(0);
   /** The trends are being looked up because the owner asked. */
@@ -139,12 +146,14 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
       setProblem(null);
       // What the person is typing is not thrown away by a read in the background.
       setForm((old) => old ?? next.settings);
+      // The saved website was read already: leaving its box does not read it again.
+      if (lastRead.current === null) lastRead.current = siteKey(next.settings.website) ?? '';
     } catch (error) {
       setProblem(publicMessage(error, 'The autopilot could not be opened. Please try again.'));
     }
   }, [workspaceId]);
 
-  useEffect(() => { setData(null); setForm(null); setSiteNotes(null); setCustomLost(false); setFormVersion((v) => v + 1); void load(); }, [load]);
+  useEffect(() => { lastRead.current = null; setData(null); setForm(null); setSiteNotes(null); setCustomLost(false); setFormVersion((v) => v + 1); void load(); }, [load]);
   useEffect(() => { autopilotReady().then(setReady).catch(() => setReady(null)); }, []);
 
   const postable = useMemo(() => accounts.filter((a) => isPlatform(a.provider) && a.status === 'connected'), [accounts]);
@@ -286,16 +295,20 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
     }
   };
 
-  /** Reads the business's website and fills in the form from it. Nothing is saved until Save is pressed. */
-  const readWebsite = async () => {
-    if (!form) return;
+  /**
+   * Reads the business's website and fills in the form from it: only the empty
+   * boxes and those on "Let it choose", or every box when `everything` (after
+   * a yes). Nothing is saved until Save is pressed.
+   */
+  const readWebsite = async (website: string, everything = false) => {
+    const key = siteKey(website);
+    if (!canEdit || !key || reading) return;
+    lastRead.current = key;
     setReading(true);
     try {
-      const found = await learnFromWebsite(workspaceId, form.website);
-      setForm((old) => (old ? {
-        ...old,
-        brief: found.brief || old.brief, audience: found.audience || old.audience, tone: found.tone || old.tone, language: found.language || old.language,
-      } : old));
+      const found = await learnFromWebsite(workspaceId, website);
+      // Filled from the form as it is now: what was typed while it read is kept.
+      setForm((old) => (old ? fillFromSite(old, found, everything) : old));
       setSiteNotes(found.notes);
       toast.success('Filled in from your website. Check it, then press Save.');
     } catch (error) {
@@ -303,6 +316,13 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
     } finally {
       setReading(false);
     }
+  };
+
+  /** A website was added (the box was left, or a link pasted): read once by itself, unless this address was read already. */
+  const autoRead = (website: string) => {
+    const key = siteKey(website);
+    if (!key || lastRead.current === null || key === lastRead.current) return;
+    void readWebsite(website);
   };
 
   const refreshTrends = async () => {
@@ -574,7 +594,8 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
           <AutopilotSettingsForm
             key={formVersion}
             form={form} onChange={setForm} postable={postable} problems={problems} changed={changed} saving={saving} onSave={save}
-            reading={reading} onReadWebsite={() => void readWebsite()} onWebsiteTyped={() => setSiteNotes(null)}
+            reading={reading} onReadWebsite={() => void readWebsite(form.website)} onWebsiteTyped={() => setSiteNotes(null)}
+            onWebsiteDone={autoRead} onReadAgain={() => setConfirmRefill(true)}
             creditsNote={`${mediaCeiling !== null ? `With these settings, pictures and videos use at most about ${mediaCeiling.toLocaleString('en-GB')} credits a month, plus a few credits for the writing. ` : 'It uses your team’s credits for the writing, the pictures and the videos. '}When your team is out of credits, it waits until a top-up.`}
             customReady={data.customReady !== false && !customLost}
           />
@@ -628,6 +649,21 @@ export const Autopilot: React.FC<Props> = ({ organizationId, workspaceId, accoun
                 {saving && <Loader2 className="animate-spin" aria-hidden />}Switch on and run
               </AlertDialogAction>
             )}
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={confirmRefill} onOpenChange={setConfirmRefill}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Fill all boxes again?</AlertDialogTitle>
+            <AlertDialogDescription>
+              What your website says goes into every box it can fill, over what is there now. Nothing is saved until you press Save.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>No</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { setConfirmRefill(false); if (form) void readWebsite(form.website, true); }}>Yes, fill them again</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

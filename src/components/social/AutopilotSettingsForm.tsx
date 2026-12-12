@@ -30,6 +30,10 @@ interface Props {
   onReadWebsite: () => void;
   /** The website address was changed: what was read from the old one no longer counts. */
   onWebsiteTyped: () => void;
+  /** The website box was left, or a link pasted into it: a new address is read by itself, once. */
+  onWebsiteDone: (website: string) => void;
+  /** "Fill all boxes again from my website": asks first, then writes over the boxes. */
+  onReadAgain: () => void;
   /** What the autopilot uses of the team's credits with these settings, and that it waits when they run out. */
   creditsNote: string;
   /** False when the database cannot keep the newer options yet. */
@@ -103,16 +107,22 @@ function Choice<T extends string | number>({ id, label, value, names, onChange, 
   );
 }
 
-export const AutopilotSettingsForm: React.FC<Props> = ({ form, onChange, postable, problems, changed, saving, onSave, reading, onReadWebsite, onWebsiteTyped, creditsNote, customReady }) => {
+export const AutopilotSettingsForm: React.FC<Props> = ({ form, onChange, postable, problems, changed, saving, onSave, reading, onReadWebsite, onWebsiteTyped, onWebsiteDone, onReadAgain, creditsNote, customReady }) => {
   /** The posting times and the tags as they are being typed. */
   const [timesText, setTimesText] = useState<string | null>(null);
   const [tagsText, setTagsText] = useState<string | null>(null);
+  /** A link was just pasted into the website box: it is read as soon as it is in. */
+  const pasted = React.useRef(false);
 
   const set = <K extends keyof AutopilotSettings>(key: K, value: AutopilotSettings[K]) => onChange({ ...form, [key]: value });
   const setCustom = <K extends keyof AutopilotCustom>(key: K, value: AutopilotCustom[K]) => onChange({ ...form, custom: { ...form.custom, [key]: value } });
   const c = form.custom;
   const hasTikTok = postable.some((a) => a.provider === 'tiktok');
   const both = form.formats.length > 1;
+  // The tags were filled from the website: what was being typed in the box gives way to them.
+  React.useEffect(() => {
+    if (tagsText !== null && JSON.stringify(readTags(tagsText)) !== JSON.stringify(c.fixedTags)) setTagsText(null);
+  }, [c.fixedTags, tagsText]);
   const trendNames = Object.fromEntries(TRENDS_EVERY.map((d) => [d, TRENDS_EVERY_NAME[d]])) as Record<TrendsEvery, string>;
 
   return (
@@ -133,13 +143,26 @@ export const AutopilotSettingsForm: React.FC<Props> = ({ form, onChange, postabl
         <div className={WIDE}>
           <Label htmlFor="ap-website">Your website</Label>
           <div className="mt-1 flex flex-wrap gap-2">
-            <Input id="ap-website" className="min-w-0 flex-1" maxLength={SETTING_LIMITS.website} value={form.website} onChange={(e) => { set('website', e.target.value); onWebsiteTyped(); }} placeholder="yourbusiness.com" />
+            <Input
+              id="ap-website" className="min-w-0 flex-1" maxLength={SETTING_LIMITS.website} value={form.website} placeholder="yourbusiness.com"
+              onChange={(e) => {
+                set('website', e.target.value);
+                onWebsiteTyped();
+                if (pasted.current) { pasted.current = false; onWebsiteDone(e.target.value); }
+              }}
+              onPaste={() => { pasted.current = true; }}
+              onBlur={(e) => { pasted.current = false; onWebsiteDone(e.target.value); }}
+            />
             <Button type="button" variant="outline" disabled={reading || !siteOf(form.website)} onClick={onReadWebsite}>
               {reading ? <Loader2 className="animate-spin" aria-hidden /> : <Globe aria-hidden />}{reading ? 'Reading your website…' : 'Fill in from my website'}
             </Button>
           </div>
+          <p className={HINT}>When you add your website, the boxes below fill in by themselves. You can change anything.</p>
           <p className={HINT}>
-            The autopilot reads your website to learn what you sell, your prices and your offers, and writes the boxes below for you. It reads it again every month. Reading takes a minute or two.
+            It learns what you sell, your prices and your offers, and reads the site again every month. Reading takes a minute or two.
+            {siteOf(form.website) && !reading && (
+              <>{' '}<button type="button" className="font-medium text-primary underline-offset-2 hover:underline" onClick={onReadAgain}>Fill all boxes again from my website</button></>
+            )}
           </p>
         </div>
         <div className={WIDE}>

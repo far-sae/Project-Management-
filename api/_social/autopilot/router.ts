@@ -179,7 +179,7 @@ function routes(d: PilotRouterDeps) {
       try {
         const notes = await paidThinking(d.engine, payer, "social_research", () => readSite(ai, { workspaceId, feature: "web" }, site));
         if (!notes) { res.status(422).json({ error: SITE_UNREADABLE }); return; }
-        const reading: SiteReading = { ...(await paidThinking(d.engine, payer, "social_ai", () => briefFromSite(ai, { workspaceId, feature: "step" }, notes))), notes };
+        const reading: SiteReading = { ...(await paidThinking(d.engine, payer, "social_ai", () => briefFromSite(ai, { workspaceId, feature: "step" }, notes, site))), notes };
         res.status(200).json(reading);
       } catch (e) {
         if (!(e instanceof AiError)) throw e;
