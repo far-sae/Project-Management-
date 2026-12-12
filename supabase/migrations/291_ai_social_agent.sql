@@ -14,9 +14,9 @@
 --     action_ai, ai_social and social says 'off'.
 --
 -- This file adds the key to ai_access_keys() and the page it needs to
--- admin_may_set_ai(), and once gives the Social agent to the members who
--- could have reels made before (see the end); everything else of 262 and 275
--- stays as it is. The
+-- admin_may_set_ai(); everything else of 262 and 275 stays as it is. Nobody
+-- is given the Social agent by this file: the owner decided to give it by
+-- hand on Team -> Pages (reels moved there from the Email agent). The
 -- policies of 262 call admin_may_set_ai by name, so they are not made again.
 -- Until this file is run, the owner can already give the switch (the owner
 -- may write every row); only an admin's change is refused.
@@ -27,9 +27,6 @@
 set search_path = public;
 
 do $do$
-declare
-  -- True only the first time this file runs: the Social agent's key is not known yet.
-  v_first boolean;
 begin
   if to_regclass('public.org_member_access') is null
      or to_regprocedure('public.ai_access_keys()') is null
@@ -37,7 +34,6 @@ begin
     raise notice 'The AI switches of admins are not there yet: run 262_ai_access_by_admins.sql and 275_buyer_groups.sql first, then this file again.';
     return;
   end if;
-  v_first := not ('ai_social' = any(public.ai_access_keys()));
 
   -- ── The AI keys: the AI page and each agent ───────────────────────────────
   execute $q$
@@ -122,22 +118,6 @@ begin
   execute 'revoke all on function public.admin_may_set_ai(uuid, uuid, text, text) from public, anon';
   execute 'grant execute on function public.admin_may_set_ai(uuid, uuid, text, text) to authenticated, service_role';
 
-  -- ── Nobody loses reels ────────────────────────────────────────────────────
-  -- Reels and social posts were the Email agent's; now they are the Social
-  -- agent's. A member who had them (the Email agent and the Social page, both
-  -- given) is given the Social agent too, once: only the first time this file
-  -- runs, so running it again never gives back what the owner took away. An
-  -- admin has it until closed anyway; a viewer never.
-  if v_first then
-    insert into public.org_member_access (organization_id, user_id, area, level)
-    select e.organization_id, e.user_id, 'ai_social', 'use'
-    from public.org_member_access e
-    join public.org_member_access s
-      on s.organization_id = e.organization_id and s.user_id = e.user_id and s.area = 'social' and s.level in ('use', 'manage')
-    where e.area = 'ai_email' and e.level in ('use', 'manage')
-      and public.ai_access_role_of(e.organization_id, e.user_id) = 'member'
-    on conflict (organization_id, user_id, area) do nothing;
-  end if;
 end
 $do$;
 

@@ -52,8 +52,8 @@ const levelOf = (db: PGlite, user: string, area: string) =>
 const take = (db: PGlite, who: string, user: string, area: string) =>
   asUser(db, who, () => db.query(`delete from org_member_access where organization_id = $1 and user_id = $2 and area = $3`, [ORG, user, area]));
 
-describe('nobody loses reels: a member who had them through the Email agent is given the Social agent, once', () => {
-  it('only a member with the Email agent and the Social page; never again after the first run', async () => {
+describe('the owner gives the Social agent by hand: the file gives it to nobody', () => {
+  it('a member who had reels through the Email agent is not given the Social agent by the file', async () => {
     const db = await openDb(...FILES.filter((f) => f !== FILE));
     const MIA = '88888888-8888-4888-8888-888888888888'; // Mia: a member with the Email agent, no Social page
     await db.query(`insert into organizations (organization_id, owner_id, name, members) values ($1, $2, 'Kestrel Gym', $3::jsonb)`, [
@@ -70,7 +70,7 @@ describe('nobody loses reels: a member who had them through the Email agent is g
       await db.query(`insert into org_member_access (organization_id, user_id, area, level) values ($1, $2, $3, $4)`, [ORG, user, area, level]);
     }
     await runFile(db, FILE);
-    expect(await levelOf(db, TOM, 'ai_social')).toBe('use');
+    expect(await levelOf(db, TOM, 'ai_social')).toBeUndefined();
     expect(await levelOf(db, MIA, 'ai_social')).toBeUndefined();
     expect(await levelOf(db, VIC, 'ai_social')).toBeUndefined();
     expect(await levelOf(db, DANA, 'ai_social')).toBeUndefined();
