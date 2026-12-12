@@ -30,6 +30,7 @@ describe('the Messages and AI groups on Team -> Pages', () => {
       ['ai_projects', 'AI · Projects'],
       ['ai_sales', 'AI · Sales (CRM)'],
       ['ai_email', 'AI · Email & marketing'],
+      ['ai_social', 'AI · Social'],
       ['ai_hr', 'AI · HR'],
       ['ai_money', 'AI · Money'],
       ['ai_reports', 'AI · Reports'],
@@ -37,6 +38,8 @@ describe('the Messages and AI groups on Team -> Pages', () => {
     expect(partsOf('ai')[0].hint).toBe('Off unless you switch it on. The agents can work across the app.');
     // An agent means nothing without the AI page.
     for (const p of partsOf('ai').slice(1)) expect(p.needs).toBe('action_ai');
+    // The Social agent needs the Social page, as Email & marketing needs the Email page.
+    expect(partsOf('ai').find((p) => p.key === 'ai_social')?.hint).toBe('Needs the Social page too.');
     // The same keys as the server's agents.
     expect(partsOf('ai').map((p) => p.key)).toEqual([...AI_KEYS]);
     for (const id of AGENT_IDS) expect(partsOf('ai').some((p) => p.key === AGENT_PARTS[id])).toBe(true);
@@ -118,10 +121,13 @@ describe('what an admin may give on Team -> Pages', () => {
     // No AI page: nothing to give.
     expect(aiKeysAdminMayGive({ ...all, partOpen: (k) => k !== 'action_ai' })).toEqual([]);
     // Without the CRM page: not Sales, not Money.
-    expect(aiKeysAdminMayGive({ ...all, canAccessPage: (p) => p !== 'crm' })).toEqual(['action_ai', 'ai_projects', 'ai_email', 'ai_hr', 'ai_reports']);
+    expect(aiKeysAdminMayGive({ ...all, canAccessPage: (p) => p !== 'crm' })).toEqual(['action_ai', 'ai_projects', 'ai_email', 'ai_social', 'ai_hr', 'ai_reports']);
     // Without CRM -> Invoices or with Email closed.
     expect(aiKeysAdminMayGive({ ...all, partOpen: (k) => k !== 'crm_invoices' })).not.toContain('ai_money');
     expect(aiKeysAdminMayGive({ ...all, canAccessPage: (p) => p !== 'email' })).not.toContain('ai_email');
+    // Without the Social page: not the Social agent. Email stays.
+    expect(aiKeysAdminMayGive({ ...all, canAccessPage: (p) => p !== 'social' })).toEqual(['action_ai', 'ai_projects', 'ai_sales', 'ai_email', 'ai_hr', 'ai_money', 'ai_reports']);
+    expect(aiKeysAdminMayGive({ ...all, partOpen: (k) => k !== 'ai_social' })).not.toContain('ai_social');
     // An agent the owner closed for the admin.
     expect(aiKeysAdminMayGive({ ...all, partOpen: (k) => k !== 'ai_hr' })).not.toContain('ai_hr');
   });

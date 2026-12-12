@@ -25,6 +25,8 @@ const h = vi.hoisted(() => ({
   /** The workspaces Org admins made or were given (272). `available` false: a database older than that. */
   adminWs: { available: false, given: [] as Array<{ userId: string; workspaceId: string }>, list: vi.fn(), set: vi.fn() },
   closed: new Set<string>(),
+  /** Pages the person who looks at the Team page may not open themselves. */
+  noPages: new Set<string>(),
   features: new Set<string>(['crm', 'email_campaigns', 'team_collaboration']),
   internals: { visible: true },
   toast: { success: vi.fn(), error: vi.fn(), loading: vi.fn(), dismiss: vi.fn() },
@@ -84,6 +86,7 @@ vi.mock('@/context/OrganizationContext', () => ({
     isAdmin: true,
     isOwner: h.isOwner,
     partOpen: (key: string) => !h.closed.has(key),
+    canAccessPage: (page: string) => !h.noPages.has(page),
   }),
 }));
 vi.mock('@/hooks/useProjects', () => ({
@@ -185,6 +188,7 @@ beforeEach(() => {
   h.removeOrganizationMember.mockReset().mockResolvedValue({ projects: 1, ownedProjectsTransferred: 0, tasksUnassigned: 0, invitationsCancelled: 0 });
   h.hr = { available: false, assign: vi.fn().mockResolvedValue(undefined), where: new Map() };
   h.closed = new Set();
+  h.noPages = new Set();
   h.clearMemberPages.mockReset().mockResolvedValue(undefined);
   h.saveGivenParts.mockReset().mockResolvedValue(undefined);
   h.hasLiveBookingPage.mockReset().mockResolvedValue(false);
@@ -221,7 +225,7 @@ describe('the pages of one person, chosen by the owner', () => {
     expect(pagesButton('Dana')?.textContent).toBe('Messages and AI');
   });
 
-  const AI_SWITCHES = ['AI page (chat with agents)', 'AI · Projects', 'AI · Sales (CRM)', 'AI · Email & marketing', 'AI · HR', 'AI · Money', 'AI · Reports'];
+  const AI_SWITCHES = ['AI page (chat with agents)', 'AI · Projects', 'AI · Sales (CRM)', 'AI · Email & marketing', 'AI · Social', 'AI · HR', 'AI · Money', 'AI · Reports'];
 
   it('has Messages and AI as groups of their own; for a member Messages is on and the AI off to start with', async () => {
     const dialog = await openPages();
@@ -343,6 +347,45 @@ describe('the pages of one person, chosen by the owner', () => {
     fireEvent.click(toggle(again, 'AI Assistant: AI page (chat with agents)'));
     expect(toggle(again, 'AI Assistant: AI · Money').hasAttribute('disabled')).toBe(true);
     expect(toggle(again, 'AI Assistant: AI · Sales (CRM)').hasAttribute('disabled')).toBe(false);
+  });
+
+  it('has the AI · Social switch: it needs the Social page too; the owner gives it to a member', async () => {
+    const dialog = await openPages();
+    expect(isOn(dialog, 'AI Assistant: AI · Social')).toBe(false);
+    expect(toggle(dialog, 'AI Assistant: AI · Social').hasAttribute('disabled')).toBe(true);
+    expect(dialog.textContent).toContain('Needs the Social page too.');
+    fireEvent.click(toggle(dialog, 'AI Assistant: AI page (chat with agents)'));
+    fireEvent.click(toggle(dialog, 'AI Assistant: AI · Social'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.saveMemberPages).toHaveBeenCalledTimes(1));
+    expect(h.saveMemberPages.mock.calls[0]?.[4]).toEqual({ action_ai: 'use', ai_social: 'use' });
+  });
+
+  it('a viewer is never shown AI · Social', async () => {
+    const dialog = await openPages('Dana');
+    expect(within(dialog).queryByRole('switch', { name: 'AI Assistant: AI · Social' })).toBeNull();
+  });
+
+  it('an Org admin gives AI · Social only when they have it and the Social page themselves', async () => {
+    h.isOwner = false;
+    const dialog = await openPages();
+    fireEvent.click(toggle(dialog, 'AI Assistant: AI page (chat with agents)'));
+    expect(toggle(dialog, 'AI Assistant: AI · Social').hasAttribute('disabled')).toBe(false);
+    fireEvent.click(toggle(dialog, 'AI Assistant: AI · Social'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.saveGivenParts).toHaveBeenCalledTimes(1));
+    expect(h.saveGivenParts.mock.calls[0]).toEqual(['org1', 'alice', ['action_ai', 'ai_social'], [], 'me']);
+    cleanup();
+    h.noPages = new Set(['social']);
+    const noSocial = await openPages();
+    fireEvent.click(toggle(noSocial, 'AI Assistant: AI page (chat with agents)'));
+    expect(toggle(noSocial, 'AI Assistant: AI · Social').hasAttribute('disabled')).toBe(true);
+    cleanup();
+    h.noPages = new Set();
+    h.closed = new Set(['ai_social']);
+    const closed = await openPages();
+    fireEvent.click(toggle(closed, 'AI Assistant: AI page (chat with agents)'));
+    expect(toggle(closed, 'AI Assistant: AI · Social').hasAttribute('disabled')).toBe(true);
   });
 
   // ── the two newer parts: buyer groups (given), payroll tax (given, to an admin too). Booking is a page of its own (below). ──

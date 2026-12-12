@@ -17,7 +17,7 @@ vi.mock('@/hooks/useOrgCurrency', () => ({ useOrgCurrency: () => 'GBP' }));
 
 import { useAiSetup } from '@/components/aiChat/useAiSetup';
 
-const as = (role: AccessRole | 'owner', rows: MemberAccess = {}, pages: string[] = ['dashboard', 'crm', 'email']) => {
+const as = (role: AccessRole | 'owner', rows: MemberAccess = {}, pages: string[] = ['dashboard', 'crm', 'email', 'social']) => {
   h.org = {
     organization: { organizationId: 'org-north', name: 'Northwind Studio', members: [] },
     loading: false, permissionsLoading: false,
@@ -54,10 +54,19 @@ describe('the agents a person has', () => {
   });
 
   it('an admin has every agent until one is closed; the owner always', () => {
-    expect(as('admin').agents).toEqual(['projects', 'sales', 'email', 'hr', 'money', 'reports']);
-    expect(as('admin', { ai_money: 'off' }).agents).toEqual(['projects', 'sales', 'email', 'hr', 'reports']);
+    expect(as('admin').agents).toEqual(['projects', 'sales', 'email', 'social', 'hr', 'money', 'reports']);
+    expect(as('admin', { ai_money: 'off' }).agents).toEqual(['projects', 'sales', 'email', 'social', 'hr', 'reports']);
     expect(as('admin', { action_ai: 'off' }).closed).toBe(true);
-    expect(as('owner').agents).toEqual(['projects', 'sales', 'email', 'hr', 'money', 'reports']);
+    expect(as('owner').agents).toEqual(['projects', 'sales', 'email', 'social', 'hr', 'money', 'reports']);
+  });
+
+  it('the Social agent: given on the Team page, and only with the Social page too', () => {
+    expect(as('member', { action_ai: 'use', ai_social: 'use' }).agents).toEqual(['social']);
+    expect(as('member', { action_ai: 'use', ai_social: 'use' }, ['dashboard', 'email']).agents).toEqual([]);
+    expect(as('member', { action_ai: 'use', ai_email: 'use' }).agents).not.toContain('social');
+    expect(as('admin', { ai_social: 'off' }).agents).not.toContain('social');
+    expect(as('admin', {}, ['dashboard', 'crm', 'email']).agents).not.toContain('social');
+    expect(as('viewer', { action_ai: 'use', ai_social: 'use' }).agents).toEqual([]);
   });
 
   it('a viewer: nothing until given, then only Projects and Reports', () => {
@@ -90,22 +99,24 @@ describe('what the agents are told the person may do', () => {
     expect(rightsOf('member', 'use').env(null)?.rights).toMatchObject({ canPostSocial: true });
   });
 
-  it('a reel can be asked for by the owner, an Org admin, and a member with the marketing agent and Social media', () => {
+  it('a reel can be asked for by the owner, an Org admin, and a member with the Social agent and Social media', () => {
     const media = (role: AccessRole | 'owner', rows: MemberAccess, social: 'none' | 'use' | 'manage') => {
-      as(role, rows);
+      as(role, rows, social === 'none' ? ['dashboard', 'crm', 'email'] : ['dashboard', 'crm', 'email', 'social']);
       h.org = { ...h.org, areaLevel: (area: string) => (area === 'social' ? social : 'none') };
       const setup = renderHook(() => useAiSetup()).result.current;
       return [setup.canMakeMedia, setup.env(null)?.rights.canMakeMedia];
     };
-    const marketing = { action_ai: 'use', ai_email: 'use' } as MemberAccess;
+    const marketing = { action_ai: 'use', ai_social: 'use' } as MemberAccess;
     expect(media('owner', {}, 'manage')).toEqual([true, true]);
     expect(media('admin', {}, 'manage')).toEqual([true, true]);
     expect(media('member', marketing, 'use')).toEqual([true, true]);
-    // An admin the owner closed Social media, the marketing agent, or the AI Studio tab for.
+    // An admin the owner closed Social media, the Social agent, or the AI Studio tab for.
     expect(media('admin', {}, 'none')).toEqual([false, false]);
-    expect(media('admin', { ai_email: 'off' }, 'manage')[0]).toBe(false);
+    expect(media('admin', { ai_social: 'off' }, 'manage')[0]).toBe(false);
+    // The Email agent alone gives no reel now.
+    expect(media('member', { action_ai: 'use', ai_email: 'use' }, 'use')[0]).toBe(false);
     expect(media('admin', { social_studio: 'off' }, 'manage')).toEqual([false, false]);
-    // A member without Social media, or without the marketing agent; a viewer never.
+    // A member without Social media, or without the Social agent; a viewer never.
     expect(media('member', marketing, 'none')).toEqual([false, false]);
     expect(media('member', { action_ai: 'use', ai_projects: 'use' }, 'use')[0]).toBe(false);
     expect(media('viewer', { action_ai: 'use', ai_projects: 'use' }, 'use')).toEqual([false, false]);
