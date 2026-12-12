@@ -100,7 +100,8 @@ export const AgreementsPage: React.FC = () => {
     () => sortAgreements(status === ALL ? scoped : scoped.filter((a) => a.status === status), sort),
     [scoped, status, sort],
   );
-  const counts = useMemo(() => statusCounts(agreements), [agreements]);
+  // The headline figures count the same agreements as the chips: the view shown (not Trash or Archived unless chosen).
+  const counts = useMemo(() => statusCounts(filterAgreements(agreements, { scope })), [agreements, scope]);
 
   const filtering = Boolean(search.trim()) || status !== ALL || typeFilter !== ALL || scope !== 'active' || Boolean(from) || Boolean(to);
   const clearFilters = () => {

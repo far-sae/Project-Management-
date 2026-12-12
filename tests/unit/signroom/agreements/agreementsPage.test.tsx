@@ -141,14 +141,23 @@ describe('AgreementsPage', () => {
     expect(within(rowOf('Sign-first agreement')).getByText('Not sent to company')).toBeTruthy();
   });
 
-  it('counts every agreement in the headline figures', async () => {
+  it('counts the same agreements in the headline figures as the chips (the trashed draft is left out)', async () => {
     renderPage();
     await screen.findByRole('link', { name: 'Completed contract' });
     const figure = (label: string) => screen.getByText(label, { selector: 'dt' }).nextElementSibling?.textContent;
-    expect(figure('Total agreements')).toBe('5');
+    expect(figure('Total agreements')).toBe('4');
     expect(figure('Awaiting signatures')).toBe('2');
     expect(figure('Completed')).toBe('1');
-    expect(figure('Drafts in progress')).toBe('2');
+    expect(figure('Drafts in progress')).toBe('1');
+    expect(screen.getByRole('button', { name: /^All agreements/ }).textContent).toContain('4');
+  });
+
+  it('counts the agreements of the view shown: Trash counts what is in Trash', async () => {
+    renderPage('/crm/agreements?show=trash');
+    await screen.findByRole('link', { name: 'Thrown away draft' });
+    const figure = (label: string) => screen.getByText(label, { selector: 'dt' }).nextElementSibling?.textContent;
+    expect(figure('Total agreements')).toBe('1');
+    expect(figure('Drafts in progress')).toBe('1');
   });
 
   it('filters by status from the chips', async () => {
