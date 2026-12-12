@@ -228,7 +228,7 @@ describe("the route behind the button", () => {
 
 describe("keeping the numbers in the database", () => {
   /** A stand-in for the database: records every write, and refuses the new columns when told the migration is not run. */
-  function fakeDb(before238: boolean) {
+  function fakeDb(before238: boolean, before288 = false) {
     const writes: Array<{ table: string; rows: Array<Record<string, unknown>> }> = [];
     const from = (table: string) => {
       let rows: Array<Record<string, unknown>> = [];
@@ -236,6 +236,7 @@ describe("keeping the numbers in the database", () => {
       const result = () => {
         const fresh = rows.some((r) => "watch_seconds" in r || "post_type" in r || "impressions" in r);
         if (before238 && fresh) return { data: null, error: { code: "PGRST204", message: `Could not find the 'impressions' column of '${table}' in the schema cache` } };
+        if ((before238 || before288) && rows.some((r) => "ad_views" in r)) return { data: null, error: { code: "PGRST204", message: `Could not find the 'ad_views' column of '${table}' in the schema cache` } };
         if (table === "social_feed_posts" && rows.length) return { data: rows.map((r, i) => ({ id: `fp-${i}`, content_id: null, ...r })), error: null };
         return { data: [], error: null };
       };
@@ -253,6 +254,7 @@ describe("keeping the numbers in the database", () => {
     return {
       platformPostId: "p1", url: "https://www.instagram.com/reel/abc", caption: "Three brushing mistakes", kind: "video", postType: "reel", postedAt: "2026-11-20T18:00:00.000Z", servicePostId: null,
       views: 900, likes: 40, comments: 3, shares: 2, saves: 5, reach: 700, impressions: 0, watchSeconds: 4500, avgWatchSeconds: 5, follows: 2, metrics: { views: 900 },
+      adViews: 200, organicViews: 700,
     };
   }
 
@@ -265,6 +267,28 @@ describe("keeping the numbers in the database", () => {
     expect(posts[0].rows[0]).toMatchObject({ post_type: "reel", watch_seconds: 4500, avg_watch_seconds: 5, follows: 2, metrics: { views: 900 } });
     const snaps = f.writes.filter((w) => w.table === "social_feed_snapshots");
     expect(snaps[0].rows[0]).toMatchObject({ taken_on: "2026-11-24", views: 900, watch_seconds: 4500, follows: 2 });
+  });
+
+  it("keeps the views from ads and the normal views of each post", async () => {
+    const { supabasePilotStore } = await import("../../../api/_social/autopilot/supabaseStore");
+    const f = fakeDb(false);
+    await supabasePilotStore(f.db).saveFeed({ workspaceId: WS, organizationId: ORG }, "a1", "facebook", [item, { ...item, platformPostId: "p2", adViews: null, organicViews: null }], new Date(NOW));
+    const posts = f.writes.filter((w) => w.table === "social_feed_posts");
+    expect(posts).toHaveLength(1);
+    expect(posts[0].rows[0]).toMatchObject({ ad_views: 200, organic_views: 700, post_type: "reel" });
+    expect(posts[0].rows[1]).toMatchObject({ ad_views: null, organic_views: null });
+  });
+
+  it("still keeps everything else before migration 288 is run", async () => {
+    const { supabasePilotStore } = await import("../../../api/_social/autopilot/supabaseStore");
+    const f = fakeDb(false, true);
+    await supabasePilotStore(f.db).saveFeed({ workspaceId: WS, organizationId: ORG }, "a1", "facebook", [item], new Date(NOW));
+    const posts = f.writes.filter((w) => w.table === "social_feed_posts");
+    expect(posts).toHaveLength(2);
+    expect(posts[1].rows[0]).toMatchObject({ post_type: "reel", watch_seconds: 4500, metrics: { views: 900 } });
+    expect(posts[1].rows[0]).not.toHaveProperty("ad_views");
+    const snaps = f.writes.filter((w) => w.table === "social_feed_snapshots");
+    expect(snaps[0].rows[0]).toMatchObject({ watch_seconds: 4500 });
   });
 
   it("still keeps the six numbers before the new columns are there", async () => {

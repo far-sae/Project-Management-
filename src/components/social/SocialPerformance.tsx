@@ -7,7 +7,7 @@ import { ExternalLink, Loader2, RefreshCw } from 'lucide-react';
 import { StatStrip } from '@/components/common/StatStrip';
 import { Button } from '@/components/ui/button';
 import { Columns } from '@/components/social/Columns';
-import { changeText, engagementOf, performance, percent, watchTime, type PerfPost, type PerfSnapshot } from '@/lib/socialPerformance';
+import { changeText, engagementOf, hasAdSplit, performance, percent, watchTime, type AdViews, type PerfPost, type PerfSnapshot } from '@/lib/socialPerformance';
 import type { Span } from '@/lib/socialInsights';
 import { cn } from '@/lib/utils';
 import type { SocialAccount } from '@/types/social';
@@ -73,6 +73,81 @@ const ReelList: React.FC<{ label: string; reels: PerfPost[] }> = ({ label, reels
       ))}
     </ol>
   </div>
+);
+
+/** "Ad 300 · Normal 700" under a post's views, when its platform said which is which. */
+const AdLine: React.FC<{ post: PerfPost }> = ({ post }) => (hasAdSplit(post) ? (
+  <span className="block text-xs font-normal text-muted-foreground">Ad {n(post.adViews ?? 0)} · Normal {n(post.organicViews ?? 0)}</span>
+) : null);
+
+/** One bar: the share from ads, then the normal views, the whole width being all the views. */
+const AdBar: React.FC<{ ad: number; organic: number }> = ({ ad, organic }) => {
+  const all = ad + organic;
+  return (
+    <span className="flex h-2 w-full gap-0.5 overflow-hidden rounded-full bg-secondary" aria-hidden>
+      {ad > 0 && <span className="rounded-full bg-primary" style={{ width: `${(ad / all) * 100}%` }} title={`From ads: ${views(ad)}`} />}
+      {organic > 0 && <span className="rounded-full bg-muted-foreground/40" style={{ width: `${(organic / all) * 100}%` }} title={`Normal: ${views(organic)}`} />}
+    </span>
+  );
+};
+
+const NO_SPLIT = 'This platform does not say which views came from ads.';
+
+/** Views from ads against normal views: in total, and for each platform. */
+const FromAds: React.FC<{ ads: AdViews }> = ({ ads }) => (
+  <section aria-label="From ads vs normal" className={CARD}>
+    <h3 className={CARD_HEAD}>From ads vs normal <span className="font-normal text-muted-foreground">· views from ads you run, against normal views</span></h3>
+    {ads.any ? (
+      <StatStrip className="rounded-none border-0" items={[
+        { label: 'Views from ads', value: n(ads.adViews) },
+        { label: 'Normal views', value: n(ads.organicViews) },
+        { label: 'Share from ads', value: percent(ads.share), note: ads.posts === 1 ? 'Of 1 post that says it' : `Of ${n(ads.posts)} posts that say it` },
+      ]} />
+    ) : (
+      <p className={EMPTY}>None of these platforms said which views came from ads in these days.</p>
+    )}
+    {ads.byPlatform.length > 0 && (
+      <div className="overflow-x-auto border-t border-border">
+        <table className="w-full min-w-[560px] text-left text-sm">
+          <thead>
+            <tr className="h-9 border-b border-border text-xs text-muted-foreground">
+              <th scope="col" className="px-4 font-medium">Platform</th>
+              <th scope="col" className="px-4 font-medium"><span className="sr-only">From ads and normal</span></th>
+              <th scope="col" className="px-4 text-right font-medium">From ads</th>
+              <th scope="col" className="px-4 text-right font-medium">Normal</th>
+              <th scope="col" className="px-4 text-right font-medium">Share from ads</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ads.byPlatform.map((row) => (
+              <tr key={row.platform} aria-label={platformName(row.platform)} className="border-b border-border/60 last:border-0">
+                <th scope="row" className="whitespace-nowrap px-4 py-2.5 font-medium">
+                  {platformName(row.platform)}
+                  {row.reported && row.posts < row.of && <span className="block text-xs font-normal text-muted-foreground">{n(row.posts)} of {n(row.of)} posts say it</span>}
+                </th>
+                {row.reported ? (
+                  <>
+                    <td className="w-2/5 px-4 py-2.5"><AdBar ad={row.adViews} organic={row.organicViews} /></td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{n(row.adViews)}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{n(row.organicViews)}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{percent(row.share)}</td>
+                  </>
+                ) : (
+                  <td colSpan={4} className="px-4 py-2.5 text-muted-foreground">{NO_SPLIT}</td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
+    {ads.any && (
+      <p className="flex items-center gap-4 border-t border-border px-4 py-2 text-xs text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-sm bg-primary" aria-hidden />From ads</span>
+        <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-sm bg-muted-foreground/40" aria-hidden />Normal</span>
+      </p>
+    )}
+  </section>
 );
 
 export const SocialPerformance: React.FC<Props> = ({ data, failed = false, accounts, span, platform, now, onRefresh }) => {
@@ -159,7 +234,7 @@ export const SocialPerformance: React.FC<Props> = ({ data, failed = false, accou
                       <td className="max-w-[22rem] truncate px-4 py-2.5" title={post.caption}>{post.caption || 'No caption'}</td>
                       <td className="whitespace-nowrap px-4 py-2.5">{platformName(post.platform)}</td>
                       <td className="whitespace-nowrap px-4 py-2.5 tabular-nums text-muted-foreground">{post.postedAt ? post.postedAt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '—'}</td>
-                      <td className="px-4 py-2.5 text-right tabular-nums">{n(post.views > 0 ? post.views : post.reach)}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums">{n(post.views > 0 ? post.views : post.reach)}<AdLine post={post} /></td>
                       <td className="px-4 py-2.5 text-right tabular-nums">{n(engagementOf(post))}</td>
                       <td className="px-4 py-2.5 text-right">
                         {post.url && (
@@ -208,6 +283,8 @@ export const SocialPerformance: React.FC<Props> = ({ data, failed = false, accou
               </table>
             </section>
           )}
+
+          <FromAds ads={p.ads} />
 
           <section aria-label="Reels and short videos" className={CARD}>
             <h3 className={CARD_HEAD}>Reels and short videos</h3>

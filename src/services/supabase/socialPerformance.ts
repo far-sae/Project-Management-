@@ -5,6 +5,7 @@
 import { supabase } from './config';
 import type { PerfPost, PerfSnapshot } from '@/lib/socialPerformance';
 import { storedPostType } from '../../../api/_social/shared/performance';
+import { adSplitOf } from '../../../api/_social/shared/adSplit';
 
 type Row = Record<string, unknown>;
 
@@ -35,12 +36,29 @@ async function allRows(read: (from: number, to: number) => PromiseLike<{ data: u
   return out;
 }
 
+/** A kept count, or null when nothing was kept. */
+const keptOrNull = (value: unknown): number | null => {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+};
+
+/** Views from ads and normal views: as kept (migration 288), else from the raw numbers, else not known. */
+function adViewsOf(r: Row): { adViews: number | null; organicViews: number | null } {
+  const ad = keptOrNull(r.ad_views);
+  const organic = keptOrNull(r.organic_views);
+  if (ad !== null && organic !== null) return { adViews: ad, organicViews: organic };
+  const split = adSplitOf(r.metrics);
+  return split ? { adViews: split.paidViews, organicViews: split.organicViews } : { adViews: null, organicViews: null };
+}
+
 export const mapPerfPost = (r: Row): PerfPost => ({
   id: text(r.id), accountId: text(r.account_id), platform: text(r.platform), url: text(r.url), caption: text(r.caption),
   postType: storedPostType({ postType: text(r.post_type), kind: text(r.kind), platform: text(r.platform), url: text(r.url) }),
   postedAt: dateOrNull(r.posted_at),
   views: num(r.views), reach: num(r.reach), likes: num(r.likes), comments: num(r.comments), shares: num(r.shares), saves: num(r.saves),
   impressions: num(r.impressions), watchSeconds: num(r.watch_seconds), avgWatchSeconds: num(r.avg_watch_seconds), follows: num(r.follows),
+  ...adViewsOf(r),
   measuredAt: dateOrNull(r.measured_at),
 });
 

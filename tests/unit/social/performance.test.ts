@@ -90,7 +90,7 @@ const SPAN = { from: new Date("2026-10-25T00:00:00"), to: new Date("2026-11-23T2
 const perf = (id: string, over: Partial<PerfPost> = {}): PerfPost => ({
   id, accountId: "ig", platform: "instagram", url: `https://www.instagram.com/p/${id}`, caption: `Post ${id}`, postType: "image",
   postedAt: new Date("2026-11-10T18:00:00"), views: 0, reach: 0, likes: 0, comments: 0, shares: 0, saves: 0, impressions: 0, watchSeconds: 0, avgWatchSeconds: 0, follows: 0,
-  measuredAt: new Date("2026-11-23T12:00:00"), ...over,
+  adViews: null, organicViews: null, measuredAt: new Date("2026-11-23T12:00:00"), ...over,
 });
 
 const POSTS: PerfPost[] = [
@@ -194,5 +194,33 @@ describe("the performance summary", () => {
     expect(none.readAt).toBeNull();
     expect(none.totals.rate).toBeNull();
     expect(none.overTime.any).toBe(false);
+  });
+});
+
+describe("views from ads against normal views", () => {
+  const FB = [
+    perf("f1", { platform: "facebook", accountId: "fb", postType: "video", views: 1000, adViews: 300, organicViews: 700, postedAt: new Date("2026-11-14T10:00:00") }),
+    perf("f2", { platform: "facebook", accountId: "fb", postType: "video", views: 200, adViews: 0, organicViews: 200, postedAt: new Date("2026-11-15T10:00:00") }),
+    // A Facebook picture: Facebook gives no split for it.
+    perf("f3", { platform: "facebook", accountId: "fb", postType: "image", reach: 90, postedAt: new Date("2026-11-16T10:00:00") }),
+    // Out of the chosen days.
+    perf("f4", { platform: "facebook", accountId: "fb", postType: "video", views: 9000, adViews: 9000, organicViews: 0, postedAt: new Date("2026-09-01T10:00:00") }),
+  ];
+
+  it("adds up only the posts whose platform said it, per platform too", () => {
+    const { ads } = performance([...POSTS, ...FB], [], SPAN, "", NOW);
+    expect(ads).toMatchObject({ any: true, posts: 2, adViews: 300, organicViews: 900 });
+    expect(ads.share).toBeCloseTo(25, 5);
+    const fb = ads.byPlatform.find((p) => p.platform === "facebook");
+    expect(fb).toMatchObject({ reported: true, posts: 2, of: 3, adViews: 300, organicViews: 900 });
+    const ig = ads.byPlatform.find((p) => p.platform === "instagram");
+    expect(ig).toMatchObject({ reported: false, posts: 0, adViews: 0, organicViews: 0, share: null });
+    expect(ads.byPlatform.map((p) => p.platform).sort()).toEqual(["facebook", "instagram", "tiktok"]);
+  });
+
+  it("follows the chosen platform", () => {
+    const { ads } = performance([...POSTS, ...FB], [], SPAN, "instagram", NOW);
+    expect(ads).toMatchObject({ any: false, posts: 0, adViews: 0, organicViews: 0, share: null });
+    expect(ads.byPlatform.map((p) => p.platform)).toEqual(["instagram"]);
   });
 });

@@ -12,6 +12,9 @@
 import { NO_NUMBERS, type PostNumbers } from "../shared/autopilot.js";
 import { serviceCall, type ServiceDeps } from "../service.js";
 import { postTypeOf, type PostType } from "../shared/performance.js";
+import { adSplitOf } from "../shared/adSplit.js";
+
+export { adSplitOf, type AdSplit } from "../shared/adSplit.js";
 
 const obj = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
@@ -161,6 +164,9 @@ export type FeedItem = PostNumbers & MoreNumbers & {
   servicePostId: string | null;
   /** The platform's own numbers, as they came. */
   metrics: Record<string, unknown>;
+  /** Views from ads and normal views, where the platform says which is which (null: it did not say). */
+  adViews: number | null;
+  organicViews: number | null;
 };
 
 const isoOrNull = (value: unknown): string | null => {
@@ -174,6 +180,7 @@ export function feedItemOf(raw: unknown, platform = ""): FeedItem | null {
   const platformPostId = text(post.platform_post_id).trim();
   if (!platformPostId) return null;
   const url = text(post.platform_url);
+  const split = adSplitOf(post.metrics);
   return {
     platformPostId: platformPostId.slice(0, 200),
     url: /^https:\/\/[^\s]+$/.test(url) ? url.slice(0, 1000) : "",
@@ -185,6 +192,8 @@ export function feedItemOf(raw: unknown, platform = ""): FeedItem | null {
     ...numbersOf(post.metrics),
     ...moreNumbersOf(post.metrics),
     metrics: rawOf(post.metrics),
+    adViews: split ? split.paidViews : null,
+    organicViews: split ? split.organicViews : null,
   };
 }
 

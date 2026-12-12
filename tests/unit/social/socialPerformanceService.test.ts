@@ -49,6 +49,19 @@ describe('loading the numbers of the pages', () => {
     expect(out.posts[0]).toMatchObject({ postType: 'short', watchSeconds: 0, follows: 0, impressions: 0, postedAt: null });
   });
 
+  it('reads the views from ads and the normal views: kept ones first, else from the raw numbers, else not known', async () => {
+    h.tables.social_feed_posts = { data: [
+      { id: 'kept', platform: 'facebook', views: 1000, ad_views: '300', organic_views: 700, metrics: {} },
+      { id: 'raw', platform: 'facebook', views: 100, ad_views: null, organic_views: null, metrics: { video_views_paid: 20, video_views_organic: 80 } },
+      { id: 'old', platform: 'facebook', views: 100, metrics: { video_views_paid: 5, video_views_organic: 95 } },
+      { id: 'none', platform: 'instagram', views: 900, ad_views: null, organic_views: null, metrics: { views: 900 } },
+    ], error: null };
+    const out = await listSocialPerformance('ws-1', new Date('2026-08-01'));
+    expect(out.posts.map((p) => [p.id, p.adViews, p.organicViews])).toEqual([
+      ['kept', 300, 700], ['raw', 20, 80], ['old', 5, 95], ['none', null, null],
+    ]);
+  });
+
   it('reads page after page', async () => {
     h.tables.social_feed_snapshots = { data: Array.from({ length: 1500 }, (_, i) => ({ feed_post_id: `p${i}`, taken_on: '2026-11-21', views: i, reach: 0 })), error: null };
     const out = await listSocialPerformance('ws-1', new Date('2026-08-01'));

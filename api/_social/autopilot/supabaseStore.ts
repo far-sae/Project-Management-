@@ -86,6 +86,16 @@ export const performanceOf = (i: FeedItem): Record<string, unknown> => ({
   impressions: i.impressions, watch_seconds: i.watchSeconds, avg_watch_seconds: i.avgWatchSeconds, follows: i.follows, post_type: i.postType,
 });
 
+/** Views from ads and normal views, as the columns of migration 288 keep them (null: the platform did not say). */
+export const adSplitColumnsOf = (i: FeedItem): Record<string, unknown> => ({ ad_views: i.adViews ?? null, organic_views: i.organicViews ?? null });
+
+/** True when the database does not have the columns of migration 288 yet: the write is then made again without them. */
+export const isAdSplitMissing = (error: unknown): boolean => {
+  const e = error as { code?: string; message?: string } | null;
+  const msg = e?.message ?? "";
+  return Boolean(e) && (e?.code === "PGRST204" || e?.code === "42703" || /column/i.test(msg)) && /ad_views|organic_views/.test(msg);
+};
+
 /** True when the database does not have the columns of migration 238 yet: the write is then made again without them. */
 export const isPerformanceMissing = (error: unknown): boolean => {
   const e = error as { code?: string; message?: string } | null;
@@ -192,8 +202,14 @@ export function supabasePilotStore(db: SupabaseClient): PilotStore {
       });
       const KEPT = "id, platform_post_id, url, content_id, views, likes, comments, shares, saves, reach";
       let full = true;
-      let posts = await db.from("social_feed_posts").upsert(items.map((i) => ({ ...base(i), ...performanceOf(i), metrics: i.metrics })), { onConflict: "account_id,platform_post_id" })
+      const full238 = (i: FeedItem) => ({ ...base(i), ...performanceOf(i), metrics: i.metrics });
+      let posts = await db.from("social_feed_posts").upsert(items.map((i) => ({ ...full238(i), ...adSplitColumnsOf(i) })), { onConflict: "account_id,platform_post_id" })
         .select(`${KEPT}, impressions, watch_seconds, follows`);
+      if (isAdSplitMissing(posts.error)) {
+        // Before 288: everything but the views from ads.
+        posts = await db.from("social_feed_posts").upsert(items.map(full238), { onConflict: "account_id,platform_post_id" })
+          .select(`${KEPT}, impressions, watch_seconds, follows`);
+      }
       if (isPerformanceMissing(posts.error)) {
         // Before 238: the six numbers only.
         full = false;

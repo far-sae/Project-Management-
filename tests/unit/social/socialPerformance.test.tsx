@@ -17,7 +17,7 @@ const ACCOUNTS = [account('ig', 'instagram', 'Harbour Dental'), account('tt', 't
 const perf = (id: string, over: Partial<PerfPost> = {}): PerfPost => ({
   id, accountId: 'ig', platform: 'instagram', url: `https://www.instagram.com/reel/${id}`, caption: `Post ${id}`, postType: 'reel',
   postedAt: new Date('2026-11-10T18:00:00'), views: 0, reach: 0, likes: 0, comments: 0, shares: 0, saves: 0, impressions: 0, watchSeconds: 0, avgWatchSeconds: 0, follows: 0,
-  measuredAt: new Date('2026-11-23T12:30:00'), ...over,
+  adViews: null, organicViews: null, measuredAt: new Date('2026-11-23T12:30:00'), ...over,
 });
 const POSTS: PerfPost[] = [
   perf('r1', { caption: 'Three brushing mistakes', views: 4000, reach: 3000, likes: 200, comments: 20, shares: 30, saves: 50, watchSeconds: 24_000, avgWatchSeconds: 6, follows: 5, postedAt: new Date('2026-11-17T18:00:00') }),
@@ -188,5 +188,42 @@ describe('how time and shares are written', () => {
     expect(watchTime(0)).toBe('—');
     expect(percent(4.26)).toBe('4.3%');
     expect(percent(null)).toBe('—');
+  });
+});
+
+describe('views from ads against normal views', () => {
+  const FB: PerfPost[] = [
+    perf('f1', { platform: 'facebook', accountId: 'fb', postType: 'video', caption: 'Spring offer', url: 'https://www.facebook.com/x/videos/1', views: 5000, adViews: 4000, organicViews: 1000, postedAt: new Date('2026-11-14T10:00:00') }),
+    perf('f2', { platform: 'facebook', accountId: 'fb', postType: 'video', caption: 'Team day', url: 'https://www.facebook.com/x/videos/2', views: 2000, adViews: 0, organicViews: 2000, postedAt: new Date('2026-11-15T10:00:00') }),
+  ];
+
+  it('shows views from ads and normal views, in total and per platform', () => {
+    show({ performance: { posts: [...POSTS, ...FB], snapshots: [] } });
+    const ads = part('From ads vs normal');
+    expect(figureIn(ads, 'Views from ads')).toBe('4,000');
+    expect(figureIn(ads, 'Normal views')).toBe('3,000');
+    expect(figureIn(ads, 'Share from ads')).toBe('57.1%');
+    const fb = within(ads).getByRole('row', { name: 'Facebook' });
+    expect(fb.textContent).toContain('4,000');
+    expect(fb.textContent).toContain('3,000');
+    expect(within(ads).getByRole('row', { name: 'Instagram' }).textContent).toContain('This platform does not say which views came from ads.');
+    expect(within(ads).getByRole('row', { name: 'TikTok' }).textContent).toContain('This platform does not say which views came from ads.');
+  });
+
+  it('marks the split on each post that has one', () => {
+    show({ performance: { posts: [...POSTS, ...FB], snapshots: [] } });
+    const top = part('Top posts');
+    const offer = within(top).getByText('Spring offer').closest('tr') as HTMLElement;
+    expect(offer.textContent).toContain('Ad 4,000 · Normal 1,000');
+    const reel = within(top).getByText('Three brushing mistakes').closest('tr') as HTMLElement;
+    expect(reel.textContent).not.toMatch(/Ad \d/);
+  });
+
+  it('says plainly when no platform says it, and guesses nothing', () => {
+    show();
+    const ads = part('From ads vs normal');
+    expect(within(ads).queryByText('Views from ads', { selector: 'dt' })).toBeNull();
+    expect(within(ads).getByText(/None of these platforms said which views came from ads/)).toBeTruthy();
+    expect(within(ads).getByRole('row', { name: 'Instagram' }).textContent).toContain('This platform does not say which views came from ads.');
   });
 });

@@ -23,6 +23,9 @@ export type PerfPost = {
   watchSeconds: number;
   avgWatchSeconds: number;
   follows: number;
+  /** Views from ads and normal views, where the platform said which is which. Null: it did not say. */
+  adViews: number | null;
+  organicViews: number | null;
   /** When its numbers were read last. */
   measuredAt: Date | null;
 };
@@ -34,6 +37,12 @@ export type TypeRow = { type: PostType | 'reel'; name: string; posts: number; av
 
 /** One platform's posts of the chosen days, added up. */
 export type PlatformRow = { platform: string; posts: number; views: number; reach: number; engagement: number; rate: number | null };
+
+/** One platform's views from ads against its normal views. `reported`: at least one of its posts said which is which. */
+export type AdPlatformRow = { platform: string; reported: boolean; posts: number; of: number; adViews: number; organicViews: number; share: number | null };
+
+/** Views from ads against normal views, over the posts whose platform said which is which. */
+export type AdViews = { any: boolean; posts: number; adViews: number; organicViews: number; share: number | null; byPlatform: AdPlatformRow[] };
 
 /** The same figures for the same number of days just before the chosen ones. */
 export type Before = { days: number; posts: number; views: number; reach: number; engagement: number };
@@ -52,6 +61,8 @@ export type Performance = {
   top: PerfPost[];
   /** The platforms side by side, the most views first. */
   byPlatform: PlatformRow[];
+  /** Views from ads against normal views. */
+  ads: AdViews;
   /** The same number of days just before, to compare the totals with. */
   before: Before;
   overTime: { grouped: 'day' | 'week'; days: Array<{ key: string; label: string; views: number }>; any: boolean };
@@ -118,6 +129,27 @@ function gains(posts: Map<string, PerfPost>, snapshots: PerfSnapshot[]): Map<str
   return out;
 }
 
+/** Whether a post says which of its views came from ads. */
+export const hasAdSplit = (p: PerfPost): boolean => p.adViews != null && p.organicViews != null;
+
+/** The share from ads, in percent. Null when there are no views to share. */
+const shareOf = (ad: number, organic: number): number | null => (ad + organic > 0 ? (ad / (ad + organic)) * 100 : null);
+
+/** Views from ads against normal views of these posts, also for each platform (in the order given). */
+function adViewsIn(posts: PerfPost[], platforms: string[]): AdViews {
+  const split = posts.filter(hasAdSplit);
+  const adViews = sum(split, (p) => p.adViews ?? 0);
+  const organicViews = sum(split, (p) => p.organicViews ?? 0);
+  const byPlatform = platforms.map((platform): AdPlatformRow => {
+    const of = posts.filter((p) => p.platform === platform);
+    const told = of.filter(hasAdSplit);
+    const ad = sum(told, (p) => p.adViews ?? 0);
+    const organic = sum(told, (p) => p.organicViews ?? 0);
+    return { platform, reported: told.length > 0, posts: told.length, of: of.length, adViews: ad, organicViews: organic, share: shareOf(ad, organic) };
+  });
+  return { any: split.length > 0, posts: split.length, adViews, organicViews, share: shareOf(adViews, organicViews), byPlatform };
+}
+
 export function performance(all: PerfPost[], snapshots: PerfSnapshot[], span: Span, platform: string, now: Date = new Date()): Performance {
   const onPlatform = platform ? all.filter((p) => p.platform === platform) : all;
   const from = span.from.getTime();
@@ -147,6 +179,9 @@ export function performance(all: PerfPost[], snapshots: PerfSnapshot[], span: Sp
   const byPlatform: PlatformRow[] = [...platforms].map(([name, of]) => ({
     platform: name, posts: of.length, views: sum(of, (x) => x.views), reach: sum(of, (x) => x.reach), engagement: sum(of, engagementOf), rate: rateOf(of),
   })).sort((a, b) => b.views - a.views || b.reach - a.reach);
+
+  // Views from ads against normal views: only the posts that say which is which.
+  const ads = adViewsIn(posts, byPlatform.map((row) => row.platform));
 
   // The same length of time just before, to compare with.
   const length = to - from;
@@ -219,6 +254,7 @@ export function performance(all: PerfPost[], snapshots: PerfSnapshot[], span: Sp
     types,
     top,
     byPlatform,
+    ads,
     before,
     overTime: { grouped, days: overDays, any: overDays.some((d) => d.views > 0) },
     byWeekday,
