@@ -430,11 +430,25 @@ export function reminderStore(sb: SupabaseClient): ReminderStore {
       const m = Number(month.slice(5, 7));
       const next = m === 12 ? `${year + 1}-01-01` : `${year}-${String(m + 1).padStart(2, "0")}-01`;
       const invoiced = new Set<string>();
+      const counts = (i: Record<string, unknown>): boolean => {
+        const plan = plans.find((p) => text(p.id) === text(i.project_id));
+        return Boolean(plan) && i.status !== "Draft" && i.status !== "Voided" && text(i.currency) === text(plan?.currency);
+      };
       for (const ids of chunks(plans.map((p) => text(p.id)))) {
-        const issued = rowsIfThere("plan invoices", await sb.from("sr_invoices").select("project_id, status, currency").in("project_id", ids).gte("issue_date", `${month}-01`).lt("issue_date", next).limit(2000));
-        for (const i of issued) {
-          const plan = plans.find((p) => text(p.id) === text(i.project_id));
-          if (plan && i.status !== "Draft" && i.status !== "Voided" && text(i.currency) === text(plan.currency)) invoiced.add(text(i.project_id));
+        const issued = rowsIfThere("plan invoices", await sb.from("sr_invoices").select("id, project_id, status, currency").in("project_id", ids).gte("issue_date", `${month}-01`).lt("issue_date", next).limit(2000));
+        for (const i of issued) if (counts(i)) invoiced.add(text(i.project_id));
+      }
+      // What was paid in the month on any invoice of these plans (an invoice of last month paid now counts for now).
+      const paid = new Map<string, number>();
+      for (const ids of chunks(plans.map((p) => text(p.id)))) {
+        const all = rowsIfThere("plan invoices paid", await sb.from("sr_invoices").select("id, project_id, status, currency").in("project_id", ids).limit(5000)).filter(counts);
+        const planOf = new Map(all.map((i) => [text(i.id), text(i.project_id)]));
+        for (const invoiceIds of chunks([...planOf.keys()])) {
+          const payments = rowsIfThere("plan payments", await sb.from("sr_payments").select("invoice_id, amount_minor, paid_on").in("invoice_id", invoiceIds).gte("paid_on", `${month}-01`).lt("paid_on", next).limit(5000));
+          for (const pay of payments) {
+            const plan = planOf.get(text(pay.invoice_id));
+            if (plan && text(pay.paid_on).startsWith(month)) paid.set(plan, (paid.get(plan) ?? 0) + (Number(pay.amount_minor) || 0));
+          }
         }
       }
       return plans.map((p) => {
@@ -446,7 +460,7 @@ export function reminderStore(sb: SupabaseClient): ReminderStore {
         } as ClientProject, [], year);
         return {
           id: text(p.id), name: text(p.name), clientName: clients.get(text(p.client_id)) ?? "", workspaceId: text(p.workspace_id), currency: text(p.currency),
-          expectedMinor: sums.expectedMonths[m - 1] ?? 0, recordedMinor: sums.months[m - 1] ?? 0, invoiced: invoiced.has(text(p.id)),
+          expectedMinor: sums.expectedMonths[m - 1] ?? 0, receivedMinor: (sums.months[m - 1] ?? 0) + (paid.get(text(p.id)) ?? 0), invoiced: invoiced.has(text(p.id)),
         };
       });
     },

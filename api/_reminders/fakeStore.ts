@@ -188,7 +188,7 @@ export function fakeReminderStore(): FakeReminderStore {
     },
     seedPayment(p) { payments.push(clone(p)); },
     seedPlan(p) {
-      const row: BillingPlan = { id: randomUUID(), clientName: "", currency: "GBP", recordedMinor: 0, invoiced: false, ...p };
+      const row: BillingPlan = { id: randomUUID(), clientName: "", currency: "GBP", receivedMinor: 0, invoiced: false, ...p };
       plans.push(row);
       return row;
     },

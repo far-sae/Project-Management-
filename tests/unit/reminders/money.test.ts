@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { amountWords, feeOwed, planUnbilled, type ClientAccount } from "../../../api/_reminders/money";
+import { amountWords, feeOwed, planUnpaid, type ClientAccount } from "../../../api/_reminders/money";
 import { runMorning } from "../../../api/_reminders/morning";
 import { collectionRowOf } from "../../../api/_reminders/shared/collections";
 import { collectionRow } from "../../../src/lib/crmCollections";
@@ -178,39 +178,57 @@ describe("a fee that was not received", () => {
   });
 });
 
-describe("a billing plan with no invoice this month", () => {
-  it("is told to the owner from the 5th, once that month, with the plan and its client", async () => {
+// The owner's choice of 2026-12-12: remind until the month's money is in,
+// also when the invoice was sent and is not paid yet (it was "no invoice issued").
+describe("a billing plan whose money for this month is not in yet", () => {
+  it("is told to the owner from the 5th, once a week until the money is in, with the plan and its client", async () => {
     const t = team("2026-12-04T09:00:00.000Z");
-    t.store.seedPlan({ name: "Retainer", clientName: "Harbour Dental", workspaceId: STUDIO, expectedMinor: 120000 });
+    const plan = t.store.seedPlan({ name: "Retainer", clientName: "Harbour Dental", workspaceId: STUDIO, expectedMinor: 120000 });
     await runMorning(t.ctx());
     expect(t.store.notices()).toEqual([]);
     t.setNow("2026-12-05T09:00:00.000Z");
     await runMorning(t.ctx());
     expect(t.noticesOf(SAM)[0]).toMatchObject({
-      title: "Your day: 1 plan not invoiced", message: "1 billing plan not invoiced this month.", link: "/crm/accounts-overview",
-      details: { groups: [{ title: "Not invoiced this month", items: [{ text: "Retainer: 1,200 GBP", link: "/crm/accounts-overview", note: "Harbour Dental · Studio" }] }] },
+      title: "Your day: 1 payment not in yet", message: "1 billing plan payment not in yet this month.", link: "/crm/accounts-overview",
+      details: { groups: [{ title: "Money not in yet this month", items: [{ text: "Retainer: 1,200 GBP", link: "/crm/accounts-overview", note: "Harbour Dental · Studio · no invoice sent yet" }] }] },
     });
-    // Only the owner: not the admin who runs the Shop, and not again this month.
+    // Only the owner: not the admin who runs the Shop; not again in the same week.
     expect(t.store.notices()).toHaveLength(1);
-    t.setNow("2026-12-06T09:00:00.000Z");
+    t.setNow("2026-12-11T09:00:00.000Z");
     await runMorning(t.ctx());
     expect(t.store.notices()).toHaveLength(1);
+    // A week on, still not in: told again, now that the invoice went out.
+    plan.invoiced = true;
+    t.setNow("2026-12-12T09:00:00.000Z");
+    await runMorning(t.ctx());
+    expect(t.store.notices()).toHaveLength(2);
+    expect(t.noticesOf(SAM)[1].details).toMatchObject({ groups: [{ items: [{ note: "Harbour Dental · Studio · invoice sent, not paid" }] }] });
+    // Paid: no more.
+    plan.receivedMinor = 120000;
+    t.setNow("2026-12-19T09:00:00.000Z");
+    await runMorning(t.ctx());
+    expect(t.store.notices()).toHaveLength(2);
   });
 
-  it("is not mentioned when an invoice was issued, when the month was recorded by hand, or when nothing is expected", () => {
-    const plan = { id: "p", name: "Retainer", clientName: "", workspaceId: STUDIO, currency: "GBP", expectedMinor: 120000, recordedMinor: 0, invoiced: false };
-    expect(planUnbilled(plan)).toBe(true);
-    expect(planUnbilled({ ...plan, invoiced: true })).toBe(false);
-    expect(planUnbilled({ ...plan, recordedMinor: 120000 })).toBe(false);
-    expect(planUnbilled({ ...plan, recordedMinor: 50000 })).toBe(true);
-    expect(planUnbilled({ ...plan, expectedMinor: 0 })).toBe(false);
+  it("counts until all the month's money is in, whether or not an invoice was sent", () => {
+    const plan = { id: "p", name: "Retainer", clientName: "", workspaceId: STUDIO, currency: "GBP", expectedMinor: 120000, receivedMinor: 0, invoiced: false };
+    expect(planUnpaid(plan)).toBe(true);
+    expect(planUnpaid({ ...plan, invoiced: true })).toBe(true);
+    expect(planUnpaid({ ...plan, receivedMinor: 50000 })).toBe(true);
+    expect(planUnpaid({ ...plan, receivedMinor: 120000 })).toBe(false);
+    expect(planUnpaid({ ...plan, receivedMinor: 130000 })).toBe(false);
+    expect(planUnpaid({ ...plan, expectedMinor: 0 })).toBe(false);
   });
 
-  it("is its own notice under Money alerts when the summary is off", async () => {
+  it("is its own notice under Money alerts when the summary is off, and says what is missing", async () => {
     const t = team("2026-12-07T09:00:00.000Z");
     t.store.seedPerson({ userId: SAM, timeZone: "Europe/London", prefs: { dailySummary: false } });
-    t.store.seedPlan({ name: "Retainer", clientName: "Harbour Dental", workspaceId: STUDIO, expectedMinor: 120000 });
+    t.store.seedPlan({ name: "Retainer", clientName: "Harbour Dental", workspaceId: STUDIO, expectedMinor: 120000, receivedMinor: 20000, invoiced: true });
     await runMorning(t.ctx());
-    expect(t.noticesOf(SAM)[0]).toMatchObject({ type: "money_alert", title: "Not invoiced this month: Retainer", message: "No invoice was issued this month for Retainer (Harbour Dental).", link: "/crm/accounts-overview", workspaceId: STUDIO });
+    expect(t.noticesOf(SAM)[0]).toMatchObject({
+      type: "money_alert", title: "Money not in yet: Retainer",
+      message: "1,000 GBP of Retainer (Harbour Dental) is not in yet this month. The invoice was sent; it is not paid.",
+      link: "/crm/accounts-overview", workspaceId: STUDIO,
+    });
   });
 });

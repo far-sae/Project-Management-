@@ -351,7 +351,7 @@ describe("what the reads ask for", () => {
     expect(await reminderStore(sb).accountPayments(["a1"])).toEqual([{ accountId: "a1", amount: 450, paidOn: "2026-12-02", billingMonth: null }]);
   });
 
-  it("billing plans: active ones, what the month should bring, and whether an invoice was issued in it", async () => {
+  it("billing plans: active ones, what the month should bring, what came in, and whether an invoice was issued in it", async () => {
     const { sb, calls } = fakeSb({
       sr_projects: [[
         { id: "p1", workspace_id: STUDIO, client_id: "c1", name: "Retainer", billing_type: "Monthly", currency: "GBP", monthly_fee_minor: 120000, start_month: "2026-01", end_month: "", monthly_entries: {} },
@@ -359,14 +359,25 @@ describe("what the reads ask for", () => {
         { id: "p3", workspace_id: STUDIO, client_id: "c1", name: "Care", billing_type: "Monthly", currency: "GBP", monthly_fee_minor: 5000, start_month: "2026-01", end_month: "", monthly_entries: { "2026-12": { paidMinor: 5000, expectedMinor: 5000 } } },
       ]],
       sr_clients: [[{ id: "c1", name: "Harbour Dental" }]],
-      sr_invoices: [[{ project_id: "p1", status: "Draft", currency: "GBP" }, { project_id: "p3", status: "Issued", currency: "GBP" }]],
+      // Issued in the month (the first read), then the plans' invoices that were paid in it (the second).
+      sr_invoices: [
+        [{ id: "i1", project_id: "p1", status: "Draft", currency: "GBP" }, { id: "i3", project_id: "p3", status: "Issued", currency: "GBP" }],
+        [{ id: "i0", project_id: "p1", status: "Issued", currency: "GBP" }, { id: "i9", project_id: "p1", status: "Voided", currency: "GBP" }],
+      ],
+      sr_payments: [[
+        { invoice_id: "i0", amount_minor: 30000, paid_on: "2026-12-03" },
+        // A voided invoice's payment does not count.
+        { invoice_id: "i9", amount_minor: 90000, paid_on: "2026-12-04" },
+      ]],
     });
     expect(await reminderStore(sb).billingPlans([STUDIO], "2026-12")).toEqual([
       // A draft is not an invoice that went out.
-      { id: "p1", name: "Retainer", clientName: "Harbour Dental", workspaceId: STUDIO, currency: "GBP", expectedMinor: 120000, recordedMinor: 0, invoiced: false },
+      // An invoice from November paid on 3 December counts for December; a draft is not an invoice that went out.
+      { id: "p1", name: "Retainer", clientName: "Harbour Dental", workspaceId: STUDIO, currency: "GBP", expectedMinor: 120000, receivedMinor: 30000, invoiced: false },
       // Ended in November: nothing is expected in December.
-      { id: "p2", name: "Hosting", clientName: "Harbour Dental", workspaceId: STUDIO, currency: "GBP", expectedMinor: 0, recordedMinor: 0, invoiced: false },
-      { id: "p3", name: "Care", clientName: "Harbour Dental", workspaceId: STUDIO, currency: "GBP", expectedMinor: 5000, recordedMinor: 5000, invoiced: true },
+      { id: "p2", name: "Hosting", clientName: "Harbour Dental", workspaceId: STUDIO, currency: "GBP", expectedMinor: 0, receivedMinor: 0, invoiced: false },
+      // Written down by hand for the month.
+      { id: "p3", name: "Care", clientName: "Harbour Dental", workspaceId: STUDIO, currency: "GBP", expectedMinor: 5000, receivedMinor: 5000, invoiced: true },
     ]);
     const plans = calls.find((c) => c.table === "sr_projects") as Call;
     expect(has(plans, "eq", "status", "Active")).toBe(true);

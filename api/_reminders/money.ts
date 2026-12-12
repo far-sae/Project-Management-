@@ -14,9 +14,12 @@ import { dayLabel } from "./times.js";
  *              are the Accounts page's own (shared/collections.ts).
  *              Who: the organisation's owner and the owner of the lead, each
  *              when they use that workspace's CRM. Once per service per month.
- *   a plan     a billing plan (sr_projects) that should bill this month and
- *              has no invoice issued and nothing recorded for the month by
- *              the 5th. Who: the organisation's owner only. Once per plan per
+ *   a plan     a billing plan (sr_projects) whose money for this month is not
+ *              all in from the 5th: paid on its invoices in the month, or
+ *              written down by hand. Also when the invoice went out and is not
+ *              paid (the owner's choice of 2026-12-12). Who: the organisation's
+ *              owner only. Once a week per plan while it lasts (the 5th, 12th,
+ *              19th, 26th), per
  *              month.
  *
  * Both are parts of the morning summary (morning.ts): one email, with the
@@ -48,8 +51,8 @@ export type BillingPlan = {
   currency: string;
   /** What the plan should bring in the month asked for, in pence or cents: the amount written for that month, else the monthly fee while the plan runs. */
   expectedMinor: number;
-  /** What was written down as received for that month by hand. */
-  recordedMinor: number;
+  /** What came in for that month: paid on the plan's invoices in the month, and written down by hand for it. */
+  receivedMinor: number;
   /** An invoice of this plan was issued in that month (not a draft, not voided). */
   invoiced: boolean;
 };
@@ -64,9 +67,11 @@ export interface MoneyReads {
 }
 
 export const FEE_NOT_RECEIVED = "fee_not_received";
-export const PLAN_NOT_INVOICED = "plan_not_invoiced";
-/** A plan with no invoice is mentioned from this day of the month. */
+export const PLAN_NOT_PAID = "plan_not_paid";
+/** A plan whose money is not in is mentioned from this day of the month, and again each week after it. */
 export const INVOICED_BY_DAY = 5;
+/** The week of the month a plan's money is chased in: 0 from the 5th, 1 from the 12th, and so on. */
+const planWeek = (day: number): number => Math.floor((day - INVOICED_BY_DAY) / 7);
 export const ACCOUNTS_PAGE = "/crm/accounts";
 export const PLANS_PAGE = "/crm/accounts-overview";
 
@@ -93,12 +98,12 @@ export function feeOwed(account: ClientAccount, payments: CollectionPayment[], t
   return owed > 0 ? { account, owed, dueOn: thisMonth > 0 ? row.dueOn : null } : null;
 }
 
-/** True when a plan should have billed this month and nothing shows it did. */
-export const planUnbilled = (plan: BillingPlan): boolean => plan.expectedMinor > 0 && !plan.invoiced && plan.recordedMinor < plan.expectedMinor;
+/** True when a plan should bring money this month and not all of it is in, whether or not the invoice went out. */
+export const planUnpaid = (plan: BillingPlan): boolean => plan.expectedMinor > 0 && plan.receivedMinor < plan.expectedMinor;
 
 type Store = ReminderBase & MoneyReads;
 
-/** Fees not received and plans not invoiced, as far as this person is the one to tell. */
+/** Fees not received and billing plans whose money is not in, as far as this person is the one to tell. */
 export const moneyPart: DayPart<Store> = async ({ ctx, person, reach, today }) => {
   const month = today.slice(0, 7);
   const crm = reach.workspaces.filter((w) => usesPage(reach, w.organizationId, w.workspaceId, "crm"));
@@ -145,24 +150,32 @@ export const moneyPart: DayPart<Store> = async ({ ctx, person, reach, today }) =
   }
 
   // ── billing plans ──
-  if (mine.length > 0 && Number(today.slice(8, 10)) >= INVOICED_BY_DAY) {
-    const unbilled = (await ctx.store.billingPlans(mine, month)).filter(planUnbilled);
-    const said = new Set(unbilled.length > 0 ? await ctx.store.claimed(PLAN_NOT_INVOICED, unbilled.map((p) => p.id), month, person.userId) : []);
-    const fresh = unbilled.filter((p) => !said.has(p.id));
+  const day = Number(today.slice(8, 10));
+  if (mine.length > 0 && day >= INVOICED_BY_DAY) {
+    const slot = `${month}:${planWeek(day)}`;
+    const unpaid = (await ctx.store.billingPlans(mine, month)).filter(planUnpaid);
+    const said = new Set(unpaid.length > 0 ? await ctx.store.claimed(PLAN_NOT_PAID, unpaid.map((p) => p.id), slot, person.userId) : []);
+    const fresh = unpaid.filter((p) => !said.has(p.id));
     if (fresh.length > 0) {
-      const items: NoticeItem[] = fresh.map((p) => ({ text: `${p.name || "Billing plan"}: ${amountWords(p.expectedMinor / 100, p.currency)}`, link: PLANS_PAGE, note: joined(p.clientName, nameOf(p.workspaceId)) }));
+      const missing = (p: BillingPlan): number => (p.expectedMinor - p.receivedMinor) / 100;
+      const state = (p: BillingPlan): string => (p.invoiced ? "invoice sent, not paid" : "no invoice sent yet");
+      const items: NoticeItem[] = fresh.map((p) => ({
+        text: `${p.name || "Billing plan"}: ${amountWords(missing(p), p.currency)}`, link: PLANS_PAGE,
+        note: joined(p.clientName, nameOf(p.workspaceId), state(p)),
+      }));
       const workspaces = [...new Set(fresh.map((p) => p.workspaceId))];
-      const title = "Not invoiced this month";
+      const title = "Money not in yet this month";
+      const first = fresh[0];
       out.push({
-        key: "plans-not-invoiced", word: ["plan not invoiced", "plans not invoiced"], title,
-        summary: many(fresh.length, "billing plan not invoiced this month", "billing plans not invoiced this month"), items, link: PLANS_PAGE,
-        covers: fresh.map((p) => ({ kind: PLAN_NOT_INVOICED, subjectId: p.id, slot: month })),
+        key: "plans-not-paid", word: ["payment not in yet", "payments not in yet"], title,
+        summary: many(fresh.length, "billing plan payment not in yet this month", "billing plan payments not in yet this month"), items, link: PLANS_PAGE,
+        covers: fresh.map((p) => ({ kind: PLAN_NOT_PAID, subjectId: p.id, slot })),
         alone: {
           userId: person.userId, type: "money_alert", prefKey: "moneyAlerts",
-          title: fresh.length === 1 ? `Not invoiced this month: ${fresh[0].name || "Billing plan"}` : title,
+          title: fresh.length === 1 ? `Money not in yet: ${first.name || "Billing plan"}` : title,
           message: fresh.length === 1
-            ? `No invoice was issued this month for ${fresh[0].name || "this billing plan"}${fresh[0].clientName ? ` (${fresh[0].clientName})` : ""}.`
-            : `${fresh.length} billing plans have no invoice this month.`,
+            ? `${amountWords(missing(first), first.currency)} of ${first.name || "this billing plan"}${first.clientName ? ` (${first.clientName})` : ""} is not in yet this month. ${first.invoiced ? "The invoice was sent; it is not paid." : "No invoice was sent yet."}`
+            : `${fresh.length} billing plans have money not in yet this month.`,
           link: PLANS_PAGE, workspaceId: workspaces.length === 1 ? workspaces[0] : null, details: { groups: [groupOf(title, items)] },
         },
       });
