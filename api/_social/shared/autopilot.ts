@@ -43,6 +43,7 @@ export const VIDEO_SECONDS = 8;
 /** The longest video that can have a voice. */
 export const VOICE_MAX_SECONDS = 8;
 /** The lengths the autopilot offers. */
+/** The quick picks for a video's length. Any whole length from 4 to 30 seconds can be chosen too (videoLengthOf). */
 export const VIDEO_LENGTHS = [8, 15, 20, 30] as const;
 export type VideoLength = (typeof VIDEO_LENGTHS)[number];
 export const VIDEO_LENGTH_NAME: Record<VideoLength, string> = { 8: "8 seconds (can have a voice)", 15: "15 seconds", 20: "20 seconds", 30: "30 seconds" };
@@ -87,7 +88,8 @@ export type AutopilotCustom = {
   /** The owner's own rules, followed in every post. */
   rules: string;
   /** How long its videos are, in seconds. Kept with the other wishes (no column of its own). */
-  videoSeconds: VideoLength;
+  /** How long its videos are, 4 to 30 seconds (videoLengthOf says what the maker really makes). */
+  videoSeconds: number;
 };
 
 export const DEFAULT_CUSTOM: AutopilotCustom = {
@@ -136,7 +138,7 @@ export function cleanCustom(raw: unknown): AutopilotCustom {
     mix: oneOf<MediaMix>(r.mix, ["auto", "pictures", "even", "videos"], "auto"),
     trendsEveryDays: oneOf<TrendsEvery>(Number(r.trendsEveryDays), TRENDS_EVERY, 7),
     rules: words(r.rules, CUSTOM_LIMITS.rules),
-    videoSeconds: oneOf<VideoLength>(Number(r.videoSeconds), VIDEO_LENGTHS, VIDEO_SECONDS),
+    videoSeconds: videoLengthOf(r.videoSeconds),
   };
 }
 

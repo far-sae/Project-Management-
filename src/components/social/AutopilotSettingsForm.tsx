@@ -9,9 +9,9 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { SetupHint } from '@/components/common/SetupHint';
 import {
-  AUTOPILOT_MODES, CAPTION_NAME, CUSTOM_LIMITS, EMOJI_NAME, GOAL_NAME, MIX_NAME, MODE_HINT, MODE_NAME, SETTING_LIMITS, TRENDS_EVERY, TRENDS_EVERY_NAME, VIDEO_LENGTH_NAME, VOICE_MAX_SECONDS, VOICE_NAME,
+  AUTOPILOT_MODES, CAPTION_NAME, CUSTOM_LIMITS, EMOJI_NAME, GOAL_NAME, MIX_NAME, MODE_HINT, MODE_NAME, SETTING_LIMITS, TRENDS_EVERY, TRENDS_EVERY_NAME, VIDEO_LENGTHS, VOICE_MAX_SECONDS, VOICE_NAME, STUDIO_SECONDS, videoLengthOf,
   WEEKDAY_NAME, WEEK_ORDER, readTags, readTimes, siteOf,
-  type AutopilotCustom, type AutopilotSettings, type CaptionLength, type EmojiUse, type MediaFormat, type MediaMix, type PostGoal, type TrendsEvery, type VideoLength, type VoiceChoice,
+  type AutopilotCustom, type AutopilotSettings, type CaptionLength, type EmojiUse, type MediaFormat, type MediaMix, type PostGoal, type TrendsEvery, type VoiceChoice,
 } from '../../../api/_social/shared/autopilot';
 import { PLATFORM_NAME, TIKTOK_PRIVACY_LABEL, isPlatform, type TikTokPrivacy } from '../../../api/_social/shared/platforms';
 import type { SocialAccount } from '@/types/social';
@@ -39,6 +39,41 @@ interface Props {
 const SELECT = 'h-11 md:h-9 w-full rounded-md border border-input bg-background px-2 text-sm';
 const HINT = 'mt-1 text-xs text-muted-foreground';
 const WIDE = 'sm:col-span-2';
+
+/**
+ * A video's length: any whole number of seconds from 4 to 30, typed, or one of
+ * the quick picks. What is typed is made right when the box is left (up to
+ * eight seconds the maker makes 4, 6 or 8 only).
+ */
+const VideoLengthField: React.FC<{ value: number; onChange: (seconds: number) => void; disabled?: boolean; hint: string }> = ({ value, onChange, disabled, hint }) => {
+  const [typed, setTyped] = React.useState<string | null>(null);
+  const keep = () => {
+    if (typed === null) return;
+    onChange(videoLengthOf(typed));
+    setTyped(null);
+  };
+  return (
+    <div>
+      <Label htmlFor="ap-video-length">Video length (seconds)</Label>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          id="ap-video-length" type="number" inputMode="numeric" min={STUDIO_SECONDS.min} max={STUDIO_SECONDS.max} step={1}
+          className="w-24" value={typed ?? String(value)} disabled={disabled}
+          onChange={(e) => setTyped(e.target.value)} onBlur={keep} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); keep(); } }}
+        />
+        {VIDEO_LENGTHS.map((s) => (
+          <Button
+            key={s} type="button" size="sm" variant={value === s && typed === null ? 'secondary' : 'outline'} disabled={disabled}
+            aria-label={`${s} seconds`} aria-pressed={value === s && typed === null} onClick={() => { setTyped(null); onChange(s); }}
+          >
+            {s}s
+          </Button>
+        ))}
+      </div>
+      <p className={HINT}>{`From ${STUDIO_SECONDS.min} to ${STUDIO_SECONDS.max} seconds. ${hint}`}</p>
+    </div>
+  );
+};
 
 const Group: React.FC<{ title: string; hint: string; children: React.ReactNode }> = ({ title, hint, children }) => (
   <div className="grid gap-x-8 gap-y-3 border-t border-border px-4 py-5 first:border-t-0 lg:grid-cols-[15rem_minmax(0,1fr)]">
@@ -186,9 +221,9 @@ export const AutopilotSettingsForm: React.FC<Props> = ({ form, onChange, postabl
           </div>
         </fieldset>
         <Choice<MediaMix> id="ap-mix" label="Pictures or videos more often" value={c.mix} names={MIX_NAME} onChange={(v) => setCustom('mix', v)} disabled={!both} hint={both ? undefined : 'Tick both kinds to choose this.'} />
-        <Choice<VideoLength>
-          id="ap-video-length" label="Video length" value={c.videoSeconds} names={VIDEO_LENGTH_NAME} onChange={(v) => setCustom('videoSeconds', v)} disabled={!form.formats.includes('video')}
-          hint={c.videoSeconds > VOICE_MAX_SECONDS ? `Longer than ${VOICE_MAX_SECONDS} seconds: music and natural sound, no voice. A longer video uses more credits.` : 'A longer video uses more credits.'}
+        <VideoLengthField
+          value={c.videoSeconds} onChange={(v) => setCustom('videoSeconds', v)} disabled={!form.formats.includes('video')}
+          hint={c.videoSeconds > VOICE_MAX_SECONDS ? `Longer than ${VOICE_MAX_SECONDS} seconds: music and natural sound, no voice. A longer video uses more credits.` : `Up to ${VOICE_MAX_SECONDS} seconds it can have a voice. A longer video uses more credits.`}
         />
         <Choice<VoiceChoice>
           id="ap-voice" label="Voice in videos" value={form.voice} names={VOICE_NAME} onChange={(v) => set('voice', v)}

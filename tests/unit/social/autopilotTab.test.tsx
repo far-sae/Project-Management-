@@ -946,16 +946,26 @@ describe('Make one post now', () => {
 });
 
 describe('the length of its videos', () => {
-  it('is chosen in the settings (8, 15, 20 or 30 seconds) and saved with the other wishes', async () => {
+  it('is any length from 4 to 30 seconds, typed or picked, and saved with the other wishes', async () => {
     h.load.mockResolvedValue(data());
     await open(data());
-    const box = screen.getByLabelText('Video length') as HTMLSelectElement;
+    const box = screen.getByLabelText('Video length (seconds)') as HTMLInputElement;
     expect(box.value).toBe('8');
-    expect([...box.options].map((o) => o.value)).toEqual(['8', '15', '20', '30']);
-    fireEvent.change(box, { target: { value: '30' } });
+    expect(box.min).toBe('4');
+    expect(box.max).toBe('30');
+    // A quick pick.
+    fireEvent.click(screen.getByRole('button', { name: '30 seconds' }));
+    expect(box.value).toBe('30');
     expect(screen.getByRole('region', { name: 'Autopilot settings' }).textContent).toContain('Longer than 8 seconds: music and natural sound, no voice.');
+    // Typed: more than 30 is made 30 when the box is left.
+    fireEvent.change(box, { target: { value: '45' } });
+    fireEvent.blur(box);
+    expect(box.value).toBe('30');
+    fireEvent.change(box, { target: { value: '12' } });
+    fireEvent.blur(box);
+    expect(box.value).toBe('12');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(h.save.mock.calls[0]?.[2]).toMatchObject({ custom: { videoSeconds: 30 } }));
+    await waitFor(() => expect(h.save.mock.calls[0]?.[2]).toMatchObject({ custom: { videoSeconds: 12 } }));
   });
 
   it('counts in the monthly credits', () => {

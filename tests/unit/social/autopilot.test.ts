@@ -1547,10 +1547,18 @@ describe("a video's length", () => {
     expect(unpackJobPrompt("A hand pours coffee.")).toEqual({ prompt: "A hand pours coffee.", seconds: null, studio: false });
   });
 
-  it("is chosen by the owner (8, 15, 20 or 30) and kept with the other wishes, eight unless chosen", () => {
+  it("is chosen by the owner, any length from 4 to 30 seconds, kept with the other wishes, eight unless chosen", () => {
     expect(cleanCustom({}).videoSeconds).toBe(8);
     expect(cleanCustom({ videoSeconds: 30 }).videoSeconds).toBe(30);
-    expect(cleanCustom({ videoSeconds: 12 }).videoSeconds).toBe(8);
+    // Any whole length above eight is made as it is.
+    expect(cleanCustom({ videoSeconds: 12 }).videoSeconds).toBe(12);
+    expect(cleanCustom({ videoSeconds: 25 }).videoSeconds).toBe(25);
+    // Never longer than 30, never shorter than 4.
+    expect(cleanCustom({ videoSeconds: 45 }).videoSeconds).toBe(30);
+    expect(cleanCustom({ videoSeconds: 2 }).videoSeconds).toBe(4);
+    // Up to eight the maker makes 4, 6 or 8 only: an odd length goes up.
+    expect(cleanCustom({ videoSeconds: 5 }).videoSeconds).toBe(6);
+    expect(cleanCustom({ videoSeconds: "nonsense" }).videoSeconds).toBe(8);
     expect(settingsOf({ custom: { videoSeconds: 20 } }).custom.videoSeconds).toBe(20);
   });
 
