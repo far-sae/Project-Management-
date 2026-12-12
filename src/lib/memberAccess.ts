@@ -187,7 +187,7 @@ export type AccessPart = {
 export const PART_SECTIONS: Array<{ id: PartSection; label: string; group: 'Work' | 'Settings' | 'Actions'; hint: string }> = [
   { id: 'project', label: 'Project page', group: 'Work', hint: 'The views and windows of every project this person is on.' },
   { id: 'messages', label: 'Messages', group: 'Work', hint: 'The round Messages button on the pages: one-to-one messages.' },
-  { id: 'ai', label: 'AI', group: 'Work', hint: 'The AI page and each of its agents. The agents can work across the app.' },
+  { id: 'ai', label: 'AI Assistant', group: 'Work', hint: 'The AI page and each of its agents. The agents can work across the app.' },
   { id: 'settings', label: 'Settings and team', group: 'Settings', hint: 'The tabs of Settings, and inviting people.' },
   { id: 'actions', label: 'Actions', group: 'Actions', hint: 'Risky things. Switch one off and its button is gone everywhere.' },
 ];

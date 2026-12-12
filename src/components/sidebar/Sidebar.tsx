@@ -220,7 +220,7 @@ export const Sidebar: React.FC = () => {
     // A viewer (a client looking at projects) has no HR of their own.
     const withHr = isViewer && !canSeePeopleOps ? menu : [...menu, HR_ITEM];
     // The AI page comes first, for everybody the owner did not close it for (Team page → AI agents).
-    return aiOpen ? [{ icon: Sparkles, label: 'AI', href: '/ai', page: 'my_tasks' as PageKey }, ...withHr] : withHr;
+    return aiOpen ? [{ icon: Sparkles, label: 'AI Assistant', href: '/ai', page: 'my_tasks' as PageKey }, ...withHr] : withHr;
   }, [aiOpen, canSeePeopleOps, isViewer, managesProjects, givenPages, closedPages, closedForAdmin, hasFeature, isAll, isUnassigned, menuPages, projects.length, visibleProjects.length]);
 
   const [footerExpanded, setFooterExpanded] = useState(false);

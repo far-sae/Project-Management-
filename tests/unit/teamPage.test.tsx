@@ -229,16 +229,16 @@ describe('the pages of one person, chosen by the owner', () => {
     const who = within(dialog).getByLabelText('Messages: Who they can message') as HTMLSelectElement;
     expect(who.value).toBe('on');
     expect(Array.from(who.options).map((o) => o.textContent)).toEqual(['Everyone in the team', 'Only people in their projects']);
-    for (const name of AI_SWITCHES) expect(isOn(dialog, `AI: ${name}`)).toBe(false);
+    for (const name of AI_SWITCHES) expect(isOn(dialog, `AI Assistant: ${name}`)).toBe(false);
     expect(dialog.textContent).toContain('Off unless you switch it on. The agents can work across the app.');
     // No "Ask AI inside projects" any more, and nothing AI in the other cards.
-    expect(within(dialog).queryByRole('switch', { name: 'AI: Ask AI inside projects' })).toBeNull();
+    expect(within(dialog).queryByRole('switch', { name: 'AI Assistant: Ask AI inside projects' })).toBeNull();
     expect(dialog.textContent).not.toContain('Ask AI');
     expect(within(dialog).queryByRole('switch', { name: 'Actions: AI agents' })).toBeNull();
     expect(within(dialog).queryByRole('switch', { name: 'Project page: AI assistant' })).toBeNull();
     fireEvent.change(who, { target: { value: 'off' } });
-    fireEvent.click(toggle(dialog, 'AI: AI page (chat with agents)'));
-    fireEvent.click(toggle(dialog, 'AI: AI · Email & marketing'));
+    fireEvent.click(toggle(dialog, 'AI Assistant: AI page (chat with agents)'));
+    fireEvent.click(toggle(dialog, 'AI Assistant: AI · Email & marketing'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(h.saveMemberPages).toHaveBeenCalledTimes(1));
     // Only what changed: whom they message closed, the AI page and one agent given.
@@ -248,10 +248,10 @@ describe('the pages of one person, chosen by the owner', () => {
   it('a member the owner gave the AI shows it on, and switching it off again takes it away', async () => {
     h.loadOrgAccess.mockResolvedValue({ ready: true, byUser: { alice: { workload: 'use', action_ai: 'use', ai_reports: 'use' } } });
     const dialog = await openPages();
-    expect(isOn(dialog, 'AI: AI page (chat with agents)')).toBe(true);
-    expect(isOn(dialog, 'AI: AI · Reports')).toBe(true);
-    expect(isOn(dialog, 'AI: AI · Projects')).toBe(false);
-    fireEvent.click(toggle(dialog, 'AI: AI · Reports'));
+    expect(isOn(dialog, 'AI Assistant: AI page (chat with agents)')).toBe(true);
+    expect(isOn(dialog, 'AI Assistant: AI · Reports')).toBe(true);
+    expect(isOn(dialog, 'AI Assistant: AI · Projects')).toBe(false);
+    fireEvent.click(toggle(dialog, 'AI Assistant: AI · Reports'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(h.saveMemberPages).toHaveBeenCalledTimes(1));
     expect(h.saveMemberPages.mock.calls[0]?.[4]).toEqual({ ai_reports: 'off' });
@@ -261,14 +261,14 @@ describe('the pages of one person, chosen by the owner', () => {
     const dialog = await openPages();
     fireEvent.click(toggle(dialog, 'Messages: Messages'));
     expect((within(dialog).getByLabelText('Messages: Who they can message') as HTMLSelectElement).disabled).toBe(true);
-    expect(toggle(dialog, 'AI: AI · Projects').hasAttribute('disabled')).toBe(true);
-    fireEvent.click(toggle(dialog, 'AI: AI page (chat with agents)'));
-    expect(toggle(dialog, 'AI: AI · Projects').hasAttribute('disabled')).toBe(false);
+    expect(toggle(dialog, 'AI Assistant: AI · Projects').hasAttribute('disabled')).toBe(true);
+    fireEvent.click(toggle(dialog, 'AI Assistant: AI page (chat with agents)'));
+    expect(toggle(dialog, 'AI Assistant: AI · Projects').hasAttribute('disabled')).toBe(false);
   });
 
   it('for an admin the AI is on until the owner closes it', async () => {
     const dialog = await openPages('Tom');
-    for (const name of AI_SWITCHES) expect(isOn(dialog, `AI: ${name}`)).toBe(true);
+    for (const name of AI_SWITCHES) expect(isOn(dialog, `AI Assistant: ${name}`)).toBe(true);
     expect(dialog.textContent).toContain('On for an admin until you switch it off.');
   });
 
@@ -278,17 +278,17 @@ describe('the pages of one person, chosen by the owner', () => {
     expect(dialog.textContent).toContain('Dana is a viewer');
     expect(within(dialog).queryByRole('switch', { name: 'CRM' })).toBeNull();
     expect(within(dialog).queryByRole('switch', { name: 'Actions: Delete' })).toBeNull();
-    expect(within(dialog).queryByRole('switch', { name: 'AI: Ask AI inside projects' })).toBeNull();
-    expect(within(dialog).queryByRole('switch', { name: 'AI: AI · Sales (CRM)' })).toBeNull();
+    expect(within(dialog).queryByRole('switch', { name: 'AI Assistant: Ask AI inside projects' })).toBeNull();
+    expect(within(dialog).queryByRole('switch', { name: 'AI Assistant: AI · Sales (CRM)' })).toBeNull();
     expect(dialog.textContent).not.toContain('Ask AI');
     expect(isOn(dialog, 'Messages: Messages')).toBe(true);
     expect((within(dialog).getByLabelText('Messages: Who they can message') as HTMLSelectElement).value).toBe('off');
-    expect(isOn(dialog, 'AI: AI page (chat with agents)')).toBe(false);
-    expect(isOn(dialog, 'AI: AI · Projects')).toBe(false);
-    expect(isOn(dialog, 'AI: AI · Reports')).toBe(false);
+    expect(isOn(dialog, 'AI Assistant: AI page (chat with agents)')).toBe(false);
+    expect(isOn(dialog, 'AI Assistant: AI · Projects')).toBe(false);
+    expect(isOn(dialog, 'AI Assistant: AI · Reports')).toBe(false);
     fireEvent.change(within(dialog).getByLabelText('Messages: Who they can message'), { target: { value: 'on' } });
-    fireEvent.click(toggle(dialog, 'AI: AI page (chat with agents)'));
-    fireEvent.click(toggle(dialog, 'AI: AI · Reports'));
+    fireEvent.click(toggle(dialog, 'AI Assistant: AI page (chat with agents)'));
+    fireEvent.click(toggle(dialog, 'AI Assistant: AI · Reports'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(h.saveAdminPages).toHaveBeenCalledTimes(1));
     expect(h.saveAdminPages.mock.calls[0]).toEqual(['org1', 'dana', [], ['messages', 'ai_projects'], 'me', { messages_anyone: 'use', action_ai: 'use', ai_reports: 'use' }]);
@@ -317,14 +317,14 @@ describe('the pages of one person, chosen by the owner', () => {
   it('an admin changes only the AI switches; every other switch is read-only and says so', async () => {
     h.isOwner = false;
     const dialog = await openPages();
-    for (const name of AI_SWITCHES) expect(toggle(dialog, `AI: ${name}`).hasAttribute('disabled')).toBe(name !== 'AI page (chat with agents)');
+    for (const name of AI_SWITCHES) expect(toggle(dialog, `AI Assistant: ${name}`).hasAttribute('disabled')).toBe(name !== 'AI page (chat with agents)');
     expect(toggle(dialog, 'Workload').hasAttribute('disabled')).toBe(true);
     expect(toggle(dialog, 'Messages: Messages').hasAttribute('disabled')).toBe(true);
     expect(toggle(dialog, 'Actions: Delete').hasAttribute('disabled')).toBe(true);
     expect(within(dialog).getAllByText('Only the owner can change this.').length).toBeGreaterThan(0);
     expect(within(dialog).queryByRole('button', { name: 'Back to standard' })).toBeNull();
-    fireEvent.click(toggle(dialog, 'AI: AI page (chat with agents)'));
-    fireEvent.click(toggle(dialog, 'AI: AI · Email & marketing'));
+    fireEvent.click(toggle(dialog, 'AI Assistant: AI page (chat with agents)'));
+    fireEvent.click(toggle(dialog, 'AI Assistant: AI · Email & marketing'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(h.saveGivenParts).toHaveBeenCalledTimes(1));
     expect(h.saveGivenParts.mock.calls[0]).toEqual(['org1', 'alice', ['action_ai', 'ai_email'], [], 'me']);
@@ -336,13 +336,13 @@ describe('the pages of one person, chosen by the owner', () => {
     h.isOwner = false;
     h.closed = new Set(['ai_money']);
     const dialog = await openPages('Dana');
-    fireEvent.click(toggle(dialog, 'AI: AI page (chat with agents)'));
-    expect(toggle(dialog, 'AI: AI · Reports').hasAttribute('disabled')).toBe(false);
+    fireEvent.click(toggle(dialog, 'AI Assistant: AI page (chat with agents)'));
+    expect(toggle(dialog, 'AI Assistant: AI · Reports').hasAttribute('disabled')).toBe(false);
     cleanup();
     const again = await openPages();
-    fireEvent.click(toggle(again, 'AI: AI page (chat with agents)'));
-    expect(toggle(again, 'AI: AI · Money').hasAttribute('disabled')).toBe(true);
-    expect(toggle(again, 'AI: AI · Sales (CRM)').hasAttribute('disabled')).toBe(false);
+    fireEvent.click(toggle(again, 'AI Assistant: AI page (chat with agents)'));
+    expect(toggle(again, 'AI Assistant: AI · Money').hasAttribute('disabled')).toBe(true);
+    expect(toggle(again, 'AI Assistant: AI · Sales (CRM)').hasAttribute('disabled')).toBe(false);
   });
 
   // ── the two newer parts: buyer groups (given), payroll tax (given, to an admin too). Booking is a page of its own (below). ──
@@ -618,7 +618,7 @@ describe('the pages of one person, chosen by the owner', () => {
     expect(toggle(dialog, TAX).hasAttribute('disabled')).toBe(true);
     expect(toggle(dialog, BUYERS).hasAttribute('disabled')).toBe(true);
     // The AI switches they have are still theirs to give.
-    expect(toggle(dialog, 'AI: AI page (chat with agents)').hasAttribute('disabled')).toBe(false);
+    expect(toggle(dialog, 'AI Assistant: AI page (chat with agents)').hasAttribute('disabled')).toBe(false);
   });
 
   it('an admin with nothing of the AI still opens the window for what else they may give', async () => {

@@ -23,7 +23,7 @@ describe('the Messages and AI groups on Team -> Pages', () => {
   });
 
   it('AI is one group: the AI page and one switch per agent. Ask AI inside projects is gone', () => {
-    expect(sectionOf('ai')?.label).toBe('AI');
+    expect(sectionOf('ai')?.label).toBe('AI Assistant');
     expect(sectionOf('ai')?.hint).not.toMatch(/Ask AI/);
     expect(partsOf('ai').map((p) => [p.key, p.label])).toEqual([
       ['action_ai', 'AI page (chat with agents)'],
